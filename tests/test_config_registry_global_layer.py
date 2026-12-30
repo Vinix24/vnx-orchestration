@@ -126,8 +126,15 @@ _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is Fa
     "VNX_T0_PROMOTION_MANDATE",  # P8: off|signed|plan_gate_cleared
     "VNX_HARNESS_SEAT_ADMISSION",  # bouwer-sandbox P5a: observe|enforce
     "VNX_CONTENT_CLASS_OWN",  # ADR-117: observe|refuse
+    "VNX_PUBLICATION_NAME_CHECK",  # ADR-100 A2: public|refuse|off
+    "VNX_MERGE_RESULT_MODE",  # ADR-109: off|enforce
+    "VNX_TEST_STABILITY_MODE",  # ADR-129: off|warn|require
+    "VNX_BUSINESS",  # ADR-118: off|shadow|trial|on
     "VNX_T0_ROTATE_EFFORT",  # rotation: low|medium|high|xhigh|max
-    "VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE"}  # ADR-115: global rows, now read-site wired
+    "VNX_TRACK_CLOSEOUT_GATE",  # CG-4: off|warn|refuse
+    "VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE", "VNX_MSG_REFUSE_SENDMESSAGE", "VNX_ANALYZER_WAIT_ALERT_NIGHTS",  # ADR-115: global rows, now read-site wired
+    "VNX_SLOT_REPORT_TURNS_PER_WEEK", "VNX_SLOT_REPORT_WAIT_MINUTES", "VNX_SLOT_REPORT_RED_THEN_GREEN",  # ADR-062 A2
+    "VNX_SLOT_REPORT_MIN_DAYS", "VNX_SLOT_REPORT_MIN_GATES"}
 
 
 def test_every_existing_key_has_scope_project_and_no_allowed_values():

@@ -40,7 +40,8 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
+from rescue_git import rescue_argv
 
 log = logging.getLogger(__name__)
 
@@ -1078,6 +1079,81 @@ def _release_and_resolve_worktree_dir(root: Path, dispatch_id: str) -> Optional[
     return wt_path
 
 
+def _teardown_path(root: Path, dispatch_id: str, claim: "dict | None") -> Path:
+    """The tree a teardown is about: the claim's ``worktree_path`` when it names another one than
+    the root of now gives (OI-3738), else the path of now.  Unchecked: see the refusal below."""
+    wt_now = _dispatch_worktree_dir(root, dispatch_id)
+    recorded = (claim or {}).get("worktree_path")
+    if not isinstance(recorded, str) or not recorded or Path(recorded).resolve() == wt_now.resolve():
+        return wt_now
+    path = Path(recorded)
+    if path.name != wt_now.name and wt_now.exists():
+        return wt_now  # a claim that disagrees with the tree of now is refused as an identity
+    return path
+
+
+def _parent_teardown_path(root: Path, dispatch_id: str, data_dir: Optional[Path]) -> Path:
+    """``_teardown_path`` for a parent-side reap.  Without *data_dir* the claim registry is not
+    read: finding it costs git calls, and an absent tree must cost none."""
+    claim = None if data_dir is None else _read_claim(dispatch_id, root, data_dir)
+    return _teardown_path(root, dispatch_id, claim)
+
+
+def _moved_tree(root: Path, dispatch_id: str, wt_path: Path) -> dict:
+    """The event field that names a tree that is not where the root of now puts it."""
+    return {} if wt_path == _dispatch_worktree_dir(root, dispatch_id) else {"worktree_path": str(wt_path)}
+
+
+def _claimed_path_refusal(path: Path, root: Path, dispatch_id: str) -> str:
+    """Why a teardown may not delete *path*, read from a claim and outside the root of now; ``""`` when it may."""
+    if not path.is_absolute() or path.name != f"dispatch-{_sanitize_dispatch_id(dispatch_id)}":
+        return f"the claim names {path}, which is not a worktree of this dispatch"
+    from worktree_discovery import delete_refusal  # noqa: PLC0415
+    return delete_refusal(path, root)
+
+
+def _absence_unproven(path: Path) -> str:
+    """Why a claimed *path* that does not show is no proof that its tree is gone; ``""`` when it is."""
+    try:
+        os.stat(str(path.parent))
+        os.lstat(str(path))
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError) and exc.filename == str(path):
+            return ""
+        return f"{path} cannot be looked up, its volume may not be mounted ({exc})"
+    return f"{path} appeared during the look"
+
+
+def _resolve_teardown_target(
+    root: Path, dispatch_id: str, data_dir: Optional[Path]
+) -> "tuple[Optional[Path], Optional[str]]":
+    """``(tree, None)`` to tear down, else ``(None, outcome)`` for the caller to return.
+
+    The claim is cleared only when the path it names is gone; outside the root of now that takes
+    a readable parent folder.  A refused or unproven path keeps the claim and answers
+    ``LOCATION_UNRESOLVED``.  A claim of another dispatch raises.  An old root that was removed for
+    good therefore keeps its claim, and the warning returns at every teardown.
+    """
+    if (wt_now := _release_and_resolve_worktree_dir(root, dispatch_id)) is None:
+        return None, LOCATION_UNRESOLVED
+    claim = _read_claim(dispatch_id, root, data_dir)
+    wt_path = _teardown_path(root, dispatch_id, claim)
+    if wt_path != wt_now:
+        _claim_belongs_to_or_raise(dispatch_id, claim, wt_path)
+        _release_occupancy(wt_path)
+    if wt_path.is_absolute() and not os.path.lexists(wt_path):
+        if wt_path != wt_now and (unproven := _absence_unproven(wt_path)):
+            log.warning("remove_dispatch_worktree: tree and claim of dispatch %s kept: %s", dispatch_id, unproven)
+            return None, LOCATION_UNRESOLVED
+        _clear_claim(dispatch_id, root, data_dir)
+        log.debug("remove_dispatch_worktree: already absent: %s", wt_path)
+        return None, None
+    if wt_path != wt_now and (refusal := _claimed_path_refusal(wt_path, root, dispatch_id)):
+        log.warning("remove_dispatch_worktree: tree and claim of dispatch %s kept: %s", dispatch_id, refusal)
+        return None, LOCATION_UNRESOLVED
+    return wt_path, None
+
+
 def remove_dispatch_worktree(
     dispatch_id: str,
     *,
@@ -1136,18 +1212,16 @@ def remove_dispatch_worktree(
     was already absent.  Returns ``"location_unresolved"`` when the worktree
     root cannot be resolved (``WorktreeLocationError``, e.g. the scratch volume
     is unmounted): absence is not proven, so the claim is kept and only this
-    process's occupancy lock for the dispatch is released.
+    process's occupancy lock for the dispatch is released.  The same value is
+    returned when the claim names a tree outside the root of now that may not
+    be deleted: tree and claim are kept.
     Called on both success and failure paths.
     Best-effort — never raises on an unresolvable location.
     """
     root = _resolve_project_root(project_root)
-    if (wt_path := _release_and_resolve_worktree_dir(root, dispatch_id)) is None:
-        return LOCATION_UNRESOLVED
-
-    if not wt_path.exists():
-        _clear_claim(dispatch_id, root, data_dir)
-        log.debug("remove_dispatch_worktree: already absent: %s", wt_path)
-        return None
+    wt_path, outcome = _resolve_teardown_target(root, dispatch_id, data_dir)
+    if wt_path is None:
+        return outcome
 
     # OI-861 hard refusal on teardown: never reap a worktree that is stamped
     # for a DIFFERENT dispatch id.
@@ -1271,7 +1345,7 @@ def remove_dispatch_worktree(
         _emit_provider_teardown_events(
             terminal_id, dispatch_id, classification, reap_result, claim,
             fabric_versions=(_claim_fabric_version, _current_fabric_version),
-            data_dir=data_dir, keep_reason=keep_reason,
+            data_dir=data_dir, keep_reason=keep_reason, moved=_moved_tree(root, dispatch_id, wt_path),
         )
     return classification
 
@@ -1357,11 +1431,11 @@ def _review_only_reset(
             return keep_reason
         try:
             subprocess.run(
-                ["git", "-C", str(wt_path), "reset", "--hard", _claim_base_sha],
+                rescue_argv(wt_path, "reset", "--hard", _claim_base_sha),
                 check=True, capture_output=True, text=True,
             )
             subprocess.run(
-                ["git", "-C", str(wt_path), "clean", "-fd"],
+                rescue_argv(wt_path, "clean", "-fd"),
                 check=True, capture_output=True, text=True,
             )
             log.info(
@@ -1395,6 +1469,7 @@ def _emit_provider_teardown_events(
     fabric_versions: "tuple[str, str]",
     data_dir: Optional[Path],
     keep_reason: str = "",
+    moved: "dict | None" = None,
 ) -> None:
     """Emit ``provider_teardown_worktree`` (+ ``provider_teardown_preserved``
     for a dirty tree) under *terminal_id*.  Never raises.
@@ -1418,7 +1493,7 @@ def _emit_provider_teardown_events(
                     "worktree_state": classification,
                     "branch_kept_local": reap_result.branch_kept_local,
                     "branch_kept_remote": reap_result.branch_kept_remote,
-                    "preserved_path": preserved_path, **kept,
+                    "preserved_path": preserved_path, **kept, **(moved or {}),
                     "fabric_version_at_create": fabric_at_create or None,
                     "fabric_version_at_teardown": fabric_at_teardown or None,
                     "unpushed_local_commits_at_create": (claim or {}).get(
@@ -1504,6 +1579,14 @@ def _hold_occupancy_for_reap(
     return fh, ""
 
 
+def _call_on_reaped(
+    on_reaped: Optional[Callable[[Path], None]], classification: str, wt_path: Path, root: Path
+) -> None:
+    """Call *on_reaped* only for a classification that removes, with the tree really gone."""
+    if on_reaped and classification in ("clean", "pushed", "committed") and not wt_path.exists():
+        on_reaped(root)
+
+
 def remove_dispatch_worktree_if_present(
     dispatch_id: str,
     *,
@@ -1511,6 +1594,7 @@ def remove_dispatch_worktree_if_present(
     review_only: bool = True,
     data_dir: Optional[Path] = None,
     terminal_id: str = "",
+    on_reaped: Optional[Callable[[Path], None]] = None,
 ) -> bool:
     """Reap a dispatch worktree that may have outlived its lane.  Never raises.
 
@@ -1542,11 +1626,9 @@ def remove_dispatch_worktree_if_present(
     that dir, not this process's ambient one.  *terminal_id* is forwarded so
     ``remove_dispatch_worktree`` emits its ``provider_teardown_worktree`` event.
 
-    *review_only* defaults to True: a gate seat materializes only a disposable
-    PR reproduction, which ``remove_dispatch_worktree`` discards before
-    classification — but only while HEAD still equals the recorded base, so a
-    real local commit is never thrown away (teardown degrades to the normal
-    committed/dirty preservation instead).
+    *review_only* (default True) discards a gate seat's disposable PR
+    reproduction, only while HEAD still equals the recorded base.
+    *on_reaped* gets the project root, under the lock, once the tree is gone.
 
     Every decision is logged at INFO with the dispatch id and the path: the
     classification the tree was reaped under, or the reason it was not.
@@ -1563,7 +1645,7 @@ def remove_dispatch_worktree_if_present(
             if project_root is not None
             else resolve_consumer_project_root()
         )
-        wt_path = _dispatch_worktree_dir(root, dispatch_id)
+        wt_path = _parent_teardown_path(root, dispatch_id, data_dir)
         if not wt_path.exists():
             log.info(
                 "parent-side reap skipped for dispatch %s (worktree %s): already absent",
@@ -1591,6 +1673,7 @@ def remove_dispatch_worktree_if_present(
             "parent-side reap of dispatch %s (worktree %s): classified %s",
             dispatch_id, wt_path, classification,
         )
+        _call_on_reaped(on_reaped, classification, wt_path, root)
         return True
     except Exception as exc:  # vnx-silent-except: a caller's finally must not be replaced
         log.warning(
@@ -1613,6 +1696,7 @@ def reap_child_worktree_on_exit(
     data_dir: Path,
     terminal_id: str,
     review_only: bool = True,
+    on_reaped: Optional[Callable[[Path], None]] = None,
 ):
     """Wrap a child that creates its own dispatch worktree; reap it on exit.
 
@@ -1633,7 +1717,7 @@ def reap_child_worktree_on_exit(
     skip_reason = ""
     try:
         root = resolve_consumer_project_root()
-        wt_path = _dispatch_worktree_dir(root, dispatch_id)
+        wt_path = _parent_teardown_path(root, dispatch_id, data_dir)
         if wt_path.exists():
             skip_reason = "the worktree existed before the run, so this run did not create it"
     except Exception as exc:  # vnx-silent-except: the reason is logged at exit and the reap is skipped
@@ -1649,7 +1733,7 @@ def reap_child_worktree_on_exit(
         else:
             remove_dispatch_worktree_if_present(
                 dispatch_id, project_root=root, review_only=review_only,
-                data_dir=data_dir, terminal_id=terminal_id,
+                data_dir=data_dir, terminal_id=terminal_id, on_reaped=on_reaped,
             )
             from event_store import EventStore  # noqa: PLC0415 -- no later step archives; never raises
             EventStore(events_dir=Path(data_dir) / "events").archive_completed_stream(terminal_id, dispatch_id)

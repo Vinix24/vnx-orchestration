@@ -116,6 +116,10 @@ TAKEOVER_CHAIN_KEY = "VNX_REVIEW_GATE_TAKEOVER_CHAIN"
 SEAT_RULE_KEY = "VNX_REVIEW_SEAT_RULE"
 #: The ``gate:model`` reviewers whose takeover of seat 1 counts as seat 1 (OI-2701).
 TAKEOVER_FULL_FILL_KEY = "VNX_REVIEW_TAKEOVER_FULL_FILL"
+#: The signals this project switches off under the signal rule; empty (the default) switches nothing off.
+SIGNALS_OFF_KEY = "VNX_REVIEW_SIGNALS_OFF"
+#: The only signals that may be switched off (operator decision 2026-12-29): neither says anything about risk.
+SWITCHABLE_SIGNALS = ("sample", "real_warning")
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +185,23 @@ def active_seat_rule() -> ActiveSeatRule:
         SEAT_RULE_KEY, raw, RISK_SEAT_RULE,
     )
     return ActiveSeatRule(RISK_SEAT_RULE, value, False)
+
+
+def switched_off_signals() -> Tuple[str, ...]:
+    """The signals :data:`SIGNALS_OFF_KEY` switches off, read through ``config_runtime.get``.
+
+    A comma-separated list; spaces, capitals and a double name do no harm. A name
+    outside :data:`SWITCHABLE_SIGNALS` switches nothing off and is logged.
+    """
+    import config_runtime
+
+    raw = config_runtime.get(SIGNALS_OFF_KEY)
+    names = [part.strip().lower() for part in (raw or "").split(",") if part.strip()]
+    for name in dict.fromkeys(names):
+        if name not in SWITCHABLE_SIGNALS:
+            logger.warning("review signals: %s names %r, which cannot be switched off; ignored (fail-closed)",
+                           SIGNALS_OFF_KEY, name)
+    return tuple(name for name in SWITCHABLE_SIGNALS if name in names)
 
 
 def approved_full_fill_pairs() -> Tuple[Tuple[str, str], ...]:
@@ -317,6 +338,12 @@ def read_request(requests_dir: Path, pr_id: str, gate: str) -> Optional[Dict[str
         if (record.get("gate") or gate) == gate and _pr_matches(record, pr_id):
             return record
     return None
+
+
+def request_unreadable(requests_dir: Path, pr_id: str, gate: str) -> bool:
+    """Is a request record of ``gate`` on disk that is no JSON object? :func:`read_request` answers ``None`` for
+    that and for no record at all; a caller that would act on the absence asks this first."""
+    return any(path.is_file() and _load_json(path) is None for path in _request_paths(Path(requests_dir), pr_id, gate))
 
 
 def stated_seat(requests_dir: Path, pr_id: str, gate: str, head_sha: Optional[str]) -> str:
@@ -462,6 +489,8 @@ class SignalSeatDecision:
     unknown: Tuple[str, ...]
     #: The ``gate:model`` approval that made a takeover count as seat 1 (OI-2701); ``""`` otherwise.
     takeover_full_fill: str = ""
+    #: The signals that fired but the project switched off; they ask no seat and are not in ``signals``.
+    switched_off: Tuple[str, ...] = ()
 
     def to_record(self) -> Dict[str, Any]:
         """The shape the door's ``shadow_seat_rule`` carries; ``takeover_full_fill`` only when one counted."""
@@ -474,7 +503,9 @@ class SignalSeatDecision:
         return record
 
 
-def seats_for_signals(signal_input: SeatSignalInput) -> SignalSeatDecision:
+def seats_for_signals(
+    signal_input: SeatSignalInput, switched_off: Sequence[str] = (),
+) -> SignalSeatDecision:
     """The seats a review needs on this head under the signal rule (the one copy of that rule).
 
     Seat 1 only after a clean PASS of seat 1 on the exact head and no signal;
@@ -484,9 +515,14 @@ def seats_for_signals(signal_input: SeatSignalInput) -> SignalSeatDecision:
     when the risk class is unknown. A ``gate-merge`` path on its own is not a
     signal; a caller that deliberately asked for a class above the derived one
     is (``caller_escalation``, OI-2697). Pure: no I/O here — the caller reads the store and the key.
+
+    A fired signal named in ``switched_off`` and in :data:`SWITCHABLE_SIGNALS` asks
+    no seat and lands in the decision's ``switched_off``. No fail-closed case depends on it.
     """
     stack = _seat_names(list(signal_input.stack))
-    signals = _fired_signals(signal_input)
+    fired = _fired_signals(signal_input)
+    off = tuple(name for name in fired if name in SWITCHABLE_SIGNALS and name in switched_off)
+    signals = tuple(name for name in fired if name not in off)
     unknown = signal_input.unknown_fields()
     full_fill = takeover_full_fill(signal_input)
     fail_closed = (
@@ -495,7 +531,7 @@ def seats_for_signals(signal_input: SeatSignalInput) -> SignalSeatDecision:
         or (bool(signal_input.seat1_takeover_from) and not full_fill)
     )
     seats = stack if fail_closed or signals else stack[:1]
-    return SignalSeatDecision(SIGNAL_SEAT_RULE, seats, signals, unknown, full_fill)
+    return SignalSeatDecision(SIGNAL_SEAT_RULE, seats, signals, unknown, full_fill, off)
 
 
 def takeover_full_fill(signal_input: SeatSignalInput) -> str:
@@ -623,6 +659,11 @@ def signal_input_for(
     )
 
 
+def _signal_decision(required: RequiredSeats, fills: Sequence[Any], rounds: Any, head_sha: str) -> SignalSeatDecision:
+    """:func:`seats_for_signals` on one seat evaluation, with the project's switched-off signals."""
+    return seats_for_signals(signal_input_for(required, fills, rounds, head_sha), switched_off_signals())
+
+
 def _path_classifiable(path: Any, category: Any) -> bool:
     """Whether one deciding path can be classified: a blank path or category, or an
     unnormalisable path, cannot, and no signal can be read from such a pair."""
@@ -655,8 +696,10 @@ def _fired_signals(signal_input: SeatSignalInput) -> Tuple[str, ...]:
 
 
 def _is_security_path(path: Any, category: Any) -> bool:
-    """A security path by the risk category or by ``smart_router.security_path_kind``."""
-    if _is_category(category, "security"):
+    """A security path by the risk category, the project's own list or ``smart_router.security_path_kind``."""
+    from review_risk_class import CATEGORY_PROJECT_HIGH_RISK
+
+    if _is_category(category, "security") or _is_category(category, CATEGORY_PROJECT_HIGH_RISK):
         return True
     text = str(path or "").strip()
     if not text:
@@ -1768,6 +1811,8 @@ class SeatEvaluation:
             signals = ", ".join(self.signal.signals) or "geen"
             unknown = ", ".join(self.signal.unknown)
             text = f"signaalregel: signalen {signals}" + (f"; onbekend: {unknown}" if unknown else "")
+            if self.signal.switched_off:
+                text += f"; switched off: {', '.join(self.signal.switched_off)} ({SIGNALS_OFF_KEY})"
             if self.signal.takeover_full_fill:
                 text += f"; overname telt als stoel 1: {self.signal.takeover_full_fill} ({TAKEOVER_FULL_FILL_KEY})"
             parts.insert(0, text)
@@ -1846,6 +1891,8 @@ class SeatEvaluation:
             })
             if decision is not None and decision.takeover_full_fill:
                 record["takeover_full_fill"] = decision.takeover_full_fill
+            if decision is not None and decision.switched_off:
+                record["signals_switched_off"] = list(decision.switched_off)
         if self.rounds is not None:
             record["round_ledger"] = self.rounds.to_record()
         return record
@@ -2034,7 +2081,7 @@ def evaluate_review_seats(
     decision: Optional[SignalSeatDecision] = None
     if signal_rule:
         if required.stack:
-            decision = seats_for_signals(signal_input_for(required, fills, rounds, scope.head_sha or UNKNOWN))
+            decision = _signal_decision(required, fills, rounds, scope.head_sha or UNKNOWN)
             required = replace(required, seats=decision.seats, rule=SIGNAL_SEAT_RULE)
             fills = tuple(fill for fill in fills if fill.seat in decision.seats)
         else:

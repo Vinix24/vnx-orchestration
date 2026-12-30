@@ -407,7 +407,8 @@ def test_the_final_argv_is_the_allow_list_whatever_the_adapter_defaults(
     assert "--dangerously-skip-permissions" not in flags
     assert "--allow-dangerously-skip-permissions" not in flags
     assert "bypassPermissions" not in flags and flags.count("--permission-mode") == 1
-    assert not [token for token in flags if "Bash" in token]
+    assert not [t for t in [*head, *deny] if t != prompt and "Bash" in t]  # --settings holds the spawn guard, matcher "Bash"
+    assert "permissions" not in json.loads(argv[argv.index("--settings") + 1])
 
 
 # Every way a claude -p run can end that is not a review (claude 2.1.308

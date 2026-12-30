@@ -32,8 +32,11 @@ For full navigation, start at `../DOCS_INDEX.md`.
 ## VNX CLI Quick Reference
 
 ```bash
-# Initialize VNX in a new project with the pip CLI
+# Initialize VNX in a new project with the pip CLI (databases included)
 vnx init
+
+# Only after an upgrade, or when init says so
+vnx migrate
 
 # Health check
 vnx doctor
@@ -106,7 +109,7 @@ handoff older than 15 minutes, or without a wrap proof in the handoff. When it r
 new tmux window next to the current one, starts `claude --model opus` there with the kickoff
 (`/kickoff rotatie <run_id>`) as its start argument. The kickoff runs on the handoff and takes up
 its first numbered next step. A job on the tmux server checks that the first message arrived and
-closes the old window only then, after resuming a running `/goal`. A rotation that cannot wait for a wrap uses `--skip-wrap-reason "<text>"`, which
+closes the old window only then, and resumes a running `/goal` after that, because the goal of the old session ends with its window. A rotation that cannot wait for a wrap uses `--skip-wrap-reason "<text>"`, which
 leaves an audit receipt. `vnx handoff show` is a different handoff: it reads `handoff.md` from the rotation directory (`rotation_handovers/T0` under the project's runtime directory, or the directory given with `--logdir`) and prints "No handoff found" when that file is absent. It does not read `daily-log/handoff.md`.
 
 ### Key Bindings (in tmux)

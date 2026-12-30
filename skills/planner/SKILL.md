@@ -39,17 +39,17 @@ existing order, paths, task class and size limit.
 Proportionality names the minimum mechanism. Often an operator decision unlocks it, such as
 whether a migration is allowed. Ask for that decision before the PR split, so a builder never makes it.
 
-For each T1-T8 class a deliverable touches, write one closed question to the operator. The
-answer picks the minimum mechanism. Class ids come from `skills/proportionality/SKILL.md`.
+For each T1-T8 class a deliverable touches, first write a default answer; make it a closed question to
+the operator only when the default does not fit or you cannot tell. The answer picks the minimum mechanism. Class ids come from `skills/proportionality/SKILL.md`.
 
 | Class | Question | What the answer decides |
 |---|---|---|
 | T1 | Can two runs or requests overlap here? May the claim be atomic in the database (migration allowed: yes or no)? | Database claim, or another idempotency key |
 | T2 | When one step of the state change fails, which state must access end in: open or closed? | The order of the transitions and the failure state |
-| T3 | May a message arrive twice, or must it arrive exactly once? | Retry alone, or retry plus deduplication |
+| T3 | May a message arrive twice or exactly once, and when the retries stop, who sees the item and restarts it? | Retry alone, or retry plus deduplication |
 | T4 | Which of the named destinations may receive personal data? Is redaction enforced at the destination, or is the data never sent? | Allowed destinations and the place of enforcement |
 | T5 | Are there concurrent writers? Is an atomic write enough, or is a migration allowed? | Atomic file write, database constraint or serial writer |
-| T6 | When the job failed, does a reader see an error state or a retry state, distinct from empty? | The status values and what the reader shows |
+| T6 | Does a failed job show an error or a retry state, distinct from empty, and who hears it when the job does not run at all? | The status values and what the reader shows |
 | T7 | What proves the user received the result: an automated end-to-end check or an operator check? | The acceptance evidence |
 | T8 | Which of the named output paths copy content out? Is the secret check on each path or at one shared exit? | The covered paths and the place of the check |
 | Security, permission or sandbox path | Who is the attacker, and which layer stops it: a text check, the OS sandbox, a database constraint or review? | The enforcing layer |
@@ -59,23 +59,30 @@ four review rounds to new bypasses and went back to plan, while the OS sandbox w
 
 Rules:
 
+- The planner proposes a default answer per class and asks only when the default does not fit or it cannot tell; a class with a default that fits gets its line in the plan, not a question.
+- A migration, personal data to a new destination (T4), an access state that ends open (T2) and the security, permission or sandbox path never get a default: they stay a question to the operator, always.
 - Every question is closed (yes or no, or one of named options) and carries the planner's advice.
   Fill in the concrete options for the deliverable, such as the destinations for T4.
 - Only touched classes get a question. When none is touched, the plan says
   `Clarify: none, no T1-T8 class touched` and moves on.
-- Ask through `vnx inbox ask --bron vraag`. Use as few points as possible: one point per
-  deliverable, never more than five open at once.
+- Ask with this command; the question (`--vraag`) is at most 200 characters:
+
+  ```bash
+  vnx inbox ask --bron vraag --ref antwoord --vraag "<deliverable>: <closed question> Advice: <option>" --sluit-bij "the operator's answer"
+  ```
+
+  Use as few points as possible: one point per deliverable, never more than five open at once.
 - PR decomposition starts only after every question has an operator answer. No answer, or an
-  answer that picks none of the options, is not a decision.
+  answer that picks none of the options, is not a decision. A class with a default does not hold up the decomposition.
 - Write every answer into the plan under the deliverable as a decision, with the answer quoted
   and the inbox id.
-- The dispatch brief carries that decision word for word under a heading `## Decisions`.
-  A brief that touches a class without a decision is not ready to stage.
+- The dispatch brief carries, under a heading `## Decisions`, for each touched class either that quoted answer with its inbox id
+  or the line `default: <answer>, because <reason>`, word for word. A brief that touches a class with neither is not ready to stage.
 
 ## Planning steps
 
 1. **Analyze Requirements**: Break down into testable requirements
-2. **Clarify**: Get the operator's decision per touched risk class (see "Clarify before the PR split")
+2. **Clarify**: Per touched risk class write a default answer; get the operator's decision where the default does not fit, you cannot tell, or the class never gets a default (see "Clarify before the PR split")
 3. **PR Decomposition**: Split into 300-450 line PRs with clear scope; above 450 split, bundle serially dependent changes on the same files into one PR
 4. **Skill Assignment**: Map appropriate @skill to each PR
 5. **Dependency Mapping**: Define PR execution order (must be acyclic)
@@ -151,7 +158,7 @@ Track `<track_id>`
 current users, acceptance evidence, and the smaller alternative]
 
 ### Decisions
-[One line per touched class: the question, the operator's answer quoted, the inbox id; or "None, no T1-T8 class touched"]
+[One line per touched class: either the question, the operator's answer quoted and the inbox id, or `default: <answer>, because <reason>`; or "None, no T1-T8 class touched"]
 
 ### Removal list
 [Candidates and dispositions, or "None" with the reason]

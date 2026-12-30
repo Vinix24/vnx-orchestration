@@ -27,6 +27,7 @@ REASON_SWITCHED_OFF = "provider_switched_off"
 REASON_NONE_ANALYSED = "sessions_due_none_analysed"
 REASON_DEEP_FAILURE_MAJORITY = "deep_failure_majority"
 REASON_INVALID_DEEP_COUNTS = "deep_counts_invalid"
+REASON_WAITING_TOO_LONG = "sessions_waiting_too_long"
 
 
 def _dominant_failure_cause(causes):
@@ -52,9 +53,13 @@ def _write_heartbeat(args, stats, run_status, run_error):
             details["deep_disabled_skips"] = stats.deep_disabled_skips
             details["deep_config_skips"] = stats.deep_config_skips
             details["deep_no_lane_deferred"] = stats.deep_no_lane_deferred
+            details["account_counts"] = dict(stats.account_counts)
             causes = getattr(stats, "deep_failure_causes", None)
             if causes:
                 details["failure_causes"] = causes
+            if run_status == "ok" and stats.refusal_state:  # first: it outranks every other reason
+                run_status = "degraded"
+                details["reason"] = stats.refusal_state
             if (run_status == "ok" and
                     (type(attempts) is not int or type(failures) is not int
                      or not 0 <= failures <= attempts)):
@@ -74,6 +79,12 @@ def _write_heartbeat(args, stats, run_status, run_error):
                 run_status = "degraded"
                 details["reason"] = REASON_DEEP_FAILURE_MAJORITY
                 details["dominant_cause"] = _dominant_failure_cause(causes)
+            if stats.waiting_too_long:
+                details["waiting_too_long"] = dict(stats.waiting_too_long)
+                # Nobody can end a client's no or a gone transcript: no fault of the run.
+                if run_status == "ok" and set(stats.waiting_too_long) - {"client_refused", "transcript_gone"}:
+                    run_status = "degraded"
+                    details["reason"] = REASON_WAITING_TOO_LONG
         if run_error:
             details["error"] = run_error
         HealthBeacon(

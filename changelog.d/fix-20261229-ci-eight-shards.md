@@ -1,0 +1,1 @@
+- ci: Profile A runs its tests in eight shards instead of four, in the PR run and in the nightly serial truth; the required check keeps its name, no test is dropped, and the impact ledger still reads runs with four shards (decision 409).

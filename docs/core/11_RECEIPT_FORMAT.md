@@ -140,7 +140,7 @@ With `VNX_JUNIT_COUNTS` off, none of this applies and the three keys are absent.
 
 `count_source: junit_worker` is produced by the builder, not by CI. It is harder to get wrong than a regex over prose, because the file is machine output and the runner counts its own failures, but it is not independent evidence: the same dispatch writes the report and the XML. The independent evidence is the CI red-on-base job.
 
-That job is the `Red on base` workflow (`.github/workflows/red-on-base.yml`, in release v1.8.0) and writes no receipt. It selects the test files a PR adds or changes, runs the head's versions of exactly those files against base code and against head code, and rules per test: `behavior` (fails on base, passes on head), `not_behavior` (fails on base only because the code under test is absent there, and passes on head), `green_on_base` (passes on base too), `fails_on_head`, `skipped` (not executed) and `incomplete` (no verdict measurable: collection error outside the file itself, timeout, missing or unreadable XML, unrelated runtime exception), `new_parameter` (a parameter row that passes on head and that base cannot collect, while base collected the same test with another row) and `removed_parameter` (the mirror case). A red-run claim is a line in the PR description that starts with a label from `report_body_contract.RED_RUN_LABELS`, followed by nodeids; a claimed nodeid whose verdict is not `behavior` fails the job, and a verdict that could not be measured is `incomplete`, never `skipped` and never green. The job is a signal, not a required check: branch protection on `main` does not list it, and making it required is an operator step after two weeks of measurement.
+That job is the `Red on base` workflow (`.github/workflows/red-on-base.yml`, in release v1.8.0) and writes no receipt. It selects the test files a PR adds or changes, runs the head's versions of exactly those files against base code and against head code (the PR's changed `conftest.py` files and every other new or changed `.py` file below `tests/` go to the base tree with them; the job output names those helper files), and rules per test: `behavior` (fails on base, passes on head), `not_behavior` (fails on base only because the code under test is absent there, and passes on head), `green_on_base` (passes on base too), `fails_on_head`, `skipped` (not executed) and `incomplete` (no verdict measurable: collection error outside the file itself, timeout, missing or unreadable XML, unrelated runtime exception), `new_parameter` (a parameter row that passes on head and that base cannot collect, while base collected the same test with another row) and `removed_parameter` (the mirror case). A red-run claim is a line in the PR description that starts with a label from `report_body_contract.RED_RUN_LABELS`, followed by nodeids; a claimed nodeid whose verdict is not `behavior` fails the job, and a verdict that could not be measured is `incomplete`, never `skipped` and never green. The job is a signal, not a required check: branch protection on `main` does not list it, and making it required is an operator step after two weeks of measurement.
 
 ## Open outcomes and `receipt_query.py decide`
 
@@ -244,9 +244,22 @@ Every `review_gate_result` receipt carries the commit its verdict is about under
 
 The field gives the receipt's idempotency key its commit dimension (`append_receipt_internals/idempotency.py` `IDEMPOTENCY_FIELDS`): the same PR passing on commit A and on commit B is two receipts with two keys, never one.
 
-## Identity, stream and epoch fields (ADR-119): decided, not yet written
+## Identity, stream and epoch fields (ADR-119): partly written
 
-**No writer stamps these fields yet.** ADR-119 fixes their names and values; V-3 to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
+**Written since V-9:** the identity block (`scripts/lib/gate_identity.py`) and the top-level `commit_sha` on gate request and result lines, and `writer_sha` on those and on `pr_merged`. On a gate line `track_id`, `parent_dispatch` and `role` describe the dispatch under review, `provider` and `model` the reviewer; `dispatch_id` can be the reviewer's own run, so the request and result records keep the reviewed id as `reviewed_dispatch`. A start line without a track gives `no-track:not-recorded` there.
+
+**Written since V-7**, all optional for a reader:
+
+- **Start line:** `requested_by` is the session id and `requested_by_account` its ADR-090 slot, both `unknown` without a Claude session. `requested_target` holds what `requested_by` held before (`terminal:<id>` or `door:<pid>`). The identity fields, `task_class`, `tier_from` and `tier_to` are there when the caller of `dispatch_start.begin` passes `identity`. The door passes it on every fire: `track_id` from the spec, the others from the plan. A dispatch without a track or a parent gives `no-track:none-given` and `none`; an absent `task_class` or tier is left out. A line from before that (V-7, part 2) has no field of the block, and its `parent_dispatch`, `task_class` and tiers came from the environment.
+- **End line**, also from the sweep and from a cancel: the same fields, copied from the start line of its own attempt, plus `model_source` and `pushed`. A start line without the block gives `no-track:not-recorded` and `unknown`.
+- **`pushed`** comes from the lane's own publication and from the salvage push after it. A push that git reports as refused, never started or was skipped is `false`; `unknown` means that no publication step reported: a run that was abandoned or ended before its worker, or a push or another git command that broke off (a timeout, a lost connection).
+- **`parent_dispatch`, `task_class`, `tier_from` and `tier_to`** never come from the environment on `dispatch_finished` and `report_ingested`. The end intent freezes them. A `report_ingested` always takes `parent_dispatch` from its start line, and the other three when it has no value of its own.
+
+**Written since V-8:** the identity block on `report_ingested` (`report_line` in `scripts/lib/report_lifecycle_mode.py`). `track_id`, `parent_dispatch` and `role` come from the start line of its own attempt, also when the report spells its role in another way. `provider`, `model` and `model_raw` are what the report names. Without a start line, or with one from before the block, a missing field is `no-track:not-recorded` or `unknown`, and the line still lands. A report that names no model is refused, as before. A legacy receipt is unchanged.
+
+**Written since V-10:** `track_id`, `parent_dispatch` and `role` on `pr_merged` (`merge_identity` in the same module), from the start line of the merged dispatch with the highest attempt. A merge line has no `provider`, `model` or `model_raw`. The lookup runs after the merge and cannot stop it: a ledger that cannot be read gives `no-track:lookup-failed`, and the line still lands. `backfill_pr_merged_receipts.py` does not write the three fields.
+
+**No writer stamps the other fields yet.** The remaining steps up to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
 
 | Field | On | Value | When not known |
 |---|---|---|---|
@@ -257,13 +270,13 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 | `model_source` | end | `reported` or `planned` | - |
 | `pushed` | end | `true` or `false` | the text `unknown` |
 | `requested_by`, `requested_by_account` | start | session id of the T0; slot `vnx` or `sm` | `unknown` |
-| `requested_target` | start | what `requested_by` holds today | - |
+| `requested_target` | start | the target: `terminal:<id>` or `door:<pid>` | - |
 | `writer_sha` | also on gate and merge lines | commit of the writing code | `unknown` there |
 | `commit_sha` | also top-level on `review_gate_request` | the head to review | omitted |
 | `events_count`, `events_sha256` | end | N lines, and the SHA-256 of the first N lines as raw bytes | `events_unavailable: <reason>` instead of both |
 | `prev_epoch`, `prev_epoch_lines`, `prev_epoch_tail_hash`, `prev_epoch_sha256` | `chain_epoch_start` marker | the closed epoch before it | - |
 
-`dispatch_id` is never written as `unknown`: it is part of the outcome identity, so it stays omitted. The lane letter `track` disappears once its readers have `track_id`. A line with an incomplete block is counted, never refused.
+`dispatch_id` is never written as `unknown`: it is part of the outcome identity, so it stays omitted. Since V-11 the report writer (`scripts/report_parser.py`) no longer writes the lane letter `track`. Old lines keep it, and no reader translates a letter into a track: a reader takes the track from `track_id` (`horizon_track` in `scripts/lib/identity_block.py`). A line with an incomplete block is counted, never refused.
 
 ## `provenance.diff_summary.paths` — the doc-only invariant's evidence
 

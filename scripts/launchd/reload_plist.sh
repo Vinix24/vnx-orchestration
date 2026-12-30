@@ -43,6 +43,9 @@
 # its .vnx-project-id equals that id. An unregistered project exits non-zero naming the
 # project and the registry file, and nothing is written. VNX_HOME is never the fallback.
 #
+# A job with a KeepAlive key counts as loaded only when `launchctl print` shows it running
+# with the same pid on two reads in a row. A job that does not stay up exits 1.
+#
 # Returns 0 on success, non-zero on failure (a refused bootstrap: its own exit code).
 
 set -euo pipefail
@@ -182,6 +185,22 @@ sys.stdout.write(label)
     exit 1
 }
 
+JOB_META="$(printf '%s' "$RESOLVED" | "$RELOAD_PYTHON" -c '
+import plistlib
+import sys
+
+data = plistlib.loads(sys.stdin.buffer.read())
+supervised = any("receipt_processor_supervisor.sh" in str(a) for a in data.get("ProgramArguments", []))
+print(int("KeepAlive" in data))
+print(int(supervised))
+print(data.get("StandardOutPath") or "(none set)")
+print(data.get("StandardErrorPath") or "(none set)")
+')" || {
+    echo "ERROR: could not read the job settings out of the resolved $TEMPLATE_NAME plist." >&2
+    exit 1
+}
+{ read -r KEEPALIVE; read -r SUPERVISED; read -r OUT_LOG; read -r ERR_LOG; } <<<"$JOB_META"
+
 PLIST_DEST="$HOME/Library/LaunchAgents/${RESOLVED_LABEL}.plist"
 
 # Advisory (read-only, never touched): a per-project template resolves its
@@ -277,6 +296,84 @@ _load_failed() {
     exit "$rc"
 }
 
+# A KeepAlive job is up when two reads in a row show it running with one pid. The reads are
+# RUN_GAP seconds apart and the whole wait is at most RUN_WAIT seconds.
+RUN_GAP=3
+RUN_WAIT=30
+RUNNING_PID=""
+LAST_EXIT=""
+_wait_until_running() {
+    local out="$1" previous="" pid read_no
+    for ((read_no = 0; read_no <= RUN_WAIT / RUN_GAP; read_no++)); do
+        if [ "$read_no" -gt 0 ]; then
+            sleep "$RUN_GAP"
+            out="$(launchctl print "$SERVICE" 2>&1)" || out=""
+        fi
+        # One leading tab: the job's own fields, not those of a nested block.
+        pid=""
+        if [[ "$out" =~ (^|$'\n')$'\t'"state = running"($'\n'|$) ]] \
+            && [[ "$out" =~ (^|$'\n')$'\t'"pid = "([0-9]+)($'\n'|$) ]]; then
+            pid="${BASH_REMATCH[2]}"
+        fi
+        if [[ "$out" =~ (^|$'\n')$'\t'"last exit code = "([^$'\n']+) ]]; then
+            LAST_EXIT="${BASH_REMATCH[2]}"
+        fi
+        if [ -n "$pid" ] && [ "$pid" = "$previous" ]; then
+            RUNNING_PID="$pid"
+            return 0
+        fi
+        previous="$pid"
+    done
+    return 1
+}
+
+# Read only: names the processes that may hold a singleton lock. Never stops anything.
+_report_processor_holder() {
+    local pids_dir pid_file
+    # The environment the plist gives the supervisor, so the same folder comes out.
+    pids_dir="$(cd "$VNX_HOME" && env -i HOME="$HOME" PATH="$PATH" VNX_HOME="$VNX_HOME" \
+        VNX_PROJECT_ID="$PROJECT_ID" bash -c 'source "$1" >/dev/null && printf "%s" "$VNX_PIDS_DIR"' \
+        _ "$SCRIPT_DIR/../lib/vnx_paths.sh")" || pids_dir=""
+    if [ -z "$pids_dir" ]; then
+        echo "  Cannot resolve the pids folder, so no earlier processor could be looked up." >&2
+        return 0
+    fi
+    pid_file="$pids_dir/receipt_processor.sh.pid"
+    if [ ! -f "$pid_file" ]; then
+        echo "  Pid file is missing: $pid_file" >&2
+    else
+        _report_pid_file processor "$pid_file"
+    fi
+    pid_file="$pids_dir/receipt_processor_supervisor.pid"
+    [ ! -f "$pid_file" ] || _report_pid_file supervisor "$pid_file"
+}
+
+_report_pid_file() {
+    local role="$1" pid_file="$2" pid="" command_name
+    if ! pid="$(cat "$pid_file")"; then
+        echo "  Pid file cannot be read: $pid_file" >&2
+    elif [ -z "$pid" ]; then
+        echo "  Pid file is empty: $pid_file" >&2
+    elif [[ ! "$pid" =~ ^[1-9][0-9]*$ ]]; then
+        echo "  Pid file does not hold a number: $pid_file" >&2
+    elif ! kill -0 "$pid" 2>/dev/null; then
+        echo "  Pid file names pid $pid, which cannot be signalled (not running): $pid_file" >&2
+    else
+        command_name="$(ps -p "$pid" -o comm= 2>/dev/null)" || command_name="unknown"
+        echo "  An earlier $role may hold the lock: pid $pid ($command_name), from $pid_file" >&2
+        echo "  Operator step 1: kill $pid   (check the process first; kill -9 $pid if it stays)" >&2
+        echo "  Operator step 2: launchctl kickstart $SERVICE" >&2
+    fi
+}
+
+_not_running() {
+    echo "ERROR: $RESOLVED_LABEL is registered but does not stay up (waited $RUN_WAIT seconds)." >&2
+    echo "  last exit code: ${LAST_EXIT:-launchctl shows none}" >&2
+    echo "  logs: $OUT_LOG and $ERR_LOG" >&2
+    [ "$SUPERVISED" != "1" ] || _report_processor_holder
+    exit 1
+}
+
 _require_enabled
 _bootout_and_wait
 
@@ -290,4 +387,9 @@ LOAD_OUT="$(launchctl bootstrap "$DOMAIN" "$PLIST_DEST" 2>&1)" || LOAD_RC=$?
 [ "$LOAD_RC" -eq 0 ] || _load_failed "$LOAD_RC" "launchctl bootstrap $DOMAIN $PLIST_DEST" "$LOAD_OUT"
 LOAD_OUT="$(launchctl print "$SERVICE" 2>&1)" || LOAD_RC=$?
 [ "$LOAD_RC" -eq 0 ] || _load_failed "$LOAD_RC" "launchctl print $SERVICE" "$LOAD_OUT"
-echo "Loaded: $RESOLVED_LABEL"
+if [ "$KEEPALIVE" != "1" ]; then
+    echo "Loaded: $RESOLVED_LABEL"
+    exit 0
+fi
+_wait_until_running "$LOAD_OUT" || _not_running
+echo "Loaded: $RESOLVED_LABEL, running as pid $RUNNING_PID"

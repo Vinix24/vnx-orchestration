@@ -1,0 +1,1 @@
+- The panel that reaps the worktree of a killed provider lane now removes its dispatch TMPDIR too (OI-3796).

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 import os
+import site
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +126,12 @@ def spec_claude(tmp_path: Path) -> EnvelopeSpec:
         state_dir=state_dir,
         data_dir=data_dir,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_env_file(monkeypatch):
+    """main() loads the machine's vnx.env into os.environ; these tests read none."""
+    monkeypatch.setattr("env_loader.load_env", lambda: [])
 
 
 def _touch_and_return(path: Path) -> Path:
@@ -734,6 +742,21 @@ class TestFlagGateClaude:
         monkeypatch.setenv("VNX_UNIFIED_ENVELOPE", "1")
         monkeypatch.setenv("VNX_UNIFIED_ENVELOPE_LANES", "codex,gemini")
         self._assert_claude_rejected(monkeypatch, capsys)
+
+
+def test_flag_gate_classes_leave_no_name_of_an_env_file_behind(tmp_path):
+    """Both classes in their own pytest, with a HOME whose vnx.env holds an invented name."""
+    name = "VNX_INVENTED_ENV_FILE_NAME"
+    (tmp_path / ".vnx").mkdir()
+    (tmp_path / ".vnx" / "vnx.env").write_text(f"{name}=1\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (name, "PYTEST_ADDOPTS")}
+    env.update(HOME=str(tmp_path), PYTHONUSERBASE=site.getuserbase())
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", f"{__file__}::TestFlagGate", f"{__file__}::TestFlagGateClaude", "-q", "-p", "no:cacheprovider"],
+        env=env, capture_output=True, text=True, timeout=150,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "7 passed" in proc.stdout
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
 from contract_invalid_window import is_contract_invalid
+from failure_classification import stopped_on_login
 
 FAILURE_CLASSES = frozenset({
     "contract_invalid",
@@ -29,11 +30,13 @@ FAILURE_CLASSES = frozenset({
     "review_failed",
     "budget",
     "failed",
+    "login_ended",
     "unclassified",
 })
 
-# contract_violations_empty (legacy rows no proposal can fix) and unclassified
-# (no content) are counted and never become a rule.
+# contract_violations_empty (legacy rows no proposal can fix), unclassified (no
+# content) and login_ended (the claude login, not the work) are counted and never
+# become a rule.
 ELIGIBLE_CLASSES = frozenset({
     "contract_invalid",
     "phantom",
@@ -100,6 +103,9 @@ def classify_failure(group: Sequence[Mapping]) -> str:
     receipts = _ordered(group)
     if not receipts:
         return "unclassified"
+    # First: a stopped builder often fails the report contract too, which says nothing.
+    if stopped_on_login(receipts):
+        return "login_ended"
     evidence = merge_dispatch_group(receipts)
     reason = _text(evidence.get("failure_reason")).strip()
     reason_lower = reason.lower()

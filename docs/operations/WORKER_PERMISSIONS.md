@@ -116,7 +116,7 @@ Project SSOT for scoped-mode profiles. Each role under `profiles:` declares:
 
 Current profiles (`.vnx/worker_permissions.yaml`): `backend-developer`,
 `quality-engineer`, `frontend-developer`, `system-architect`,
-`security-engineer`, `code-reviewer`, `research-analyst` (OI-1100 renamed
+`security-engineer`, `code-reviewer`, `research-analyst`, `finding-verifier` (OI-1100 renamed
 `test-engineer`→`quality-engineer` and `architect`→`system-architect`, and
 dropped the never-dispatched `database-engineer`/`intelligence-engineer`
 entries). `terminal_assignments` maps `T1: backend-developer`,
@@ -165,6 +165,8 @@ the write-granting subset of those paths (entries with `access=read` are
 excluded: this mechanism enforces WRITE scope only, so `read` honestly means
 "not a write grant", not an additional read-side restriction the fabric does
 not otherwise have).
+
+The commit by the lane for a codex builder (`scripts/lib/lane_commit.py`, ADR-100) checks every path against the dispatch paths, and against the role scope only while the hook's switch `VNX_ENFORCE_WORKER_PERMISSIONS` is on (off by default).
 
 Wiring (historical, the exporting lane is removed): the tmux-spawn lane's
 `TmuxInteractiveDispatch._spawn_session()` used to JSON-encode `dispatch_paths`

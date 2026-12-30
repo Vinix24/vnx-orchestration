@@ -1,1 +1,0 @@
-- Five readers (metadata and experiment backfills, intelligence backfill, both headless T0 watchers) now read `dispatch_finished`; a dispatch counts once, a non-success never becomes a gate `pass`, and one end wakes T0 once.

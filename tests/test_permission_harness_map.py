@@ -1,4 +1,4 @@
-"""Capability matrix per lane (permissions P3): six full rows, a closed enum, fail-closed lookup."""
+"""Capability matrix per lane (permissions P3): full rows, a closed enum, fail-closed lookup."""
 
 from __future__ import annotations
 
@@ -30,6 +30,13 @@ def test_kimi_tools_deny_is_unsupported_and_codex_is_not_a_claude_copy():
     assert phm.capability_for("kimi", "tools_deny")["level"] == phm.UNSUPPORTED
     assert phm.capability_for("claude_headless", "tools_deny")["level"] == phm.SUPPORTED
     assert phm.capability_for("codex", "filesystem_write")["level"] == phm.DEGRADED
+
+
+def test_the_codex_builder_has_a_row_of_its_own():
+    review, builder = phm.capability_row("codex"), phm.capability_row("codex_builder")
+    assert all("read-only" in review[d]["mechanism"] for d in ("filesystem_read", "filesystem_write"))
+    assert not any("read-only" in cell["mechanism"] for cell in builder.values())
+    assert builder["network"]["level"] == phm.SUPPORTED and builder["tools_deny"]["level"] == phm.UNSUPPORTED
 
 
 def test_harness_lanes_cannot_carry_hooks():

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from gemini_prompt_renderer import GeminiReviewReceipt
 from claude_github_receipt import ClaudeGitHubReviewReceipt
 from gate_outcome import GateOutcome, GateRequest, commit_gate_outcome
+from gate_identity import carry_review_identity
 from gate_recorder import (
     ResultOverwriteRefused,
     get_pr_head_sha,
@@ -112,6 +113,7 @@ class GateResultParserMixin:
         full_payload["report_path"] = canonical_report_path
         full_payload["required_reruns"] = list(required_reruns or [])
         full_payload["residual_risk"] = full_payload.get("residual_risk", "")
+        carry_review_identity(full_payload, request_payload)
 
         result_file = self._contract_result_path("claude_github_optional", pr_id)
         # The head named on the contract request, under both names: the
@@ -203,6 +205,8 @@ class GateResultParserMixin:
                 "commit_sha": get_pr_head_sha(pr_number),
             },
         )
+        if payload["commit_sha"] and request_payload.get("commit_sha") == payload["commit_sha"]:
+            carry_review_identity(payload, request_payload)
         self._validate_and_persist_result(payload, status, gate, pr_number, request_payload)
         return payload
 

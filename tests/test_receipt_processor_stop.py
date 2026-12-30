@@ -8,11 +8,14 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import warnings
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -22,6 +25,9 @@ RP_SCRIPT = SCRIPTS / "receipt_processor.sh"
 PLIST = SCRIPTS / "launchd" / "com.vnx.receipt-processor.plist"
 PROC = Path("/proc")
 SIGNAL_MASKS = ("SigPnd", "ShdPnd", "SigBlk", "SigIgn", "SigCgt")
+# OI-3608: a signal that arrives while bash 5 parses a "$(...)" is lost; this line is the proof.
+TRAP_PARSE_ERROR = re.compile(
+    r"^[^\n]*: (?:interrupt )?trap: line \d+: unexpected EOF while looking for matching `\)'$", re.MULTILINE)
 
 
 def _wait(condition, what: str, timeout: float = 30.0):
@@ -159,14 +165,130 @@ def _stop_evidence(store: Store, proc: subprocess.Popen, sig: int, code: int, go
     return "\n".join(["the receipt processor did not stop as expected", *parts])
 
 
+def _lost_signal(output: Path) -> bool:
+    try:
+        text = output.read_text(errors="replace")
+    except OSError:  # vnx-silent-except: no evidence means no second signal, so the stop stays red
+        return False
+    return TRAP_PARSE_ERROR.search(text) is not None
+
+
+def _exit_code(proc: subprocess.Popen, limit: float, give_up=lambda: False) -> int | None:
+    """The exit code, or None when the process still runs at the limit or ``give_up`` says so."""
+    deadline = time.monotonic() + limit
+    while True:
+        try:
+            return proc.wait(timeout=0.05)
+        except subprocess.TimeoutExpired:
+            if give_up() or time.monotonic() >= deadline:
+                return None
+
+
 def _stop(store: Store, proc: subprocess.Popen, sig: int, code: int, limit: float = 15) -> None:
     proc.send_signal(sig)
-    try:
-        got = proc.wait(timeout=limit)
-    except subprocess.TimeoutExpired:
-        got = None
+    got = _exit_code(proc, limit, give_up=lambda: _lost_signal(proc.out))
+    if got is None and _lost_signal(proc.out):
+        print(f"bash lost {signal.Signals(sig).name} in a trap parse error (OI-3608); sending it once more")
+        proc.send_signal(sig)
+        got = _exit_code(proc, limit)
+    elif got is None and sig == signal.SIGINT and store.log.exists() and "Shutting down" not in store.log_text():
+        warnings.warn("bash dropped SIGINT without a trace (OI-3461); sending it once more")
+        proc.send_signal(sig)
+        got = _exit_code(proc, limit)
     assert got == code, _stop_evidence(store, proc, sig, code, got)
     assert store.log_text().count("Shutting down") == 1
+
+
+LOST_LINE = "scripts/receipt_processor.sh: {}: line 2: unexpected EOF while looking for matching `)'"
+# Ignores the first signal argv[5] and writes argv[3]; argv[4] says whether the second one stops it.
+DEAF_ONCE = r"""
+import signal, sys, time
+log, ready, line, second, sig = sys.argv[1:]
+seen = []
+def handle(*_):
+    seen.append(1)
+    if len(seen) == 1:
+        print(line, flush=True)
+    elif second == "stops":
+        with open(log, "a") as fh:
+            fh.write("Shutting down\n")
+        sys.exit(128 + int(sig))
+signal.signal(int(sig), handle)
+open(ready, "w").close()
+while True:
+    time.sleep(0.05)
+"""
+
+
+def _deaf_once(
+    store: Store, line: str, second: str, sig: int = signal.SIGTERM
+) -> tuple[subprocess.Popen, list[int]]:
+    ready, out = store.root / "ready", store.root / "deaf.out"
+    with out.open("w") as fh:
+        proc = subprocess.Popen([sys.executable, "-c", DEAF_ONCE, str(store.log), str(ready), line, second, str(int(sig))],
+                                stdout=fh, start_new_session=True)
+    proc.out = out
+    store.procs.append(proc)
+    _wait(ready.exists, "the stand-in")
+    sent, send = [], proc.send_signal
+    proc.send_signal = lambda sig: (sent.append(sig), send(sig))
+    return proc, sent
+
+
+@pytest.mark.parametrize("trap", ["trap", "interrupt trap"])
+def test_a_signal_lost_in_a_parse_error_is_sent_once_more(store: Store, trap: str, capsys) -> None:
+    proc, sent = _deaf_once(store, LOST_LINE.format(trap), "stops")
+    _stop(store, proc, signal.SIGTERM, 143)
+    assert sent == [signal.SIGTERM] * 2
+    assert "sending it once more" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line,second,signals", [
+    ("", "stops", 1),
+    ("unexpected EOF while looking for matching `)'", "stops", 1),
+    (LOST_LINE.format("exit trap"), "stops", 1),
+    (LOST_LINE.format("trap") + " and more", "stops", 1),
+    (LOST_LINE.format("trap").replace("`)'", "`\"'"), "stops", 1),
+    (LOST_LINE.format("trap"), "ignores", 2),
+], ids=["no-line", "no-trap", "other-trap", "longer-line", "other-character", "deaf-twice"])
+def test_a_stop_without_that_proof_or_after_two_signals_is_red(
+    store: Store, line: str, second: str, signals: int
+) -> None:
+    proc, sent = _deaf_once(store, line, second)
+    with pytest.raises(AssertionError, match="got: still running"):
+        _stop(store, proc, signal.SIGTERM, 143, limit=5)
+    assert sent == [signal.SIGTERM] * signals
+
+
+def test_a_sigint_dropped_without_a_trace_is_sent_once_more(store: Store) -> None:
+    store.log.write_text("polling\n")
+    proc, sent = _deaf_once(store, "", "stops", signal.SIGINT)
+    with pytest.warns(UserWarning, match="OI-3461"):
+        _stop(store, proc, signal.SIGINT, 130, limit=2)
+    assert sent == [signal.SIGINT] * 2
+
+
+def test_a_second_dropped_sigint_is_red(store: Store) -> None:
+    store.log.write_text("polling\n")
+    proc, sent = _deaf_once(store, "", "ignores", signal.SIGINT)
+    with pytest.warns(UserWarning, match="OI-3461"), pytest.raises(AssertionError, match="got: still running"):
+        _stop(store, proc, signal.SIGINT, 130, limit=2)
+    assert sent == [signal.SIGINT] * 2
+
+
+@pytest.mark.parametrize("log", ["Shutting down\n", None], ids=["cleanup-started", "no-log"])
+def test_a_sigint_without_proof_of_a_drop_is_not_sent_again(store: Store, log: str | None) -> None:
+    if log is not None:
+        store.log.write_text(log)
+    proc, sent = _deaf_once(store, "", "ignores", signal.SIGINT)
+    with pytest.raises(AssertionError, match="got: still running"):
+        _stop(store, proc, signal.SIGINT, 130, limit=2)
+    assert sent == [signal.SIGINT]
+
+
+def test_an_output_file_that_cannot_be_read_is_no_proof(tmp_path: Path) -> None:
+    assert not _lost_signal(tmp_path / "absent")
+    assert not _lost_signal(tmp_path)
 
 
 def _stand_in(store: Store, trap: str) -> subprocess.Popen:
@@ -190,7 +312,8 @@ def _stand_in(store: Store, trap: str) -> subprocess.Popen:
 ], ids=["ignored", "wrong-code"])
 def test_a_failed_stop_shows_its_evidence(store: Store, trap: str, sig: int, code: int, got: str) -> None:
     proc = _stand_in(store, trap)
-    with pytest.raises(AssertionError) as failure:
+    dropped = pytest.warns(UserWarning, match="OI-3461") if sig == signal.SIGINT else nullcontext()
+    with dropped, pytest.raises(AssertionError) as failure:
         _stop(store, proc, sig, code, limit=2)
     message = str(failure.value).replace("\n  ", "\n")  # pytest indents an assert message
     assert f"signal: {signal.Signals(sig).name}\nexpected code: {code}\ngot: {got}\n" in message
@@ -386,3 +509,89 @@ def test_failing_find_is_an_error_not_an_empty_directory(store: Store) -> None:
 
 def test_plist_gives_the_supervisor_30_seconds() -> None:
     assert plistlib.loads(PLIST.read_bytes())["ExitTimeOut"] == 30
+
+
+# OI-3550: a heredoc opened inside "$( ... )" or "<( ... )" on one command line.
+HEREDOC_IN_SUBSTITUTION = re.compile(r"(?:\$\((?!\()|[<>]\().*(?<!<)<<-?(?!<)\s*\\?['\"]?[A-Za-z_]")
+
+
+def _heredocs_in_substitutions(path: Path) -> list[str]:
+    joined = path.read_text().replace("\\\n", " ")
+    return [line.strip() for line in joined.splitlines()
+            if not line.lstrip().startswith("#") and HEREDOC_IN_SUBSTITUTION.search(line)]
+
+
+def test_the_poll_scan_has_no_heredoc_inside_a_substitution() -> None:
+    """A TERM trap that ran while such a poll was parsed ended with 1, not 143.
+
+    The shape is pinned, not the race: bash 3.2 does not show it. rp_logging.sh is
+    left out, its log_structured_failure is not part of the scan and was not seen to fail.
+    """
+    files = [RP_SCRIPT, *sorted((SCRIPTS / "lib" / "receipt_processor").glob("*.sh"))]
+    found = {f.name: _heredocs_in_substitutions(f) for f in files if f.name != "rp_logging.sh"}
+    assert len(found) > 5
+    assert {name: lines for name, lines in found.items() if lines} == {}
+
+
+# The program that stood in rp_dedup.sh before OI-3550, kept as the reference.
+OLD_SCAN_PROGRAM = r'''
+import os, stat, sys
+
+cutoff = int(sys.argv[1])
+skipped = 0
+for directory in sys.argv[2:]:
+    try:
+        try:
+            entries = os.scandir(directory)
+        except FileNotFoundError:
+            continue  # An absent directory contributes no files, like the old glob.
+        with entries:
+            by_name = {e.name: e for e in entries}
+            entries = [by_name[name] for name in sorted(by_name)]
+    except OSError as exc:
+        print(f"D{type(exc).__name__}:{os.fsencode(directory).hex()} {directory!r}: {type(exc).__name__}", end="\0", flush=True)
+        continue
+    for entry in entries:
+        if entry.name.startswith(".") or not entry.name.endswith(".md"):
+            continue
+        try:
+            info = entry.stat()
+        except OSError as exc:
+            print(f"E{type(exc).__name__}:{os.fsencode(entry.path).hex()} {entry.path!r}: {type(exc).__name__}", end="\0", flush=True)
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        if info.st_mtime_ns < cutoff * 1_000_000_000:
+            skipped += 1
+        else:
+            sys.stdout.buffer.write(b"F" + os.fsencode(entry.path) + b"\0")
+sys.stdout.buffer.write(b"C" + str(skipped).encode("ascii") + b"\0")
+'''
+
+
+def test_the_scan_file_prints_the_records_of_the_old_program(store: Store) -> None:
+    normal = store.report("normal.md", 60)
+    newline = store.report("two\nlines.md", 60)
+    store.report("too-old.md", 7200)
+    store.report(".hidden.md", 60)
+    (store.reports / "loop.md").symlink_to("loop.md")  # an entry that cannot be read
+    unreadable = store.root / "not-a-folder"  # a listing that fails, also for root
+    unreadable.write_text("x")
+    args = [str(int(time.time()) - 3600), str(unreadable), str(store.root / "absent"), str(store.reports)]
+
+    def records(*program: str, stdin: str | None = None) -> bytes:
+        return subprocess.run([sys.executable, *program, *args], input=stdin and stdin.encode(),
+                              capture_output=True, check=True, timeout=60).stdout
+
+    new = records(str(SCRIPTS / "lib" / "rp_scan_reports.py"))
+    assert new == records("-", stdin=OLD_SCAN_PROGRAM)
+    got = new.split(b"\0")
+    assert [r[:1] for r in got] == [b"D", b"E", b"F", b"F", b"C", b""]
+    assert got[2:5] == [b"F" + os.fsencode(normal), b"F" + os.fsencode(newline), b"C1"]
+
+
+def test_a_scan_file_that_cannot_run_is_an_error_not_an_empty_scan(store: Store) -> None:
+    result = store.shell(f'export _RP_LIB_MODE=1; source "{RP_SCRIPT}" || exit 9\n'
+                         f'_SPR_SCAN_SCRIPT="{store.root / "absent.py"}"\n_spr_collect_poll_candidates')
+    assert result.returncode == 1, result.stderr
+    assert "incomplete directory scan" in store.log_text()

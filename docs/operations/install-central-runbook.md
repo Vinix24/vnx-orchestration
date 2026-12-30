@@ -11,6 +11,8 @@ Distinct from `install.sh` (per-project embedded install for open-source users).
 | Operator with multiple projects, shared binary, project pinning | `install-central.sh` |
 | CI/CD environment needing reproducible version pin | `install-central.sh --version <pin>` |
 
+`install.sh` needs PyYAML in every Python it uses. It names each one that lacks it, with the command that works there: `<python> -m pip install pyyaml` where pip works; `sudo apt install python3-yaml` for a system Python below `/usr/bin` that refuses pip (PEP 668) on a machine with `apt-get`; for any other Python that refuses pip, two lines that build a venv named `.venv` in the VNX install folder (`VNX_HOME`) with every package VNX needs, because the venv starts empty, and put its `bin` first on PATH. In a central install that venv belongs to one version, so build it again after an upgrade.
+
 `install.sh` copies VNX into `.vnx/` inside the project. `install-central.sh` installs VNX once to `~/.vnx-system/versions/<version>/` and exposes a shim (`~/.vnx-system/bin/vnx`) that reads `.vnx-version` from the project root.
 
 ## Two-path model: VNX_HOME vs PROJECT_ROOT
@@ -309,7 +311,11 @@ Four steps stay operator actions. VNX does not do them for you:
    If none works, reload exits before writing a plist or calling `launchctl`, with
    one error line naming every rejected candidate and its reason.
    `reload_plist.sh` replaces the job with `launchctl bootout` and `launchctl bootstrap`
-   and prints `Loaded:` only when `launchctl print` then finds it. A disabled label (run
+   and prints `Loaded:` only when `launchctl print` then finds it. A job with `KeepAlive`
+   must also show `state = running` with the same pid on two reads at least 3 seconds
+   apart, within 30 seconds; otherwise the script exits 1 and names the last exit code and
+   the log files (for the receipt processor also a live pid that may hold the lock, which
+   the script never stops). A paused project therefore fails here. A disabled label (run
    `launchctl enable gui/<uid>/<label>` first) or an unreadable `print-disabled` stops it
    before anything is written. When the load fails after the plist was replaced, the script
    names the plist and does not restore it. The shell-only
@@ -321,6 +327,25 @@ Four steps stay operator actions. VNX does not do them for you:
    `docs/operations/T0_CONTEXT_ROTATION.md`.
 
 ## Rollback procedure
+
+### Migrations in release v1.15.0
+
+Release 1.15.0 migrates no store: no new migration file, no `user_version` change
+(`runtime_coordination.db` stays at 39, `quality_intelligence.db` at 37) and no table or
+column change. What a re-pin to 1.14.0 does to the approval ledger, the ledger of agent turns
+and the nightly analysis is in the "Migrations and rollback" paragraphs of the
+[1.15.0 section of the CHANGELOG](../../CHANGELOG.md); those paragraphs are the source
+and are not copied here.
+
+### Migrations in release v1.14.0
+
+Release 1.14.0 migrates no store: no new migration file, no `user_version` change
+(`runtime_coordination.db` stays at 39, `quality_intelligence.db` at 37) and no table or
+column change. Do not re-pin to 1.13.2 once a chained receipts ledger was rotated per epoch:
+1.13.2 does not read the archives. What a re-pin does to the message ledger and the standing
+grants ledger is in the "Migrations and rollback" paragraphs of the
+[1.14.0 section of the CHANGELOG](../../CHANGELOG.md); those paragraphs are the source
+and are not copied here.
 
 ### Migrations in release v1.13.0
 
@@ -642,11 +667,9 @@ pyenv global 3.11.9
 
 ### Schema bootstrap check non-zero
 
-The install succeeded but schema validation returned non-zero. Run init-db manually:
-
-```bash
-cd /path/to/your-project && vnx init-db
-```
+The install succeeded, but the new version could not build an empty store in a temporary folder.
+The warning ends with the error line of that check. It is a fault in the schema (or the Python setup)
+of this version, not in the store of a project: report the line, or install another version.
 
 ### Idempotency: re-running with the same version
 

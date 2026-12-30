@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from dispatch_lifecycle import LifecycleResult, finalize
+from identity_block import UNKNOWN, later_block, model_fields, routing_fields
 from envelope_types import PHANTOM_REJECTED_STATUS
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, NO_PUSH_PREFIX
 # OI-2519: the one literal GOVERN stamps for a report that fails the body
@@ -46,6 +47,9 @@ REASON_TIMEOUT = "timeout"
 REASON_DOOR_ERROR = "door_error"
 #: A ``_govern`` that raised: no report, no receipt — never the worker's outcome.
 REASON_GOVERN_ERROR = "govern_error"
+REASON_CANCELLED = "cancelled"  # ADR-112 decision 6: the lane stopped on a cancel request
+REASON_STALLED = "stalled"  # ADR-112 decision 6: the lane stopped a builder that proved to hang
+REASON_LOGIN_ENDED = "login_ended"  # OI-3664: the claude login ended while the builder ran
 
 #: ``no_push:<reason>`` (ADR-045 §8): an end line without a ``head_sha`` names
 #: why there is none. Absence of both is not "no push" (receipt_schema refuses it).
@@ -112,11 +116,31 @@ def worktree_head(wt_path: Any) -> Tuple[Optional[str], Optional[str]]:
     return sha, None
 
 
+def _end_identity(handover: Any, *, role: str, model_resolved: Any) -> Dict[str, Any]:
+    """The identity of an end line, from the start line of its own attempt (ADR-119 decisions 2 and 3).
+
+    *handover* is a ``Handover`` or the sweep's ``InFlightAttempt``; both carry ``start_line``. Nothing is
+    read from the environment. A model the harness named wins over the planned one and says ``reported``.
+    """
+    start = getattr(handover, "start_line", None)
+    block = later_block(project_id=handover.project_id, dispatch_id=handover.dispatch_id, start_line=start)
+    if start is None:
+        block["role"] = role
+    reported = model_fields(model_resolved)
+    if reported["model"] != UNKNOWN:
+        block.pop("model_unresolved", None)
+        block.update(reported)
+    block["model_source"] = "planned" if reported["model"] == UNKNOWN else "reported"
+    return {**{name: value for name, value in block.items() if name not in ("project_id", "dispatch_id")},
+            **routing_fields(start)}
+
+
 def build_end_line(
     handover: Any, *, role: str, end_state: str, reason: Optional[str] = None,
     head_sha: Optional[str] = None, no_push: Optional[str] = None,
     spawned_at: Optional[str] = None, session_id: Optional[str] = None,
-    timestamp: Optional[str] = None,
+    timestamp: Optional[str] = None, failure_reason: Optional[str] = None,
+    model_resolved: Any = None, pushed: Any = None,
 ) -> Dict[str, Any]:
     """The end line for this attempt, keyed on the hand-over (ADR-045 §2/§8).
 
@@ -127,6 +151,8 @@ def build_end_line(
     Optional fields are OMITTED when absent, never written as ``null``: the frozen
     intent is compared field by field, and a pre-spawn ``spawned_at`` must read as
     "there was none", not as an empty value.
+
+    *pushed* is the lane's own publication result; anything but a boolean is ``unknown`` (ADR-119 decision 5).
     """
     line: Dict[str, Any] = {
         "timestamp": timestamp or now_utc(),
@@ -134,12 +160,13 @@ def build_end_line(
         "project_id": handover.project_id,
         "dispatch_id": handover.dispatch_id,
         "attempt": handover.attempt,
-        "role": role,
         "end_state": end_state,
+        "pushed": pushed if isinstance(pushed, bool) else UNKNOWN,
+        **_end_identity(handover, role=role, model_resolved=model_resolved),
     }
     for key, value in (("head_sha", head_sha), ("no_push", no_push),
                        ("spawned_at", spawned_at), ("session_id", session_id),
-                       ("reason", reason)):
+                       ("reason", reason), ("failure_reason", failure_reason)):
         if value:
             line[key] = value
     return line
@@ -148,7 +175,8 @@ def build_end_line(
 def finalize_exit(
     handover: Any, *, state_dir: Any, status: Any, reason: Optional[str] = None,
     timed_out: bool = False, wt_path: Any = None, spawned_at: Optional[str] = None,
-    session_id: Optional[str] = None, actor: str = "lifecycle",
+    session_id: Optional[str] = None, actor: str = "lifecycle", failure_reason: Optional[str] = None,
+    model_resolved: Any = None, pushed: Any = None,
 ) -> Optional[LifecycleResult]:
     """Publish this exit's one end line; ``None`` means "nothing to finalize".
 
@@ -168,7 +196,8 @@ def finalize_exit(
     line = build_end_line(
         handover, role=handover.role, end_state=end_state, reason=reason, head_sha=head_sha,
         no_push=None if head_sha else f"{NO_PUSH_PREFIX}{absent}",
-        spawned_at=spawned_at, session_id=session_id,
+        spawned_at=spawned_at, session_id=session_id, failure_reason=failure_reason,
+        model_resolved=model_resolved, pushed=pushed,
     )
     try:
         return finalize(
@@ -192,11 +221,20 @@ def finalize_lane_exit(
 
     *status* is required: what ``_envelope_outcome`` decided after GOVERN ran,
     never ``result.status`` itself, so an unproven worker success is never booked
-    ``completed`` (ADR-045 §2/§5). *result* supplies the session id and timer.
+    ``completed`` (ADR-045 §2/§5). *result* supplies the session id, the timer,
+    the model the harness named and whether the push landed.
     """
+    login_ended = getattr(result, "login_ended_reason", None)
+    if login_ended and status == "failure" and reason is None:
+        reason = REASON_LOGIN_ENDED
     return finalize_exit(
         handover, state_dir=state_dir, status=status,
         timed_out=bool(getattr(result, "timed_out", False)), reason=reason,
         wt_path=wt_path, spawned_at=spawned_at,
         session_id=getattr(result, "session_id", None),
+        # ADR-112: a cancel puts its text on the end line, with who asked for it and why, and a stall its evidence;
+        # an ended login puts the governed receipt's reason there. Nothing else does.
+        failure_reason=(result.error if getattr(result, "cancelled", None) or getattr(result, "stalled", None)
+                        else login_ended if reason == REASON_LOGIN_ENDED else None),
+        model_resolved=getattr(result, "model_resolved", None), pushed=getattr(result, "pushed", None),
     )

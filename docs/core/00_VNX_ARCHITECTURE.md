@@ -7,7 +7,7 @@
 
 This document does not stamp a product version. The running version is `VERSION`
 (repo root); a number copied here would drift the day the repo cuts a release.
-Verified against `origin/main` at `c41411fea` on 2026-11-12. `VERSION` says 1.13.0, so
+Verified against `origin/main` at `c41411fea` on 2026-11-12. `VERSION` says 1.15.0, so
 work merged after that release is marked "on main, not yet released".
 
 Layer A lives here. Dispatch flow, lanes and intelligence were rechecked against
@@ -611,6 +611,7 @@ liveness with
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)
 
 <!-- BEGIN GENERATED: hooks -->
+- **CwdChanged**: `agent_message_bell_hook.sh`
 - **FileChanged**: `agent_message_bell_hook.sh`
 - **PreToolUse**: `pretooluse_block_raw_claude_spawn.sh`, `pretooluse_worker_scope_enforce.sh`, `pretooluse_block_subagent.sh`
 - **SessionEnd**: `session_reconcile_cleanup.sh`, `build_current_state.py`, `build_doc_indexes.py`, `agent_message_bell_hook.sh`
@@ -817,7 +818,7 @@ deliverables, dispatches and the dependencies between tracks are rows in it.
 `init-feature`, `dispatch` and `test*` verbs of `scripts/pr_queue_manager.py`
 are gone (`CHANGELOG.md`, 1.8.0, track `retire-feature-plan`, A6). A deliverable
 is planned and managed with `vnx deliverable` (`add`, `list`, `promote`,
-`close`, `set`, `retarget`, `withdraw`; the same verbs sit under `vnx horizon
+`close`, `set`, `retarget`, `withdraw`, `end-attempt`; the same verbs sit under `vnx horizon
 deliverable`). `retarget` and `withdraw` shipped in v1.8.0 (ADR-049, status Proposed). The
 dependency check of `pr_queue_manager.py` (`check_pr_dependencies`) answers from
 `track_dependencies`, and missing evidence counts as not ready. The roadmap
@@ -962,6 +963,20 @@ During `vnx init`, skills are synced to all provider directories:
 - `.gemini/skills/`: Gemini CLI
 
 Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discovery) and a `references/` directory mapping to project files.
+
+### Skill alignment (`vnx align check`)
+
+`vnx skills sync` copies the skills of the running engine into a project. `vnx align check [--json] [--project-dir DIR]` says whether that is needed: it compares each skill folder of the project (`.claude/skills/`, plus the mirror of each harness in `VNX_PROJECT_HARNESSES`) with the release that `.vnx-version` pins, and changes nothing ([ADR-125](../governance/decisions/ADR-125-project-alignment.md)). It prints names and states, never the content of a file. Exit 0 means aligned, 1 a deviation, 2 that something is `unmeasured` (deviations are then printed too). The names come from `templates/release_surface.json` in the pinned release; a project on a release without that file is `unmeasured`. A PR that adds, drops or renames a skill file runs `scripts/release/release_surface.py write`; a test refuses a stale list.
+
+| State | Meaning |
+|---|---|
+| `equal` | shipped by the release, with the same bytes |
+| `differs` | shipped, but a file of the skill is missing or has another text; a deviation, also when the project changed it on purpose |
+| `missing` | shipped, and not in this folder; a deviation |
+| `retired` | shipped by an earlier release and dropped since; a deviation, and the project removes it |
+| `project_owned` | on neither list of the release: the project's own, and no deviation |
+| `undeclared_folder` | a mirror with shipped skills of a harness the project does not declare; its content is not compared |
+| `unmeasured` | no pin, a release without the list, or something that cannot be read; the line ends with the kind of the error |
 
 ### Tmux Environment Isolation
 

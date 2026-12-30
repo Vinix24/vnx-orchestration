@@ -41,7 +41,7 @@ _COUNTED_LINE = re.compile(
 
 def _run(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(CHECK), str(repo), *args],
+        [sys.executable, str(CHECK), str(repo), "--today", "2026-12-28", *args],
         capture_output=True,
         text=True,
         cwd=str(repo),
@@ -283,21 +283,23 @@ def test_summary_is_unmeasured_when_a_listed_file_is_gone(tmp_path: Path):
 
 
 def test_summary_names_the_profile_a_quarantine_expression():
-    """The real -k expression, read from the args script, not copied into the checker."""
-    script = REPO / "scripts" / "ci" / "profile_a_pytest_args.sh"
-    match = re.search(r'^QUARANTINE_K="([^"]*)"', script.read_text(encoding="utf-8"), re.MULTILINE)
-    assert match, "profile_a_pytest_args.sh no longer defines QUARANTINE_K"
-
+    """The -k line follows the named rows of the real list; without one there is no -k line."""
+    rows = (REPO / "scripts" / "ci" / "test_exclusions.txt").read_text(encoding="utf-8").splitlines()
+    names = [row.split()[0].split("::")[-1] for row in rows if row.startswith("tests/") and "::" in row.split()[0]]
     result = _run(REPO, "--summary")
 
     assert result.returncode == 0, result.stderr
-    assert f"also not swept: -k {match.group(1)} deselects tests" in result.stdout, result.stdout
+    assert _COUNTED_LINE.search(result.stdout), result.stdout
+    expression = " and ".join(f"not {name}" for name in names)
+    expected = [f"also not swept: -k {expression} deselects tests"] if names else []
+    found = [line for line in result.stdout.splitlines() if line.startswith("also not swept: -k ")]
+    assert found == expected, result.stdout
 
 
 def test_summary_names_the_args_script_quarantine_and_extra_selections(tmp_path: Path):
     repo = _repo(
         tmp_path,
-        "tests/test_a.py  # OI-1: red solo\n",
+        "tests/test_a.py  # OI-1: red solo\ntests/test_b.py::flaky  # OI-1\n",
         {"tests/test_a.py": "def test_one(): pass\n"},
     )
     (repo / "scripts" / "ci" / "profile_a_pytest_args.sh").write_text(

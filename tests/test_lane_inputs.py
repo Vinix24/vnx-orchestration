@@ -271,7 +271,7 @@ def test_the_base_dispatch_is_round_0_and_rk_is_round_k(lane, suffix, names):
     assert select(lane, dispatch_id=f"{DID}{suffix}", project_id="proj-b") == {}
 
 
-def select_with_ci(lane, report, log):
+def select_with_ci(lane, report, log, older=(), old=2):
     """A pushed delivery branch with one gate result for its head, and a fake ``gh``."""
     (lane["data"] / "unified_reports" / "gate.md").write_text("gate finding")
     git(lane["wt"], "push", "-q", "origin", f"HEAD:{REF}")
@@ -285,7 +285,10 @@ def select_with_ci(lane, report, log):
     def run(argv, **kwargs):
         if argv[0] != "gh":
             return real(argv, **kwargs)
-        out = '[{"databaseId": 5, "headSha": "abc"}]' if argv[2] == "list" else log
+        logs = [log, *older]  # run 5 is the newest, 4 and lower are older; the last one is of another commit
+        runs = [{"databaseId": 5 - i, "headSha": "old" if i == old else "abc", "workflowName": "VNX CI"}
+                for i in range(len(logs))]
+        out = json.dumps(runs) if argv[2] == "list" else logs[5 - int(argv[3])]
         return subprocess.CompletedProcess(argv, 1 if out is None else 0, out or "", "")
 
     with patch("lane_inputs.subprocess.run", side_effect=run):
@@ -303,6 +306,64 @@ def test_gate_report_and_ci_lines_are_selected_or_refused(lane, report, log, ok)
         return
     got = select_with_ci(lane, report, log)
     assert got["gate-pr-7-codex_gate.md"] == "gate finding" and log in got["ci-failure.txt"]
+
+
+def ci_file(lane, log, *older):
+    return select_with_ci(lane, "gate.md", log, older)["ci-failure.txt"]
+
+
+def ci_log(job, *texts):
+    return "".join(f"{job}\tRun tests\t\ufeff2026-12-29T08:09:22.1965879Z {text}\n" for text in texts)
+
+
+def test_a_red_test_far_above_the_end_of_the_log_is_named_first(lane):
+    log = ci_log("shard 1", "FAILED tests/test_a.py::test_red", "E   assert 1 == 2") + ci_log("sum", *["noise"] * 201)
+    top = ci_file(lane, log).split("the last 80 lines of the log:")[0]
+    assert "shard 1\tFAILED tests/test_a.py::test_red\nshard 1\tE   assert 1 == 2\n" in top
+
+
+def test_every_red_run_of_the_newest_commit_gets_a_part(lane):
+    got = ci_file(lane, ci_log("guard", "plain"), ci_log("shard", "FAILED t.py::test_red"), ci_log("x", "stale"))
+    newer, older = got.split("CI run 4 (VNX CI) on abc")
+    assert "CI run 5 (VNX CI) on abc\nno test is named in this log" in newer
+    assert "FAILED t.py::test_red" in older and "no test is named" not in older and "stale" not in got
+
+
+@pytest.mark.parametrize("count,last", [
+    (4, None), (5, "1 more red runs of abc are left out: 1"),
+    (10, "at least 6 more red runs of abc are left out: 1, 0, -1, -2, -3, -4")], ids=["four", "five", "ten"])
+def test_red_runs_that_are_left_out_are_named(lane, count, last):
+    logs = [ci_log("s", f"FAILED t.py::test_{n}") for n in range(count)]
+    got = select_with_ci(lane, "gate.md", logs[0], logs[1:], old=None)["ci-failure.txt"]
+    assert got.count("(VNX CI) on abc") == 4
+    if last is None:  # byte for byte what it was: it ends with the log of the fourth run
+        assert got.endswith("FAILED t.py::test_3\n") and "left out" not in got
+    else:
+        assert got.endswith(f"\n{last}\n")
+
+
+def test_named_tests_survive_the_limit_and_the_rest_is_counted(lane):
+    log = ci_log("s", *["E   boom"] * 130, *[f"FAILED t.py::test_{n}" for n in range(9)])
+    top = ci_file(lane, log).split("the last 80 lines of the log:")[0]
+    assert all(f"test_{n}\n" in top for n in range(9))
+    assert top.count("E   boom") == 111 and "19 more such lines are left out" in top
+
+
+def test_a_key_across_the_line_cut_is_masked_before_the_cut(lane):
+    made_up = "sk-" + "madeup0123456789abcdef"
+    got = ci_file(lane, ci_log("s", "E   " + "a" * 385 + " " + made_up))
+    assert made_up[:6] not in got and max(map(len, got.splitlines())) == 400
+
+
+def test_a_run_without_lines_is_named_beside_one_with_lines(lane):
+    got = ci_file(lane, "", ci_log("s", "FAILED t.py::test_red"))
+    assert "CI run 5 shows no failing lines" in got and "CI run 4 (VNX CI)" in got and "test_red" in got
+
+
+def test_only_runs_without_lines_are_refused(lane):
+    import lane_inputs
+    with pytest.raises(lane_inputs.LaneInputsRefused, match="CI run 5 is red but shows no failing lines"):
+        ci_file(lane, "", " \n")
 
 
 def run_lane(lane, base_ref="origin/main"):

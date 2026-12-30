@@ -52,6 +52,9 @@ enforce_singleton() {
     local lock_file="$VNX_LOCKS_DIR/${script_name}.lock"
     local pid_file="$VNX_PIDS_DIR/${script_name}.pid"
 
+    # Bash 3.2 restores an inherited FD 200 after an eval with 2>, so close that copy first (the parent keeps its lock).
+    eval "exec ${_VNX_SINGLETON_LOCK_FD}>&-"
+
     # Open the lock file on a fixed FD. The FD inherits the bash process'
     # lifetime; closing it (or bash exiting) releases the kernel flock.
     # Failure to open (permission, ENOSPC, etc.) is a real error, not a clean

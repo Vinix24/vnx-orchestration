@@ -1,0 +1,1 @@
+- The child pytest of the environment-left-behind test on the real checkout keeps its xdist worker id, so the checkout guard no longer fails it on a file of a neighbouring worker.

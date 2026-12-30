@@ -33,6 +33,7 @@ from contract_invalid_window import (
     is_contract_invalid,
     is_stale_contract_invalid,
 )
+from ghost_receipt_filter import is_review_gate_line
 from learning_failure_class import (
     ELIGIBLE_CLASSES,
     FAILURE_CLASSES,
@@ -40,7 +41,8 @@ from learning_failure_class import (
     merge_dispatch_group,
 )
 from ledger_attempt_state import (ATTEMPT_KINDS, KIND_ENDED, KIND_LEGACY, MODE_V3,
-                                  attempt_verdict, read_ledger)
+                                  attempt_verdict,
+                                  lines_by_dispatch, read_ledger)
 from learning_ledger_gate import (STATUS_OK, STATUS_PENDING, STATUS_REFUSED, VERDICT_FILENAME,
                                   ledger_verdict, read_verdict, write_verdict)
 from pattern_activation import (LOOP_SOURCE, activation_for, active_row_ids, deactivate, mint_activation_id,
@@ -51,7 +53,7 @@ from prevention_rule_store import (QUEUE_FILENAME, QueueUnreadable, approved_dec
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 from qi_learning_approval import LearningApprovalRefused, append_usage_event, claim_approval, load_approval, preview
 from receipt_outcome import is_foreign_project
-from receipt_schema import DISPATCH_STARTED_EVENT_TYPE
+from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 
 _PATTERN_WRITERS = {"success_patterns": upsert_success_pattern, "antipatterns": upsert_antipattern}
 
@@ -126,7 +128,9 @@ def _is_unusable_provenance_receipt(receipt: Dict[str, Any]) -> bool:
     """
     model_raw = receipt.get("model")
     model_sentinel = model_raw is None or str(model_raw).strip().lower() in _NONE_SENTINELS
-    if not model_sentinel:
+    if not model_sentinel or is_review_gate_line(receipt):  # there ``unknown`` is the reviewer's
+        return False
+    if receipt.get("event_type") == DISPATCH_FINISHED_EVENT_TYPE:  # a real end; its start line named no provider
         return False
     if receipt.get("report_path"):
         return False
@@ -270,9 +274,11 @@ def _in_flight_dispatch_ids(state_dir: Path, project_id: str) -> frozenset:
                if _dispatch_key(line) in failing and line.get("project_id") == project_id
                and str(line.get("event_type") or "").strip() == DISPATCH_STARTED_EVENT_TYPE
                and str(line.get("lifecycle_mode") or "").strip() == MODE_V3}
-    in_flight = set()
+    in_flight, by_dispatch = set(), lines_by_dispatch(records)
     for key, dispatch_id in sorted(started.items()):
-        kind = attempt_verdict(state_dir, project_id, dispatch_id, records=records).kind
+        # an integer id has no group and keeps the whole ledger: an empty list would read as legacy
+        own = by_dispatch.get(dispatch_id, []) if isinstance(dispatch_id, str) else records
+        kind = attempt_verdict(state_dir, project_id, dispatch_id, records=own).kind
         if kind not in ATTEMPT_KINDS:
             raise ValueError(f"{dispatch_id}: unknown attempt kind {kind!r}")
         if kind not in (KIND_ENDED, KIND_LEGACY):

@@ -64,11 +64,19 @@ from review_stack_support import pin_codex_glm_review_config, pin_legacy_review_
 # OI-1569 tak 1+2: _classify_review_seat_failure now recency-gates a
 # lane_exhausted classification (gate_request_handler._lane_exhausted_or_expired,
 # TTL 3600s) -- a fixture's recorded_at must be FRESH relative to whenever the
-# suite actually runs, or these marker-discrimination fixtures would silently
+# test runs, or these marker-discrimination fixtures would silently
 # start exercising the recency branch instead of the thing they are named
-# for. Computed once at collection time, not hardcoded, so this file never
+# for. Read when the test runs, not hardcoded, so this file never
 # goes stale the way the hand-dated 2026-08-26/08-22 fixtures below did.
-_FRESH_RECORDED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture(autouse=True)
+def _records_are_fresh(monkeypatch):
+    for record in (*(case[2] for case in PROVIDER_CASES if case[1] == "real_exhaustion"),
+                   _PR1691_RESULT, _PR1696_REAL_CODEX_RECORD, _PR1696_REAL_GLM_RESULT):
+        monkeypatch.setitem(record, "recorded_at", _fresh_recorded_at())
 
 
 @pytest.fixture(autouse=True)
@@ -218,7 +226,6 @@ for _provider in ("codex", "kimi", "glm", "deepseek"):
     PROVIDER_CASES.append((_provider, "real_exhaustion", {
         "gate": _gate, "status": "unavailable", "reason": "dispatch_error",
         "residual_risk": _REAL_EXHAUSTION_TEXT[_provider],
-        "recorded_at": _FRESH_RECORDED_AT,
     }, "lane_exhausted"))
     PROVIDER_CASES.append((_provider, "parse_miss", {
         "gate": _gate, "status": "unavailable", "reason": "parse_error",
@@ -282,7 +289,6 @@ _PR1691_RESULT = {
     "contract_hash": "",
     "provider": "glm",
     "branch": "fix/pr1691",
-    "recorded_at": _FRESH_RECORDED_AT,
 }
 
 
@@ -355,7 +361,6 @@ _PR1696_REAL_CODEX_RECORD = {
     # for, not the separate recency gate (gate_request_handler.
     # _lane_exhausted_or_expired) added later. Every other field stays the
     # verbatim measured shape.
-    "recorded_at": _FRESH_RECORDED_AT,
     "branch": "dispatch/20260826-beta3-f-uitval-overschrijft-verdict-niet",
     "commit_sha": "ed3bdd97caf88094a4854067beed38594dc03d59",
 }
@@ -521,13 +526,13 @@ def test_three_step_chain_carries_full_path_in_annotation(manager_env, monkeypat
         "gate": "codex_gate", "pr_number": pr_number, "status": "unavailable",
         "reason": "dispatch_error",
         "residual_risk": _REAL_EXHAUSTION_TEXT["codex"],
-        "recorded_at": _FRESH_RECORDED_AT,
+        "recorded_at": _fresh_recorded_at(),
     })
     _write_result(manager_env["results_dir"], pr_number, "glm_gate", {
         "gate": "glm_gate", "pr_number": pr_number, "status": "unavailable",
         "reason": "dispatch_error",
         "residual_risk": _REAL_EXHAUSTION_TEXT["glm"],
-        "recorded_at": _FRESH_RECORDED_AT,
+        "recorded_at": _fresh_recorded_at(),
     })
 
     with _patch_governance_receipt():
@@ -644,12 +649,12 @@ def test_chain_runs_empty_is_named_terminal_state(manager_env, monkeypatch):
     _write_result(manager_env["results_dir"], pr_number, "kimi_gate", {
         "gate": "kimi_gate", "pr_number": pr_number, "status": "unavailable",
         "reason": "dispatch_error", "residual_risk": _REAL_EXHAUSTION_TEXT["kimi"],
-        "recorded_at": _FRESH_RECORDED_AT,
+        "recorded_at": _fresh_recorded_at(),
     })
     _write_result(manager_env["results_dir"], pr_number, "glm_gate", {
         "gate": "glm_gate", "pr_number": pr_number, "status": "unavailable",
         "reason": "dispatch_error", "residual_risk": _REAL_EXHAUSTION_TEXT["glm"],
-        "recorded_at": _FRESH_RECORDED_AT,
+        "recorded_at": _fresh_recorded_at(),
     })
 
     with _patch_governance_receipt():
@@ -1007,7 +1012,6 @@ _PR1696_REAL_GLM_RESULT = {
     "failure_reason": "",
     # OI-1569 tak 1+2: fresh, not the original 26-08 capture time -- see the
     # matching note on _PR1696_REAL_CODEX_RECORD above.
-    "recorded_at": _FRESH_RECORDED_AT,
     "evidence_source": "live",
     "branch": "dispatch/20260826-beta3-f-uitval-overschrijft-verdict-niet",
     "commit_sha": "cfcd8d3181e18452949bc2130149ffc40018eb62",
@@ -1230,7 +1234,7 @@ def test_recent_lane_exhausted_stays_lane_exhausted():
     record = {
         "gate": "codex_gate", "pr_number": 1719, "status": "unavailable",
         "reason": "dispatch_error", "residual_risk": _REAL_EXHAUSTION_TEXT["codex"],
-        "recorded_at": _FRESH_RECORDED_AT,
+        "recorded_at": _fresh_recorded_at(),
     }
     manager = _make_manager()
     assert manager._classify_review_seat_failure(record) == "lane_exhausted"

@@ -24,13 +24,34 @@ cohort queries measure. Two more optional keys hold the operator's rules for age
     "own_message_senders": [{"dir": "~/some/folder", "decision": "B-20261222-0a1b2c3d"}]
 
 Without a matching row the answer is no. A malformed one of these two keys closes that key
-(``BoundaryRuleError``) and leaves every other field as it was.
+(``BoundaryRuleError``) and leaves every other field as it was. ``client_account_rules`` works the same way: which account
+belongs to which client, for the approval box (ADR-118 decision 9). ``action_accounts`` judges a pair against it::
+
+    "client_account_rules": [{"project": "proj-a", "client": "client-a", "accounts": ["mailbox-a"], "trial": false,
+                              "decision": "B-20261223-0a1b2c3d"}]
+
+``session_accounts`` is the Claude login per client group (a folder or ``default``; the deepest root wins)::
+    "session_accounts": [{"root": "~/work/clients/group-a", "config_dir": "~/.claude-second", "decision": "B-20261224-0a1b2c3d"}]
 
 The dispatch door asks ``work_refusal`` (ADR-117). Claude and local models get everything. For any other provider, codex included,
 no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``provider_exceptions``); the rest needs a row in
 ``provider_work_rules`` (``provider``, ``classes``, ``decision``) or ``VNX_CONTENT_CLASS_OWN=observe``. The envelope asks it again
-on the final prompt, right before the start; the other routes follow in AO-1b part 2. Known limits: a fact without a path, and what a worker reads (sandbox).
+on the final prompt, right before the start, and so do the review seats and the nightly analysis. Known limits: a fact without a path, and what a worker reads (sandbox).
 The analyzer sends restricted content to Claude only, or to DeepSeek by an exception for the project id that alone gave the class.
+
+``client_refusal_list`` (optional) is the absolute path (``~`` allowed) of the list of clients that said no to AI. Another
+program owns that list; it is never copied here, and the nightly analysis reads it (``conversation_analyzer/client_refusals.py``)::
+    "client_refusal_list": "~/.config/example/refusals.yaml"
+
+``client_name_lists`` (optional) are absolute paths (``~`` allowed) of YAML files with client domains. No review text that
+holds one goes to an outside reviewer (``client_name_check.py``), and a list that cannot be used refuses every one::
+    "client_name_lists": ["~/.config/example/clients.yaml"]
+Three keys of a file are read, each optional. A fingerprint is the start of the MD5 of a domain in small letters: a lookup
+key and no protection, so the file is as confidential as a list of names. Own domains never count, whichever file names them::
+    clients:
+      - domains: ["client-a.example"]          # a client without a domain: []
+    domain_fingerprints: ["0a1b2c3d4e5f"]      # always in quotes: YAML can read one as a number
+    own_domains: ["our-product.example"]
 
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
 exception: callers decide what unconfigured means (the analyzer treats every session as
@@ -101,6 +122,8 @@ SRC_MARKER_UNREADABLE = "marker_unreadable"
 SRC_TEXT_PATH = "text_path"
 SRC_CANARY = "canary"
 SRC_PROJECT_ID = "project_id"
+SRC_ROOT_MISSING = "check_failed:project_root_missing"
+SRC_UNNAMED = "check_failed:project_unnamed"
 
 # The only providers that may get personal content; every other string is an outside provider.
 PERSONAL_PROVIDERS: FrozenSet[str] = frozenset({"claude", "local-gemma"})
@@ -115,6 +138,7 @@ _CANARY_RE = re.compile(r"^[A-Za-z0-9]{16,}$")
 # A path in free text ends at whitespace or a quote/bracket/punctuation delimiter. What follows a
 # root is concrete when it is not empty and its first component holds no glob character.
 _CONCRETE_TAIL = r"""(?![^\s'"`<>()\[\]{},;|/]*[*?])[^\s'"`<>()\[\]{},;|]"""
+_ROOT_END = r"""(?![^\s'"`<>()\[\]{},;|/\\.:!?*]|\.[\w-])"""
 
 
 @dataclass(frozen=True)
@@ -135,6 +159,21 @@ class ProviderClassRule:
     provider: str
     classes: Tuple[str, ...]
     projects: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ClientAccountRule:
+    project: str
+    client: Optional[str]  # None: the project's own accounts
+    accounts: Tuple[str, ...]
+    trial: bool
+
+
+@dataclass(frozen=True)
+class SessionAccountRule:
+    root: Path  # realpath
+    written: Path  # as the file writes it, for a text that uses that spelling
+    config_dir: Optional[Path]  # None: the default login; else exactly the value the CLI gets
 
 
 @dataclass(frozen=True)
@@ -160,6 +199,14 @@ class Boundary:
     provider_work_rules: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
     # ``unusable``: the file is there, but a root, a client id or a work rule in it may be missing here.
     file_state: Literal["good", "missing", "unusable"] = "good"
+    client_account_rules: Tuple[ClientAccountRule, ...] = ()
+    client_account_rules_error: str = ""  # closes the approval box, not the file
+    session_accounts: Tuple[SessionAccountRule, ...] = ()
+    session_accounts_error: str = ""
+    client_refusal_list: Optional[Path] = None
+    client_refusal_list_error: str = ""
+    client_name_lists: Optional[Tuple[Path, ...]] = None  # None: the key is absent
+    client_name_lists_error: str = ""
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -275,6 +322,77 @@ def _rule_rows(data: dict, key: str, parse: Callable[[object], object]) -> Tuple
     return rows, ""
 
 
+def _client_account_row(row: object) -> Optional[ClientAccountRule]:
+    """The rule in one row; None when the row is malformed."""
+    from action_ledger import _REF  # the one form of an opaque id; here, so that only a file with the key loads the ledger
+    if not _has_fields(row, {"project", "client", "accounts", "trial", "decision"}):
+        return None
+    project, client, accounts, trial = row["project"], row["client"], row["accounts"], row["trial"]
+    if not _REF(project) or not (client is None or _REF(client)) or not isinstance(trial, bool):
+        return None
+    if not isinstance(accounts, list) or not accounts or not all(map(_REF, accounts)):
+        return None
+    return ClientAccountRule(project, client, tuple(accounts), trial) if len(set(accounts)) == len(accounts) else None
+
+
+def _client_account_fields(data: dict) -> Dict[str, object]:
+    key = "client_account_rules"
+    rules, error = _rule_rows(data, key, _client_account_row)
+    first: Dict[Tuple[str, Optional[str], str], int] = {}
+    for number, rule in enumerate(rules, 1):
+        for account in rule.accounts:
+            # One pair in two rows: nobody can say whether it is a trial.
+            earlier = first.setdefault((rule.project, rule.client, account), number)
+            if earlier != number and not error:
+                error = f"{key} is malformed: rows {earlier} and {number} bind the same account"
+    return {key: () if error else rules, f"{key}_error": error}
+
+
+def _session_account_row(row: object) -> Optional[SessionAccountRule]:
+    """The rule in one row; None when the row is malformed (a relative folder names no fixed place)."""
+    if not _has_fields(row, {"root", "config_dir", "decision"}) or not _is_string_list([row["root"], row["config_dir"]]):
+        return None
+    try:
+        root = Path(os.path.expanduser(row["root"]))
+        config = None if row["config_dir"] == "default" else Path(os.path.expanduser(row["config_dir"]))
+        if not root.is_absolute() or (config is not None and not config.is_absolute()):
+            return None
+        # The CLI keeps one login per value of CLAUDE_CONFIG_DIR: naming the default folder there finds none.
+        default = config is None or _folded(_real(config)) == _folded(_real(Path.home() / ".claude"))
+        return SessionAccountRule(_real(root), root, None if default else config)
+    except ValueError:
+        return None
+
+
+def _session_account_fields(data: dict) -> Dict[str, object]:
+    key = "session_accounts"
+    rules, error = _rule_rows(data, key, _session_account_row)
+    if len({_folded(rule.root) for rule in rules}) != len(rules):
+        rules, error = (), f"{key} is malformed: two rows name one root"
+    return {key: rules, f"{key}_error": error}
+
+
+def _refusal_list_fields(data: dict) -> Dict[str, object]:
+    key = "client_refusal_list"
+    if key not in data:
+        return {}
+    raw = data[key]
+    path = os.path.expanduser(raw) if isinstance(raw, str) else ""
+    if not os.path.isabs(path):
+        return {f"{key}_error": f"{key} is not an absolute path"}
+    return {key: Path(path)}
+
+
+def _name_lists_fields(data: dict) -> Dict[str, object]:
+    key = "client_name_lists"
+    if key not in data:
+        return {}
+    paths = [os.path.expanduser(item) for item in data[key]] if _is_string_list(data[key]) else [""]
+    if not all(map(os.path.isabs, paths)):
+        return {f"{key}_error": f"{key} is not a list of absolute paths"}
+    return {key: tuple(map(Path, paths))}
+
+
 def _message_rule_fields(data: dict) -> Dict[str, object]:
     rules, rules_error = _rule_rows(data, "provider_class_rules", _provider_class_row)
     senders, senders_error = _rule_rows(data, "own_message_senders", _own_sender_row)
@@ -307,7 +425,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
     boundary_path = Path(path).expanduser() if path else default_boundary_path()
     try:
         data = json.loads(boundary_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return Boundary(configured=False, reason=f"{type(exc).__name__}: {boundary_path}",
                         source_path=boundary_path, file_state=_failed_file_state(boundary_path, exc))
     if not isinstance(data, dict) or data.get("version") != BOUNDARY_VERSION:
@@ -350,6 +468,10 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         file_state="good" if usable else "unusable",
         provider_work_rules=work_rules,
         **_message_rule_fields(data),
+        **_client_account_fields(data),
+        **_session_account_fields(data),
+        **_refusal_list_fields(data),
+        **_name_lists_fields(data),
     )
 
 
@@ -650,11 +772,12 @@ def _any_form(name: str) -> str:
     return f"(?:{re.escape(name)}|{chars})"
 
 
-def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...]) -> Optional[re.Pattern]:
+def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...], *, own: bool = False) -> Optional[re.Pattern]:
     """One pattern for every spelling of these roots, each with a concrete path below it.
 
     It starts at a literal ``/``, which keeps the scan of a whole transcript fast: the part below
     the home directory is looked for first, and only then what stands before that slash.
+    With ``own`` the root itself counts too, without anything below it.
     """
     below: Set[str] = set()
     outside: Set[str] = set()
@@ -669,11 +792,14 @@ def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...]) -> Optional[re.P
                 below.add("".join(_any_form(part) + "/" for part in root.parts[depth:]))
         if not inside:
             outside.add("".join(_any_form(part) + "/" for part in root.parts[1:]))
-    branches = [f"(?:{form}){_CONCRETE_TAIL}" for form in sorted(outside)]
+    def ended(form: str) -> str:
+        return f"(?:{form[:-1]}){_ROOT_END}" if own else f"(?:{form}){_CONCRETE_TAIL}"
+
+    branches = [ended(form) for form in sorted(outside)]
     if below:
         forms = {unicodedata.normalize(f, b) for b in before for f in ("NFC", "NFD")} | before
         behind = "|".join(f"(?<={re.escape(form)}/)" for form in sorted(forms))
-        branches.append(f"(?=(?:{'|'.join(sorted(below))}){_CONCRETE_TAIL})(?:{behind})")
+        branches.append(f"(?=(?:{'|'.join(map(ended, sorted(below)))}))(?:{behind})")
     return re.compile(f"/(?:{'|'.join(branches)})", re.IGNORECASE) if branches else None
 
 
@@ -705,6 +831,59 @@ def classify_text(text: Optional[str], boundary: Boundary) -> Optional[Origin]:
         if pattern.search(text):
             return Origin(cls, None, SRC_TEXT_PATH)
     return None
+
+
+def session_account_row(path: Optional[os.PathLike], boundary: Boundary) -> Optional[int]:
+    """Position (from 1) of the ``session_accounts`` row with the deepest root above ``path``, or None."""
+    if not str(path or "").strip():
+        return None
+    place = _folded(_real(path))
+    found = [(len(rule.root.parts), number) for number, rule in enumerate(boundary.session_accounts, 1)
+             if _under(place, _folded(rule.root))]
+    return max(found)[1] if found else None
+
+
+def _row_spellings(rule: SessionAccountRule, written: Iterable[Path]) -> List[Path]:
+    """The real root, the root as written, and the root below each written client root that leads to it."""
+    spellings = [rule.root, rule.written]
+    for client_root in written:
+        real = _real(client_root)
+        if _under(_folded(rule.root), _folded(real)):
+            spellings.append(client_root.joinpath(*rule.root.parts[len(real.parts):]))
+    return spellings
+
+
+@lru_cache(maxsize=16)
+def _session_patterns(client: Tuple[Path, ...], written: Tuple[Path, ...], accounts: Tuple[SessionAccountRule, ...],
+                      homes: Tuple[Path, ...]) -> tuple:
+    """Per text pass (as written, folded): the pattern of a client path and (depth, row, pattern) per row."""
+    clients = tuple(map(_short_spelling, (*client, *written)))
+    spellings = [(len(rule.root.parts), number, _row_spellings(rule, written))
+                 for number, rule in enumerate(accounts, 1)]
+    return tuple(
+        (_root_regex(map(spell, clients), homes),
+         tuple((depth, number, _root_regex(map(spell, roots), homes, own=True))
+               for depth, number, roots in spellings))
+        for spell in (_short_spelling, _folded))
+
+
+def client_rows_named(text: str, boundary: Boundary) -> Set[Optional[int]]:
+    """The ``session_accounts`` rows of every client path the text names, as written and folded.
+    None stands for a path without a row, also one that climbs with ``..``: it need not end where it starts."""
+    homes = (_home(), _short_spelling(Path.home()))
+    written = tuple(path for cls, path in boundary.written_roots if cls == CLIENT)
+    patterns = _session_patterns(boundary.client_roots, written, boundary.session_accounts, homes)
+    folded_text = unicodedata.normalize("NFC", text.replace("~/", f"{_home()}/")).casefold()
+    named: Set[Optional[int]] = set()
+    for haystack, (client, rows) in zip((text, folded_text), patterns):
+        if client is None:
+            continue
+        for match in client.finditer(haystack):
+            start = match.start()
+            tail = re.compile(r"""[^\s'"`<>;|]*""").match(haystack, start).group()
+            found = [(depth, number) for depth, number, own in rows if own.match(haystack, start)]
+            named.add(max(found)[1] if found and ".." not in tail.split("/") else None)
+    return named
 
 
 def most_restrictive(classes: Iterable[Optional[str]]) -> str:
@@ -813,6 +992,17 @@ def _work_origins(text: str, project_id: Optional[str], root: Optional[Path], pa
     return [replace(o, cls=OWN) if o.cls == FABRIC and o.project_id not in registered else o for o in found]
 
 
+def work_signals(texts: Iterable[str], *, project_id: Optional[str], project_root: Optional[Path],
+                 boundary: Boundary) -> Tuple[Origin, ...]:
+    """Every signal of ``_work_origins``: the id, the root and what each text names, not only the strictest.
+    For a caller that judges each on its own (ADR-118). An error comes through, and the caller refuses. It does not
+    look at ``boundary.file_state``: without a good file a missing signal says nothing."""
+    if isinstance(texts, (str, bytes)):  # its characters would be judged one by one, and none names a folder
+        raise TypeError("texts is a list of texts, not one text")
+    named = [origin for text in texts for origin in _text_origins(text, boundary)]
+    return (*_work_origins("", project_id, project_root, [], boundary), *named)
+
+
 def _own_work_refused(project_id: Optional[str]) -> bool:
     """False only when ``VNX_CONTENT_CLASS_OWN`` reads as exactly ``observe``."""
     import config_registry
@@ -825,8 +1015,47 @@ def _own_work_refused(project_id: Optional[str]) -> bool:
                                                use_default_resolver=False, strict_resolver=True)[0] != "observe"
 
 
+def _written_origin(place: Path, boundary: Boundary) -> Optional[Origin]:
+    """The class of ``place`` as written, absolute but not resolved: a link below a restricted root may lead out of it."""
+    written = _folded(Path(os.path.abspath(os.path.expanduser(place))))
+    roots = (*((PERSONAL, r) for r in boundary.personal_roots), *((CLIENT, r) for r in boundary.client_roots), *boundary.written_roots)
+    under = {cls for cls, r in roots if _under(written, _folded(r))}
+    if PERSONAL in under:
+        return Origin(PERSONAL, None, SRC_PERSONAL_ROOT)
+    return Origin(CLIENT, None, SRC_CLIENT_ROOT) if under else None
+
+
+def _respelled_client(origins: List[Origin], places: List[Optional[Path]], boundary: Boundary) -> bool:
+    """True when the given id, a marker or the registry names a client id in other capitals.
+    ``origins`` is what ``_work_origins`` made of them: the id first, then ``places`` in order."""
+    ids = {o.project_id for o in origins if o.project_id}
+    for origin, place in zip(origins[1:], places):
+        if place is not None and origin.source in (SRC_REGISTRY, SRC_HOME, SRC_NONE):  # no marker: every entry for this folder counts
+            ids.update(_registry_ids(_real(place), None, folded=True))
+    clients = {_fold(item) for item in boundary.client_project_ids}
+    return any(_fold(pid) in clients for pid in ids - boundary.client_project_ids)
+
+
+def _always_closed(project_id: Optional[str], root: Optional[Path], places: List[Path], origins: List[Origin],
+                   boundary: Boundary) -> List[Origin]:
+    """What no exception, rule or setting opens for an outside provider: a place that only as written is below a restricted
+    root, a client id in other capitals, a root that is not there, and work that nothing names. A path may still have to be made."""
+    judged = [root, *places]
+    found = [origin for place in judged if place is not None and (origin := _written_origin(place, boundary))]
+    if _respelled_client(origins, judged, boundary):
+        found.append(Origin(CLIENT, None, SRC_CLIENT_PROJECT_ID))
+    if root is not None:
+        try:
+            Path(root).expanduser().resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError):  # any other error comes through, and ``work_refusal`` refuses
+            found.append(Origin(UNKNOWN, None, SRC_ROOT_MISSING))
+    if not project_id and not origins[1].project_id:  # the second origin is the root's: its marker or its registry entry
+        found.append(Origin(UNKNOWN, None, SRC_UNNAMED))
+    return found
+
+
 def _decide_work(provider: str, text: str, project_id: Optional[str], root: Optional[Path], paths: Iterable,
-                 boundary: Boundary, observed: Optional[Callable[[str, str], None]]) -> Optional[str]:
+                 boundary: Boundary, observed: Optional[Callable[[str, str], None]], quiet: bool) -> Optional[str]:
     family = _family(provider)
     if family == "tooling":  # calls no model
         return None
@@ -843,6 +1072,8 @@ def _decide_work(provider: str, text: str, project_id: Optional[str], root: Opti
     closed = origins if family is None else [o for o in origins if o.cls in DISPATCH_RESTRICTED and not any(
         _family(name) == family and exception_applies(o, name, boundary)
         for name in allowed_exception_providers(o.project_id, boundary))]
+    if family not in ("claude", "local"):
+        closed = [*_always_closed(project_id, root, places, origins, boundary), *closed]  # first: of two equals it names the cause
     origin = most_restrictive_origin(*(closed or origins))
     say = partial(_content_line, origin.cls, provider, project_id, origin.source)
     if closed:
@@ -851,22 +1082,36 @@ def _decide_work(provider: str, text: str, project_id: Optional[str], root: Opti
         return None
     if _own_work_refused(project_id):
         return say("no rule opens this for this provider; use Claude or a local model, or ask the operator for a rule")
-    logger.warning("%s", say("no rule for this provider; let through by VNX_CONTENT_CLASS_OWN=observe", "content_class_observed"))
+    if not quiet:
+        logger.warning("%s", say("no rule for this provider; let through by VNX_CONTENT_CLASS_OWN=observe", "content_class_observed"))
     if observed is not None:
         observed(origin.cls, origin.source)
     return None
 
 
+def start_refusal(receiver: str, text: str, *, project_id: Optional[str], paths: Iterable = ()) -> Optional[str]:
+    """``work_refusal`` for a start outside the door, with the project root and paths resolved as the envelope does."""
+    root, places = None, []
+    if receiver not in PERSONAL_PROVIDERS:
+        try:
+            root, *places = content_paths(paths)
+        except Exception as exc:  # ``text`` None refuses every outside provider
+            text = None
+            logger.warning("content check: project root or paths unreadable (%s)", type(exc).__name__)
+    return work_refusal(receiver, text=text, project_id=project_id or None, project_root=root, paths=places)
+
+
 def work_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path],
                  paths: Iterable = (), boundary: Optional[Boundary] = None,
-                 observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
+                 observed: Optional[Callable[[str, str], None]] = None, quiet: bool = False) -> Optional[str]:
     """Why ``provider`` may not get this work (ADR-117), masked, or None. Never raises: what cannot be decided is refused.
-    ``observed`` gets class and source when ``observe`` lets work without a rule through."""
+    ``observed`` gets class and source when ``observe`` lets work without a rule through; ``quiet`` leaves out its WARNING,
+    for a question that no start follows."""
     if isinstance(provider, str) and provider in PERSONAL_PROVIDERS:
         return None
     try:
         return _decide_work(provider, text, project_id, project_root, paths,
-                            boundary if boundary is not None else load_boundary(), observed)
+                            boundary if boundary is not None else load_boundary(), observed, quiet)
     except Exception as exc:  # fail closed: a check that cannot decide refuses, whatever the setting
         return _content_line(UNKNOWN, provider, project_id, f"check_failed:{type(exc).__name__}",
                              "the content could not be checked; use Claude or a local model")

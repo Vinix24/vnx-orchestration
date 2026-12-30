@@ -126,6 +126,20 @@ def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> st
         return "class_unknown"
 
 
+def names_restricted(sender_dir: Path, texts: Sequence[str]) -> bool:
+    """True when the texts or the sender's directory hold client or private content, also beside an unknown
+    class. True too when that cannot be settled. Never raises."""
+    try:
+        import content_class
+        boundary = content_class.load_boundary()
+        if boundary.configured is not True or not _lists_are_sound():
+            return True
+        found = _classes(content_class, boundary, sender_dir, texts)
+        return bool(found & {content_class.CLIENT, content_class.PERSONAL})
+    except Exception:  # vnx-silent-except: True is the restricted answer, the caller then names nothing
+        return True
+
+
 def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_last_hour: int,
                rate_limit: int, cross_account: bool) -> str:
     """``"allow"``, or the first reason code. ``message["data_class"]`` is the answer of ``effective_class``;

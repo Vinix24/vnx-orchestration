@@ -34,6 +34,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple, TypedD
 
 import tracks as tracks_lib  # same package; importable whenever scripts/lib/ is in sys.path
 from coordination_db import TERMINAL_DISPATCH_STATES  # the one canonical set (ADR-049)
+from ndjson_io import iter_text_lines
 
 log = logging.getLogger(__name__)
 
@@ -302,7 +303,7 @@ def _load_merged_pr_numbers(
 
     Returns frozenset[int]. Offline-safe and never raises: sources 1-2 are local
     and deterministic; source 3 degrades to today's local-only behaviour when
-    ``gh`` is absent/offline (silent-on-failure).
+    ``gh`` is absent/offline (silent-on-failure). A byte in sources 1-2 that is no UTF-8 is left out.
     """
     merged: set = set()
     state_path = Path(state_dir)
@@ -314,7 +315,7 @@ def _load_merged_pr_numbers(
     ]
     for path in ndjson_candidates:
         try:
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in iter_text_lines(path):
                 line = line.strip()
                 if not line:
                     continue

@@ -500,6 +500,21 @@ class TestSafety:
         run_main(fx)
         assert wt.path.exists()
 
+    def test_a_feature_worktree_in_the_create_root_is_no_candidate(self, fx, monkeypatch):
+        """``vnx_worktree_setup.sh create`` puts ``wt-<name>`` there; it belongs to a person, not to the sweep."""
+        (fx.tmp / "vol").mkdir()
+        monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{fx.tmp}/vol/{{project}}")
+        monkeypatch.setattr(crw, "get_repo_slug", lambda _root: "o/r")
+        stub_prs(monkeypatch, [])
+        path = fx.tmp / "vol" / "alpha" / "wt-fp04"
+        git(fx.repo, "worktree", "add", "-q", "-b", "vnx/fp04", str(path), "main")
+        report = path / ".vnx-data" / "unified_reports" / "r.md"
+        report.parent.mkdir(parents=True)
+        report.write_text("unmerged report\n", encoding="utf-8")
+        os.utime(path / ".git", (0, 0))  # far older than any age limit, whatever the clock says
+        assert run_main(fx)["candidates"] == []
+        assert report.read_text(encoding="utf-8") == "unmerged report\n" and fx.branch_exists("vnx/fp04")
+
     def test_repo_root_is_required(self):
         with pytest.raises(SystemExit):
             crw.main([])

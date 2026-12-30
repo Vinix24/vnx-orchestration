@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 from atomic_io import atomic_write_json, slot_lock
-from failure_classification import GATE_QUOTA_REFUSAL_REASON
+from failure_classification import (
+    GATE_EMPTY_PR_DIFF_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON, GATE_QUOTA_REFUSAL_REASON,
+)
 # The billing table is owned by gate_billing_table, not by this module: the door
 # reads it with only scripts/lib on sys.path, and this module's imports
 # (governance_receipts -> append_receipt) need scripts/ as well (OI-2022). The
@@ -31,6 +33,7 @@ from gate_billing_table import (
     gate_billing,
     metered_before_subscription,
 )
+from gate_identity import carry_review_identity, gate_block, REVIEWED_DISPATCH
 from governance_emit import _classify_lane_log_text  # the fabric's single quota-marker list — never a second scan
 from governance_receipts import emit_governance_receipt, utc_now_iso
 import gate_depth
@@ -38,6 +41,7 @@ import gate_lane_rows
 import gate_status
 import provider_reachability
 import provider_switch
+from publication_guard import text_refusal
 from review_report_counts import counts_for_payload
 
 logger = logging.getLogger(__name__)
@@ -341,6 +345,9 @@ def gate_provider_reachability(
 # full measurement and the reasoning behind classifying at write time live at
 # is_quota_refusal_text below.
 QUOTA_REFUSAL_REASON = GATE_QUOTA_REFUSAL_REASON
+GITHUB_RATE_LIMITED_REASON = GATE_GITHUB_RATE_LIMITED_REASON
+EMPTY_PR_DIFF_REASON = GATE_EMPTY_PR_DIFF_REASON
+MODEL_AT_CAPACITY_REASON = GATE_MODEL_AT_CAPACITY_REASON
 
 # Infrastructure/execution failures — NOT semantic gate verdicts.
 # gate_failed means "gate completed with blocking findings"; only emit it for reasons
@@ -375,6 +382,11 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     "review_scratch_location_unresolved",
     "read_deny_unavailable",  # read deny for restricted roots not built or not proven; never started
     "connectors_not_closed",  # an MCP server of the codex seat is on, or could not be ruled out; never started
+    # GitHub's rate limit refused the diff: no reviewer started; run again after the reset.
+    GITHUB_RATE_LIMITED_REASON,
+    EMPTY_PR_DIFF_REASON,  # the PR has no change; no reviewer was started
+    # The provider had no room for the codex model: no review; run again in a few minutes.
+    MODEL_AT_CAPACITY_REASON,
     # ADR-102: the severity re-ask was not run or its answer refused: absence, not a verdict.
     "calibration_not_run", "calibration_refused",
     # The gate ran to completion and investigated nothing (OI-1485). Absence
@@ -776,6 +788,19 @@ def get_pr_base_branch(pr_number: Optional[int]) -> str:
     return _gh_pr_view_field(pr_number, "baseRefName")
 
 
+def get_pr_commit_messages(pr_number: Optional[int]) -> Optional[List[str]]:
+    """The messages of the PR's commits via ``gh pr view --json commits``; None when they cannot be read.
+
+    An empty or malformed list is None too: a PR has commits. ``gh`` cuts a long
+    headline and puts the rest first in the body, so a trailer stays a whole line.
+    """
+    commits = _gh_pr_view_json(pr_number, "commits")
+    if not isinstance(commits, list) or not commits or not all(
+            isinstance(c, dict) and isinstance(c.get("messageBody"), str) for c in commits):
+        return None
+    return [f"{c.get('messageHeadline') or ''}\n{c['messageBody']}" for c in commits]
+
+
 def get_pr_state(pr_number: Optional[int], *, repo: str) -> str:
     """The state of PR ``pr_number`` in ``repo`` (``owner/name``) via ``gh pr view --json state``.
 
@@ -803,12 +828,17 @@ def close_pr(pr_number: int, comment: str, *, repo: str) -> Tuple[bool, str]:
     way. ``gh`` posts the comment before it closes, so a close that fails can
     leave the comment behind. Without a repo nothing is closed: ``gh`` would
     take the cwd's. A ``gh`` that is missing, times out or exits non-zero is
-    ``(False, reason)``, never an exception.
+    ``(False, reason)``, never an exception. A comment that holds a secret or a
+    private name is left out: the PR is closed and the answer is ``(True, why)``.
     """
     if not repo:
         return False, "no repo given: a PR is never closed in the repo of the cwd"
     if shutil.which("gh") is None:
         return False, "gh is not on PATH"
+    refused, detail = text_refusal((("pr_comment", comment),), lambda: f"https://github.com/{repo}") if comment else (None, "")
+    if refused:
+        logger.warning("PR #%s is closed without its comment: %s (%s)", pr_number, refused, detail)
+        comment = ""
     try:
         proc = subprocess.run(
             ["gh", "pr", "close", str(pr_number), "--repo", repo, *(["--comment", comment] if comment else [])],
@@ -818,7 +848,7 @@ def close_pr(pr_number: int, comment: str, *, repo: str) -> Tuple[bool, str]:
         return False, f"{type(exc).__name__}: {exc}"
     if proc.returncode != 0:
         return False, (proc.stderr or proc.stdout or "").strip()[:300] or f"gh exited {proc.returncode}"
-    return True, ""
+    return True, f"comment withheld, {refused}: {detail}" if refused else ""
 
 
 # ---------------------------------------------------------------------------
@@ -944,6 +974,7 @@ def stamp_request_identity(
         result_payload[gate_status.EXECUTION_ID_FIELD] = execution_id
     for key, value in _profile_receipt_fields(request_payload).items():
         result_payload.setdefault(key, value)
+    carry_review_identity(result_payload, request_payload)
     return result_payload
 
 
@@ -1897,7 +1928,7 @@ def _emit_terminal_result_receipt(
     PR.
 
     ``provider``/``model`` come from the payload the writer already holds and
-    are omitted when absent — never derived from the gate name.
+    read ``unknown`` when absent — never derived from the gate name.
 
     ``extra_fields`` (GE-4c-1) are a writer's own receipt fields, read off the
     record by ``commit_gate_outcome``: gate_result_parser's findings, summary,
@@ -1975,7 +2006,7 @@ def _profile_receipt_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def _outcome_receipt_fields(
     payload: Dict[str, Any], *, gate: str, pr_ref: str, extra_fields: Optional[Mapping[str, Any]],
-    book_undecided: bool = False,
+    book_undecided: bool = False, read_ledger: bool = True,
 ) -> Tuple[str, Dict[str, Any]]:
     """The receipt ``status`` and fields a decided ``payload`` books; the caller checked it owes one.
 
@@ -2007,7 +2038,7 @@ def _outcome_receipt_fields(
         "blocking_count": blocking_count,
         "verification": _gate_review_verification(passed, blocking_count, pr_ref),
     }
-    for key in ("dispatch_id", "provider", "model", "pr_id", "final_prompt_sha256", "seat", "takeover_from"):
+    for key in ("pr_id", "final_prompt_sha256", "seat", "takeover_from"):
         value = str(payload.get(key) or "").strip()
         if value:
             fields[key] = value
@@ -2041,6 +2072,9 @@ def _outcome_receipt_fields(
     for key, value in (extra_fields or {}).items():
         if key not in _RECEIPT_ENVELOPE_KEYS:
             fields.setdefault(key, value)
+    dispatch_id = str(payload.get("dispatch_id") or fields.pop("dispatch_id", ""))
+    fields.update(gate_block(payload, dispatch_id=dispatch_id, reviewed_dispatch=payload.get(REVIEWED_DISPATCH),
+                             read_ledger=read_ledger))
     return receipt_status, fields
 
 
@@ -2062,7 +2096,8 @@ def outcome_receipt_identity(
     from append_receipt_internals.idempotency import _compute_idempotency_key
     from append_receipt_internals.outcome_identity import compute_outcome_id, has_outcome_identity
 
-    receipt_status, fields = _outcome_receipt_fields(payload, gate=gate, pr_ref=pr_ref, extra_fields=extra_fields)
+    receipt_status, fields = _outcome_receipt_fields(payload, gate=gate, pr_ref=pr_ref, extra_fields=extra_fields,
+                                                     read_ledger=False)  # the key of a line with a dispatch id skips it
     receipt = {"event_type": _OUTCOME_RECEIPT_EVENT, "status": receipt_status, **_OUTCOME_RECEIPT_ENVELOPE, **fields}
     outcome_id = compute_outcome_id(receipt) if has_outcome_identity(receipt) else ""
     return _compute_idempotency_key(receipt, _OUTCOME_RECEIPT_EVENT), outcome_id

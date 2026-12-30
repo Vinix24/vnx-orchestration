@@ -34,8 +34,10 @@ beacon; it requires at least one ``--scan-root`` and is refused with exit 2
 otherwise, because a beacon over the registry alone would report a partial
 fleet as healthy. Beacon status: exit 0 ``ok``, exit 1 ``fail``, exit 2
 ``unmeasured`` (never ``ok``). Exit: 0 no finding, 1 one or more findings, 2
-the registry, the store's ``versions/`` or a scan root cannot be read. Apart
-from that opt-in beacon the command writes nothing.
+the registry, the store's ``versions/`` or a scan root cannot be read, or a
+project's worktree roots cannot be resolved. In the last case the other projects
+are still reported and ``unresolved_projects`` names each one with its reason.
+Apart from that opt-in beacon the command writes nothing.
 """
 
 from __future__ import annotations
@@ -288,11 +290,28 @@ def _worktree_scan_roots(entries: List[Dict[str, Any]], scan_roots: List[Path]) 
         project_root = Path(entry["path"]).expanduser()
         own_data = project_root / ".vnx-data"
         project_id = checkout_project_id(project_root) or entry.get("name") or project_root.name
-        for root in discovery_roots(project_root, project_id):
+        for root in discovery_roots(project_root, project_id, read_only=True):
             if (root not in found and not _under(root, own_data)
                     and not any(_under(root, e) for e in explicit)):
                 found.append(root)
     return found
+
+
+def _resolved_worktree_roots(entries: List[Dict[str, Any]],
+                             scan_roots: List[Path]) -> "tuple[List[Path], Dict[str, str]]":
+    """``(roots, unresolved)``: one project that cannot be resolved never stops the others."""
+    found: List[Path] = []
+    unresolved: Dict[str, str] = {}
+    for entry in entries:
+        try:
+            roots = _worktree_scan_roots([entry], scan_roots)
+        except Exception as exc:  # vnx-silent-except: named in the report and beacon, exit 2
+            name = entry.get("name") or Path(entry["path"]).expanduser().name
+            unresolved[name] = str(exc)
+            print(f"fleet_pin_audit: worktree roots of {name} not resolvable: {exc}", file=sys.stderr)
+            continue
+        found.extend(root for root in roots if root not in found)
+    return found, unresolved
 
 
 def _targets(args: argparse.Namespace) -> List[Dict[str, Any]]:
@@ -395,6 +414,9 @@ def render_text(report: Dict[str, Any],
                if _over_threshold(row, max_lag))
     if over:
         line += f", {over} over lag threshold"
+    for name, reason in report.get("unresolved_projects", {}).items():
+        lines.append(f"[FAIL] {name}  worktree roots not resolvable, its worktrees were not "
+                     f"audited: {reason}")
     lines.append(line)
     return "\n".join(lines)
 
@@ -426,7 +448,8 @@ def _audit(args: argparse.Namespace, scan_roots: List[Path],
     """Measure the fleet: ``(exit_code, report, beacon_details)``.
 
     ``report`` is ``None`` when an input cannot be read (exit 2); the details
-    still name the scan roots and why the run could not measure.
+    still name the scan roots and why the run could not measure. Exit 2 with a
+    report means some projects' worktree roots could not be resolved.
     """
     details: Dict[str, Any] = {"scan_roots": [str(path) for path in scan_roots],
                                "max_lag_releases": max_lag}
@@ -457,15 +480,15 @@ def _audit(args: argparse.Namespace, scan_roots: List[Path],
         projects[name] = classify_project(root, store_root, current)
 
     all_scan_roots = list(scan_roots)
+    unresolved: Dict[str, str] = {}
     if scan_roots:
-        try:
-            all_scan_roots.extend(_worktree_scan_roots(entries, scan_roots))
-        except Exception as exc:  # vnx-silent-except: surfaced as exit 2 with the reason in stderr and the beacon
-            print(f"fleet_pin_audit: worktree roots not resolvable: {exc}", file=sys.stderr)
-            details["reason"] = f"worktree roots not resolvable: {exc}"
-            details.update(_summary(projects, scan_roots, max_lag))
-            return 2, None, details
-        details["worktree_roots"] = [str(path) for path in all_scan_roots[len(scan_roots):]]
+        worktree_roots, unresolved = _resolved_worktree_roots(entries, scan_roots)
+        all_scan_roots.extend(worktree_roots)
+        details["worktree_roots"] = [str(path) for path in worktree_roots]
+    if unresolved:
+        details["unresolved_projects"] = unresolved
+        details["reason"] = "worktree roots not resolvable: " + "; ".join(
+            f"{name}: {reason}" for name, reason in unresolved.items())
 
     for scan_root in all_scan_roots:
         try:
@@ -486,6 +509,9 @@ def _audit(args: argparse.Namespace, scan_roots: List[Path],
     summary = _summary(projects, scan_roots, max_lag)
     details.update(summary)
     report = {"store": store, "projects": projects, "summary": summary}
+    if unresolved:
+        report["unresolved_projects"] = unresolved
+        return 2, report, details
     return (1 if _failing(projects, store, max_lag) else 0), report, details
 
 

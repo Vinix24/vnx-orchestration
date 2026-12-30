@@ -102,8 +102,8 @@ def test_unreadable_fields_fall_through_and_stay_in_vocabulary(bad):
 
 
 def test_vocabulary_and_eligibility():
-    assert len(FAILURE_CLASSES) == 9
-    assert ELIGIBLE_CLASSES == FAILURE_CLASSES - {"contract_violations_empty", "unclassified"}
+    assert len(FAILURE_CLASSES) == 10
+    assert ELIGIBLE_CLASSES == FAILURE_CLASSES - {"contract_violations_empty", "login_ended", "unclassified"}
     assert isinstance(FAILURE_CLASSES, frozenset) and isinstance(ELIGIBLE_CLASSES, frozenset)
 
 

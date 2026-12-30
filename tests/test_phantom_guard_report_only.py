@@ -1,6 +1,7 @@
 """A dispatch that may only write its report is no phantom, and its false block closes on that proof."""
 
 import json
+import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ import track_reconciler  # noqa: E402
 import tracks  # noqa: E402
 from envelope_govern import _govern  # noqa: E402
 from envelope_types import EnvelopeSpec, _AdapterResult  # noqa: E402
+from lane_publication import collect_report  # noqa: E402
 from governance_emit import emit_dispatch_receipt  # noqa: E402
 from report_only import is_report_only  # noqa: E402
 
@@ -64,11 +66,12 @@ def _write_report(state, text):
     path = state.parent / "unified_reports" / f"{DID}.md"
     path.parent.mkdir(exist_ok=True)
     path.write_text(text)
+    return path
 
 
 def _run_govern(state, paths, report):
-    if report is not None:
-        _write_report(state, report)
+    if report is not None:  # written during the attempt, whatever the clock says
+        os.utime(_write_report(state, report), (4_000_000_000, 4_000_000_000))
     spec = EnvelopeSpec(dispatch_id=DID, terminal_id="T1", provider="claude", model="sonnet", instruction="plan",
                         role="backend-developer", pr_id=None, state_dir=state, data_dir=state.parent,
                         dispatch_paths=tuple(paths))
@@ -81,6 +84,19 @@ def _run_govern(state, paths, report):
 
 def test_valid_report_is_no_phantom(sd):
     assert _run_govern(sd, [f"{OWN}:read_write"], REPORT) == ([], [])
+
+
+def test_second_attempt_without_a_report_is_phantom(sd):
+    source = sd.parent / "wt" / ".vnx" / "report" / f"{DID}.md"
+    source.parent.mkdir(parents=True)
+    source.write_text(REPORT)
+    for path in (source, _write_report(sd, REPORT)):  # both left by attempt 1
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+    collect_report(dispatch_id=DID, wt_path=sd.parent / "wt", data_dir=sd.parent,
+                   attempt_started_at=datetime.now(timezone.utc))
+    rejected, rows = _run_govern(sd, [f"{OWN}:read_write"], None)
+    assert len(rejected) == 1 and "from before this attempt" in rejected[0]["phantom_reason"]
+    assert len(rows) == 1 and not rows[0]["resolved_at"]
 
 
 @pytest.mark.parametrize("report", [None, "# half a report\n"])

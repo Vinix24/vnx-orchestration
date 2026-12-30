@@ -322,7 +322,6 @@ process_single_report() {
     update_receipt_shadow_state "$terminal"
     _move_dispatch_to_completed
     _psr_release_lease_on_event "$_rf_event_type" "$_rf_status" "$terminal" "$_rf_dispatch_id"
-    run_state_projector
     _psr_update_dispatch_outcome "$_rf_dispatch_id" "$_rf_event_type" "$_rf_status" "$report_path" "$_rf_timestamp"
     attach_pr_evidence "$receipt_json" "$report_path"
     _psr_verify_contract "$_rf_dispatch_id" "$_rf_event_type" "$_rf_status"
@@ -811,6 +810,8 @@ if [ "${_RP_LIB_MODE:-0}" = "1" ]; then
     return 0 2>/dev/null || exit 0
 fi
 
+# bash 5 loses a signal that arrives while it parses a "$(...)": it prints "trap: line N: unexpected EOF while
+# looking for matching \`)'" and runs on (OI-3608). Whoever stops the processor sends it again or follows with SIGKILL.
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT

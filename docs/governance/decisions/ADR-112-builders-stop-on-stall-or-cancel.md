@@ -55,7 +55,7 @@ One of the twelve was a hang. Four more builders in vnx-dev were cut at 3,601 or
 | `unmeasured` | silent longer than the window and any part missing, unreadable or contradictory | never a stop; one warning |
 
 - **The stream leads, the process table confirms.** An open wait whose process is gone, a call to an MCP server without a result, and a list that cannot be trusted are `unmeasured`.
-- **A live command** is a descendant of the builder, identified by pid plus start time, that is not a helper. Helpers (MCP servers, hook processes) are the descendants present before the first tool call; that set is recorded once. A command that detached is remembered from the last sample.
+- **A live command** is a descendant of the builder, identified by pid plus start time, that is not a helper. A helper (MCP server, hook process, `caffeinate`) is a descendant in the process group of the builder itself, or one that was there when the helpers were recorded, once; everything else is a command. A zombie is no live command. A command that detached is remembered from the last sample.
 - The sampler runs only while the stream is silent, once per 60 s. A wrong helper set can only make a hang look like waiting, which is the safe side.
 - **A lane whose stream has no wait events** has only `working` and `unmeasured`, until it is measured.
 
@@ -117,9 +117,9 @@ The request carries who asked and when. The worktree is preserved, as on every s
 | `dispatch_outcome_classifier._map_captured_reason` | `failure_reason`, not `reason` | needs both values; without them it says `provider-error` |
 | `failure_classification.FAILURE_CLASSES` | status, error, flag | needs both; its table in `tier_routing.py:136` must hold no retry or climb for `cancelled` |
 
-**7. A warning reaches the T0 or is tried again.** A warning is one operator-queue point per dispatch and kind (`deadline`, `wait`, `unmeasured`), updated and not repeated, and it shows in `live_work`. It names dispatch, age, state and the command it waits on. The event archive and `t0_escalations_log.py` get a line too, but an archive line alone does not count as delivered. When the point cannot be written, the lane tries again on the next sample; a failed warning never stops the builder.
+**7. A warning reaches the T0 in live work.** A warning is one small file per project, dispatch, attempt and kind (`deadline`, `wait`, `unmeasured`) beside the cancel request, replaced and not repeated (`builder_warnings.py`). `live_work` carries it, and `vnx status` and `PROJECT_STATUS.md` print it with the time and the command it waits on. The event archive and `t0_escalations_log.py` get a line too, but an archive line alone does not count as delivered. When the file cannot be written, the lane tries again on the next sample; a failed warning never stops the builder.
 
-**8. Text that leaves is short and masked.** A warning holds the program name and at most 200 characters of the command, through `secret_patterns.mask`, masked before it is cut. A cancel reason has at most 500 characters and is refused when `secret_patterns.find` hits, before the first write; the refusal names the pattern, never the text. Error paths use the same function, and when masking fails a fixed text takes its place.
+**8. Text that leaves is short and masked.** A warning holds the program name and at most 200 characters of the words of the command that cannot be a secret, through `secret_patterns.mask`, masked before it is cut. An allow list decides what stays (the first program, the script of an interpreter, a name of one fixed list, the signs `&&`, `||`, `|`, `;`), not a list of dangerous names; `…` stands for the rest. A cancel reason has at most 500 characters and is refused when `secret_patterns.find` hits, before the first write; the refusal names the pattern, never the text. Error paths use the same function, and when masking fails a fixed text takes its place.
 
 **9. The old overrides cannot stop a waiting builder.**
 
@@ -150,15 +150,45 @@ Kimi, gemini and litellm keep their clocks. Codex, deepseek and glm have no buil
 - **`kill` by hand:** leaves a dispatch without a reason on its receipt.
 - **An end state `cancelled`:** every reader of the closed set would have to learn it, for what `reason` already says.
 
+## Settled in the build
+
+The numbers are those the open points had. Point 2 was settled in part 1 of BS-3 (`dlv-1bc688da3e11`), points 3 to 5 in part 2 (`dlv-da58a20ea860`).
+
+2. **First request wins.** The request is published whole with `os.link`, as the end intent is, because that call refuses an existing file and a rename replaces it.
+3. **End state after a dead lane.** The sweep books `failed` with reason `cancelled` once the request is `ABANDON_GRACE_SECONDS` old, without waiting for the deadline, because the operator asked for the stop and nothing may retry it, while the grace leaves the first word to a lane that is still writing its receipt.
+4. **The command.** `cancel` is a first word of `scripts/commands/dispatch.sh`, like `stage` and before the retired-key check, so nothing in the environment can block a cancel; a dispatch with the literal id `cancel` is only reachable with `--spec-file`.
+5. **Recovery.** `vnx recover` leaves a `failed_delivery` row whose own attempt ended as `cancelled`, and an in-flight row (`running`, or `delivering`, where the door leaves a building dispatch) whose v3 attempt is live or unknown, because the first is the T0's decision and the second may be a builder at work; with an unreadable ledger it moves neither.
+
+## Amendment 2026-12-27: the events in the archives (BS-1 part 1, `dlv-0e3464ee0867`)
+
+Measured in the archives of the last 140 builders (25,640 events), which settles what decision 2 had not read in a live stream:
+
+- `task_started` and `task_notification` came 1,016 times each, always as a pair per `task_id`, also for foreground commands. Notification status: `completed` 876, `failed` 112, `stopped` 28.
+- A `task_updated` patch with a status says `completed`, `failed` or `killed`, with `end_time`. 54 patches held only `is_backgrounded`.
+- `background_tasks_changed` holds a list `tasks` of `task_id`, `task_type` and `description`, empty when the last one is gone.
+- Of 193 tasks in a background set, 160 were named by the set before their `task_started` and 33 after it, so only a second `task_started` is a second open.
+- No build ended with an open tool call, task or background set, and no `tool_result` came without its `tool_use`.
+- `caffeinate` starts again every few minutes with a new pid, so a set recorded once is not enough: it would count as a live command for ever and no hang would be found. It stays in the group of claude, commands get their own; hence the group rule of decision 1.
+
+Part 1 (`builder_liveness.py`, the judgement alone) is built and called by nothing.
+
+## Amendment 2026-12-28: the warning goes to live work (BS-1 part 3b)
+
+The operator's decision names the T0, and only the T0 can cancel. The operator queue is for questions to the operator. Live work is where the T0 looks at what runs. The T0 still has to look; nothing rings. This closes open point 6.
+
+**The claude build lane runs under the guard (BS-1 part 3d, `dlv-c2116888c25b`).** `_LaneExit.guard_args` in `dispatch_envelope.py` makes a `BuilderGuard` (`builder_guard.py`) for an attempt that can be cancelled, a v3 attempt. The adapter never makes one: a legacy attempt, plan-gate seat, review gate, benchmark or calibration keeps both clocks. Settled with it:
+
+- The wait limit has the range 600 to 86,400 s. `VNX_CHUNK_TIMEOUT` is bound to the range of the stall window.
+- An `unmeasured` warning needs five sample intervals, because every silence is unmeasured for about one.
+- A stop needs a new sample, never an answer from before that look.
+- A warning stands until it is written; the count on the receipt is of written warnings.
+- A builder that ended while a child holds its output ends the read.
+- The receipt carries `longest_silence_seconds` and `builder_warnings`; without a measurement both are absent (ADR-063). A stall is `stalled` in every table of decision 6, and a retry stays on the same tier, as after a timeout.
+
 ## Open points
 
 The plan does not fit the code here. The build named settles each one before it starts; none is decided by this ADR.
 
 1. **BS-2 has no lane.** It names codex, and deepseek and glm if they have a caller; the door refuses all three. What is left is the text in `DISPATCH_RULES.md`.
-2. **BS-3, first request wins.** An atomic rename replaces an existing file, so two requests at once can both succeed. The end intent of ADR-045 uses `os.link` for this (`append_receipt_internals/lifecycle.py:384`).
-3. **BS-3, end state after a dead lane.** The sweep books `abandoned` with a fixed reason (`dispatch_lifecycle.py:897`), while decision 6 says a cancel ends as `failed`.
-4. **BS-3, the command.** `scripts/commands/dispatch.sh` reads `cancel` as a dispatch id, and `--reason` belongs to `--override-b3` (`dispatch_cli.py:5099`).
-5. **BS-3, recovery.** `vnx recover` moves every `failed_delivery` row to `recovered` (`vnx_recovery_phases.py:376`), also a cancelled one, and marks a `running` row `timed_out` after 300 s without looking at liveness.
-6. **BS-1, the queue point.** The queue has no reference form for a dispatch warning (`operator_queue_ask.py:34`) and no line kind that updates a point (`operator_queue.py:39`). `live_work` items have no warning field (`build_t0_state.py:1178`).
-7. **BS-1, the slot wait.** A waiter for a claude slot gives up after 14,400 s because no holder could last longer (`dispatch_serialization.py:101`). That reason no longer holds.
+7. **BS-1, the slot wait.** A waiter for a claude slot gives up after 14,400 s because no holder could last longer (`dispatch_serialization.py:101`). That reason no longer holds. It stays open: a waiter still gives up after 14,400 s, and its dispatch then fails visibly.
 8. **BS-1, gaps.** The claude lane sees no sequence number in the stream; the one in the archive is its own. A lost event cannot be seen, only a line that does not parse.

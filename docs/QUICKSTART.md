@@ -53,7 +53,7 @@ vnx doctor
 ```
 
 `vnx init` creates the tracked project scaffold (`.vnx/`, `.vnx-project-id`,
-and `agents/`) and a resolved runtime state directory. Both pip and source
+and `agents/`), a resolved runtime state directory and both runtime databases. Both pip and source
 init reuse an existing project marker, otherwise slugify the directory basename
 (or use a deterministic `vnx-<8 hex>` path hash if no valid slug exists). Source
 init anchors `<data-root>/.vnx-project-id` before initializing its store; it needs
@@ -85,8 +85,9 @@ missing worker CLI.
 ```bash
 git init -q -b main && git add -A && git commit -q -m "initial scaffold"
 git remote add origin git@github.com:<you>/<repo>.git && git push -u origin main
-vnx migrate
 ```
+
+You only need `vnx migrate` after an upgrade, or when `vnx init` tells you to run it.
 
 Then dispatch one of the built-in roles. The single-entry door checks the role
 against the `agents/` registry, so use a role name from it (`research-analyst`
@@ -104,17 +105,18 @@ its receipt in `state/t0_receipts.ndjson`, one JSON line per dispatch. `vnx doct
 prints this project's store root on its `state:location` line, so derive `$DATA`
 from it and use that path in every command you copy.
 
-No pip `vnx` command reads a receipt, so this step needs a checkout. Clone
-`vnx-orchestration` and run its query script as a Python file from your project
-directory. Query the receipt instead of reading the file:
+Read the receipt from your project directory:
 
 ```bash
-DATA=$(vnx doctor | sed -n 's/.*state:location.*: //p')
-python3 <path-to-checkout>/scripts/receipt_query.py by-dispatch <dispatch-id> --state-dir $DATA/state
+vnx receipt show <dispatch-id>
 ```
 
-Without a checkout you can still read the report file and `tail -n 1` the
-receipt file by hand.
+It prints one line per receipt (time, event, status) with the provider, model,
+commit, branch, PR, report path and, when the status is not a success, the
+reason. A field the receipt does not carry is left out. `--json` prints the
+receipts unchanged. The exit code is 0 when a receipt was found, 1 when the
+ledger holds none for this id, and 2 when the project or the ledger cannot be
+read.
 
 A receipt that reads `[failed]` can be correct. If `origin` is a local bare
 repository and not a real GitHub remote, `gh pr create` has nothing to talk to

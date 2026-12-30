@@ -176,6 +176,12 @@ record_failure() {
     write_fail_beacon "${2:-}"
 }
 
+# Phases that ended non-zero; the last line names them.
+FAILED_STEPS=""
+mark_failed() {
+    FAILED_STEPS="${FAILED_STEPS:+$FAILED_STEPS, }$1"
+}
+
 # run_phase <label> <limit_secs> <script.py> [args...]
 # run_bounded plus: an overrun is recorded as a failure in the beacon.
 # PHASE_TIMED_OUT keeps the overrun flag of the phase itself, because the
@@ -274,7 +280,6 @@ if ! pgrep -x "ollama" >/dev/null 2>&1; then
         cleanup() {
             if [ "$OLLAMA_STARTED" = true ] && [ -n "${OLLAMA_PID:-}" ]; then
                 kill "$OLLAMA_PID" 2>/dev/null || true
-                log_msg "Ollama stopped"
             fi
             rm -f "$LOCK_FILE"
         }
@@ -300,6 +305,7 @@ if [ "$ANALYZER_EXIT" -eq 0 ]; then
     log_msg "Phase 1 complete (exit=$ANALYZER_EXIT)"
 else
     log_msg "Phase 1 FAILED (exit=$ANALYZER_EXIT)"
+    mark_failed "Phase 1"
     if [ "$PHASE_TIMED_OUT" -eq 0 ]; then
         record_failure "Phase 1 exited $ANALYZER_EXIT" "$PHASE1_STARTED_AT"
     fi
@@ -311,6 +317,7 @@ if run_phase "Phase 1.5" "$PHASE_TIMEOUT" link_sessions_dispatches.py; then
     log_msg "Phase 1.5 complete: session-dispatch linkage updated"
 else
     log_msg "Phase 1.5 WARNING: session-dispatch linkage failed (non-fatal)"
+    mark_failed "Phase 1.5"
 fi
 
 # Phase 2: Generate T0 session brief (model-based, auto — read-only state file)
@@ -319,6 +326,7 @@ if run_phase "Phase 2" "$PHASE_TIMEOUT" generate_t0_session_brief.py; then
     log_msg "Phase 2 complete: t0_session_brief.json updated"
 else
     log_msg "Phase 2 WARNING: session brief generation failed (non-fatal)"
+    mark_failed "Phase 2"
 fi
 
 # Phase 2.5: Governance metrics aggregation + SPC
@@ -327,6 +335,7 @@ if run_phase "Phase 2.5" "$PHASE_TIMEOUT" governance_aggregator.py --backfill; t
     log_msg "Phase 2.5 complete: governance metrics updated"
 else
     log_msg "Phase 2.5 WARNING: governance aggregation failed (non-fatal)"
+    mark_failed "Phase 2.5"
 fi
 
 # Phase 2.6: Learning loop. Shadow mode unless VNX_LEARNING_LOOP_PERSIST=1 is
@@ -339,6 +348,7 @@ if run_phase "Phase 2.6" "$PHASE_TIMEOUT" learning_loop_nightly.py; then
     log_msg "Phase 2.6 complete: learning loop beacon written"
 else
     log_msg "Phase 2.6 WARNING: learning loop FAILED, beacon status=failed (non-fatal)"
+    mark_failed "Phase 2.6"
 fi
 
 # Phase 3: Generate suggested edits (human-in-the-loop, pending review)
@@ -347,6 +357,7 @@ if run_phase "Phase 3" "$PHASE_TIMEOUT" generate_suggested_edits.py; then
     log_msg "Phase 3 complete: pending_edits.json updated"
 else
     log_msg "Phase 3 WARNING: suggested edits generation failed (non-fatal)"
+    mark_failed "Phase 3"
 fi
 
 # Phase 4: Send digest email (requires VNX_DIGEST_EMAIL; the SMTP password
@@ -354,24 +365,37 @@ fi
 # doesn't know which source will resolve, so send_digest_email.py judges
 # availability itself and reports failure via its own exit code + log line).
 if [ -n "$DIGEST_EMAIL" ]; then
-    log_msg "Phase 4: Sending digest email to $DIGEST_EMAIL..."
+    log_msg "Phase 4: Sending digest email..."
     if run_phase "Phase 4" "$PHASE_TIMEOUT" send_digest_email.py; then
         log_msg "Phase 4 complete: digest email sent"
     else
+        case "$?" in
+            2) mark_failed "Phase 4 (settings)" ;;
+            3) mark_failed "Phase 4 (connect)" ;;
+            4) mark_failed "Phase 4 (login)" ;;
+            5) mark_failed "Phase 4 (send)" ;;
+            *) mark_failed "Phase 4" ;;
+        esac
         log_msg "Phase 4 WARNING: digest email failed (non-fatal)"
     fi
 else
     log_msg "Phase 4: Skipped — VNX_DIGEST_EMAIL not set"
 fi
 
+STEPS_NOTE="${FAILED_STEPS:+ with failed steps: $FAILED_STEPS}"
+
 # A failing later phase stays non-fatal, an overrun does not: it is the hang
 # this runner now reports, and the beacon already says `fail` (or the log says
 # it could not be written, and FAIL_REASONS carries that too).
 if [ "$ANALYZER_EXIT" -ne 0 ] || [ -n "$FAIL_REASONS" ]; then
-    log_msg "=== Nightly analysis pipeline FAILED (analyzer_exit=$ANALYZER_EXIT${FAIL_REASONS:+; $FAIL_REASONS}) ==="
+    log_msg "=== Nightly analysis pipeline FAILED (analyzer_exit=$ANALYZER_EXIT${FAIL_REASONS:+; $FAIL_REASONS})$STEPS_NOTE ==="
     if [ "$ANALYZER_EXIT" -ne 0 ]; then
         exit "$ANALYZER_EXIT"
     fi
     exit "$VNX_RUN_BOUNDED_DEADLINE"
 fi
-log_msg "=== Nightly analysis pipeline complete (analyzer_exit=$ANALYZER_EXIT) ==="
+if [ -n "$FAILED_STEPS" ]; then
+    log_msg "=== Nightly analysis pipeline complete$STEPS_NOTE ==="
+else
+    log_msg "=== Nightly analysis pipeline complete (analyzer_exit=$ANALYZER_EXIT) ==="
+fi

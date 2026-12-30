@@ -517,6 +517,48 @@ def test_pr_lookup_pagination_failure_stays_blocking(writer, tmp_path, monkeypat
     assert len(latest) == 1 and latest[writer.identity(record)]["conclusion"]["value"] == "success"
 
 
+def nights_without_own_pr(writer, tmp_path, shas, answers):
+    """One run per sha, none naming its PR; ``answers`` replies to each /commits/ call in turn."""
+    rows = [dict(run_row(), id=7 + n, head_sha=sha, pull_requests=[]) for n, sha in enumerate(shas)]
+    replies = iter(answers)
+
+    def response(args, count):
+        if "/commits/" in args[2]:
+            return next(replies)
+        if args[2].endswith("/attempts/1"):
+            return 0, json.dumps(rows[int(args[2].split("/")[-3]) - 7]), ""
+    result, records, calls = execute(writer, tmp_path, rows, override=response)
+    return result, records, [args[2] for args in calls if "/commits/" in args[2]]
+
+
+def pr_answer(number, sha):
+    return 0, json.dumps({"pull_requests": [{"number": number, "head": {"sha": sha}}]}), ""
+
+
+def test_the_pr_of_a_commit_is_asked_once(writer, tmp_path):
+    first, other = "a" * 40, "b" * 40
+    _, records, asked = nights_without_own_pr(
+        writer, tmp_path, [first, first, first, other], [pr_answer(3, first), pr_answer(4, other)])
+    assert len(asked) == 2
+    assert [(r["run_id"], r["pr_id"]) for r in records] == [(7, 3), (8, 3), (9, 3), (10, 4)]
+
+
+def test_a_failed_pr_lookup_is_asked_again(writer, tmp_path):
+    sha = "a" * 40
+    result, records, asked = nights_without_own_pr(
+        writer, tmp_path, [sha] * 3, [(1, "", "HTTP 502"), pr_answer(3, sha)])
+    assert len(asked) == 2
+    assert result["skipped_attempts"] == [{"run_id": 7, "run_attempt": 1, "reason": "source_missing"}]
+    assert [(r["run_id"], r["pr_id"]) for r in records] == [(8, 3), (9, 3)]
+
+
+def test_an_empty_pr_answer_is_asked_once(writer, tmp_path):
+    _, records, asked = nights_without_own_pr(
+        writer, tmp_path, ["a" * 40] * 2, [(0, json.dumps({"pull_requests": []}), "")])
+    assert len(asked) == 1
+    assert [r["pr_id_unknown_reason"] for r in records] == ["source_missing"] * 2
+
+
 # --- OI-3501: one unusable attempt does not hide a real failure for two weeks ---
 
 BAD_ANSWERS = {

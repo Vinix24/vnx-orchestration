@@ -1,0 +1,1 @@
+- The lane refuses a publication that holds a private name or a client domain before the push; `VNX_PUBLICATION_NAME_CHECK` (`public`, `refuse`, `off`) decides when it looks (ADR-100 A2).

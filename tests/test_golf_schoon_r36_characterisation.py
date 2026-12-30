@@ -59,7 +59,7 @@ def _ensure(rec, result=None, exc=None):
 def _push(rec, ok=True, reason=None):
     def fake(*, branch, cwd):
         rec.calls.append(("push", (branch, cwd)))
-        return pe._PushOutcome(ok=ok, reason=reason)
+        return pe._PushOutcome(ok=ok, reason=reason, landed=ok)
     return patch.object(pe, "_push_branch", fake)
 
 
@@ -147,7 +147,7 @@ def test_dirty_generated_committed_is_pushed_and_pr_opened(rec, monkeypatch):
     monkeypatch.setattr(tmux_worktree, "classify_path", lambda **kw: "committed")
     with _ensure(rec, {"pr_number": 3}), _push(rec):
         res = _run(worktree_state="dirty", wt_path=WT)
-    assert res == R(applicable=True, ok=True, pushed=True, pr_number=3, created=False)
+    assert res == R(applicable=True, ok=True, pushed=True, pr_number=3, created=False, landed=True)
     assert rec.calls == [("push", ("dispatch/d1", WT)),
                          ("ensure_pr", ("dispatch/d1", WT, "T", "B", False))]
 
@@ -172,7 +172,8 @@ def test_containment_failure(rec, monkeypatch, caplog, state, pushed):
     caplog.set_level(logging.INFO, logger=pe.logger.name)
     with _ensure(rec, {}), _push(rec):
         res = _run(worktree_state=state, target_remote_head="abc", wt_path=WT)
-    assert res == R(applicable=True, ok=False, pushed=pushed, reason="dropped commits")
+    assert res == R(applicable=True, ok=False, pushed=pushed, reason="dropped commits",
+                    landed=state == "committed")
     assert seen == dict(branch="dispatch/d1", old_head="abc", repo_root=ROOT)
     assert rec.receipts()[0]["kind"] == "containment_failed"
     assert _msgs(caplog)[-1] == ("WARNING", "pr_enforcement: containment FAILED dispatch=d1 "
@@ -227,12 +228,15 @@ def salvage(rec, monkeypatch):
 
     def fake_run(argv, **kw):
         rec.calls.append(("git", tuple(argv), kw))
-        out = rec.git.get(argv[3], 0)
+        verb = argv[5]  # git -C <wt> -c core.hooksPath=/dev/null <verb>
+        out = rec.git.get(verb, 0)
         if isinstance(out, Exception):
             raise out
-        return subprocess.CompletedProcess(argv, out, "", f"{argv[3]} err")
+        return subprocess.CompletedProcess(argv, out, "", f"{verb} err")
 
     monkeypatch.setattr(pe.subprocess, "run", fake_run)
+    monkeypatch.setattr(pe, "push_refusal", lambda *a, **kw: (None, "", ["u", "HEAD:refs/heads/b"]))
+    monkeypatch.setattr(pe, "record_push", lambda *a: None)
     monkeypatch.setattr(pe, "_head_sha", lambda wt: "pre123")
     monkeypatch.setattr(pe, "_worktree_kept_fields",
                         lambda wt, pushed: {} if pushed else {"worktree_kept": str(wt)})
@@ -261,9 +265,10 @@ _MSG = ("chore(salvage): unvouched auto-salvage of uncommitted work [SALVAGED, U
         "tracked changes uncommitted when the worktree was about to be reaped. No worker "
         "reviewed or vouched for this diff — treat with elevated scrutiny before merging.\n\n"
         "Dispatch-ID: d1")
-_ADD = ("git", ("git", "-C", str(WT), "add", "--", "a.py", "n.py"),
+_NO_HOOKS = ("git", "-C", str(WT), "-c", "core.hooksPath=/dev/null")  # OI-3817
+_ADD = ("git", (*_NO_HOOKS, "add", "--", "a.py", "n.py"),
         {"capture_output": True, "text": True, "timeout": 30})
-_COMMIT = ("git", ("git", "-C", str(WT), "commit", "-m", _MSG),
+_COMMIT = ("git", (*_NO_HOOKS, "commit", "--no-verify", "-m", _MSG),
            {"capture_output": True, "text": True, "timeout": 30})
 
 
@@ -302,7 +307,7 @@ def test_salvage_push_fails_but_worker_delivered(salvage, monkeypatch):
     assert seen["d"] == dict(dispatch_id="d1", branch="dispatch/d1",
                              receipts_file="/tmp/r36.ndjson",
                              salvage_reason="EV; salvage committed locally but push failed: hook",
-                             delivery=delivery, tracked_paths=("a.py",), untracked_paths=("n.py",),
+                             delivery=delivery, landed=False, tracked_paths=("a.py",), untracked_paths=("n.py",),
                              provider=None, terminal=None, wt_path=WT)
     assert salvage.receipts() == []
 
@@ -337,7 +342,7 @@ def test_salvage_pushed(salvage, caplog, skip_pr, result, exc, pr_number):
         res = _salvage(skip_pr=skip_pr)
     reason = ("EV; SALVAGED as unvouched [SALVAGED, UNREVIEWED] commit on 'dispatch/d1'"
               + (f", draft PR #{pr_number}" if pr_number else ""))
-    assert res == R(applicable=True, ok=False, pushed=True, pr_number=pr_number, reason=reason)
+    assert res == R(applicable=True, ok=False, pushed=True, pr_number=pr_number, reason=reason, landed=True)
     expected = [_ADD, _COMMIT, ("push", ("dispatch/d1", WT))]
     if not skip_pr:
         expected.append(("ensure_pr", ("dispatch/d1", WT, "[SALVAGED-UNVOUCHED] T",

@@ -580,9 +580,8 @@ def _register_dispatch_agent_subparser(subparsers: argparse.Action) -> None:
         dest="base_ref",
         metavar="REF",
         help=(
-            "git ref the dispatch worktree branches from (default: unset, "
-            "which preserves the lane's current origin/main default). Use for "
-            "a fix-forward that must branch from a non-main ref."
+            "git ref the dispatch worktree branches from (default: the head "
+            "branch of --work-ref, else of PR --pr-id, which is then the --work-ref too, else origin/main)"
         ),
     )
     dispatch_parser.add_argument(
@@ -665,7 +664,7 @@ def _register_track_subparser(subparsers: argparse.Action) -> None:
                            help="project_id (default: resolved from git remote / VNX_PROJECT_ID)")
     ts_parser.add_argument("--project-dir", default=".", metavar="DIR")
 
-    tdone_parser = track_subs.add_parser("done", help="close a track (transition to phase=done)")
+    tdone_parser = track_subs.add_parser("done", help="close a track; asks for the close evidence of `objective close`")
     tdone_parser.add_argument("track_id", metavar="TRACK_ID")
     tdone_parser.add_argument("--project-id", required=True, metavar="PROJECT_ID",
                               help="project_id for this track (required; ADR-007)")
@@ -835,10 +834,10 @@ def _register_objective_verbs(subs: argparse.Action) -> None:
     )
     _common_horizon_args(p_close)
     p_close.add_argument("track_id")
-    p_close.add_argument("--apply", action="store_true",
-                         help="write the transition (default: dry-run check)")
-    p_close.add_argument("--approval-id", default="",
-                         help="operator approval token (REQUIRED with --apply)")
+    p_close.add_argument("--apply", action="store_true", help="write the transition (default: dry-run check)")
+    p_close.add_argument("--approval-id", default="", help="operator approval token (REQUIRED with --apply)")
+    p_close.add_argument("--run-commands", action="store_true", dest="run_commands",
+                         help="let the closeout gate run the declared check: commands on current origin/main")
     p_close.add_argument("--include-parked", action="store_true",
                          help="allow closing a PARKED track (un-parks it; off by default)")
     p_close.add_argument(
@@ -1107,7 +1106,9 @@ def _register_deliverable_verbs(subs: argparse.Action) -> None:
         "promote", help="human gate: promote deliverable from proposed -> ready",
     )
     _common_horizon_args(p_dpromote)
-    p_dpromote.add_argument("dispatch_id")
+    target = p_dpromote.add_mutually_exclusive_group(required=True)
+    target.add_argument("dispatch_id", nargs="?")
+    target.add_argument("--track", metavar="TRACK_ID", help="operator only: every proposed deliverable of the track")
 
     p_dclose = subs.add_parser(
         "close",
@@ -1159,17 +1160,22 @@ def _register_deliverable_list_verb(subs: argparse.Action) -> None:
 
 
 def _register_deliverable_retarget_verb(subs: argparse.Action) -> None:
-    """`deliverable retarget` and `withdraw`: move, or end, a deliverable that has not started."""
+    """`deliverable retarget`, `withdraw` and `end-attempt`: move or end, without delivery."""
     p = subs.add_parser("retarget", help="move a proposed/ready deliverable to another track")
     _common_horizon_args(p)
     p.add_argument("dispatch_id")
     p.add_argument("--objective", required=True, metavar="TRACK_ID", help="the track to move it to")
     p.add_argument("--reason", required=True, help="why it moves (REQUIRED, in the audit event)")
     p.add_argument("--include-parked", action="store_true", dest="include_parked", help="allow a parked target")
-    p = subs.add_parser("withdraw", help="end a proposed/ready deliverable that will not be built")
+    p = subs.add_parser("withdraw", help="end a proposed/ready/failed_delivery/timed_out deliverable")
     _common_horizon_args(p)
     p.add_argument("dispatch_id")
     p.add_argument("--reason", required=True, help="why it is not built (REQUIRED, in the audit event)")
+    p = subs.add_parser("end-attempt", help="end a failed_delivery/timed_out round (not a deliverable)")
+    _common_horizon_args(p)
+    p.add_argument("dispatch_id")
+    p.add_argument("--reason", required=True, help="why the round is ended (REQUIRED, in the audit event)")
+    p.add_argument("--replaced-by", dest="replaced_by", metavar="DISPATCH_ID", help="completed successor round")
     _register_deliverable_dependency_verbs(subs)
 
 
@@ -1977,6 +1983,23 @@ def _register_msg_subparser(subparsers: argparse.Action) -> None:
     register_msg_subparser(subparsers)
 
 
+def _register_agents_subparser(subparsers: argparse.Action) -> None:
+    """`vnx agents` — the overview of agents (scripts/agents_cli.py). Parser lives in the command module."""
+    from vnx_cli.commands.agents import register_agents_subparser
+    register_agents_subparser(subparsers)
+
+
+def _register_action_subparser(subparsers: argparse.Action) -> None:
+    from vnx_cli.commands.action import register_action_subparser
+    register_action_subparser(subparsers)
+
+
+def _register_receipt_subparser(subparsers: argparse.Action) -> None:
+    """`vnx receipt show` — the receipts of one dispatch, read through scripts/receipt_query.py."""
+    from vnx_cli.commands.receipt import register_receipt_subparser
+    register_receipt_subparser(subparsers)
+
+
 def _register_costs_subparser(subparsers: argparse.Action) -> None:
     """`vnx costs replay` — the cost ledger's spool replay (scripts/cost_ledger_replay.py), the same
     script the fabric's `bin/vnx costs replay` runs. Parser lives in the command module."""
@@ -2152,6 +2175,9 @@ def main() -> None:
     _register_providers_subparser(subparsers)
     _register_costs_subparser(subparsers)
     _register_msg_subparser(subparsers)
+    _register_agents_subparser(subparsers)
+    _register_action_subparser(subparsers)
+    _register_receipt_subparser(subparsers)
 
     args = parser.parse_args()
     # A command module that binds its own handler (set_defaults(func=...), as pool.py does

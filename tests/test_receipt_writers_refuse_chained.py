@@ -1,4 +1,4 @@
-"""The five writers that do not chain refuse a chained ledger, inside the append lock (ADR-083, H2)."""
+"""The writers that do not chain refuse a chained ledger, inside the append lock (ADR-083, H2)."""
 
 from __future__ import annotations
 
@@ -87,7 +87,8 @@ def _run_merge_sh(tmp_path: Path, ledger: Path, monkeypatch) -> int:
     return int("[refused] Receipts:" in proc.stderr and "ADR-083" in proc.stderr)
 
 
-WRITERS = [_run_pr_merged, _run_wt, _run_compact, _run_headless, _run_merge_sh]
+# compact_state rotates a chained ledger per epoch: tests/test_ledger_epoch_rotation.py.
+WRITERS = [_run_pr_merged, _run_wt, _run_headless, _run_merge_sh]
 
 
 @pytest.mark.parametrize("writer", WRITERS, ids=lambda w: w.__name__[5:])

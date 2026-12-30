@@ -99,6 +99,10 @@ def _by_session(db_path):
     return {r["session_id"]: r for r in _rows(db_path)}
 
 
+def _default_rows(*roots):
+    return [{"root": str(root), "config_dir": "default", "decision": "B-20261224-0a1b2c3d"} for root in roots]
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     home = tmp_path / "home"
@@ -119,6 +123,7 @@ def world(tmp_path, monkeypatch):
         "client_roots": [str(client_root)],
         "personal_roots": [str(personal_root)],
         "client_project_ids": [],
+        "session_accounts": _default_rows(client_root / "acme", pa),
     }))
     monkeypatch.setenv("HOME", str(home))
     pin_boundary(monkeypatch, str(boundary_file))
@@ -330,6 +335,7 @@ def _grant_client_a(world):
         "personal_roots": [str(world["personal"])],
         "client_project_ids": ["client-a-engine"],
         "provider_exceptions": {"client-a-engine": ["deepseek"]},
+        "session_accounts": _default_rows(world["client"] / "acme", world["pa"]),
     }))
 
 
@@ -928,7 +934,7 @@ def test_f8_transcript_restricted_session_is_deferred_then_replayed_on_claude(wo
     assert _mine(world, "s-mid")["deep_analysis_json"] is not None
 
 
-def test_f9_unreadable_transcript_at_routing_time_is_restricted(world, monkeypatch):
+def test_f9_unreadable_transcript_at_routing_time_is_restricted_and_has_no_account(world, monkeypatch):
     _write_session(world["projects"], "-fabric", "s-plain", cwd=world["fabric"])
 
     def unreadable(path):
@@ -939,7 +945,8 @@ def test_f9_unreadable_transcript_at_routing_time_is_restricted(world, monkeypat
     with Spies() as spies:
         _run(world)
     spies.deepseek.assert_not_called()
-    assert spies.sessions(spies.claude) == ["s-plain"]
+    spies.claude.assert_not_called()  # its paths are unknown, so no login is its own
+    assert _by_session(world["db"])["s-plain"]["deep_deferred_reason"] == "transcript_unreadable"
 
 
 def test_f9_a_line_that_is_not_json_is_skipped_and_does_not_restrict(world):
@@ -968,6 +975,7 @@ def test_g6_nested_client_project_in_the_registry_never_reaches_deepseek(world):
         "client_roots": [str(world["client"])],
         "personal_roots": [str(world["personal"])],
         "client_project_ids": ["client-x-id"],
+        "session_accounts": _default_rows(nested),
     }))
     _write_session(world["projects"], "-nested", "s-nested", cwd=nested)
     with Spies() as spies:
@@ -1166,3 +1174,85 @@ def test_oi2021_the_last_line_before_each_parse_and_origin_read_names_the_path(
     assert kinds[first_run:].count("parse") >= 1
     for kind, expected, last in seen:
         assert last.endswith(expected), (kind, expected, last)
+
+
+@pytest.mark.parametrize("setting, sid, lane", [
+    ("observe", "s-fabric", "deepseek"), ("refuse", "s-fabric", "claude"), ("observe", "s-loose", "claude"), ("raises", "s-fabric", "claude")])
+def test_the_operator_rules_send_a_session_down_the_restricted_path(world, monkeypatch, setting, sid, lane):
+    """AO-1b: judged on the project of the session (``VNX_PROJECT_ID`` of this process has a rule here), never a failed attempt."""
+    import content_class
+    monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", setting)
+    monkeypatch.setenv("VNX_GLOBAL_CONFIG_FILE", str(world["tmp"] / "global.json"))
+    registry = world["home"] / ".vnx/projects.json"
+    registry.parent.mkdir()
+    registry.write_text(json.dumps({"projects": [{"project_id": "vnx-dev", "path": str(world["projects"])}]}))
+    rule = {"provider": "deepseek", "classes": ["fabric"], "decision": "B-20261222-0a1b2c3d"}
+    world["boundary_file"].write_text(json.dumps({**json.loads(world["boundary_file"].read_text()), "provider_work_rules": [rule]}))
+    if setting == "raises":
+        monkeypatch.setattr(content_class, "work_refusal", lambda *a, **k: 1 / 0)
+    (world["home"] / "loose").mkdir()
+    _write_session(world["projects"], "-x", sid, cwd=world["fabric"] if sid == "s-fabric" else world["home"] / "loose")
+    with Spies() as spies:
+        stats = _run(world)
+    assert (spies.sessions(spies.deepseek), spies.sessions(spies.claude)) == (([sid], []) if lane == "deepseek" else ([], [sid]))
+    assert (stats.deep_attempts, stats.deep_failures) == (1, 0)
+
+
+@pytest.mark.parametrize("off, blocked, gone", [(False, False, False), (False, False, True), (True, False, False), (False, True, False)])
+def test_a_session_that_observe_lets_through_has_one_line_in_its_own_store(world, monkeypatch, caplog, capsys, off, blocked, gone):
+    monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", "observe")
+    monkeypatch.setenv("VNX_DATA_HOME", str(world["tmp"] / "stores"))
+    monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT")  # as the nightly run: no pinned store
+    if off:
+        monkeypatch.setenv("VNX_OVERRIDE_PROVIDER_DEEPSEEK", "off")
+    ledger = world["tmp"] / "stores/proj-a/state/content_class_observed.ndjson"
+    if blocked:
+        ledger.mkdir(parents=True)  # a directory cannot be appended to
+    (worktree := world["fabric"] / "trees/wt").mkdir(parents=True)
+    path = _write_session(world["projects"], "-fabric", "s-1", cwd=worktree)
+    if gone:  # removed after its merge: the same lane and the same line
+        os.removedirs(worktree)  # up to the project, which has its marker
+    metrics, messages = SessionParser().parse_file(path)
+    from conversation_analyzer.detector import HeuristicDetector
+    asked = (path, metrics, HeuristicDetector().detect_patterns(metrics, messages), content_class_origin(metrics))
+    assert DeepAnalyzer().would_route_restricted(*asked) is False
+    assert "content_class_observed" not in caplog.text and (blocked or not ledger.exists())
+    with Spies() as spies:
+        for night in (1, 2):
+            DeepAnalyzer().analyze_session(*asked)
+            assert caplog.text.count("content_class_observed: ") == night
+    assert spies.sessions(spies.deepseek) == ["s-1", "s-1"]
+    if off or blocked:
+        assert not ledger.is_file() and ("line not written" in caplog.text) is blocked
+        return
+    [line] = map(json.loads, ledger.read_text().splitlines())
+    assert {"dispatch_id": "s-1", "project_id": "proj-a", "provider_family": "deepseek", "class": "own",
+            "source": "project_id"}.items() <= line.items()
+    assert list(world["tmp"].rglob("content_class_observed.ndjson")) == [ledger]
+    with patch.object(os, "stat", side_effect=PermissionError):  # what cannot be looked at is not gone
+        refusal = DeepAnalyzer._outside_refusal("x", "proj-a", metrics)
+    assert "check_failed:PermissionError" in str(refusal)
+
+
+def test_the_claude_call_cannot_be_redirected(monkeypatch):
+    closed = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+    for name in closed:
+        monkeypatch.setenv(name, "1")
+    run = MagicMock(return_value=MagicMock(returncode=0, stdout=_suggestion_text(), stderr=""))
+    monkeypatch.setattr(da_module.subprocess, "run", run)
+    monkeypatch.setattr(da_module, "_book_analysis_call", lambda **_: None)
+    assert DeepAnalyzer._try_claude_max("prompt").status == "ok"
+    child = run.call_args.kwargs.get("env") or dict(os.environ)
+    assert not set(closed) & set(child) and (child["PATH"], child["HOME"]) == (os.environ["PATH"], os.environ["HOME"])
+
+
+@pytest.mark.parametrize("where, project, why", [
+    ("BUSINESS/clients/acme/wt", "proj-a", "source=client_root"), ("Personal/health/wt", "proj-a", "source=personal_root"),
+    ("BUSINESS/clients/link/wt", "proj-a", "source=client_root"), ("dev/wt", da_module.provider_switch.SCOPE_GLOBAL, "names no project")])
+def test_a_removed_folder_that_was_restricted_stays_so(world, where, project, why):
+    (world["client"] / "link").symlink_to(world["fabric"])  # leads out of the client root
+    path = _write_session(world["projects"], "-x", "s-1", cwd=world["home"] / where)
+    with Spies() as spies:
+        _run(world)
+    assert (spies.sessions(spies.deepseek), spies.sessions(spies.claude)) == ([], ["s-1"])
+    assert why in DeepAnalyzer._outside_refusal("x", project, SessionParser().parse_file(path)[0])

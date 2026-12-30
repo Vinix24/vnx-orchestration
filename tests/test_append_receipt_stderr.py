@@ -77,12 +77,12 @@ def _run_append(
     return subprocess.run(args, input=payload, capture_output=True, text=True, env=env)
 
 
-def _load_ar():
+def _load_ar(data_dir: Path):
     """Import append_receipt module with minimal stub env."""
     env_patch = {
         "PROJECT_ROOT": str(VNX_ROOT),
-        "VNX_DATA_DIR": str(VNX_ROOT / ".vnx-data"),
-        "VNX_STATE_DIR": str(VNX_ROOT / ".vnx-data" / "state"),
+        "VNX_DATA_DIR": str(data_dir),
+        "VNX_STATE_DIR": str(data_dir / "state"),
         "VNX_HOME": str(VNX_ROOT),
     }
     mod_name = "ar_stderr_testmodule"
@@ -99,8 +99,8 @@ def _load_ar():
 
 
 @pytest.fixture(scope="module")
-def ar():
-    return _load_ar()
+def ar(tmp_path_factory):
+    return _load_ar(tmp_path_factory.mktemp("vnx-data"))
 
 
 # ── 1. Success path emits structured JSON only ────────────────────────────────

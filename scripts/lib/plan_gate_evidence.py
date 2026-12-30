@@ -1,5 +1,5 @@
 """Plan-gate-pass evidence — the durable, tamper-evident record that a track's
-plan-first gate passed, plus its verification (ADR-030's merge-gate primitive).
+plan-first gate passed, plus its reader (used for promotion and signing, ADR-056).
 
 When a track's ``OI-PLAN`` plan-first gate is resolved (``plan-gate run`` PASS or
 ``plan-gate attest``), emit a hash-chained ``plan_gate_pass`` record keyed by
@@ -8,13 +8,17 @@ gate's diff-bound receipts, a plan-gate pass PREDATES the diff, so the record is
 TRACK-keyed, not content-keyed — the correct front link of the requirements-
 traceability chain (PRD → track → plan-gate-pass → dispatch → receipt → PR).
 
-The merge gate (``verify_pr``) then checks, for a PR's linked track, that a valid
-``plan_gate_pass`` record exists — advisory-first via ``VNX_PLAN_GATE_ENFORCE``
-(the same flag the dispatch door uses). Door gates the dispatch; merge gates the PR.
+Two callers read the record through ``verify_plan_gate_pass``:
+``plan_gate_enforcement.verify_promotion_grant`` (``vnx deliverable promote``: a T0 is
+refused without the grant its ``VNX_T0_PROMOTION_MANDATE`` asks for; actor class
+``operator`` promotes without the record being read) and
+``planning_cli.cmd_plan_gate_sign`` (``plan-gate sign``: exit 3 without a record). No
+merge is refused on it: ``verify_pr`` and ``pr_merge`` do not read it. The dispatch door
+reads the ``OI-PLAN`` blocker in the store, not this record.
 
-Reuses the D1 attestation primitives (``sign_manifest`` / ``verify_attestation`` /
-``append_chained_entry``): a record signed when a key is available is tamper-PROOF;
-an unsigned record is still hash-chained (tamper-EVIDENT). Emission is best-effort
+Reuses the D1 attestation primitives (``sign_manifest`` / ``verify_attestation``) and the
+hash chain. ``plan-gate run`` and ``attest`` write unsigned, hash-chained records; only
+``plan-gate sign`` appends a signed copy of the latest one. Emission is best-effort
 and never raises — it must not break the plan-gate resolution it hangs off.
 """
 from __future__ import annotations

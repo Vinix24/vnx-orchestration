@@ -26,6 +26,7 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from governance_signal_extractor import collect_governance_signals
+from identity_block import horizon_track
 from ledger_dispatch_ends import (
     OUTCOME_EVENT_TYPES,
     dispatch_outcome_line,
@@ -192,7 +193,7 @@ def backfill_dispatch_metadata() -> int:
                 continue
 
             terminal = receipt.get("terminal", "")
-            track = receipt.get("track", "")
+            track = horizon_track(receipt)
             gate = receipt.get("gate", "")
             status = receipt.get("status", "")
             timestamp = receipt.get("timestamp", now)

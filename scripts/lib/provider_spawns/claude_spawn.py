@@ -34,7 +34,7 @@ _LIB_DIR = str(Path(__file__).resolve().parents[1])
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-from subprocess_adapter import SubprocessAdapter  # noqa: E402 (path-setup above)
+from subprocess_adapter import ReadGuard, SubprocessAdapter  # noqa: E402 (path-setup above)
 import provider_switch  # scripts/lib, added to the path above
 
 logger = logging.getLogger(__name__)
@@ -145,6 +145,8 @@ class ClaudeSpawnResult:
     # was refused before Popen (unknown role) or Popen itself failed. The cost
     # ledger books that attempt as a zero line (unavailable:spawn_refused).
     spawn_refused: Optional[str] = None
+    cancelled: Optional[Dict[str, Any]] = None  # ADR-112: the cancel request the stream was stopped on
+    stalled: Optional[Dict[str, Any]] = None  # ADR-112: the evidence of the stall a guarded stream was stopped on
     # Internal: the SubprocessAdapter instance used for this spawn.
     # Callers may use this for post-spawn cleanup (event_store.clear,
     # trigger_report_pipeline) to ensure the same session_id and state are
@@ -184,6 +186,13 @@ def _deliver_refused(
     )
 
 
+def _reader_options(cancel_request: Optional[Callable], guard: Optional[ReadGuard]) -> Dict[str, Any]:
+    """What the reader gets on top of the clocks; refused here, a guard without a cancel leaves no child behind."""
+    if guard is not None and not cancel_request:
+        raise ValueError("a guarded spawn has no time limit, so it needs a cancel_request (ADR-112 decision 10)")
+    return {name: value for name, value in (("cancel_request", cancel_request), ("guard", guard)) if value is not None}
+
+
 def spawn_claude(
     prompt: str,
     model: str,
@@ -205,7 +214,7 @@ def spawn_claude(
     scrub_env_keys: frozenset,
     base_url_family: Optional[str] = None,
     scope_args: Optional[List[str]] = None, on_spawn: Optional[Callable[[int], None]] = None,
-    **kwargs: Any,
+    cancel_request: Optional[Callable[[], Optional[Dict[str, Any]]]] = None, guard: Optional[ReadGuard] = None, **kwargs: Any,
 ) -> ClaudeSpawnResult:
     """Spawn ``claude -p --output-format stream-json`` and consume the event stream.
 
@@ -295,6 +304,8 @@ def spawn_claude(
         called once right after the child exists (ADR-045 §5). A raising hook is
         logged and never fails the spawn. None (every caller but the K-4c claude
         headless lane) adds nothing to the spawn.
+    cancel_request: forwarded to read_events_with_timeout (ADR-112); only the claude build lane passes one.
+    guard: forwarded likewise; it replaces both clocks, and without a cancel_request it raises ValueError before the launch.
     **kwargs:
         Accepted for forward-compatibility; ignored.
 
@@ -318,7 +329,7 @@ def spawn_claude(
 
     # Apply env overrides (same logic as delivery.py for byte-identical timeouts).
     chunk_timeout = _env_seconds("VNX_CHUNK_TIMEOUT", chunk_timeout)
-    total_deadline = _env_seconds("VNX_TOTAL_DEADLINE", total_deadline)
+    total_deadline, reader_options = _env_seconds("VNX_TOTAL_DEADLINE", total_deadline), _reader_options(cancel_request, guard)
 
     adapter = SubprocessAdapter()
     deliver_result = adapter.deliver(
@@ -359,7 +370,7 @@ def spawn_claude(
         for event in adapter.read_events_with_timeout(
             terminal_id,
             chunk_timeout=chunk_timeout,
-            total_deadline=total_deadline,
+            total_deadline=total_deadline, **reader_options,
         ):
             events_written += 1
             model_resolved, completion, token_usage = _absorb_event(
@@ -411,6 +422,8 @@ def _final_result(
         completion=completion,
         events_written=events_written,
         session_id=adapter.get_session_id(terminal_id),
+        cancelled=getattr(adapter, "cancelled", {}).get(terminal_id),
+        stalled=getattr(adapter, "stalled", {}).get(terminal_id),
         timed_out=adapter.was_timed_out(terminal_id),
         deadline_exceeded_seconds=adapter.deadline_exceeded_seconds(terminal_id),
         stopped_early=stopped_early,

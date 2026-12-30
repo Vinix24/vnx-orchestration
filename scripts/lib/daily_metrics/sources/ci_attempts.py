@@ -38,6 +38,7 @@ from daily_metrics.github_fetch import parse_timestamp
 from daily_metrics.metric import ScalarMetric
 from daily_metrics.sources import ci_runs
 from project_root import resolve_central_data_dir
+from receipt_outcome import is_foreign_project
 from review_rounds import (
     RoundLedgerError, ledger_path, ledger_seat_gates, read_ledger, unreadable_text,
 )
@@ -237,7 +238,7 @@ def _receipts(central: Path, project_id: str) -> tuple[dict[str, dict[str, Any]]
                 bad += 1
                 continue
             dispatch = receipt.get("dispatch_id") if isinstance(receipt, dict) else None
-            if not isinstance(dispatch, str) or receipt.get("project_id", project_id) != project_id:
+            if not isinstance(dispatch, str) or is_foreign_project(receipt, project_id):
                 continue
             entry = found.setdefault(dispatch, {})
             if receipt.get("event_type") == "dispatch_started":

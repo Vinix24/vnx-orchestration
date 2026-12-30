@@ -140,9 +140,8 @@ def _probe(pid: Any) -> Tuple[str, Optional[str]]:
 def _account() -> str:
     """The ADR-090 slot of this session's config folder; ``unknown`` is refused by every role."""
     try:
-        from permission_account_dirs import account_dirs
-        mine = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser().resolve()
-        return next((slot for slot, folder in account_dirs().items() if folder == mine), "unknown")
+        from identity_block import current_account_slot
+        return current_account_slot()
     except Exception:  # vnx-silent-except: an unreadable mapping is unknown, which no role accepts
         return "unknown"
 
@@ -182,7 +181,7 @@ def _is_session(holder: "Listener", session: Session) -> bool:
             and (session.harness == "codex" or _same_process(holder, session)))
 
 
-def _presence(holder: "Listener") -> str:
+def presence(holder: "Listener") -> str:
     """``none`` only on proof (gone, or another start time). A Codex holder listens until released (decision 7)."""
     if holder.harness == "codex":
         return "listening"
@@ -197,7 +196,7 @@ def _presence(holder: "Listener") -> str:
 
 
 def _is_dead(holder: "Listener") -> bool:
-    return _presence(holder) == "none"
+    return presence(holder) == "none"
 
 
 def _read_proof(role: Role, run_id: str) -> Dict[str, str]:
@@ -221,16 +220,32 @@ def _run_refusal(fold: "Fold", book: RoleBook, role: Role, prior: Any, session: 
     """Why this run id does not prove a planned rotation; empty when it does."""
     if run_id in fold.run_ids:
         return "it was used before"
-    if prior is None:
+    if prior is None and role.role in fold.last_line:
         return "nobody holds the role, so there is nothing to take over"
+    if prior is None and fold.damaged:
+        return "nobody holds the role, and a damaged line makes it uncertain that nobody ever did"
     try:
         proof = _read_proof(role, run_id)
         if role_for(Path(proof["role_dir"]), book).role != role.role:
             return "it belongs to another role"
     except Exception as exc:  # any failure to read the proof refuses, with its cause in the message
         return f"its takeover.json is not usable ({type(exc).__name__})"
-    right = (proof["from_session"], proof["to_session"]) == (prior.session, session.session)
+    # A role that never had a line has no predecessor to compare ``from_session`` with.
+    right = proof["to_session"] == session.session and (prior is None or proof["from_session"] == prior.session)
     return "" if right else "it belongs to another holder or successor"
+
+
+def _reuses_own_run(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: Any) -> bool:
+    """This session used the run id itself and nothing shows a holder since, as when a conversation is reopened.
+    It then proves no new takeover and ``listen`` goes on without it. Whatever cannot be shown keeps the refusal."""
+    last = fold.last_line.get(role.role)
+    if run_id not in fold.run_ids or last is None or last.session != session.session or _damaged_after(fold, last):
+        return False
+    try:
+        proof = _read_proof(role, run_id)
+        return (role_for(Path(proof["role_dir"]), book).role, proof["to_session"]) == (role.role, session.session)
+    except Exception:  # vnx-silent-except: False leaves the run id refused as used before
+        return False
 
 
 def _held_before(fold: "Fold", role: str, session: Session) -> bool:
@@ -273,7 +288,7 @@ def listener_states(fold: "Fold", book: RoleBook) -> Dict[str, str]:
             states[role] = "unknown"
             continue
         holder = _prior(fold, role)
-        states[role] = "none" if holder is None else _presence(holder)
+        states[role] = "none" if holder is None else presence(holder)
     return states
 
 
@@ -306,7 +321,7 @@ def _decide(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: 
         if why:
             raise _refused("run_id_refused", f"run id refused for {role.role}: {why}. Repair the rotation; do "
                            "not release the role, a release moves its taken messages to unknown")
-        return "taken_over", False
+        return "registered" if prior is None else "taken_over", False
     if prior is None:
         return "registered", True  # only a damaged ledger still has taken messages here
     if _is_session(prior, session) or _same_process(prior, session):
@@ -351,8 +366,9 @@ def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) 
         _require_account(role, session)
 
         def build(fold: "Fold") -> List[dict]:
-            action, frees = _decide(fold, book, role, session, run_id)
-            return _lines(fold, role.role, session, action, frees, run_id=run_id) if action else []
+            offered = None if _reuses_own_run(fold, book, role, session, run_id) else run_id
+            action, frees = _decide(fold, book, role, session, offered)
+            return _lines(fold, role.role, session, action, frees, run_id=offered) if action else []
 
         fold, lines = transact(directory, build, now=now)
         ids = tuple(line["message_id"] for line in lines if line["event"] == "transition")

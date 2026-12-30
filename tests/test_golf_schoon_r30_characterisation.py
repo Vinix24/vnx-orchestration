@@ -214,8 +214,7 @@ def test_no_state_dir_skips_ledger(net, capsys, monkeypatch):
     assert v.block is False and order == []
 
 
-@pytest.mark.parametrize("plan", [_plan("kimi"), _plan("litellm:deepseek", lane="claude_headless"),
-                                  _plan("claude", lane="claude_headless")])
+@pytest.mark.parametrize("plan", [_plan("kimi")])
 def test_other_lanes_print_not_checkable(net, capsys, monkeypatch, tmp_path, plan):
     _ledger(monkeypatch, None)
     seen = []
@@ -227,3 +226,11 @@ def test_other_lanes_print_not_checkable(net, capsys, monkeypatch, tmp_path, pla
     v, out = _run(plan, capsys, state_dir=tmp_path)
     assert v.block is False and out.err == "NOTE\n" and net.calls == []
     assert seen == [(plan.lane, plan.provider.value, tmp_path)]
+
+
+def test_claude_lane_asks_for_the_login_and_never_probes(net, capsys, monkeypatch, tmp_path):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    v, out = _run(_plan("claude", lane="claude_headless"), capsys, state_dir=tmp_path)
+    assert v.block is False and net.calls == []
+    assert out.err == (f"{_P}[reachability] lane=claude_headless — the default claude login not checkable: "
+                       "off in tests. The start goes on.\n")

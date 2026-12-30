@@ -9,13 +9,16 @@ exits 1. The table is the one
 ``scripts/review_calibration_report.py`` prints. A ledger that cannot be counted
 is never shown as a week with zero rounds: an absent one (a project without
 review rounds) writes nothing and exits 0, an unreadable one writes nothing and
-exits 1. A malformed line is named in the report as not counted.
+exits 1. A malformed line is named in the report as not counted. Re-asks that booked
+``unavailable`` are counted too, also without a round ledger; when their file
+cannot be read at all, nothing is written and it exits 1.
 """
 
 from __future__ import annotations
 
 import fcntl
 import json
+import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -53,6 +56,9 @@ def register(subparsers: Any) -> None:
 def _week_report(ledger: Path, project_id: str, moment: datetime, status: str,
                  now: datetime) -> dict[str, Any]:
     report = _report_script.build_report(ledger, project_id=project_id, weeks=1, now=moment)
+    lost = [bad for bad in report["unreadable_lines"] if bad["line"] is None]
+    if lost:  # a week written without the whole file would be kept as final
+        raise ValueError(f"{lost[0]['file']} could not be read ({lost[0]['error']})")
     return {**report, "iso_week": report["weeks"][0], "status": status,
             "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
@@ -112,7 +118,8 @@ def run(args: Any) -> int:
     state_dir = Path(given) if given else resolve_central_data_dir(project_id) / "state"
     ledger = review_rounds.ledger_path(state_dir / "review_gates")
     try:
-        if review_rounds.ledger_state(ledger) == "absent":
+        unavailable = ledger.with_name(_report_script.gate_calibration.UNAVAILABLE_LEDGER)
+        if review_rounds.ledger_state(ledger) == "absent" and not os.path.lexists(unavailable):
             print(json.dumps({"calibration_report": "ledger_absent", "ledger": str(ledger)}))
             return EXIT_OK
         final = _week_report(ledger, project_id, now - timedelta(weeks=1), "final", now)

@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""vnx action classes|offer|claim|result|list|resolve|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+
+Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, NoReturn, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+import action_claim
+import action_classes
+import action_content
+import action_list
+import action_offer
+import action_operator
+import action_point
+import action_probe
+import action_repair
+import action_resolve
+import action_result
+import action_screen
+import action_settings
+import content_class
+from action_classes import ActionRefused, exit_code
+from action_output import masked
+from agent_message_roles import load_roles, role_for
+from forge_project_target import project_checkout_path
+from operator_queue import state_dir_for
+from vnx_ids import PROJECT_ID_RE
+
+CONTRACT, MAX_STDIN = "vnx-action/1", 1024 * 1024
+RUN_EXIT = {"passed": 0, "partial": 3, "failed": 4}  # decision 11: ``ok`` is true for each, because the run is recorded
+ANSWERED_WAIT_S, SWEEP_WAIT_S = 2.0, 10.0  # for the inbox: a claim needs its exit code within the lease, a timer has time
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:  # the message repeats what was typed, so it is left out
+        raise ActionRefused("input_invalid")
+
+
+def _project_root(project_id: str) -> Path:
+    """The checkout of a registered project; the folder of the caller does not decide it."""
+    root = project_checkout_path(project_id) if PROJECT_ID_RE.fullmatch(project_id) else None
+    if root is None or not root.is_absolute():
+        raise ActionRefused("project_unknown")
+    return root
+
+
+def _stdin(refusal: str = "input_invalid") -> Dict[str, Any]:
+    """The one JSON object on stdin. A terminal is refused, so the command never waits for a person."""
+    try:
+        data = b"" if sys.stdin.isatty() else sys.stdin.buffer.read(MAX_STDIN + 1)
+        if len(data) <= MAX_STDIN:
+            return action_content.parse(data)
+    except (ActionRefused, OSError, ValueError, AttributeError):  # a closed stdin is None
+        pass  # vnx-silent-except: refused on the next line, outside the except
+    raise ActionRefused(refusal, "stdin")
+
+
+def _role() -> Optional[str]:
+    try:
+        return role_for(Path.cwd(), load_roles()).role
+    except Exception:  # vnx-silent-except: the role decides nothing, and null in the ledger says that it is not known
+        return None
+
+
+def _offer(args: argparse.Namespace) -> Mapping[str, Any]:
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    return dataclasses.asdict(action_offer.offer(_stdin(), project_id=args.project, project_root=root,
+                                                 state_dir=state_dir, role=_role(), now=datetime.now(timezone.utc)))
+
+
+def _claim(args: argparse.Namespace) -> Mapping[str, Any]:
+    """Always the real ledger: no argument leads to that of the probe, where the switch does not count."""
+    root, state_dir, data = _project_root(args.project), state_dir_for(args.project), _stdin()
+    action_offer._form(data, {"content": lambda value: True})  # what stands in it has its own codes
+    return dataclasses.asdict(action_claim.claim(
+        state_dir / "action_proposals.ndjson", args.project, args.proposal_id, content=data["content"],
+        observed_account=args.observed_account, project_root=root, now=datetime.now(timezone.utc)))
+
+
+def _result(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The real ledger, as for ``claim``. No setting is read, so what was claimed can also end with the box ``off``."""
+    _project_root(args.project)
+    claim = int(args.claim) if re.fullmatch("[1-9][0-9]{0,15}", args.claim) else None  # None is refused as ``claim``
+    return dataclasses.asdict(action_result.result(
+        state_dir_for(args.project) / "action_proposals.ndjson", args.project, args.proposal_id, claim=claim,
+        outcome=args.outcome, data=_stdin(), now=datetime.now(timezone.utc)))
+
+
+def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The gate comes before the first read, and only the ids that the operator saw become ``unknown``."""
+    _project_root(args.project)
+    action_operator.need_operator()
+    ledger = state_dir_for(args.project) / ("action_probe.ndjson" if args.probe else "action_proposals.ndjson")
+    basis = "restored" if args.restored else "clock" if args.clock else "damaged"
+    shown = action_repair.plan(ledger, args.project, basis=basis, now=datetime.now(timezone.utc))
+    lines = [f"Repair of {ledger.name}, basis {basis}.",
+             f"Damaged parts: {len(shown.before.damaged)}. Missing numbers: {len(shown.before.missing)}.",
+             f"Proposals that become unknown: {len(shown.unknown)}.", *(f"  {own}" for own in shown.unknown)]
+    action_operator.need_typed("\n".join(lines) + "\nType the project id to repair: ", args.project)
+    return {"unknown": action_repair.repair(ledger, args.project, basis=basis, expected=shown.unknown,
+                                            now=datetime.now(timezone.utc)).unknown}
+
+
+def _screen(args: argparse.Namespace, root: Path, state_dir: Path, shown: Any) -> str:
+    """The content, then our own words again as the last thing, and no line that the terminal would wrap."""
+    row = action_classes.load().actions.get(shown.offered["action"])  # None shows no content; closed since is no reason
+    lines = action_screen.screen(
+        action_settings.read(args.project, state_dir).content_dir, shown, row=row, project_id=args.project,
+        project_root=root, boundary=content_class.load_boundary())
+    encoding = getattr(sys.stderr, "encoding", None) or "utf-8"  # what it cannot say becomes a code, and that is wider
+    text = "\n".join((*lines, "", *action_screen.closing(shown, args.outcome))).encode(encoding, "backslashreplace")
+    return "\n".join(action_screen.fold(text.decode(encoding).split("\n"), action_operator.columns()))
+
+
+def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The gate comes before the first read, and only what the operator saw is ended. No switch is read."""
+    action_resolve.asked(args.proposal_id, args.outcome, args.reason, args.final_sha256)
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    action_operator.need_operator()
+    ledger = state_dir / "action_proposals.ndjson"
+    shown = action_resolve.plan(ledger, args.project, args.proposal_id, outcome=args.outcome, now=datetime.now(timezone.utc))
+    if shown.state != args.outcome:  # else it ended this way already, and ``plan`` refused every other end
+        question = _screen(args, root, state_dir, shown) + "\nType the whole proposal id: "
+        action_operator.need_typed(question, args.proposal_id)
+    return dataclasses.asdict(action_resolve.resolve(
+        ledger, args.project, args.proposal_id, outcome=args.outcome, reason=args.reason,
+        final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
+
+
+def _open_points(project_id: str, wait_s: float) -> Tuple[str, ...]:
+    state_dir, now = state_dir_for(project_id), datetime.now(timezone.utc)
+    return action_point.open_missing(project_id, state_dir=state_dir, now=now, wait_s=wait_s)
+
+
+def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
+    """For a timer: no terminal, no operator and no switch. It opens the points before its answer, so a fault is seen."""
+    _project_root(args.project)
+    swept = action_resolve.sweep(state_dir_for(args.project) / "action_proposals.ndjson", args.project,
+                                 now=datetime.now(timezone.utc))
+    try:
+        return {**dataclasses.asdict(swept), "points": _open_points(args.project, SWEEP_WAIT_S)}
+    except ActionRefused as error:  # its code would say that nothing was done, and the lines of the sweep stand
+        raise RuntimeError("the points are not opened") from error
+
+
+def _list(args: argparse.Namespace) -> Mapping[str, Any]:
+    return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
+
+
+def _probe(args: argparse.Namespace) -> Mapping[str, Any]:
+    """For a timer: no terminal and no operator. Without ``--observed`` stdin is not touched. With it None never reaches
+    ``run``, which reads None as a run without the observed half."""
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    observed = _stdin("observed_invalid") if args.observed else None
+    return action_probe.run(observed, project_id=args.project, project_root=root, state_dir=state_dir,
+                            trigger=args.trigger, now=datetime.now(timezone.utc))
+
+
+def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The register alone, with the field names of its file: no project, store, terminal or operator."""
+    found = action_classes.load()
+    actions = [{("class" if name == "action_class" else name): value for name, value in dataclasses.asdict(row).items()}
+               for row in found.actions.values()]
+    return {"register": {"classes": dict(found.classes), "actions": actions, "outside": found.outside},
+            "register_version": found.version, "register_sha256": found.sha256}
+
+
+# name: what gives the answer, whether ``main`` opens the missing points after it (each command that writes, but ``sweep``
+# does it itself), the help line, the required words and flags, and groups of flags that exclude each other
+_VALUED = ("--project", "--observed-account", "--final-sha256")  # the other flags in a group are switches
+_COMMANDS = {"classes": (_classes, False, "which actions exist, with the class and gate of each", ()),
+             "offer": (_offer, True, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
+             "claim": (_claim, True, "claim an approved proposal once, with its content on stdin; act only on exit 0",
+                       ("proposal_id", "--project"), ("--observed-account",)),
+             "result": (_result, True, "say what became of a claim, on stdin; exit 0 is a written line, so read the state",
+                        ("proposal_id", "--project", "--claim", "--outcome")),
+             "list": (_list, False, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
+             "resolve": (_resolve, True, "say how a proposal ended; only the operator, at a terminal",
+                         ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
+             "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
+             "repair": (_repair, True, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
+                        ("--restored", "--clock"), ("--probe",)),
+             "probe": (_probe, False, "test the box with made-up content; for a timer: 0 passed, 3 partial, 4 failed",
+                       ("--project", "--trigger"), ("--observed",))}  # its ledger is not the box, so it opens no point
+
+
+def _parser() -> _Parser:
+    parser = _Parser(prog="vnx action", allow_abbrev=False)
+    commands = parser.add_subparsers(required=True)
+    for name, (run, opens, text, flags, *switches) in _COMMANDS.items():
+        command = commands.add_parser(name, help=text, allow_abbrev=False)
+        command.set_defaults(run=run, opens=opens)
+        for flag in flags:
+            command.add_argument(flag, **({"required": True} if flag.startswith("--") else {}))  # a word always is
+        for together in switches:
+            group = command.add_mutually_exclusive_group(required="--project" in together)  # then one of them is needed
+            for flag in together:
+                group.add_argument(flag, action="store" if flag in _VALUED else "store_true")
+        command.add_argument("--json", action="store_true", help="accepted; the answer is always JSON")
+    return parser
+
+
+def _tell(text: str) -> None:
+    """One line on stderr, without a buffer: a closed stderr changes neither the answer nor the exit code."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        os.write(sys.stderr.fileno(), f"vnx action: {text}\n".encode())
+
+
+def _to_open(args: Optional[argparse.Namespace], code: str = "", field: Optional[str] = None) -> Optional[str]:
+    """The project whose missing points are opened after the answer, also after a refusal. None for a command without
+    them, for the ledger of the probe, and for a call that stopped at a flag, at its project or at the operator gate."""
+    if args is None or not args.opens or getattr(args, "probe", False):
+        return None
+    flag = code == "input_invalid" and field is not None and hasattr(args, field)  # else the fault stood in stdin
+    return None if flag or code in ("project_unknown", "actor_not_operator") else args.project
+
+
+def _head(argv: Optional[List[str]]) -> Dict[str, Any]:
+    """What every answer starts with. It is read from the words, because wrong flags leave nothing else to read."""
+    words = (word for word in (sys.argv[1:] if argv is None else argv) if not word.startswith("-"))
+    return {"contract": CONTRACT, **({"probe_form": action_probe._FORM} if next(words, None) == "probe" else {})}
+
+
+def _answer(argv: Optional[List[str]]) -> Tuple[int, Dict[str, Any], Optional[str]]:
+    """The one place that turns a result, a refusal or an error into an exit code and an answer; the last is ``_to_open``."""
+    args, head = None, _head(argv)
+    try:
+        args = _parser().parse_args(argv)
+        answer = {**head, "ok": True, **args.run(args)}  # only ``list`` says ok false, with a code
+        done = RUN_EXIT[answer["result"]] if "probe_form" in head else 0  # another word is an error, never 0
+        return done if answer["ok"] else exit_code(answer["code"]), answer, _to_open(args)
+    except ActionRefused as error:
+        extra = {name: value for name in ("field", "pattern") if (value := getattr(error, name, None)) is not None}
+        code, detail = error.code, masked(str(error))
+    except Exception as error:  # the type only: its text can hold content or a path
+        extra, code, detail = {}, "internal_error", type(error).__name__
+        _tell(detail)
+    return (exit_code(code), {**head, "ok": False, "code": code, "detail": detail, **extra},
+            _to_open(args, code, extra.get("field")))
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    code, answer, project = _answer(argv)
+    line = (json.dumps(answer, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    try:  # without a buffer, so nothing is left to fail when Python stops
+        while line:
+            line = line[os.write(sys.stdout.fileno(), line):]
+    except (OSError, ValueError, AttributeError):  # a closed stdout is None
+        code = 1
+    if project is not None:  # only now: the caller has its answer, and soon its exit code, also when the inbox is held
+        try:
+            _open_points(project, ANSWERED_WAIT_S)
+        except (Exception, KeyboardInterrupt) as error:  # the line in the ledger stands, so the exit code does too
+            _tell(f"the points in the inbox are not opened: {type(error).__name__}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

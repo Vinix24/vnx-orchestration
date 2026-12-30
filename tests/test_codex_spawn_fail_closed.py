@@ -117,7 +117,7 @@ class TestCodexSpawnBrokenPipe:
     def test_broken_pipe_returns_failed_result(self):
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -164,7 +164,7 @@ class TestCodexSpawnTimeout:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = -15
             proc.wait = MagicMock(return_value=-15)
             proc.poll = MagicMock(return_value=-15)
@@ -221,7 +221,7 @@ class TestCodexSpawnQuotaExhaustion:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -304,7 +304,7 @@ class TestCodexSpawnErrorRanking:
     def _run_with_events(self, dispatch_id: str, events: List[CanonicalEvent]):
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -407,7 +407,7 @@ class TestCodexSpawnOnEventStop:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -432,7 +432,7 @@ class TestCodexSpawnOnEventStop:
         assert call_count == 1
         assert result.events_written == 1
         getpgid, killpg = fake_group
-        getpgid.assert_called_with(99)
+        getpgid.assert_called_with(4200099)
         killpg.assert_any_call(424242, signal.SIGTERM)
 
 
@@ -473,7 +473,7 @@ class TestCodexSpawnNormalCompletion:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -511,7 +511,7 @@ class TestEventWriterFailureLogged:
 
     def _make_proc(self, MockPopen: MagicMock) -> MagicMock:
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 0
         proc.wait = MagicMock(return_value=0)
         proc.poll = MagicMock(return_value=0)
@@ -587,7 +587,7 @@ class TestEventWriterFailureLogged:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -626,7 +626,7 @@ class TestEventWriterFailureLogged:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -657,7 +657,7 @@ class TestEventWriterFailureLogged:
 class TestKillProcFallbackWaitFailure:
     """R2 fix: fallback wait exceptions in _kill_proc must be logged as WARNING."""
 
-    def _make_proc(self, pid: int = 42) -> MagicMock:
+    def _make_proc(self, pid: int = 4200042) -> MagicMock:
         proc = MagicMock(spec=subprocess.Popen)
         type(proc).pid = MagicMock(return_value=pid)
         proc.pid = pid
@@ -665,7 +665,7 @@ class TestKillProcFallbackWaitFailure:
 
     def test_kill_proc_fallback_wait_failure_is_logged(self, caplog):
         """When proc.wait(timeout=2) raises ProcessLookupError, WARNING is emitted."""
-        proc = self._make_proc(pid=1234)
+        proc = self._make_proc(pid=4201234)
         proc.wait.side_effect = ProcessLookupError("process already gone")
 
         with patch("os.getpgid", side_effect=OSError("no pgid")), \
@@ -679,7 +679,7 @@ class TestKillProcFallbackWaitFailure:
 
     def test_kill_proc_fallback_wait_failure_includes_pid(self, caplog):
         """WARNING log must include the pid for forensics."""
-        proc = self._make_proc(pid=5678)
+        proc = self._make_proc(pid=4205678)
         proc.wait.side_effect = ProcessLookupError("gone")
 
         with patch("os.getpgid", side_effect=OSError("no pgid")), \
@@ -687,13 +687,13 @@ class TestKillProcFallbackWaitFailure:
             _kill_proc(proc)
 
         warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("5678" in m for m in warning_msgs), (
-            f"pid 5678 not in WARNING messages: {warning_msgs}"
+        assert any("4205678" in m for m in warning_msgs), (
+            f"pid 4205678 not in WARNING messages: {warning_msgs}"
         )
 
     def test_kill_proc_timeout_expired_is_logged(self, caplog):
         """When proc.wait(timeout=2) raises TimeoutExpired, WARNING is emitted."""
-        proc = self._make_proc(pid=99)
+        proc = self._make_proc(pid=4200099)
         proc.wait.side_effect = subprocess.TimeoutExpired(cmd="codex", timeout=2)
 
         with patch("os.getpgid", side_effect=OSError("no pgid")), \
@@ -707,7 +707,7 @@ class TestKillProcFallbackWaitFailure:
 
     def test_kill_proc_returns_normally_on_process_lookup_error(self):
         """_kill_proc must not propagate ProcessLookupError from proc.wait()."""
-        proc = self._make_proc(pid=11)
+        proc = self._make_proc(pid=4200011)
         proc.wait.side_effect = ProcessLookupError("already gone")
 
         with patch("os.getpgid", side_effect=OSError("no pgid")):
@@ -718,7 +718,7 @@ class TestKillProcFallbackWaitFailure:
 
     def test_kill_proc_returns_normally_on_timeout_expired(self):
         """_kill_proc must not propagate TimeoutExpired from proc.wait()."""
-        proc = self._make_proc(pid=22)
+        proc = self._make_proc(pid=4200022)
         proc.wait.side_effect = subprocess.TimeoutExpired(cmd="codex", timeout=2)
 
         with patch("os.getpgid", side_effect=OSError("no pgid")):
@@ -753,7 +753,7 @@ class TestCodexSpawnDrainThreadLeak:
             monkeypatch.setattr(cs, "_STDERR_DRAIN_MAX_LINES", 5)
 
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 0
         proc.wait = MagicMock(return_value=0)
         proc.poll = MagicMock(return_value=0)
@@ -840,7 +840,7 @@ class TestCodexSpawnRefusalEvidence:
 
     def test_a_stream_failure_after_the_process_started_is_not_a_launch_refusal(self, fake_group):
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = -9
         proc.wait = MagicMock(return_value=-9)
         proc.poll = MagicMock(return_value=-9)
@@ -866,7 +866,7 @@ class TestCodexSpawnRefusalEvidence:
 
     def test_a_broken_stdin_pipe_is_not_a_launch_refusal(self):
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 1
         proc.wait = MagicMock(return_value=1)
         proc.poll = MagicMock(return_value=1)

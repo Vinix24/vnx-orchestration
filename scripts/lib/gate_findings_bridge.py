@@ -220,6 +220,9 @@ def resolve_gate_finding(
     return True
 
 
+PHANTOM_FINDING_RE = re.compile(r"gate:phantom_guard:[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
 class FindingRefused(ValueError):
     """A condition for clearing a phantom_guard finding does not hold; the message names it."""
 
@@ -340,7 +343,7 @@ def resolve_phantom_finding(state_dir: str | Path, *, track_id: str, project_id:
         raise FindingRefused("exactly one of --pr and --report-only is required")
     if not (reason or "").strip():
         raise FindingRefused("--reason is required and must not be empty")
-    if not re.fullmatch(r"gate:phantom_guard:[A-Za-z0-9][A-Za-z0-9._-]*", finding):
+    if not PHANTOM_FINDING_RE.fullmatch(finding):
         raise FindingRefused(f"finding {finding!r} is not of the form gate:phantom_guard:<dispatch-id>")
     actor = actor_class.derive()
     if actor not in (actor_class.T0, actor_class.OPERATOR):

@@ -6,6 +6,8 @@ scripts/lib/adapters/__init__.py:resolve_adapter composed name: f'VNX_PROVIDER_{
 scripts/lib/adapters/_litellm_agentic_runner.py:_validate_provider_key name handed in by the caller: key_env
 scripts/lib/adapters/_litellm_agentic_runner.py:main name handed in by the caller: _PROVIDER_KEY_REQS.get(_provider_prefix(model...
 scripts/lib/adapters/_litellm_runner.py:_validate_provider_key name handed in by the caller: key_env
+scripts/lib/agent_message_bell.py:_watch name taken from actor_class.DISPATCH_MARKERS
+scripts/lib/agent_message_bell.py:hook name taken from actor_class.DISPATCH_MARKERS
 scripts/lib/append_receipt_internals/payload.py:_stamp_model_identity name handed in by the caller: env_name
 scripts/lib/append_receipt_internals/session_resolver.py:_rsi_check_env_session name handed in by the caller: env_var
 scripts/lib/claude_gate_lane.py:_lane_env_pins name handed in by the caller: key
@@ -25,6 +27,7 @@ scripts/lib/headless_adapter.py:gate_timeout name handed in by the caller: env_v
 scripts/lib/plan_gate_panel.py:_seat_env_pins name handed in by the caller: key
 scripts/lib/provider_dispatch.py:_dispatch_litellm name handed in by the caller: required_key
 scripts/lib/provider_spawns/claude_spawn.py:_env_seconds name handed in by the caller: name
+scripts/lib/subprocess_adapter.py:_env_seconds name handed in by the caller: name
 scripts/lib/provider_spawns/claude_spawn.py:_received_env_value name handed in by the caller: name
 scripts/lib/provider_switch.py:decide name handed in by the caller: env_key
 scripts/lib/provider_switch.py:write_refusals name handed in by the caller: name
@@ -39,3 +42,8 @@ scripts/routing_preflight.py:resolve_terminal_model name handed in by the caller
 scripts/routing_preflight.py:resolve_terminal_provider name handed in by the caller: env_key
 vnx_cli/commands/migrate.py:_refuse_ambient_tenant name handed in by the caller: key
 vnx_cli/commands/update.py:_cutover_max_behind_commits name handed in by the caller: override_key
+bin/vnx:<module> shell indirection over a fixed list of path variables
+scripts/lib/vnx_paths.sh:<module> shell indirection over a fixed list of path variables
+scripts/check_env_isolation.sh:<module> shell indirection over the names in VNX_VARS
+scripts/lib/routing_preflight.sh:vnx_resolve_terminal_provider composed name: VNX_<terminal>_PROVIDER
+scripts/lib/routing_preflight.sh:vnx_resolve_terminal_model composed name: VNX_<terminal>_MODEL

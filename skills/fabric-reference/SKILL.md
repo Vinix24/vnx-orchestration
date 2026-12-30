@@ -41,6 +41,7 @@ Every dispatch goes through the one door, which decides the lane. Calling a lane
 
 ```bash
 vnx dispatch <pending-id>          # the door; decides lane, runs phantom-guard
+vnx dispatch cancel <id> --reason "<text>"  # stop a running claude builder (DISPATCH_RULES.md §5.4)
 ```
 
 - **Provider→lane (hard):** `claude`/Opus/Sonnet route via the headless lane (`dispatch_envelope.run_envelope_headless_plan`, `claude -p`, subscription-preserving); the tmux-spawn lane was removed on 2026-09-18 — NEVER `provider_dispatch`. `kimi`/`glm`/`deepseek` route via `provider_dispatch.py`.

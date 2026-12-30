@@ -54,6 +54,9 @@ sys.path.insert(0, sys.argv[1])
 import dispatch_worktree_isolation as dwi
 root, dispatch_id, mode = Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 wt = dwi.create_dispatch_worktree(dispatch_id, project_root=root)
+if mode == "tmp":
+    import worktree_location
+    worktree_location.dispatch_tmp_env(dispatch_id)
 (wt / "work.txt").write_text("real work\n")
 if mode == "commit":
     for args in (("add", "work.txt"), ("commit", "-m", "real local work")):
@@ -552,3 +555,62 @@ def test_unmeasurable_path_before_the_run_is_never_reaped(repo, monkeypatch, cap
 
     assert reaps == []
     assert "could not be measured before the run" in caplog.text
+
+
+def _scratch(tmp_path, monkeypatch, dispatch_id: str) -> Path:
+    """The dispatch TMPDIR path under a shared root: only the owner marker proves the project."""
+    root = tmp_path / "scratch"
+    root.mkdir()
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(root))
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj-a")
+    return root / dispatch_id
+
+
+def _make_tmp(tmp: Path, owner: str) -> None:
+    tmp.mkdir()
+    (tmp / ".vnx-tmp-owner").write_text(owner + "\n")
+
+
+@pytest.mark.parametrize("case", ["own", "other_project", "tree_existed_before", "sibling_holds_lock"])
+def test_parent_removes_the_tmpdir_only_with_the_tree_it_reaped(repo, tmp_path, monkeypatch, caplog, case):
+    dispatch_id = "glm-gate-tmp-1"
+    tmp = _scratch(tmp_path, monkeypatch, dispatch_id)
+    holder = {}
+    if case == "other_project":
+        _make_tmp(tmp, "proj-b")
+    if case == "tree_existed_before":
+        _abandon(repo, dispatch_id)
+        _make_tmp(tmp, "proj-a")
+
+    def fake_run(cmd, **kwargs):
+        if case != "tree_existed_before":
+            mode = "tmp" if case != "other_project" else "hold"
+            holder["proc"], holder["wt"] = _spawn_worker(repo.local, dispatch_id, mode=mode, env=kwargs["env"])
+            if case != "sibling_holds_lock":
+                _kill_worker(holder["proc"])
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+
+    _install_fake_seat(monkeypatch, fake_run)
+    try:
+        with caplog.at_level(logging.INFO, logger="dispatch_worktree_isolation"):
+            with pytest.raises(subprocess.TimeoutExpired):
+                _dispatcher(repo.data_dir)("glm", "glm-4.6", "instruction", dispatch_id)
+        assert tmp.exists() is (case != "own")
+        if case in ("own", "other_project"):
+            assert not holder["wt"].exists()
+            assert "classified clean" in caplog.text
+    finally:
+        if "proc" in holder:
+            _stop_worker(holder["proc"])
+
+
+@pytest.mark.parametrize("classification", ["dirty", dwi.LOCATION_UNRESOLVED, None, "unknown", "clean"])
+def test_on_reaped_is_not_called_while_the_tree_is_still_there(repo, monkeypatch, classification):
+    dispatch_id = "glm-gate-kept-1"
+    _abandon(repo, dispatch_id)
+    monkeypatch.setattr(dwi, "remove_dispatch_worktree", lambda *a, **k: classification)
+    calls = []
+    dwi.remove_dispatch_worktree_if_present(
+        dispatch_id, project_root=repo.local, data_dir=repo.data_dir, on_reaped=calls.append,
+    )
+    assert calls == []

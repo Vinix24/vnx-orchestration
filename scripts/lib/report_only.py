@@ -61,11 +61,18 @@ def report_problem(report: Path) -> Optional[str]:
     return f"report {report.name} fails the report contract (missing={result.missing}, placeholder={result.placeholder})"
 
 
-def phantom_signal(dispatch_id: str, dispatch_paths: object, data_dir: Path) -> tuple[bool, Optional[str]]:
+def phantom_signal(dispatch_id: str, dispatch_paths: object, data_dir: Path,
+                   attempt_started_at=None) -> tuple[bool, Optional[str]]:
     """``(read_only, missing_report)`` for the phantom guard.
 
     Call before the lane emits its wrapper report: a wrapper is not the worker's deliverable.
+    With *attempt_started_at*, a report from before the attempt is a missing report.
     """
     if not is_report_only(dispatch_id, dispatch_paths):
         return False, None
-    return True, report_problem(Path(data_dir) / "unified_reports" / f"{dispatch_id}.md")
+    report = Path(data_dir) / "unified_reports" / f"{dispatch_id}.md"
+    if attempt_started_at is not None:
+        from governance_emit import report_predates_attempt  # noqa: PLC0415
+        if report_predates_attempt(report, attempt_started_at):
+            return True, f"report {report.name} is from before this attempt started"
+    return True, report_problem(report)

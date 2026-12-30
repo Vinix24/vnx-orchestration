@@ -6,8 +6,8 @@ unique, conftests and deletions under their own keys); an excluded-but-touched
 file staying in ``selected`` *and* landing in ``excluded_touched`` (Profile A
 ignores it, so red-on-base must still run it); ``deleted`` from the checkout;
 fail closed on anything that cannot be read (exit 2, no JSON — never a smaller
-selection); and no change to the profile classification, compared against
-origin/main.
+selection); and no change to the profile classification, compared against the
+merge base with origin/main.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ tests/test_nodeid.py::TestNodeid::test_one  # OI-2: only this node is red
 EXPECTED = {
     "selected": ["tests/test_added.py", "tests/test_changed.py",
                  "tests/test_excluded.py", "tests/test_nodeid.py"],
-    "excluded_touched": ["tests/test_excluded.py", "tests/test_nodeid.py"],
+    "excluded_touched": ["tests/test_excluded.py"],  # a named row leaves out no file
     "deleted": ["tests/test_removed.py"],
     "conftest_changed": ["tests/conftest.py"],
 }
@@ -102,21 +102,32 @@ def test_cli_prints_the_exact_selection(tree):
 
 def test_excluded_but_touched_file_is_selected_and_marked(tree):
     payload = _cli(tree)
-    for path in ("tests/test_excluded.py", "tests/test_nodeid.py"):
+    for path in ("tests/test_excluded.py",):
         assert path in payload["selected"], f"{path} must still be selected to run"
         assert path in payload["excluded_touched"]
 
 
-def test_profile_output_is_unchanged_against_origin_main(tree, tmp_path):
+def _git(*args: str) -> str:
+    result = subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True)
+    assert result.returncode == 0, f"git {' '.join(args)} failed ({result.returncode}): {result.stderr.strip()}"
+    return result.stdout
+
+
+def test_a_failed_git_call_says_what_failed():
+    with pytest.raises(AssertionError, match="failed .*Not a valid object name"):
+        _git("merge-base", "HEAD", "no-such-ref")
+
+
+def test_profile_output_is_unchanged_against_the_merge_base(tree, tmp_path):
     old = tmp_path / "old" / "scripts"
     shutil.copytree(_CI_DIR, old / "ci")
     shutil.copytree(_CI_DIR.parent / "release", old / "release")
     # The classifier scans <root>/tests for literal docs paths; the copy needs the same corpus.
     (tmp_path / "old" / "tests").symlink_to(REPO_ROOT / "tests", target_is_directory=True)
     old_script = old / "ci" / "classify_ci_profile.py"
-    old_script.write_text(subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "show", "origin/main:scripts/ci/classify_ci_profile.py"],
-        capture_output=True, text=True, check=True).stdout, encoding="utf-8")
+    # The merge base, not the tip of origin/main: a newer classifier may not fit this checkout's scripts/ci.
+    base = _git("merge-base", "HEAD", "origin/main").strip()
+    old_script.write_text(_git("show", f"{base}:scripts/ci/classify_ci_profile.py"), encoding="utf-8")
     docs_only = tree.root / "docs-only.txt"
     # Composed at run time: a literal docs path here would be named by a test and so be heavy.
     docs_only.write_text("docs/" + "profile-probe.md\nchangelog.d/" + "profile-probe.md\n", encoding="utf-8")
@@ -159,7 +170,7 @@ TRICKY_EXCLUSIONS = (
 def test_exclusion_entries_follow_the_consumer_format():
     assert selector.read_exclusion_entries(TRICKY_EXCLUSIONS) == [
         "tests/test_a.py", "tests/test_b.py", "tests/test_c.py",
-        "tests/test_d.py", "tests/test_e.py", "tests/test_f.py"]
+        "tests/test_e.py", "tests/test_f.py"]
 
 
 UNREADABLE = [

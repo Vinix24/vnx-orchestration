@@ -66,7 +66,7 @@ BUILD_TOOLCHAIN_PATTERNS = {
 }
 
 
-def _make_alive_process(pid: int = 4242) -> MagicMock:
+def _make_alive_process(pid: int = 4204242) -> MagicMock:
     proc = MagicMock(spec=subprocess.Popen)
     proc.pid = pid
     proc.poll.return_value = None

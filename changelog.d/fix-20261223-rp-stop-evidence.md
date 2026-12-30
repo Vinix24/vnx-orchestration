@@ -1,1 +1,0 @@
-- A receipt processor stop test that fails now shows the signal, the exit code, the logs and the process group, with the signal masks on Linux (OI-3461).

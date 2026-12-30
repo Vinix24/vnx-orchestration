@@ -1,0 +1,1 @@
+- The `pr_merged` line names the track, parent and role of its dispatch, read from its start line (ADR-119, V-10).

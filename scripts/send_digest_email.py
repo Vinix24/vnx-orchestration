@@ -20,6 +20,7 @@ Usage:
 import json
 import os
 import smtplib
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -45,6 +46,9 @@ STATE_DIR = Path(PATHS["VNX_STATE_DIR"])
 BRIEF_PATH = STATE_DIR / "t0_session_brief.json"
 PENDING_PATH = STATE_DIR / "pending_edits.json"
 LOG_PATH = STATE_DIR / "conversation_analyzer.log"
+DB_PATH = STATE_DIR / "quality_intelligence.db"
+# The nightly runner names the failed step from the exit status.
+EXIT_BY_STEP = {"": 0, "settings": 2, "connect": 3, "login": 4, "send": 5}
 
 
 def _load_json(path: Path) -> dict:
@@ -175,6 +179,24 @@ def _get_log_tail(max_lines: int = 15) -> str:
         return "Log niet leesbaar.\n"
 
 
+def _waiting_section() -> list[str]:
+    """The lines on sessions that keep waiting; a count that fails says so."""
+    from conversation_analyzer.runner import _get_claude_projects_dir
+    from conversation_analyzer.waiting import count_waiting_too_long, waiting_lines
+    from project_scope import resolve_stamp_project_id
+    try:
+        conn = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)
+        try:
+            counts = count_waiting_too_long(
+                conn, resolve_stamp_project_id(db_path=str(DB_PATH)), _get_claude_projects_dir())
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        return [f"- **Sessions waiting too long**: not counted ({type(exc).__name__})", ""]
+    lines = waiting_lines(counts)
+    return [*lines, ""] if lines else []
+
+
 def build_digest() -> tuple[str, str]:
     """Build the digest email subject and body.
 
@@ -207,6 +229,7 @@ def build_digest() -> tuple[str, str]:
 
     # Body
     sections = [
+        *_waiting_section(),
         f"VNX Nightly Digest — {date_str}",
         f"{'=' * 50}",
         "",
@@ -265,11 +288,27 @@ def _read_smtp_pass_from_keychain() -> str:
     return result.stdout.strip()
 
 
+def _record_mail(step: str = "", error: str = "") -> str:
+    """Write the ``digest_email`` beacon and give back the failed step ("" for none)."""
+    from health_beacon import HealthBeacon
+    try:
+        HealthBeacon(Path(PATHS["VNX_DATA_DIR"]), "digest_email", expected_interval_seconds=86400).heartbeat_strict(
+            status="fail" if step else "ok", details={"step": step, "error": error} if step else {})
+    except OSError as exc:
+        print(f"WARNING: digest_email beacon not written ({type(exc).__name__})", file=sys.stderr)
+    return step
+
+
 def send_email(subject: str, body: str, dry_run: bool = False) -> bool:
+    """True when the digest went out (or the dry run printed it)."""
+    return not deliver(subject, body, dry_run=dry_run)
+
+
+def deliver(subject: str, body: str, dry_run: bool = False) -> str:
     """Send the digest email via SMTP.
 
     Returns:
-        True if sent successfully, False otherwise.
+        "" on success, else the step that failed (a key of EXIT_BY_STEP).
     """
     import config_runtime
     recipient = config_runtime.get("VNX_DIGEST_EMAIL")
@@ -280,10 +319,10 @@ def send_email(subject: str, body: str, dry_run: bool = False) -> bool:
 
     if not recipient:
         print("ERROR: VNX_DIGEST_EMAIL not set", file=sys.stderr)
-        return False
+        return "settings" if dry_run else _record_mail("settings", "recipient_missing")
     if not smtp_pass and not dry_run:
         print("ERROR: VNX_SMTP_PASS not set", file=sys.stderr)
-        return False
+        return _record_mail("settings", "password_missing")
 
     if dry_run:
         print(f"=== DRY RUN ===")
@@ -293,7 +332,7 @@ def send_email(subject: str, body: str, dry_run: bool = False) -> bool:
         print(f"Host: {smtp_host}:{smtp_port}")
         print(f"{'=' * 50}")
         print(body)
-        return True
+        return ""
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
@@ -314,33 +353,41 @@ def send_email(subject: str, body: str, dry_run: bool = False) -> bool:
     )
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+    step = "connect"
     try:
         with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
             server.ehlo()
             server.starttls()
             server.ehlo()
+            step = "login"
             server.login(smtp_user, smtp_pass)
+            step = "send"
             server.send_message(msg)
-        print(f"Digest sent to {recipient}")
-        return True
-    except smtplib.SMTPAuthenticationError:
-        print(
-            "ERROR: SMTP authentication failed. Check VNX_SMTP_PASS (Gmail requires App Password).",
-            file=sys.stderr,
-        )
-        return False
+            step = ""
     except Exception as exc:
-        print(f"ERROR: Failed to send email: {exc}", file=sys.stderr)
-        return False
+        # An error on QUIT after the mail went out leaves step empty. Only the type is
+        # named: the text can hold the address or the answer of the server.
+        if step:
+            kind = type(exc).__name__
+            hint = (" Check VNX_SMTP_PASS (Gmail requires App Password)."
+                    if isinstance(exc, smtplib.SMTPAuthenticationError) else "")
+            print(f"ERROR: digest email failed at {step} ({kind}).{hint}", file=sys.stderr)
+            return _record_mail(step, kind)
+    print("Digest sent")
+    return _record_mail()
 
 
 def main():
     dry_run = "--dry-run" in sys.argv
 
-    subject, body = build_digest()
-    success = send_email(subject, body, dry_run=dry_run)
-
-    return 0 if success else 1
+    try:
+        subject, body = build_digest()
+    except Exception as exc:
+        # No mail goes out, so last night's `ok` may not stay.
+        if not dry_run:
+            _record_mail("build", type(exc).__name__)
+        raise
+    return EXIT_BY_STEP[deliver(subject, body, dry_run=dry_run)]
 
 
 if __name__ == "__main__":

@@ -34,7 +34,8 @@ def _close_args(sd, track_id, *, apply=False, approval_id="", as_json=False):
     )
 
 
-def test_close_dry_run_text_is_pinned(tmp_path, capsys):
+def test_close_dry_run_text_is_pinned(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("VNX_TRACK_CLOSEOUT_GATE", "off")
     sd = _build_db(tmp_path)
     _seed_done_track(sd, "T-a", phase="active")
     assert planning_cli.cmd_objective_close(_close_args(sd, "T-a")) == 0
@@ -42,6 +43,7 @@ def test_close_dry_run_text_is_pinned(tmp_path, capsys):
         f"\nvnx objective close — T-a (project '{PROJECT_ID}')\n\n"
         "  declared=active  derived=done\n"
         "  evidence: completed=1 failed_terminal=0 in_flight=0 pr_ref=- pr_merged=False\n"
+        "  closeout gate off (VNX_TRACK_CLOSEOUT_GATE): no closeout was run\n"
         "  [dry-run] would transition active -> done. "
         "Re-run with --apply --approval-id <id> to write.\n\n"
     )
@@ -56,7 +58,7 @@ def test_close_json_closed_payload_is_pinned(tmp_path, capsys):
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert list(payload) == ["track_id", "project_id", "declared_phase", "derived_status",
-                             "action", "applied", "evidence", "path"]
+                             "action", "applied", "evidence", "path", "closeout_gate"]
     assert payload["action"] == "closed" and payload["applied"] is True
     assert payload["path"] == ["queued", "active", "done"]
     assert payload["declared_phase"] == "done"

@@ -17,7 +17,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 # Ensure scripts/lib is importable regardless of invocation path.
 _LIB_DIR = str(Path(__file__).resolve().parent)
@@ -96,6 +96,11 @@ def _pool_worker_command(
     ]
 
 
+def _worker_env() -> Dict[str, str]:
+    """``bin/vnx`` sets PYTHONSAFEPATH for its own call; a worker, its ``-m`` runner and its agent start without it."""
+    return {name: value for name, value in os.environ.items() if name != "PYTHONSAFEPATH"}
+
+
 def _spawn_via_provider_dispatch(
     project_id: str,
     pool_id: str,
@@ -141,10 +146,10 @@ def _spawn_via_provider_dispatch(
         # Redirect to DEVNULL instead of risking a pipe-buffer deadlock.
         proc = subprocess.Popen(
             cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True,
             cwd=str(worktree_path),
+            env=_worker_env(),
         )
     except OSError as exc:
         return SpawnResult(

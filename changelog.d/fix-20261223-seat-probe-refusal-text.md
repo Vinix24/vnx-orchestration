@@ -1,1 +1,0 @@
-- Seat probe: the refusal that Glob and Grep give on a denied path (`Permission to read <path> has been denied.`) now counts as `refused` instead of `unknown`.

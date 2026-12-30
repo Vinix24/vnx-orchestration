@@ -173,6 +173,7 @@ def _write_report(data_dir: Path, dispatch_id: str, *, valid: bool) -> Path:
     path = data_dir / "unified_reports" / f"{dispatch_id}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_VALID_BODY if valid else _INVALID_BODY, encoding="utf-8")
+    os.utime(path, (4102444800, 4102444800))  # after every start: this attempt's report, not an earlier one's
     return path
 
 

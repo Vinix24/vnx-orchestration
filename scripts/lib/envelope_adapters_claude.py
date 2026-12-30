@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+import builder_guard
+import dispatch_cancel
 from envelope_types import EnvelopeSpec, _AdapterResult
 
 logger = logging.getLogger(__name__)
@@ -140,14 +142,16 @@ def _report_block(spec: EnvelopeSpec) -> str:
 
 CLAUDE_TMPDIR_ENV = "CLAUDE_CODE_TMPDIR"  # Claude Code's own temp dir
 PYTEST_TEMPROOT_ENV = "PYTEST_DEBUG_TEMPROOT"  # pytest reads it before tempfile.gettempdir() for tmp_path
+CLAUDE_ENV_FILE_ENV = "CLAUDE_ENV_FILE"  # Claude Code runs this file before every shell command
 
 
-def _claude_tmp_env(extra_env: Dict[str, str], *, seat: bool) -> Dict[str, str]:
-    """SV-4d (OI-3344): point Claude Code's and pytest's temp dirs at the dispatch TMPDIR; ``{}`` when unset.
+def _claude_tmp_env(extra_env: Dict[str, str], *, seat: bool, dispatch_id: str, state_dir: Path) -> Dict[str, str]:
+    """SV-4d (OI-3344): point every temp dir of a claude spawn at the dispatch TMPDIR; ``{}`` when unset.
 
-    The sandbox gives a claude spawn's tool commands ``TMPDIR=/tmp/claude-<uid>`` whatever the lane
-    passes (measured 2026-12-11). ``CLAUDE_CODE_TMPDIR`` moves Claude Code's own temp dir; it does not
-    move that TMPDIR, so ``PYTEST_DEBUG_TEMPROOT`` moves pytest's ``tmp_path`` trees (SV-4e r1).
+    The sandbox gives tool commands ``TMPDIR=/tmp/claude-<uid>`` whatever ``TMPDIR`` or
+    ``CLAUDE_CODE_TMPDIR`` (Claude Code's own temp dir) says. Only ``CLAUDE_ENV_FILE`` moves it: Claude
+    Code runs that file inside the sandbox before each command (OI-3506, measured 2026-12-28, ADR-100
+    M1). ``PYTEST_DEBUG_TEMPROOT`` moves pytest's ``tmp_path`` trees also without that file (SV-4e r1).
     A panel seat (``seat=True``, an explicit write list) gets nothing: its write boundary is its
     scratch dir alone, and Claude Code adds its own temp dir to the sandbox write list, which would
     widen that boundary to the dispatch TMPDIR. A claude gate seat sandboxes with the builder
@@ -156,7 +160,11 @@ def _claude_tmp_env(extra_env: Dict[str, str], *, seat: bool) -> Dict[str, str]:
     import worktree_location
 
     tmp = extra_env.get(worktree_location.TMPDIR_ENV)
-    return {CLAUDE_TMPDIR_ENV: tmp, PYTEST_TEMPROOT_ENV: tmp} if tmp and not seat else {}
+    if not tmp or seat:
+        return {}
+    env = {CLAUDE_TMPDIR_ENV: tmp, PYTEST_TEMPROOT_ENV: tmp}
+    env_file = worktree_location.write_command_env(dispatch_id, state_dir, tmp)
+    return {**env, CLAUDE_ENV_FILE_ENV: str(env_file)} if env_file else env
 
 
 def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_in_worktree: bool = False,
@@ -197,7 +205,7 @@ def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_
         extra_env["VNX_DISPATCH_PATHS"] = _dp_env
     import worktree_location  # SV-4: the dispatch TMPDIR, made before the spawn; {} when the key is unset
     extra_env.update(worktree_location.dispatch_tmp_env(spec.dispatch_id, extra_env.get("VNX_PROJECT_ID")))
-    extra_env.update(_claude_tmp_env(extra_env, seat=seat))
+    extra_env.update(_claude_tmp_env(extra_env, seat=seat, dispatch_id=spec.dispatch_id, state_dir=spec.state_dir))
     return extra_env
 
 
@@ -320,6 +328,15 @@ def _skill_listing_args() -> List[str]:
     return [_NO_SKILL_LISTING_FLAG]
 
 
+def _stopped_by_lane(result: Any, cancel_request: Optional[Callable], guard: Any) -> Dict[str, Any]:
+    """The result fields of a run the lane itself stopped, on a cancel or on a proven stall (ADR-112); else ``{}``."""
+    if cancel_request and result.cancelled:
+        return {"error": dispatch_cancel.error_text(result.cancelled), "cancelled": result.cancelled}
+    if guard is not None and result.stalled:
+        return {"error": builder_guard.stall_text(result.stalled), "stalled": result.stalled}
+    return {}
+
+
 class ClaudeSubprocessAdapter:
     """Wraps spawn_claude — reuses existing spawn without reimplementation.
 
@@ -335,7 +352,7 @@ class ClaudeSubprocessAdapter:
     def run(
         self,
         spec: EnvelopeSpec,
-        event_writer: Optional[Callable] = None,
+        event_writer: Optional[Callable] = None, cancel_request: Optional[Callable] = None, guard: Optional["builder_guard.BuilderGuard"] = None,  # ADR-112: both from the build lane only, never made here; without a guard both clocks stay
         cwd: Optional[Path] = None, on_spawn: Optional[Callable[[int], None]] = None,
         report_in_worktree: bool = False,  # only a dispatch worktree is collected; panel/review seats keep the store path
         sandbox_allow_write: Optional[Sequence[Path]] = None,  # a panel seat: the sandbox writes exactly these paths (its report scratch dir)
@@ -367,7 +384,7 @@ class ClaudeSubprocessAdapter:
                 # K-4c (ADR-045 §5): hands the caller the child's pid the moment
                 # claude actually spawned, so it can record start-time evidence.
                 extra_env=extra_env, on_spawn=on_spawn,
-                extra_cli_args=cli_args or None,
+                extra_cli_args=cli_args or None, **({"cancel_request": cancel_request} if cancel_request else {}), **({"guard": guard} if guard is not None else {}),
                 sandbox=report_in_worktree or bool(sandbox_allow_write),  # a builder sandboxes with its worktree report path, a seat with an explicit write boundary
                 **({"sandbox_allow_write": list(sandbox_allow_write)} if sandbox_allow_write else {}),
             )
@@ -402,8 +419,10 @@ class ClaudeSubprocessAdapter:
             "spawn_refused": refused if isinstance(refused, str) else None,
         }
 
-        if result.error:
-            return _AdapterResult(status="failure", error=result.error, **common)
+        if stopped := _stopped_by_lane(result, cancel_request, guard):
+            return _AdapterResult(status="failure", **stopped, **common)
+        if error := result.error or common["spawn_refused"]:  # a refused start has no error of its own; the receipt names it
+            return _AdapterResult(status="failure", error=error, **common)
         if result.timed_out:
             return _AdapterResult(status="timeout", timed_out=True, **common)
         if result.stopped_early:

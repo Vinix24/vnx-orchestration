@@ -232,6 +232,79 @@ def test_seat_closes_the_tmp_after_govern_and_teardown(tmp_path, monkeypatch):
     assert out == "text" and calls == ["teardown", "govern", ("tmp", DID)]
 
 
+@pytest.fixture
+def panel_seat(tmp_on, tmp_path, monkeypatch):
+    """``run(report=, govern=)`` runs one claude panel seat whose spawn made its TMPDIR; returns that dir's path.
+
+    The key reads as set only under the pins of the seat's own data dir, as in a project whose store
+    differs from the caller's.
+    """
+    import dispatch_govern
+    import plan_gate_panel
+    from envelope_adapters_claude import ClaudeSubprocessAdapter
+    base, scratch, read = tmp_path / "seat", tmp_path / "scratch", wl.config_runtime.get
+    scratch.mkdir()
+    monkeypatch.setattr(wl.config_runtime, "get", lambda key, strict=False: read(key, strict)
+                        if os.environ.get("VNX_DATA_DIR") == str(base) else None)
+    monkeypatch.setattr(plan_gate_panel, "_seat_checkout", lambda: tmp_path / "repo")
+
+    def run(*, report: bool, govern=lambda: None):
+        def spawn(self, spec, **kwargs):
+            assert wl.dispatch_tmp_env(spec.dispatch_id, "proj")["TMPDIR"] == str(tmp_on / DID)
+            if report:
+                (scratch / f"{DID}.md").write_text("the review")
+            return SimpleNamespace(returncode=0, completion_text="", status="success", error=None)
+
+        def governed(*args, **kwargs):
+            assert (tmp_on / DID).is_dir(), "the directory goes only after the report and the receipt"
+            govern()
+
+        monkeypatch.setattr(ClaudeSubprocessAdapter, "run", spawn)
+        monkeypatch.setattr(dispatch_govern, "govern", governed)
+        return plan_gate_panel._run_claude_headless_seat(
+            dispatch_id=DID, model="opus", instruction="x", role="plan-reviewer", base=base,
+            timeout_seconds=60, scratch=scratch)
+
+    return run
+
+
+def test_panel_seat_with_a_report_removes_its_tmp(panel_seat, tmp_on):
+    assert panel_seat(report=True) == "the review"
+    assert not (tmp_on / DID).exists()
+
+
+def test_panel_seat_without_a_readable_report_removes_its_tmp(panel_seat, tmp_on):
+    with pytest.raises(RuntimeError, match="no report for"):
+        panel_seat(report=False)
+    assert not (tmp_on / DID).exists()
+
+
+def test_panel_seat_keeps_its_tmp_when_govern_raises(panel_seat, tmp_on):
+    def broken():
+        raise OSError("ledger unwritable")
+
+    with pytest.raises(OSError, match="ledger unwritable"):
+        panel_seat(report=True, govern=broken)
+    assert (tmp_on / DID).is_dir()
+
+
+def test_panel_seat_outcome_survives_a_failed_close(panel_seat, tmp_on, monkeypatch, caplog):
+    import shutil
+    monkeypatch.setattr(shutil, "rmtree", lambda path: (_ for _ in ()).throw(OSError("busy")))
+    assert panel_seat(report=True) == "the review"
+    assert (tmp_on / DID).is_dir() and "kept: error: busy" in caplog.text
+
+
+def test_panel_seat_in_a_worktree_reads_the_process_record_of_the_main_checkout(panel_seat, tmp_on, tmp_path, monkeypatch):
+    import plan_gate_panel
+    checkout = tmp_path / "repo" / ".vnx-data" / "worktrees" / "dispatch-caller"
+    checkout.mkdir(parents=True)
+    monkeypatch.setattr(plan_gate_panel, "_seat_checkout", lambda: checkout)
+    _registry(tmp_path / "repo", DID, {}).write_text("{corrupt")  # liveness unmeasurable: the dir must stay
+    assert panel_seat(report=True) == "the review"
+    assert (tmp_on / DID).is_dir()
+
+
 # ── r1 on #3401: ownership before deletion in a root several projects share ──
 
 @pytest.fixture

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -205,3 +206,142 @@ def test_inbox_answer_prints_decision(env, capsys):
     out = capsys.readouterr().out
     assert rc == 0 and f"decision B-20" in out and f"in {log}/besluiten.ndjson" in out
     assert len(_lines(log)) == 1
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
+                   check=True, capture_output=True)
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch):
+    """A stand-in home with two registered checkouts, and a stand-in for the folder of the code."""
+    import project_root
+    home, dirs = tmp_path / "home", {n: tmp_path / n for n in ("proj-a", "proj-b", "code", "state")}
+    for d in (home / ".vnx", *dirs.values()):
+        d.mkdir(parents=True)
+    for name in ("proj-a", "proj-b"):
+        _git(dirs[name], "init", "-q")
+        (dirs[name] / ".gitignore").write_text("daily-log/\n")
+        (dirs[name] / ".vnx-project-id").write_text(name + "\n")
+    entries = [{"project_id": n, "path": str(dirs[n])} for n in ("proj-a", "proj-b")]
+    (home / ".vnx" / "projects.json").write_text(json.dumps({"projects": entries}))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+    monkeypatch.setattr(project_root, "resolve_project_root", lambda *_: dirs["code"])
+    return dirs, home
+
+
+def _answer(dirs, capsys, *flags, project="proj-a", ref="new"):
+    pid = oq.open_point(project, bron=8, ref=f"antwoord:{ref}", vraag="Vraag?", sluit_bij="x", opened_by="t",
+                        state_dir=dirs["state"])["point_id"]
+    rc = inbox_cli.main([*flags, "--state-dir", str(dirs["state"]), "answer", pid, "--quote", "Ja."])
+    assert rc == 0 and [a["point_id"] for a in oq.answers(project, state_dir=dirs["state"])][-1] == pid
+    return capsys.readouterr()
+
+
+def test_answer_lands_in_the_project_that_asked(two, monkeypatch, capsys):
+    dirs, _ = two
+    monkeypatch.chdir(dirs["proj-a"])
+    _answer(dirs, capsys)
+    assert not (dirs["code"] / "daily-log").exists()
+    assert len(_lines(dirs["proj-a"] / "daily-log")) == 1
+
+
+def test_project_id_flag_from_another_project(two, monkeypatch, capsys):
+    dirs, _ = two
+    monkeypatch.chdir(dirs["proj-b"])
+    _answer(dirs, capsys, "--project-id", "proj-a")
+    assert len(_lines(dirs["proj-a"] / "daily-log")) == 1
+    assert not (dirs["proj-b"] / "daily-log").exists() and not (dirs["code"] / "daily-log").exists()
+
+
+def test_worktree_lands_in_the_checkout(two, monkeypatch, capsys, tmp_path):
+    dirs, _ = two
+    _git(dirs["proj-a"], "add", ".gitignore", ".vnx-project-id")
+    _git(dirs["proj-a"], "commit", "-qm", "init")
+    _git(dirs["proj-a"], "worktree", "add", "-q", str(tmp_path / "wt"))
+    monkeypatch.chdir(tmp_path / "wt")
+    _answer(dirs, capsys)
+    assert len(_lines(dirs["proj-a"] / "daily-log")) == 1 and not (tmp_path / "wt" / "daily-log").exists()
+
+
+@pytest.mark.parametrize("marker", ["proj-a", "proj-b", None])
+def test_unregistered_project(two, monkeypatch, capsys, marker):
+    dirs, home = two
+    (home / ".vnx" / "projects.json").write_text('{"projects": []}')
+    here = dirs["proj-a"]
+    if marker is None:
+        (here / ".vnx-project-id").unlink()
+    else:
+        (here / ".vnx-project-id").write_text(marker + "\n")
+    (here / "sub").mkdir()
+    monkeypatch.chdir(here / "sub")
+    err = _answer(dirs, capsys, "--project-id", "proj-a").err
+    assert not (dirs["code"] / "daily-log").exists()
+    if marker == "proj-a":
+        assert len(_lines(here / "daily-log")) == 1 and not err
+    else:
+        assert "decision not recorded: no checkout of project 'proj-a'" in err and not (here / "daily-log").exists()
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_register_git_does_not_ignore(two, monkeypatch, capsys, broken):
+    """broken: git cannot answer (exit 128), which counts as not ignored."""
+    dirs, _ = two
+    here = dirs["proj-a"]
+    monkeypatch.chdir(here)
+    (here / ".gitignore").write_text("" if not broken else "daily-log/\n")
+    head = (here / ".git" / "HEAD").read_text()
+    if broken:
+        (here / ".git" / "HEAD").write_text("broken")
+    err = _answer(dirs, capsys, ref="one").err
+    assert "this file must be ignored first" in err and not (here / "daily-log").exists()
+    (here / ".git" / "HEAD").write_text(head)
+    (here / ".gitignore").write_text("daily-log/besluiten.ndjson\n")
+    out = _answer(dirs, capsys, ref="two").out
+    assert len(_lines(here / "daily-log")) == 2 and "2 decisions written" in out
+
+
+def test_older_answers_are_written_and_counted(two, monkeypatch, capsys):
+    dirs, _ = two
+    monkeypatch.chdir(dirs["proj-a"])
+    for ref in ("a", "b", "c"):
+        pid = oq.open_point("proj-a", bron=8, ref=f"antwoord:{ref}", vraag="Vraag?", sluit_bij="x", opened_by="t",
+                            state_dir=dirs["state"])["point_id"]
+        oq.append_line("proj-a", "answer", {"point_id": pid, "citaat": "Ja.", "vastgelegd_door": "T0"},
+                       state_dir=dirs["state"])
+    out = _answer(dirs, capsys).out
+    assert len(_lines(dirs["proj-a"] / "daily-log")) == 4 and "4 decisions written" in out
+
+
+def test_failure_line_names_the_reason(two, monkeypatch, capsys):
+    dirs, _ = two
+    monkeypatch.chdir(dirs["proj-a"])
+    (dirs["proj-a"] / "daily-log").write_text("a file, not a folder")
+    err = _answer(dirs, capsys).err
+    assert "decision not recorded: FileExistsError: " in err and "File exists" in err
+
+
+@pytest.mark.parametrize("marker,here,seen", [
+    ("proj-b", "code", "carries project id 'proj-b'"),
+    ("proj-b", "proj-a", "carries project id 'proj-b'"),
+    (None, "proj-a", "has no valid .vnx-project-id"),
+    ("not a valid id!", "proj-a", "has no valid .vnx-project-id"),
+])
+def test_registered_path_without_the_marker_of_the_project(two, monkeypatch, capsys, marker, here, seen):
+    """proj-b: proj-a is registered on the folder of proj-b; else the registered folder itself lacks the marker."""
+    dirs, home = two
+    registered = dirs["proj-b" if marker == "proj-b" else "proj-a"]
+    if marker is None:
+        (registered / ".vnx-project-id").unlink()
+    else:
+        (registered / ".vnx-project-id").write_text(marker + "\n")
+    (home / ".vnx" / "projects.json").write_text(
+        json.dumps({"projects": [{"project_id": "proj-a", "path": str(registered)}]}))
+    monkeypatch.chdir(dirs[here])
+    err = _answer(dirs, capsys, "--project-id", "proj-a").err
+    assert f"decision not recorded: registered path {registered} {seen}, expected 'proj-a'" in err
+    assert not any((dirs[n] / "daily-log").exists() for n in ("proj-a", "proj-b", "code"))

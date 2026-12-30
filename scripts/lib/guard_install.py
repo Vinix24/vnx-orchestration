@@ -69,7 +69,9 @@ GUARD_EVENTS: Tuple[Tuple[str, str], ...] = (
 )
 BELL_HOOK = "agent_message_bell_hook.sh"
 BELL_USER_MARK = 'SCOPE="${2:-}"'  # the line in the hook that reads the second word, `user`
-BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"))
+BELL_MOVED_MARK = "| moved"  # the usage line of a hook that knows `moved`
+BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"),
+               ("PreToolUse", "send"), ("CwdChanged", "moved"))
 STATE_OK = "ok"
 STATE_DIFFERS = "differs"
 STATE_MISSING = "missing"
@@ -165,11 +167,12 @@ def is_bell_hook(hook: object) -> bool:
 
 
 def _bell_group(event: str, word: str) -> dict:
-    """The project's group for this event; not through the shim, which maps the waking exit 2 to 1."""
+    """The group for this event, as the project settings have it (``send`` has no project entry); not through
+    the shim, which maps the waking exit 2 to 1."""
     command = (f"bash -c 'f=\"$HOME/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}\"; "
                f"[ ! -f \"$f\" ] || [ ! -r \"$f\" ] || exec bash \"$f\" {word} user'")
     hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
-    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged" else {"matcher": "", "hooks": [hook]})
+    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged" else {"matcher": "SendMessage" if word == "send" else "", "hooks": [hook]})
 
 
 class EntrySet(NamedTuple):
@@ -589,28 +592,36 @@ def resolve_accounts(home: Path, config_dirs: List[str]) -> List[Path]:
     return accounts
 
 
+def _has_guard(account: Path) -> bool:
+    """All three entries in their exact form. An unreadable settings file counts as no."""
+    try:
+        _, settings = read_settings(settings_path(account))
+    except GuardInstallError:
+        return False
+    return all(state == STATE_OK for state in entry_states(settings).values())
+
+
 def guard_installed_anywhere(home: Path) -> bool:
-    """True when at least one account has all three entries in their exact form (the same
-    discovery and entry check the install uses). An unreadable settings file counts as no."""
-    for account in discover_accounts(home):
-        try:
-            _, settings = read_settings(settings_path(account))
-        except GuardInstallError:
-            continue
-        if all(state == STATE_OK for state in entry_states(settings).values()):
-            return True
-    return False
+    """True when at least one account has the guard (same discovery and entry check as the
+    install)."""
+    return any(_has_guard(account) for account in discover_accounts(home))
 
 
 def missing_guard_notice(home: Path) -> Optional[str]:
     """One line for `vnx init` and `vnx regen-settings`: the templates no longer register the
-    T0 guard, so a machine where no account has the user-level one runs T0 without it. None
-    when an account has it, or when there is no account to install it in."""
-    if not discover_accounts(home) or guard_installed_anywhere(home):
+    T0 guard, so an account without the user-level one runs T0 without it. It names those
+    accounts when others have the guard. None when all have it, or there is no account."""
+    accounts = discover_accounts(home)
+    without = [account for account in accounts if not _has_guard(account)]
+    if not without:
         return None
-    return ("T0 context guard: no Claude Code account on this machine has the user-level guard, "
-            "and project settings no longer register it. Run `vnx guard install` (check with "
-            "`vnx guard check`).")
+    if len(without) == len(accounts):
+        who = "no Claude Code account on this machine has the user-level guard"
+    else:
+        folders = ", ".join(f"~/{account.name}" for account in without)
+        who = f"these Claude Code accounts have no user-level guard: {folders}"
+    return (f"T0 context guard: {who}, and project settings no longer register it. Run "
+            "`vnx guard install` (check with `vnx guard check`).")
 
 
 def _bell_problems(home: Path) -> List[str]:
@@ -622,8 +633,8 @@ def _bell_problems(home: Path) -> List[str]:
         return [f"{BELL_HOOK} is missing: {hook}"]
     except (OSError, UnicodeDecodeError) as exc:
         return [f"{BELL_HOOK} cannot be read ({type(exc).__name__}): {hook}"]
-    if BELL_USER_MARK not in text:
-        return [f"this version of {BELL_HOOK} does not know the user level, "
+    if BELL_USER_MARK not in text or BELL_MOVED_MARK not in text:
+        return [f"this version of {BELL_HOOK} does not know the user level or `moved`, "
                 f"a newer release has to be in current: {hook}"]
     return []
 

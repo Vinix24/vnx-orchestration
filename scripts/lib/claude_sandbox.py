@@ -3,7 +3,9 @@
 One function, :func:`build_sandbox`, returns the ``sandbox`` settings block and the matching
 ``--disallowedTools`` deny rules for a dispatch. :func:`apply_to_argv` merges them into the
 claude argv so it carries exactly one ``--settings``. A platform without a measured sandbox
-refuses with ``lane_unsandboxed``: there is no fallback and no ``warn`` mode.
+refuses with ``lane_unsandboxed``: there is no fallback and no ``warn`` mode. The settings also hold
+the spawn guard, from this fabric and not from the worktree; a guard that does not work refuses with
+``builder_guard_missing``.
 """
 from __future__ import annotations
 
@@ -11,7 +13,10 @@ import fnmatch
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
@@ -21,6 +26,11 @@ from load_deepseek_key import provider_env_file_path
 from review_read_deny import private_deny, read_deny
 
 REASON_UNSANDBOXED = "lane_unsandboxed"
+REASON_GUARD_MISSING = "builder_guard_missing"
+GUARD_SCRIPT, GUARD_DETECTOR = "pretooluse_block_raw_claude_spawn.sh", "pretooluse_spawn_detector.py"
+GUARD_HOOK_TIMEOUT = 5  # seconds, as in .claude/settings.json
+GUARD_CHECK_LIMIT = 10  # seconds for each command of the check before a start
+_GUARD_CHECKS = (("codex exec vnx-guard-check", "deny"), ("git status", None))  # a Bash command and the answer it needs
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
 DATA_VOLUME = "/System/Volumes/Data"  # macOS: ``/<path>`` and this prefix plus ``/<path>`` are one folder
@@ -40,6 +50,12 @@ class LaneUnsandboxed(RuntimeError):
     reason = REASON_UNSANDBOXED
 
 
+class BuilderGuardMissing(LaneUnsandboxed):
+    """The spawn guard of the lane is not there or does not work; ``reason`` is ``builder_guard_missing``."""
+
+    reason = REASON_GUARD_MISSING
+
+
 @dataclass(frozen=True)
 class Sandbox:
     settings: Dict[str, Any]
@@ -55,6 +71,48 @@ def preflight() -> None:
     if not _probe_sandbox():
         raise LaneUnsandboxed(
             f"{REASON_UNSANDBOXED}: needs macOS and {SANDBOX_EXEC}; platform={sys.platform}")
+
+
+def _guard_path(name: str) -> Path:
+    """A guard file of the fabric this process runs from, never of the worktree: a builder can change that one."""
+    return Path(__file__).resolve().parents[1] / "hooks" / name
+
+
+def _guard_command() -> str:
+    """The hook command. Claude Code reads only exit 2 as a refusal, so every other failure becomes 2."""
+    return f"VNX_GUARD_FAIL_CLOSED=1 bash {shlex.quote(str(_guard_path(GUARD_SCRIPT)))} || exit 2"
+
+
+def _guard_answer(bash_command: str) -> Optional[str]:
+    """What the hook command decides on ``bash_command``: ``None`` for no objection, else its ``permissionDecision``.
+
+    The detector logs a refusal in the data dir; a scratch one keeps the check out of the real log."""
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": bash_command}}
+    with tempfile.TemporaryDirectory(prefix="vnx-guard-check-") as scratch:
+        done = subprocess.run(["/bin/sh", "-c", _guard_command()], input=json.dumps(payload), text=True,
+                              capture_output=True, timeout=GUARD_CHECK_LIMIT,
+                              env={**os.environ, "VNX_DATA_DIR": scratch, "VNX_DATA_DIR_EXPLICIT": "1"})
+    if done.returncode != 0:
+        raise ValueError(f"exit {done.returncode}: {done.stderr.strip()[-200:]}")
+    return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] if done.stdout.strip() else None
+
+
+def _check_guard() -> None:
+    """Raise :class:`BuilderGuardMissing` unless the guard is readable, refuses a spawn and allows a harmless command."""
+    for path in (_guard_path(GUARD_SCRIPT), _guard_path(GUARD_DETECTOR)):
+        try:
+            with open(path, "rb"):
+                pass
+        except OSError as exc:
+            raise BuilderGuardMissing(f"{REASON_GUARD_MISSING}: cannot read {path}: {exc}") from exc
+    for bash_command, needed in _GUARD_CHECKS:
+        try:
+            answer = _guard_answer(bash_command)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            raise BuilderGuardMissing(f"{REASON_GUARD_MISSING}: no answer on {bash_command!r}: {exc}") from exc
+        if answer != needed:
+            raise BuilderGuardMissing(
+                f"{REASON_GUARD_MISSING}: the guard answers {answer!r} on {bash_command!r}, needed {needed!r}")
 
 
 def _entries_except(directory: Path, keep: Set[Path], unlisted_ok: bool = False) -> List[Path]:
@@ -190,12 +248,13 @@ def _tmp_dir(dispatch_id: str, project_id: Optional[str] = None) -> Optional[str
 
 def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path] = None,
                   project_id: Optional[str] = None, allow_write: Optional[Sequence[Path]] = None) -> Sandbox:
-    """The sandbox block and deny rules of one dispatch; raises :class:`LaneUnsandboxed`.
+    """The sandbox block, spawn guard and deny rules of one dispatch; raises :class:`LaneUnsandboxed`.
 
     ``allow_write`` (a panel seat) is the whole write boundary: exactly those resolved paths, no cwd,
     no git common dir, no tmp dir. ``None`` keeps the builder boundary. Claude Code adds the shared temp
     folder to both; ``denyWrite`` takes the folders of other sessions out again (a deny wins)."""
     preflight()
+    _check_guard()
     if allow_write is not None:
         if not allow_write:
             raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: allow_write is empty")
@@ -213,7 +272,9 @@ def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path]
         "credentials": {"mode": "deny", "envVars": [{"name": name, "mode": "deny"} for name in _env_deny_names()]},
         "filesystem": {"denyRead": denied, "allowWrite": sorted(set(writable)), "denyWrite": other_session_paths()},
         "network": {"allowedDomains": []},
-    }}
+    }, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": _guard_command(), "timeout": GUARD_HOOK_TIMEOUT}]}]},
+        "disableAllHooks": False}  # the project's own settings file could set it, and that would drop the guard
     # Edit rules cover every file-editing tool, Write(...) rules are ignored (OI-3146).
     # The folders of other sessions get no Read rule. ``_path_rules`` adds ``/**``; the ``*`` stays a ``*``.
     edit_only = _path_rules(("Edit",), [str(shared_temp_dir() / name) for name in ("-*", "s")])
@@ -260,8 +321,21 @@ def _parse_settings(value: str) -> Dict[str, Any]:
     return parsed
 
 
+def _merge_settings(merged: Dict[str, Any], new: Dict[str, Any]) -> None:
+    """``new`` over ``merged``; only ``hooks`` adds up: the groups of both stay, per event."""
+    hooks = dict(merged.get("hooks", {}))
+    added = new.get("hooks", {})
+    if not isinstance(added, dict) or not all(isinstance(groups, list) for groups in added.values()):
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: --settings hooks is not an object of lists")
+    for event, groups in added.items():
+        hooks[event] = hooks.get(event, []) + groups
+    merged.update(new)
+    if hooks:
+        merged["hooks"] = hooks
+
+
 def apply_to_argv(extra_cli_args: Optional[Sequence[str]], sandbox: Sandbox) -> List[str]:
-    """``extra_cli_args`` with every ``--settings`` (both forms) merged into one, sandbox block last."""
+    """``extra_cli_args`` with every ``--settings`` (both forms) merged into one: hooks add up, else the lane's block is last."""
     rest: List[str] = []
     merged: Dict[str, Any] = {}
     args = list(extra_cli_args or [])
@@ -271,15 +345,15 @@ def apply_to_argv(extra_cli_args: Optional[Sequence[str]], sandbox: Sandbox) -> 
         if a == "--settings":
             if i + 1 >= len(args):
                 raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: --settings has no value")
-            merged.update(_parse_settings(args[i + 1]))
+            _merge_settings(merged, _parse_settings(args[i + 1]))
             i += 2
         elif a.startswith("--settings="):
-            merged.update(_parse_settings(a[len("--settings="):]))
+            _merge_settings(merged, _parse_settings(a[len("--settings="):]))
             i += 1
         else:
             rest.append(a)
             i += 1
-    merged.update(sandbox.settings)
+    _merge_settings(merged, sandbox.settings)
     return rest + ["--settings", json.dumps(merged, sort_keys=True)]
 
 

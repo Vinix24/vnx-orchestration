@@ -1,16 +1,17 @@
-"""Content check before a review gate, plan gate or panel seat starts (ADR-117 decision 3): classes ``client`` and ``personal``."""
-import os
+"""Content check before a review gate, plan gate or panel seat starts (ADR-117 decision 3): the rules of ``content_class.work_refusal``."""
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
+import client_name_check as names
 import content_class as cc
 import provider_switch as ps
+from content_observed import record_content_observed
 from review_read_deny import REASON as _READ_DENY, ReadDenyUnavailable, checked_boundary
 from vnx_paths import project_id_from_state_dir, resolve_paths
 
 REASON = "content_class_provider"
-DIFF = "diff"  # the text holds a diff of the project: a path it names is not its content. Any other kind is strict.
+DIFF = "diff"  # the text holds a diff of the project: a path it names is not its content, a client domain is. Any other kind is strict.
 REJECT_CODE = f"REJECT [{REASON}]"  # in the refusal line of a ``provider_dispatch`` child, which its parent reads back
 _ADVICE = "use a Claude or local seat; for a client project the operator chooses the reviewer"
 
@@ -38,32 +39,26 @@ def _boundary() -> cc.Boundary:
         raise ReadDenyUnavailable(cc._rule_rows(data, "provider_work_rules", cc._provider_work_row)[1] or "it changed or is no file")
     return boundary
 
-def _closed(provider: str, text: str, kind: Optional[str], project_id: Optional[str], root: Path, boundary: cc.Boundary) -> Optional[tuple]:
-    """(class, source) of what closes this provider, or None. Raises on an input that cannot be read or resolved."""
-    if not isinstance(text, str): raise TypeError("no text")
-    if boundary.canary_token and boundary.canary_token in text:
-        return cc.PERSONAL, cc.SRC_CANARY
-    places = [cc._folded(place) for place in (Path(os.path.abspath(root)), Path(root).resolve(strict=True))]
-    roots = [*((cc.PERSONAL, r) for r in boundary.personal_roots), *((cc.CLIENT, r) for r in boundary.client_roots), *boundary.written_roots]
-    under = {cls for cls, r in roots if any(cc._under(place, cc._folded(r)) for place in places)}
-    if cc.PERSONAL in under:
-        return cc.PERSONAL, cc.SRC_PERSONAL_ROOT
-    ids = {project_id, cc.classify_path(root, boundary, quiet=True).project_id} - {None, ""}
-    if not ids: raise LookupError("no project id")
-    for pid in ids:  # an exception opens exactly its own project id
-        client = cc._folded(Path(pid)) in {cc._folded(Path(item)) for item in boundary.client_project_ids}
-        opened = {cc._family(name) for name in cc.allowed_exception_providers(pid, boundary)} - {None}
-        if (client or cc.CLIENT in under) and cc._family(provider) not in opened:
-            return cc.CLIENT, cc.SRC_CLIENT_PROJECT_ID if client else cc.SRC_CLIENT_ROOT
-    named = None if kind == DIFF else next(cc._text_origins(text, boundary), None)
-    return named and (named.cls, named.source)
+def _client_domain_refusal(provider: str, text: str, project_id: Optional[str], boundary: cc.Boundary) -> Optional[str]:
+    """Why the full text, a diff too, may not leave: it holds a client domain, or a list cannot be used. Never names a domain."""
+    problem = boundary.client_name_lists_error
+    if not problem and boundary.client_name_lists is None:
+        return names.notice_absent()
+    try:
+        found = 0 if problem else names.client_places(text, names.load_names(boundary.client_name_lists))
+    except names.NameListUnusable as exc:
+        problem = str(exc)
+    if problem:
+        return cc._content_line(cc.UNKNOWN, provider, project_id, "client_name_list_unusable",
+                                f"a list of client_name_lists cannot be used ({problem}); the operator repairs it; until then use a Claude or local seat")
+    return cc._content_line(cc.CLIENT, provider, project_id, "client_domain_in_text", f"places={found}") if found else None
 
 def review_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path], kind: Optional[str] = None,
-                   boundary: Optional[cc.Boundary] = None) -> Optional[str]:
+                   boundary: Optional[cc.Boundary] = None, observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
     """Why ``provider`` may not start on ``text`` (masked; never the text or a path), or None. Never raises: an exception refuses.
-    ``project_root`` None is the project of this process. AO-1b replaces this body by a call to ``work_refusal``."""
+    ``project_root`` None is the project of this process. ``work_refusal`` holds the rules; ``observed`` is passed on to it."""
     try:
-        if is_inside(provider): return None
+        if is_inside(provider) or cc._family(provider) == ps.TOOLING: return None
         boundary = boundary or _boundary()
         if boundary.file_state == "missing":
             if not cc._unconfigured_notice_given:
@@ -72,15 +67,23 @@ def review_refusal(provider: str, *, text: str, project_id: Optional[str], proje
             return None
         if boundary.file_state != "good": raise ReadDenyUnavailable("a malformed key")
         project_root = project_root or Path(resolve_paths()["PROJECT_ROOT"])
-        cls, source, advice = *(_closed(provider, text, kind, project_id, project_root, boundary) or (None, None)), _ADVICE
+        if not isinstance(text, str): raise TypeError("no text")
+        if refusal := _client_domain_refusal(provider, text, project_id, boundary): return refusal
+        if kind == DIFF and not (boundary.canary_token and boundary.canary_token in text): text = ""
+        return cc.work_refusal(provider, text=text, project_id=project_id, project_root=project_root, boundary=boundary, observed=observed)
     except ReadDenyUnavailable as exc:
         cls, source, problem = cc.UNKNOWN, "boundary_file_unusable", str(exc).removeprefix(f"{_READ_DENY}: ")
         advice = f"the content boundary file exists but cannot be used ({problem}); the operator repairs it; until then use a Claude or local seat"
     except Exception as exc:  # fail closed: a check that cannot decide refuses
         cls, source, advice = cc.UNKNOWN, f"check_failed:{type(exc).__name__}", f"the content could not be checked; {_ADVICE}"
-    return cc._content_line(cls, provider, project_id, source, advice) if cls else None
+    return cc._content_line(cls, provider, project_id, source, advice)
 
-def require(provider: str, text: str, *, state_dir: Path, project_root: Optional[Path] = None, kind: Optional[str] = None) -> None:
-    """Right before a start: raise ``ContentRefused`` when ``provider`` may not get ``text``. ``state_dir`` names the project."""
-    reason = review_refusal(provider, text=text, project_id=project_id_from_state_dir(state_dir), project_root=project_root, kind=kind)
+def require(provider: str, text: str, *, state_dir: Path, project_root: Optional[Path] = None, kind: Optional[str] = None,
+            start_id: Optional[str] = None) -> None:
+    """Right before a start: raise ``ContentRefused`` when ``provider`` may not get ``text``. ``state_dir`` names the project.
+    ``start_id``: this is the last check before the start, so work that ``observe`` lets through gets its ledger line."""
+    project_id, seen = project_id_from_state_dir(state_dir), []
+    reason = review_refusal(provider, text=text, project_id=project_id, project_root=project_root, kind=kind, observed=lambda *found: seen.append(found))
     if reason: raise ContentRefused(reason)
+    for cls, source in seen if start_id else ():
+        record_content_observed(state_dir, dispatch_id=start_id, project_id=project_id, provider=provider, cls=cls, source=source)

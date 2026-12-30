@@ -32,12 +32,14 @@ if str(_LIB_DIR) not in _sys.path:
     _sys.path.insert(0, str(_LIB_DIR))
 
 from gh_pr_ensure import ensure_pr  # noqa: E402  (thin PR-creation helper, reused not reinvented)
+from publication_guard import push_read, push_refusal, record_push  # noqa: E402
 from ndjson_hash_chain import (  # noqa: E402
     EPOCH_MARKER_TYPE,
     _append_epoch_marker_locked,
     _ledger_locked,
     compute_entry_hash,
     epoch_state,
+    record_anchored_epoch_locked,
     walk_chain,
 )
 from ndjson_hash_chain import verify_chain as _base_verify_chain  # noqa: E402
@@ -764,6 +766,19 @@ def _seal_branch_name(identity: str, epoch: int) -> str:
     return f"chain-origin-seal/{safe_identity}/epoch-{epoch}"
 
 
+def _push_seal_branch(project_root: Path, branch_name: str) -> None:
+    refused, detail, push_args = push_refusal(project_root, branch_name, source=branch_name)
+    if refused:
+        raise RuntimeError(f"git push refused in {project_root}: {refused}: {detail}")
+    try:
+        proc = push_read(project_root, push_args, timeout=30)
+    except subprocess.TimeoutExpired:  # its message holds the whole command line, so only this word goes on
+        raise RuntimeError(f"git push failed in {project_root}: push_timed_out") from None
+    if proc.returncode != 0:
+        raise RuntimeError(f"git push failed in {project_root}: {(proc.stderr or '').strip()[:500]}")
+    record_push(project_root, push_args)
+
+
 def _commit_and_push_anchor(
     project_root: Path,
     base_branch: str,
@@ -822,7 +837,7 @@ def _commit_and_push_anchor(
     _git_run_checked(
         project_root, "commit", "-m", f"chore(chain-origin): seal epoch {epoch} for {identity}"
     )
-    _git_run_checked(project_root, "push", "-u", "origin", branch_name)
+    _push_seal_branch(project_root, branch_name)
 
     pr_result = ensure_pr(
         branch_name,
@@ -886,7 +901,7 @@ def _resume_partial_seal(project_root: Path, base_branch: str, identity: str, ep
     recompute its name and push it.
     """
     branch_name = _seal_branch_name(identity, epoch)
-    _git_run_checked(project_root, "push", "-u", "origin", branch_name)
+    _push_seal_branch(project_root, branch_name)
 
     pr_result = ensure_pr(
         branch_name,
@@ -968,11 +983,11 @@ def seal_and_commit_origin(
         if force_new_epoch or not chaining_active or max_epoch == 0:
             prior_epoch = max_epoch if max_epoch > 0 else None
             new_epoch = max_epoch + 1
-            _append_epoch_marker_locked(ledger_path, new_epoch)
+            _append_epoch_marker_locked(ledger_path, new_epoch, anchored=True)
             epoch = new_epoch
             opened_new_epoch = True
         else:
-            epoch = max_epoch
+            epoch = record_anchored_epoch_locked(ledger_path, max_epoch)  # its marker may not have the flag
 
         identity = ledger_identity(project_id, ledger_path, project_data_dir)
         local_existing = _read_local_head_anchor(project_root, anchor_key(identity, epoch))

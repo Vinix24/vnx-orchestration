@@ -2,7 +2,8 @@
 """Project-independent test shard planner (stdlib only, no project paths).
 
 ``plan``: files + N (+ JUnit-XML) -> JSON; greedy on duration, hash for the rest.
-``select-source``: JUnit-XML of the newest green run before a timestamp. A failed
+``select-source``: JUnit-XML of the newest green run before a timestamp
+(``choose-source`` picks the run, ``fetch-source`` downloads it). A failed
 source gives ``"source": "hash"`` plus the reason, exit 0; N < 1 or no files exit 2.
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Sequence
@@ -159,25 +161,42 @@ def _artifact_present(api: ApiCaller, repo: str, run_id: int, artifact: str) -> 
         raise SourceError(f"artifact {artifact} of run {run_id} is missing or expired")
 
 
-def select_source(repo: str, workflow: str, branch: str, before: str, artifact: str, dest: Path,
-                  api: Optional[ApiCaller] = None, download: Optional[Downloader] = None) -> tuple[int, list[Path]]:
-    call = api or _gh_api
-    fetch = download or _gh_download
+@contextmanager
+def _advisory():
+    """The source is advisory: any failure leaves as a ``SourceError`` with its reason."""
     try:
-        cutoff = _parse_ts(before)
-        run_id = _newest_run_before(call, repo, workflow, branch, cutoff)
-        _artifact_present(call, repo, run_id, artifact)
-        Path(dest).mkdir(parents=True, exist_ok=True)
-        fresh = Path(tempfile.mkdtemp(prefix="download-", dir=str(dest)))  # never XML of an earlier download (OI-2979)
-        fetch(repo, run_id, artifact, fresh)
+        yield
     except SourceError:
         raise
-    except Exception as exc:  # the source is advisory: any failure is a hash fallback with a reason
+    except Exception as exc:
         raise SourceError(f"{type(exc).__name__}: {exc}") from exc
+
+
+def choose_source(repo: str, workflow: str, branch: str, before: str, artifact: str,
+                  api: Optional[ApiCaller] = None) -> int:
+    call = api or _gh_api
+    with _advisory():
+        run_id = _newest_run_before(call, repo, workflow, branch, _parse_ts(before))
+        _artifact_present(call, repo, run_id, artifact)
+    return run_id
+
+
+def fetch_source(repo: str, run_id: int, artifact: str, dest: Path,
+                 download: Optional[Downloader] = None) -> list[Path]:
+    with _advisory():
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        fresh = Path(tempfile.mkdtemp(prefix="download-", dir=str(dest)))  # never XML of an earlier download (OI-2979)
+        (download or _gh_download)(repo, run_id, artifact, fresh)
     xmls = sorted(fresh.rglob("*.xml"))
     if not xmls:
         raise SourceError(f"artifact {artifact} of run {run_id} holds no XML")
-    return run_id, xmls
+    return xmls
+
+
+def select_source(repo: str, workflow: str, branch: str, before: str, artifact: str, dest: Path,
+                  api: Optional[ApiCaller] = None, download: Optional[Downloader] = None) -> tuple[int, list[Path]]:
+    run_id = choose_source(repo, workflow, branch, before, artifact, api)
+    return run_id, fetch_source(repo, run_id, artifact, dest, download)
 
 
 def read_files(spec: str) -> list[str]:
@@ -232,6 +251,29 @@ def _cmd_select(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_choose(args: argparse.Namespace) -> int:
+    """Two ``$GITHUB_OUTPUT`` lines; an empty ``run_id`` with a reason is a valid answer."""
+    run_id, reason = "", ""
+    try:
+        run_id = str(choose_source(args.repo, args.workflow, args.branch, args.before, args.artifact))
+    except SourceError as exc:
+        reason = " ".join(str(exc).split())
+    print(f"run_id={run_id}\nreason={reason}")
+    return 0
+
+
+def _cmd_fetch(args: argparse.Namespace) -> int:
+    """A ``select-source`` output for a run that is already chosen; a failed download is exit 1, no output."""
+    dest = Path(args.dest) if args.dest else Path(tempfile.mkdtemp(prefix="shard-plan-"))
+    try:
+        xmls = fetch_source(args.repo, args.run_id, args.artifact, dest)
+    except SourceError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps({"run_id": args.run_id, "junit": [str(p) for p in xmls], "reason": None}))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -247,6 +289,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         s.add_argument(f"--{name}", required=True)
     s.add_argument("--dest", help="download directory (default: a temp dir)")
     s.set_defaults(func=_cmd_select)
+    c = sub.add_parser("choose-source", help="pick the run of select-source, download nothing")
+    for name in ("repo", "workflow", "branch", "before", "artifact"):
+        c.add_argument(f"--{name}", required=True)
+    c.set_defaults(func=_cmd_choose)
+    f = sub.add_parser("fetch-source", help="download the JUnit-XML of a chosen run")
+    for name in ("repo", "artifact"):
+        f.add_argument(f"--{name}", required=True)
+    f.add_argument("--run-id", type=int, required=True)
+    f.add_argument("--dest", help="download directory (default: a temp dir)")
+    f.set_defaults(func=_cmd_fetch)
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:

@@ -16,20 +16,22 @@ import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
 from collections import namedtuple
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from append_receipt_internals.common import AppendReceiptError
 from append_receipt_internals.lifecycle import end_intent_path, lifecycle_enabled
 from atomic_io import atomic_write_json, atomic_write_text
 from coordination_db import STORE_ABSENT, STORE_UNREADABLE, db_path_from_state_dir, get_connection, store_state
+from identity_block import UNKNOWN, current_account_slot, door_block, routing_fields
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 
@@ -73,6 +75,8 @@ class Handover:
     started_at: str
     role: str
     mode_write: str = MODE_WRITE_OK
+    # The start line as it was written: the end line copies its identity from here (ADR-119 decision 2).
+    start_line: Optional[Dict[str, Any]] = field(default=None, compare=False, repr=False)
 
     @property
     def is_v3(self) -> bool:
@@ -396,9 +400,37 @@ def _spec_deadline_seconds(blob: bytes) -> Optional[int]:
         return None
 
 
+_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # no path and no address fits in it
+
+
+def _requester() -> Dict[str, str]:
+    """Who asked (ADR-119 decision 4): the session and its ADR-090 slot. Without a session both are ``unknown``."""
+    session = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    if not _SESSION_ID_RE.fullmatch(session):
+        return {"requested_by": UNKNOWN, "requested_by_account": UNKNOWN}
+    return {"requested_by": session, "requested_by_account": current_account_slot()}
+
+
+def _start_identity(handover: Handover, identity: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The block of the start line; empty when the door passed nothing, so no field claims what nobody said.
+
+    The key of the line stays the hand-over's own: an absent project is refused, never written as ``unknown``.
+    """
+    if not isinstance(identity, Mapping):
+        if identity is not None:
+            logger.warning("[dispatch_start] identity of %s ignored: %s is no mapping",
+                           handover.dispatch_id, type(identity).__name__)
+        return {}
+    block = door_block(project_id=handover.project_id, dispatch_id=handover.dispatch_id, role=handover.role,
+                       **{name: identity.get(name) for name in ("track_id", "parent_dispatch", "provider", "model")})
+    return {**{name: value for name, value in block.items() if name not in ("project_id", "dispatch_id")},
+            **routing_fields(identity)}
+
+
 def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_file: str | Path,
-                       target_slot: Optional[str], state_dir: Path) -> None:
-    """Write the v3 start line; a ``duplicate`` verdict means another hand-over owns the key."""
+                       target_slot: Optional[str], state_dir: Path,
+                       identity: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """Write the v3 start line and return it; a ``duplicate`` verdict means another hand-over owns the key."""
     # Through the registered facade (governance_receipts loads and registers
     # scripts/append_receipt.py): the internals module alone leaves the
     # ``common.facade`` proxy empty, so ``_prepare_receipt`` would refuse this
@@ -416,7 +448,8 @@ def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_fil
         "attempt": handover.attempt, "role": role, "base_sha": str(base_sha or "").strip(),
         "spec_sha256": spec_sha, "lifecycle_mode": handover.lifecycle_mode,
         "door_pid": handover.door_pid, "door_started_at": handover.door_started_at,
-        "requested_by": f"terminal:{slot}" if slot else f"door:{handover.door_pid}",
+        "requested_target": f"terminal:{slot}" if slot else f"door:{handover.door_pid}",
+        **_requester(), **_start_identity(handover, identity),
     }
     if (deadline_seconds := _spec_deadline_seconds(spec_bytes)) is not None:
         receipt["deadline_seconds"] = deadline_seconds
@@ -425,7 +458,7 @@ def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_fil
     except AppendReceiptError as exc:
         raise StartRefused(exc.code, str(exc)) from exc
     status = getattr(result, "status", None)
-    if status == "appended": return
+    if status == "appended": return receipt  # with the stamps of the append layer
     if status == "duplicate":
         raise StartRefused("start_line_duplicate", f"the append layer already holds a start "
             f"line for (project_id={handover.project_id!r}, dispatch_id={handover.dispatch_id!r}, "
@@ -437,9 +470,13 @@ def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_fil
 def begin(
     *, project_id: str, dispatch_id: str, role: str, base_sha: str, spec_file: str | Path,
     target_slot: Optional[str], state_dir: str | Path,
+    identity: Optional[Mapping[str, Any]] = None,
 ) -> Handover:
     """The hand-over: fix the key, write the start line, then the mode. With ``ledger_lifecycle``
-    off nothing reaches the ledger; with it on, a refusal means no DB mode, slot or spawn."""
+    off nothing reaches the ledger; with it on, a refusal means no DB mode, slot or spawn.
+
+    *identity* is what the door knows from the spec: ``track_id``, ``parent_dispatch``, ``provider``,
+    ``model``, ``task_class``, ``tier_from``, ``tier_to``. ``None`` writes no field of the block."""
     state_path = Path(state_dir)
     door_pid = os.getpid()
     # Only a v3 line needs the door's kernel start time; a legacy fire is never refused
@@ -458,8 +495,9 @@ def begin(
             handover = Handover(project_id=project_id, dispatch_id=dispatch_id, attempt=attempt,
                                 lifecycle_mode=mode, door_pid=door_pid,
                                 door_started_at=door_started, started_at=_now(), role=role)
-            _append_start_line(handover, role=role, base_sha=base_sha, spec_file=spec_file,
-                               target_slot=target_slot, state_dir=state_path)
+            handover = replace(handover, start_line=_append_start_line(
+                handover, role=role, base_sha=base_sha, spec_file=spec_file,
+                target_slot=target_slot, state_dir=state_path, identity=identity))
     else:
         state = read_attempt_state(state_path, project_id, dispatch_id)
         if state.status == ATTEMPT_UNREADABLE:

@@ -78,6 +78,27 @@ align_temp_root()
 _CONFTEST_ISOLATION_TMP = tempfile.mkdtemp(prefix="vnx_conftest_")
 os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
 os.environ["VNX_DATA_DIR"] = _CONFTEST_ISOLATION_TMP
+
+
+def leave_a_closed_home(empty: Path) -> bool:
+    """Give the tests ``empty`` as HOME when ``~/.config/vnx`` exists and may not be read.
+
+    A review seat runs the tests in a sandbox that denies that folder. A claude spawn rightly refuses to start when
+    it cannot list what it has to deny, so more than sixty tests were red there and green in CI, and a real failure
+    among them looked the same (OI-3784). Everywhere else HOME stays what it is.
+    """
+    try:
+        os.listdir(Path.home() / ".config" / "vnx")
+    except PermissionError:
+        (empty / ".config" / "vnx").mkdir(parents=True)
+        os.environ["HOME"] = str(empty)
+        return True
+    except OSError:  # absent or unusable, not denied: HOME stays, so the lane still says what is wrong
+        pass
+    return False
+
+
+leave_a_closed_home(Path(_CONFTEST_ISOLATION_TMP) / "open-home")
 for _env_key, _subdir in _VNX_SUBSYSTEM_DIRS.items():
     os.environ[_env_key] = str(Path(_CONFTEST_ISOLATION_TMP) / _subdir)
 del _env_key, _subdir
@@ -142,6 +163,29 @@ def _install_git_maintenance_guard() -> None:
 
 
 _install_git_maintenance_guard()
+
+
+# A test that replaces ``os.write`` replaces it for the whole process, and the resource tracker
+# of multiprocessing writes to its helper whenever a semaphore of an earlier test is cleaned up.
+# The tracker gets its own copy of the names of ``os``, made before any test runs.
+# A Python whose tracker has no ``os`` is left alone here; test_resource_tracker_isolation.py fails.
+def _isolate_resource_tracker_os() -> None:
+    from multiprocessing import resource_tracker
+
+    if getattr(resource_tracker, "os", None) is os:
+        resource_tracker.os = types.SimpleNamespace(**vars(os))
+
+
+_isolate_resource_tracker_os()
+import env_left_behind  # noqa: E402
+
+# A new entry in the root of the checkout fails the test that made it (FQ-3). Imported
+# here, before every fixture below, so its first listing comes before what they write.
+from checkout_guard import (  # noqa: E402,F401
+    _checkout_stays_clean,
+    pytest_terminal_summary,
+    pytest_testnodedown,
+)
 # ---------------------------------------------------------------------------
 # launchctl shim (OI-1891): no test may mutate the operator's launchd domain
 # ---------------------------------------------------------------------------
@@ -363,6 +407,7 @@ def _repo_python_census_fixture() -> RepoPythonCensus:
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register custom markers used by integration / canary suites."""
+    env_left_behind.register(config)  # names leftover env vars; product writes go back after monkeypatch
     config.addinivalue_line(
         "markers",
         "integration: end-to-end integration tests (slower; opt-in via -m integration)",
@@ -691,10 +736,31 @@ def _vnx_provider_env_file_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyP
 @pytest.fixture(autouse=True)
 def _claude_sandbox_probe_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-100: the sandbox preflight answers yes in every test, so a Linux CI host does not
-    refuse the claude spawns of unrelated tests. tests/test_claude_sandbox.py patches the probe itself."""
+    refuse the claude spawns of unrelated tests. tests/test_claude_sandbox.py patches the probe itself.
+    The guard check starts a shell, which a test that replaces Popen cannot give; tests/test_lane_guard.py runs it."""
     import claude_sandbox
 
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
+    monkeypatch.setattr(claude_sandbox, "_check_guard", lambda: None, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _claude_login_off(monkeypatch: pytest.MonkeyPatch):
+    """OI-3664: no test starts the real CLI or depends on the login of the machine.
+    A test of the module asks for ``real_claude_login``."""
+    import claude_login
+
+    real = claude_login.read
+    off = claude_login.Login("unmeasured", None, "off in tests")
+    monkeypatch.setattr(claude_login, "read", lambda env, *, now, timeout=None: off)
+    return real
+
+
+@pytest.fixture
+def real_claude_login(_claude_login_off, monkeypatch: pytest.MonkeyPatch) -> None:
+    import claude_login
+
+    monkeypatch.setattr(claude_login, "read", _claude_login_off)
 
 
 _REAL_GH_SOURCE: dict = {}
@@ -787,7 +853,7 @@ def _stub_gate_identity_gh_calls(monkeypatch: pytest.MonkeyPatch) -> None:
             isinstance(argv, (list, tuple))
             and len(argv) >= 6
             and list(argv[:3]) == ["gh", "pr", "view"]
-            and ((argv[4] == "--json" and argv[5] in ("headRefOid", "headRefName")) or base_lookup(argv))
+            and ((argv[4] == "--json" and argv[5] in ("headRefOid", "headRefName", "commits")) or base_lookup(argv))
         ):
             return _subprocess.CompletedProcess(list(argv), 1, stdout="", stderr="")
         return real_run(argv, **kwargs)
@@ -1035,6 +1101,15 @@ def _stub_review_risk_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _publication_notice_is_given() -> None:
+    """It is printed once per process, so without this it lands in the output of whichever test comes first."""
+    import contextlib, io
+    with contextlib.suppress(ImportError), contextlib.redirect_stderr(io.StringIO()):
+        import publication_names
+        publication_names._notice_absent()
+
+
 @pytest.fixture()
 def attributed_forge_target(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -1280,7 +1355,7 @@ def _codex_review_scratch_in_tmp(request, tmp_path_factory, monkeypatch):  # ADR
         if module is not None and hasattr(module, "default_scratch_parent"):
             monkeypatch.setattr(module, "default_scratch_parent", lambda project_id, _p=parent: _p)
     monkeypatch.setattr("review_read_deny.shared_temp_folder", lambda: (parent / "shared-temp",))  # tmp_path can be in the real one
-    if request.path.name != "test_codex_seat_connectors.py":  # that file has its own codex; CI has none
+    if request.path.name not in ("test_codex_seat_connectors.py", "test_codex_builder_argv.py"):  # they have their own codex; CI has none
         import codex_review_argv
         monkeypatch.setattr(codex_review_argv, "_mcp_servers", lambda argv, cwd, env: {})
 

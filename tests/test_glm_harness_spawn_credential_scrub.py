@@ -35,7 +35,7 @@ class TestFinalPopenEnvScrub:
         captured = {}
 
         class _FakeProc:
-            pid = 9999
+            pid = 4209999
             returncode = 0
 
             def poll(self):

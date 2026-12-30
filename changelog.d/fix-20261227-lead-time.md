@@ -1,0 +1,1 @@
+- `vnx daily-metrics lead-time` shows where the hours of a project went: builder, review, silent gaps and short gaps (OI-3684).

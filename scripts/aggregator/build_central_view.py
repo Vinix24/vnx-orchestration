@@ -42,6 +42,8 @@ from scripts.aggregator import (
     DEFAULT_REGISTRY_PATH,
 )
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from identity_block import UNKNOWN  # noqa: E402
 LOG = logging.getLogger("vnx.aggregator.build")
 
 SOURCE_DBS = ("quality_intelligence.db", "runtime_coordination.db")
@@ -316,7 +318,8 @@ def build_coordination_events_unified(
             dispatch_id = raw.get("dispatch_id") or ""
             event_type = raw.get("event_type") or raw.get("event", "")
             timestamp = raw.get("timestamp") or ""
-            project_id = raw.get("project_id") or proj.project_id
+            stamped = raw.get("project_id")
+            project_id = proj.project_id if stamped in (None, "", UNKNOWN) else stamped
             payload = {k: v for k, v in raw.items() if k not in (
                 "dispatch_id", "event_type", "timestamp", "project_id", "event",
             )}

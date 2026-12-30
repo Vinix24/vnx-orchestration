@@ -233,3 +233,39 @@ def test_explicit_store_ignores_other_tenant(base_door, tmp_path, monkeypatch):
     path.write_text('{"base_ref": "main"}', encoding="utf-8")
     result = pr_merge._check_dispatch_base_ref(PR, "main", DID, data_dir=other)
     assert result["verdict"] == "GO"
+
+
+ROUND = {"base_ref": f"origin/{PR_DATA['headRefName']}", "work_ref": PR_DATA["headRefName"], "parent_dispatch": "first"}
+
+
+@pytest.mark.parametrize("own,target,ok,said", [
+    ({}, "main", True, ""), ({"work_ref": None, "pr_id": str(PR)}, "main", True, ""), ({}, "release", False, "base_ref_mismatch"),
+    ({"parent_dispatch": None}, "main", True, "could not apply"), ({"parent_dispatch": DID}, "release", True, "could not apply"),  # a cycle ends
+    *(({"parent_dispatch": bad}, "main", False, "unusable parent_dispatch") for bad in (42, 0, [], {})),
+    ({"parent_dispatch": "../first"}, "main", False, "base_ref_unverifiable"), ({"base_ref": "third"}, "main", False, "base_ref_mismatch"),
+    ({"base_ref": None}, "main", False, "base_ref_unverifiable"),
+    *(({"work_ref": None, "pr_id": None, **no_round}, "main", False, "base_ref_mismatch") for no_round in (
+        {}, {"work_ref": 42}, {"work_ref": "other"}, {"pr_id": f"{PR}9"}, {"work_ref": "other", "pr_id": str(PR)})),
+])
+def test_a_round_answers_through_its_parent(base_door, capsys, own, target, ok, said):
+    door, _, calls = base_door
+    stage(door, {**ROUND, **own}), stage(door, {"base_ref": f"origin/{target}"}, dispatch_id="first")
+    assert run() == (pr_merge.EXIT_OK if ok else pr_merge.EXIT_ERROR) and calls == ["merge"] * ok
+    assert said in (err := capsys.readouterr().err) and (said or "WARNING:" not in err)
+
+
+@pytest.mark.parametrize("hops,refused", [(9, True), (10, True), (11, False)])
+def test_at_most_ten_parents_are_followed(tmp_path, base_door, hops, refused):
+    for i in range(hops):
+        stage(base_door[0], {**ROUND, "parent_dispatch": f"d{i + 1}"}, dispatch_id=f"d{i}")
+    stage(base_door[0], {"base_ref": "release"}, dispatch_id=f"d{hops}")
+    assert run(dispatch_id="d0") == (pr_merge.EXIT_ERROR if refused else pr_merge.EXIT_OK)
+
+
+def test_a_round_hides_no_corrupt_parent_or_unreadable_target(base_door):
+    door, data, calls = base_door
+    stage(door, ROUND)
+    stage(door, {}, dispatch_id="first").write_text("{")
+    assert run() == pr_merge.EXIT_ERROR
+    stage(door, {**ROUND, "parent_dispatch": None}), data.update(baseRefName=None)
+    assert run() == pr_merge.EXIT_ERROR and calls == []

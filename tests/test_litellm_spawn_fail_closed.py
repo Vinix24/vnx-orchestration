@@ -70,7 +70,7 @@ class TestLiteLLMSpawnBrokenPipe:
     def test_broken_pipe_returns_failed_result(self):
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -115,7 +115,7 @@ class TestLiteLLMSpawnTimeout:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = -15
             proc.wait = MagicMock(return_value=-15)
             proc.poll = MagicMock(return_value=-15)
@@ -175,7 +175,7 @@ class TestLiteLLMSpawnOnEventStop:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -237,7 +237,7 @@ class TestLiteLLMSpawnNormalCompletion:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -274,7 +274,7 @@ class TestEventWriterFailureLogged:
 
     def _make_proc(self, MockPopen: MagicMock) -> MagicMock:
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 0
         proc.wait = MagicMock(return_value=0)
         proc.poll = MagicMock(return_value=0)
@@ -347,7 +347,7 @@ class TestEventWriterFailureLogged:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)

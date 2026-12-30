@@ -127,7 +127,7 @@ class TestAdapterDelegatesToSpawn:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -175,7 +175,7 @@ class TestEventWriterReceivesAllEvents:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -224,7 +224,7 @@ class TestCompletionText:
 
         with patch("provider_spawns.litellm_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)

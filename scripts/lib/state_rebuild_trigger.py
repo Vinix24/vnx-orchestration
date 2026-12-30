@@ -14,11 +14,12 @@ exercises the spawn itself removes it with ``monkeypatch.delenv``.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
+import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -27,6 +28,9 @@ from event_outcome_semantics import COMPLETION_EVENT_TYPES
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_THROTTLE_SECONDS = 30
+_REQUEST = ".state_rebuild_request"
+_RUN_LOCK = ".state_rebuild_run.lock"
+_ORPHAN_EXTRA_S = 30  # past the limit, a build without a runner ends
 STATE_REBUILD_TRIGGER_ENV = "VNX_STATE_REBUILD_TRIGGER"
 DEFAULT_PINNED_PYTHON = "/opt/homebrew/opt/python@3.12/bin/python3.12"
 
@@ -79,21 +83,48 @@ def _resolve_state_dir() -> Path:
         return _REPO_ROOT / ".vnx-data" / "state"
 
 
-def _reap_and_log_on_failure(proc: "subprocess.Popen[bytes]", state_dir: Path) -> None:
+def setting(key: str, state_dir: Optional[Path] = None, least: int = 0) -> Optional[int]:
+    """Registry value of ``key``; its default when unreadable; None without a registry."""
+    try:
+        import config_registry
+        default = int(config_registry.CONFIG_REGISTRY[key].default)
+    except Exception:
+        return None  # vnx-silent-except: a partial engine still has to build
+    try:
+        import config_runtime
+        value = int(config_runtime.get(key))
+        if value >= least:
+            return value
+        reason = f"{value} is below {least}"
+    except Exception as exc:
+        reason = str(exc)
+    if state_dir is not None:
+        _log_incident(state_dir, f"{key} unreadable ({reason}), using {default}")
+    return default
+
+
+def _reap_and_log_on_failure(
+    proc: "subprocess.Popen[bytes]", state_dir: Path, limit: Optional[int] = None,
+) -> None:
     """Wait for the fired rebuild in the background; leave evidence if it failed.
 
     D1 (poort E): before this, a rebuild fired here had exactly two outcomes
     in the code — throttled, or "fired" (Popen didn't raise) — while a third,
     real outcome existed in practice: fired-and-then-crashed. Popen was
     started with stdout/stderr=DEVNULL and never wait()ed, so a crash inside
-    build_t0_state.py from this path left no trace anywhere. Runs in a daemon
+    build_t0_state.py from this path left no trace anywhere. Runs in the runner's
     thread so the caller stays non-blocking (the whole point of firing this
     under a throttle instead of calling build_t0_state directly) while still
     appending a timestamped incident to the same central log
     build_t0_state_hook.sh uses, once the child actually exits.
     """
     try:
-        rc = proc.wait()
+        rc = proc.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)  # the build leads its own group
+        proc.wait()
+        rc = "timeout"
     except Exception:
         return
     if rc == 0:
@@ -103,18 +134,62 @@ def _reap_and_log_on_failure(proc: "subprocess.Popen[bytes]", state_dir: Path) -
     # means the build raised before a state file could be produced.
     if rc == 1:
         outcome = "built, t0_state.json refreshed, system_health degraded/failed"
+    elif rc == "timeout":
+        outcome = f"build ended at the {limit} s time limit, t0_state.json not refreshed"
     else:
         outcome = "failed build, t0_state.json not refreshed"
+    _log_incident(state_dir, f"(rc={rc}, fired async via state_rebuild_trigger) {outcome}")
+
+
+def _log_incident(state_dir: Path, text: str, name: str = "build_t0_state.err") -> None:
     try:
-        log_path = state_dir.parent / "logs" / "build_t0_state.err"
+        log_path = state_dir.parent / "logs" / name
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "a", encoding="utf-8") as fh:
             fh.write(
-                "===== %s (rc=%s, fired async via state_rebuild_trigger) %s =====\n"
-                % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), rc, outcome)
+                "===== %s %s =====\n"
+                % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), text)
             )
     except OSError:
         pass
+
+
+def _build_once(state_dir: Path, lock_fd: int) -> None:
+    """Run one build. When the runner dies, the build still holds the lock and ends itself."""
+    limit = setting("VNX_STATE_REBUILD_TIMEOUT_S", state_dir, least=1)
+    proc = subprocess.Popen(
+        [_resolve_interpreter(), str(_REPO_ROOT / "scripts" / "build_t0_state.py")],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        pass_fds=(lock_fd,),
+        preexec_fn=None if limit is None else lambda: signal.alarm(limit + _ORPHAN_EXTRA_S),
+    )
+    _reap_and_log_on_failure(proc, state_dir, limit)
+
+
+def _take_request(request: Path) -> bool:
+    try:
+        request.unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _run_builds(state_dir: Path) -> None:
+    """Build while there is a request, unless another runner holds the lock."""
+    request = state_dir / _REQUEST
+    with (state_dir / _RUN_LOCK).open("a+", encoding="utf-8") as lock:
+        while True:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return  # the holder sees the request file
+            while _take_request(request):  # removed BEFORE the build
+                _build_once(state_dir, lock.fileno())
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            if not request.exists():  # else: made between the last look and the release
+                return
 
 
 def maybe_trigger_state_rebuild(
@@ -133,7 +208,7 @@ def maybe_trigger_state_rebuild(
 
     Returns True if rebuild was triggered, False if throttled or on failure.
 
-    ``reaper_out``: when a list is passed, the reaper thread of a fired rebuild
+    ``reaper_out``: when a list is passed, the runner process of a fired rebuild
     is appended to it so the caller (the CLI with ``--wait``) can join it.
 
     Throttle contract:
@@ -177,23 +252,16 @@ def maybe_trigger_state_rebuild(
                     return False
 
             try:
+                (state_dir / _REQUEST).touch()
+                runner = str(_REPO_ROOT / "scripts" / "lib" / "state_rebuild_trigger.py")
                 proc = subprocess.Popen(
-                    [_resolve_interpreter(), str(_REPO_ROOT / "scripts" / "build_t0_state.py")],
+                    [_resolve_interpreter(), runner, "--run", "--state-dir", str(state_dir)],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
                 )
-                # D1 (poort E): reap in the background so a crash on this
-                # fire-and-forget path leaves the same evidence a hook-driven
-                # failure would, without blocking this throttle-guarded call.
-                reaper = threading.Thread(
-                    target=_reap_and_log_on_failure,
-                    args=(proc, state_dir),
-                    daemon=True,
-                )
-                reaper.start()
                 if reaper_out is not None:
-                    reaper_out.append(reaper)
+                    reaper_out.append(proc)
                 # Atomic throttle marker — write ONLY after Popen succeeded
                 tmp = throttle.with_suffix(".tmp")
                 tmp.write_text(str(now), encoding="utf-8")
@@ -212,7 +280,7 @@ __all__ = ["maybe_trigger_state_rebuild", "CRITICAL_EVENTS"]
 # CLI entry for bash hooks (e.g., build_t0_state_hook.sh):
 #   python3 scripts/lib/state_rebuild_trigger.py [--event <type>] [--wait]
 # Without --wait the CLI returns as soon as the build is started (the reaper is
-# a daemon thread that dies with this process). With --wait the process joins
+# the detached --run process, which logs a failure). With --wait the process joins
 # the reaper before it exits, so a failed build still leaves its incident in
 # build_t0_state.err; the SessionStart hook runs it detached for that reason.
 def _main(argv: Optional[list] = None) -> int:
@@ -222,16 +290,29 @@ def _main(argv: Optional[list] = None) -> int:
     parser.add_argument("--event", default="", help="event type (passed as event_type)")
     parser.add_argument("--wait", action="store_true",
                         help="join the reaper so a failed build is logged")
+    parser.add_argument("--run", action="store_true", help="be the runner")
+    parser.add_argument("--state-dir", type=Path, help="state dir of the runner")
     args = parser.parse_args(argv)
+    if args.run:
+        state_dir = args.state_dir or _resolve_state_dir()
+        try:
+            try:  # the build inherits the priority; a refused one never stops it
+                os.nice(setting("VNX_STATE_REBUILD_NICE", state_dir) or 0)
+            except OSError as exc:
+                _log_incident(state_dir, f"priority not lowered: {exc}", "state_rebuild.log")
+            _run_builds(state_dir)
+        except Exception as exc:
+            _log_incident(state_dir, f"rebuild runner failed: {exc!r}")
+        return 0
     reapers: list = []
     maybe_trigger_state_rebuild(event_type=args.event, reaper_out=reapers)
     if args.wait:
         for reaper in reapers:
-            reaper.join()
+            reaper.wait()
     # Always 0, regardless of outcome: a throttled, fired-and-succeeded and
     # fired-and-failed rebuild are not told apart by this exit code. A failed
     # build is logged by _reap_and_log_on_failure (only with --wait does the
-    # CLI process live long enough for that).
+    # CLI process live until then).
     return 0
 
 

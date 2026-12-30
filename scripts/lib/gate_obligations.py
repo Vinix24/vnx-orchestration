@@ -120,6 +120,11 @@ REASON_NO_PR_BRANCH_GONE_UNMEASURED = "no_pr_branch_gone_unmeasured"
 # keeps today's behaviour: the gate may run.
 REASON_DISPATCH_STILL_RUNNING = "dispatch_still_running"
 
+# OI-3660: the dispatch ended as a finished build, its branch is gone, it never
+# had a PR and no usable verdict exists. The obligation stays PENDING: the work
+# was never reviewed. Writer and reader: scripts/gate_obligation_runner.py.
+REASON_BUILD_ENDED_WITHOUT_REVIEW = "build_ended_without_review"
+
 # D2e takeover bookings (writer: scripts/gate_obligation_runner.py, the
 # ``_find_takeover_successor_evidence`` branch): the declared gate never
 # rendered a verdict of its own, but the review-gate takeover chain already

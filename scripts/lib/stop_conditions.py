@@ -68,6 +68,7 @@ if str(_HERE) not in sys.path:
 import main_window  # noqa: E402
 from project_root import resolve_project_root  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
+from identity_block import UNKNOWN  # noqa: E402
 from ledger_end_line import DISPATCH_FINISHED_EVENT_TYPE, end_status  # noqa: E402
 from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E402
 # Load-bearing, unlike the advisory FAILURE_CLASSES cross-check below: this is
@@ -78,6 +79,7 @@ from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E40
 # so importing it keeps this module's standalone-importable contract intact —
 # importing gate_recorder (which pulls the whole receipt stack) would not.
 from failure_classification import GATE_QUOTA_REFUSAL_REASON as QUOTA_REFUSAL_REASON  # noqa: E402
+from failure_classification import GATE_EMPTY_PR_DIFF_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON  # noqa: E402
 # The prefix of the one synthetic blocking entry gate_artifacts adds to a
 # rejection with no blocking finding (OI-1938). Imported, never copied: the
 # literal lives in failure_classification, and gate_artifacts imports it from
@@ -557,7 +559,7 @@ def _provider_attempts(
         if event_type not in _ATTEMPT_EVENT_TYPES:
             continue
         provider = d.get("provider")
-        if not provider:
+        if not provider or (provider == UNKNOWN and event_type == DISPATCH_FINISHED_EVENT_TYPE):  # names no lane
             continue
         if providers is not None and provider not in providers:
             continue
@@ -725,7 +727,7 @@ _INFRA_FAIL_STATUSES = frozenset({"failed", "fail", "unavailable", "not_executab
 _UNBUILT_GATE_REASONS = frozenset({"gate_runner_missing"})
 
 # Reasons that mean "an EXTERNAL, time-boxed condition refused the run" — the
-# provider's quota or credit is spent. Excluded from the streak for the same
+# provider's quota or credit is spent, its model is full, or GitHub's rate limit is hit. Excluded from the streak for the same
 # reason _UNBUILT_GATE_REASONS is, and the reverse of it: a missing runner
 # cannot self-heal by retrying, and a quota refusal heals by ITSELF, at a date
 # the provider usually states out loud.
@@ -743,7 +745,10 @@ _UNBUILT_GATE_REASONS = frozenset({"gate_runner_missing"})
 # gate failing three times for any reason the fabric itself owns still
 # triggers. Only the cause the fabric cannot fix by stopping is excluded, and
 # it is still reported loudly (a non-triggering notice, never a silent skip).
-_EXTERNAL_TRANSIENT_GATE_REASONS = frozenset({QUOTA_REFUSAL_REASON})
+_EXTERNAL_TRANSIENT_GATE_REASONS = frozenset({
+    QUOTA_REFUSAL_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON,
+    GATE_EMPTY_PR_DIFF_REASON,  # the PR has no change; stopping the fabric cannot add one
+})
 
 # A rejection that carries no finding at all (ADR-080 besluit 4) is booked as
 # ``unavailable`` with this reason. It is no verdict, so it is no recurring
@@ -833,10 +838,10 @@ def _classify_gate_record(record: Dict[str, Any]) -> Tuple[str, Optional[FrozenS
     stay distinguishable in the output:
       - gate_runner_missing: the gate was never built, so it cannot recover
         on retry — a standing configuration gap (OI-1693).
-      - a quota refusal: an external, time-boxed condition that recovers BY
-        ITSELF, usually at a date the provider states out loud
-        (D-gate-quota-105245). Halting on it stays broken for exactly as long
-        as the provider's window lasts.
+      - an outside limit (a reviewer's quota refusal, a full model, or
+        GitHub's rate limit): an external, time-boxed condition that recovers BY ITSELF,
+        usually at a stated time (D-gate-quota-105245). Halting on it stays
+        broken for exactly as long as that window lasts.
       - verdict_without_findings: a rejection with zero findings is no
         verdict and no recurring cause (ADR-080 besluit 4); bucket
         ``no_verdict``.
@@ -891,16 +896,17 @@ def _gate_window_result(
 def _excluded_gate_notices(
     check_id: str,
     unbuilt_gate_records: Dict[str, List[Tuple[datetime, Any]]],
-    exhausted_gate_records: Dict[str, List[Tuple[datetime, Any]]],
+    exhausted_gate_records: Dict[str, List[Tuple[datetime, Any, str]]],
     no_verdict_gate_records: Optional[Dict[str, List[Tuple[datetime, Any]]]] = None,
 ) -> List[StopConditionResult]:
     """Loud, non-triggering notices for the records kept out of the streak.
 
     Absence must be loud: a gate requested with no runner on disk is a
     standing configuration gap, not a recurring failure (OI-1693). Same shape,
-    different cause: an external quota/credit refusal, for which the designed
-    response is the review-gate takeover chain
-    (VNX_REVIEW_GATE_TAKEOVER_CHAIN), not a stop condition. Both are
+    different cause: an outside limit that ends by itself. A quota/credit
+    refusal is answered by the review-gate takeover chain
+    (VNX_REVIEW_GATE_TAKEOVER_CHAIN), a GitHub rate limit by running the
+    request again after the reset; neither is a stop condition. Both are
     _unmeasurable-shaped, a status that can never tip _combine's verdict to
     TRIGGERED, so each is a loud non-event, never a silent one or a halt.
     A third bucket, ``no_verdict`` (reason ``verdict_without_findings``), is a
@@ -924,10 +930,10 @@ def _excluded_gate_notices(
         notices.append(
             _unmeasurable(
                 f"{check_id}:quota:{gate}",
-                f"gate '{gate}' werd geweigerd door een externe quota-limiet "
-                f"(reason:{QUOTA_REFUSAL_REASON}, {len(records)}x gezien, meest recente PR #{newest_pr}) "
+                f"gate '{gate}' werd geweigerd door een externe limiet (quota van de reviewer, vol model of GitHub rate limit) "
+                f"({', '.join(sorted({'reason:' + r for _, _, r in records}))}, {len(records)}x gezien, meest recente PR #{newest_pr}) "
                 f"— externe, tijdelijke oorzaak, telt niet mee als systemische herhaling",
-                gate=gate, reason=QUOTA_REFUSAL_REASON, count=len(records), newest_pr=newest_pr,
+                gate=gate, reason=records[-1][2], count=len(records), newest_pr=newest_pr,
             )
         )
     for gate, records in (no_verdict_gate_records or {}).items():
@@ -987,7 +993,7 @@ def check_repeated_gate_failure_cause(
 
     by_gate: Dict[str, List[Tuple[datetime, Any, Optional[FrozenSet[str]]]]] = {}
     unbuilt_gate_records: Dict[str, List[Tuple[datetime, Any]]] = {}
-    exhausted_gate_records: Dict[str, List[Tuple[datetime, Any]]] = {}
+    exhausted_gate_records: Dict[str, List[Tuple[datetime, Any, str]]] = {}
     no_verdict_gate_records: Dict[str, List[Tuple[datetime, Any]]] = {}
     for fp in files:
         try:
@@ -1006,7 +1012,7 @@ def check_repeated_gate_failure_cause(
         if bucket == "unbuilt":
             unbuilt_gate_records.setdefault(gate, []).append((ts, d.get("pr_number")))
         elif bucket == "exhausted":
-            exhausted_gate_records.setdefault(gate, []).append((ts, d.get("pr_number")))
+            exhausted_gate_records.setdefault(gate, []).append((ts, d.get("pr_number"), d["reason"]))
         elif bucket == "no_verdict":
             no_verdict_gate_records.setdefault(gate, []).append((ts, d.get("pr_number")))
         else:

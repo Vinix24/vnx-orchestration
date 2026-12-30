@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
+from env_scrub_patterns import SUBSCRIPTION_SCRUB_KEYS
 import event_store
 from worker_permissions import MCP_NAMESPACE_DENY
 
@@ -70,14 +70,6 @@ SEAT_TERMINAL = event_store.HARNESS_SEAT_TERMINAL
 SEAT_ROLE = "review-gate"
 # The fabric's canonical class for reviewer work (phantom_guard.REVIEW_TASK_CLASSES).
 SEAT_TASK_CLASS = "research_structured"
-
-# Never in the seat's environment. DEFAULT_SCRUB_KEY_PATTERNS already removes the
-# keys and tokens (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN);
-# ANTHROPIC_* adds the redirect (ANTHROPIC_BASE_URL) and every model or header
-# override, and the two cloud switches would bill another account.
-SUBSCRIPTION_SCRUB_KEYS: frozenset = frozenset(
-    DEFAULT_SCRUB_KEY_PATTERNS | {"ANTHROPIC_*", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}
-)
 
 # The seat's tools, the whole set. In claude 2.1.308 ``--tools`` makes only these
 # built-in tools exist in the session and ``--allowedTools`` pre-approves them:
@@ -156,7 +148,8 @@ def seat_env_overlay(dispatch_id: str, data_dir: Path) -> Dict[str, str]:
     import worktree_location  # SV-4: the seat's TMPDIR, made before the spawn; {} when the key is unset
     overlay.update(worktree_location.dispatch_tmp_env(dispatch_id, overlay.get(provider_switch.PROJECT_ENV)))
     from envelope_adapters_claude import _claude_tmp_env  # SV-4e: the seat's sandbox (no explicit write list) already allows that dir
-    overlay.update(_claude_tmp_env(overlay, seat=False))
+    overlay.update(_claude_tmp_env(overlay, seat=False, dispatch_id=dispatch_id,
+                                   state_dir=Path(data_dir) / "state"))
     return overlay
 
 

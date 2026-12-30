@@ -13,6 +13,7 @@ import dispatch_lifecycle as lifecycle
 from append_receipt_internals.common import EXIT_IO_ERROR, AppendReceiptError
 from coordination_db import STORE_ABSENT, STORE_UNREADABLE, db_path_from_state_dir, get_connection, store_state
 from dispatch_worktree_isolation import claims_dir_for_state_dir, probe_occupancy
+from identity_block import UNKNOWN
 from ndjson_io import TORN_TAIL_CLOSED, scan_ndjson_stream
 from runtime_state_machine import transition_dispatch
 
@@ -59,7 +60,8 @@ def _without_start_line(state_dir: Path, rows: List[Dict[str, Any]]) -> List[Dic
         if event == lifecycle.DISPATCH_STARTED_EVENT_TYPE:
             started.add(dispatch_id)
         elif event and line.get("status"):
-            receipts[(dispatch_id, line.get("project_id") or None)] = f"{event}/{line['status']}"
+            project = line.get("project_id")
+            receipts[(dispatch_id, None if project == UNKNOWN else project or None)] = f"{event}/{line['status']}"
     found = []
     for row in (row for row in rows if row["dispatch_id"] not in started):
         # A receipt that names another project is never this row's; old ones name none.

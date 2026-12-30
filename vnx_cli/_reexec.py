@@ -19,15 +19,16 @@ Safety contract (shared binary — non-negotiable):
   from the central store, unresolvable interpreter, execv failure) logs a
   warning and continues with the CURRENT version. A pin problem must never
   break the CLI — it degrades to "ran the default version".
-* Dev checkouts never re-exec: the re-exec only fires when the RUNNING
-  engine root carries the ``.vnx-install-mode=central`` marker written by
-  install-central.sh.
+* Dev checkouts and package installs never re-exec: the re-exec only fires when
+  the RUNNING engine root carries the ``.vnx-install-mode=central`` marker
+  written by install-central.sh.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -198,9 +199,23 @@ def _running_version(engine_root: Path) -> Optional[str]:
         return engine_root.name
     try:
         text = (engine_root / "VERSION").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return _package_version()  # a wheel ships no VERSION inside the engine
     except OSError:
         return None
     return text or None
+
+
+def _package_version() -> Optional[str]:
+    """The number ``vnx --version`` prints, or None when it could not be found."""
+    from vnx_cli import __version__
+
+    return None if __version__ == "0.0.0+unknown" else __version__
+
+
+def _is_checkout(engine_root: Path) -> bool:
+    """True when the engine tree, or the folder holding it, is a git checkout or worktree."""
+    return any((root / ".git").exists() for root in (engine_root, engine_root.parent))
 
 
 def _store_root(engine_root: Path) -> Path:
@@ -307,18 +322,27 @@ def maybe_reexec_pinned(argv: Optional[List[str]] = None) -> None:
         _warn(f"pin re-exec check failed ({exc}); running current version")
 
 
-def _warn_diverged_dev_checkout(pin: str, pin_dir: Path, engine_root: Path) -> None:
-    """Warn when a dev checkout is running a version the found pin disagrees
-    with. This is the one branch where a pin was actually LOCATED but no
-    re-exec is possible (dev checkouts run whatever code tree they are), so
-    without this the divergence between "pin says X" and "actually running
-    Y" was completely silent — the exact symptom this dispatch exists to
-    close (OI-1170)."""
+def _package_pin_line(pin: str, pin_file: Path, running: Optional[str]) -> str:
+    """The line for a package install. A command is only offered when the installed
+    version is a valid pin, so typing it never writes a pin that cannot be read."""
+    head = f"[vnx] this project pins VNX {pin} ({pin_file}) and the installed package is"
+    if running is None or not _PIN_RE.match(running):
+        return f"{head} {running or 'of a version that could not be read'}."
+    return f"{head} {running}. To follow the package: echo {running} > {shlex.quote(str(pin_file))}"
+
+
+def _warn_unhonored_pin(pin: str, pin_dir: Path, engine_root: Path) -> None:
+    """Say that the pin names another version than the one running, on an install
+    that cannot re-exec: a checkout or a package install (OI-1170, OI-3591)."""
     running = _running_version(engine_root)
     if running is not None and _normalize_version(running) == _normalize_version(pin):
         return
+    pin_file = pin_dir / PIN_FILE_NAME
+    if not _is_checkout(engine_root):
+        print(_package_pin_line(pin, pin_file, running), file=sys.stderr)
+        return
     _warn(
-        f"pin {pin!r} (from {pin_dir / PIN_FILE_NAME}) names a different "
+        f"pin {pin!r} (from {pin_file}) names a different "
         f"version than the one running ({running or 'unknown'}), but this is "
         "a dev checkout (no .vnx-install-mode=central marker) so the pin "
         "cannot be honored by re-exec here; running current version"
@@ -339,8 +363,8 @@ def _maybe_reexec_pinned(argv: List[str]) -> None:
 
     engine_root = _engine.engine_root()
     if not _is_central_install(engine_root):
-        _warn_diverged_dev_checkout(pin, pin_dir, engine_root)
-        return  # dev checkout / non-central install: never re-exec
+        _warn_unhonored_pin(pin, pin_dir, engine_root)
+        return  # dev checkout / package install: never re-exec
 
     versions_dir = _versions_dir(engine_root)
     pinned_dir = _resolve_pinned_dir(versions_dir, pin)

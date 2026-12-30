@@ -48,9 +48,12 @@ SHADOW_WORKFLOW = "Impact shadow"
 SHADOW_RUN_GRACE = timedelta(hours=2)
 SHADOW_RUN_FIELDS = "databaseId,attempt,status,conclusion,createdAt"
 PROFILE_A_JOB = "Profile A (doctor + core tests)"
-# Since C3 the job above is only the aggregator: these five are what it waits for
-# (pinned to its `needs` in .github/workflows/vnx-ci.yml by a test).
-PROFILE_A_PART_JOBS = ("Profile A guards",) + tuple(f"Profile A shard ({k}/4)" for k in range(1, 5))
+PROFILE_A_GUARDS_JOB = "Profile A guards"
+# Since C3 the job above is only the aggregator; it waits for the guards and the shards of one form. The
+# newest form is first (pinned to its `needs` in .github/workflows/vnx-ci.yml by a test); runs before
+# decision 409 have four shards.
+PROFILE_A_SHARD_FORMS = tuple(tuple(f"Profile A shard ({k}/{n})" for k in range(1, n + 1)) for n in (8, 4))
+PROFILE_A_PART_JOBS = (PROFILE_A_GUARDS_JOB,) + PROFILE_A_SHARD_FORMS[0]
 SHADOW_JOB = "Impact shadow (runs only S, never required)"
 SHADOW_ARTIFACT, JOB_ARTIFACT = "impact-shadow", "impact-shadow-job"
 # The record each artifact carries at its root: scripts/ci/impact_shadow_step.sh writes
@@ -215,17 +218,21 @@ def profile_a_timing(jobs: list) -> tuple:
     """``(timing, reason)`` of the whole Profile A.
 
     On the C3 shape (any guards or shard job present) the span runs from the earliest start of the
-    aggregator, the guards job and the four shards to the aggregator's completion; a missing job or an
-    unparseable time gives ``(None, reason)``, never a partial span. Without those jobs it is the
+    aggregator, the guards job and the shards of the run's own form (eight, or four before decision 409)
+    to the aggregator's completion; a missing job, shards of two forms or an unparseable time gives
+    ``(None, reason)``, never a partial span. Without those jobs it is the
     aggregator's own ``timing`` as before.
     """
     named = {job.get("name"): job for job in jobs if isinstance(job, dict)}
-    if not any(name in named for name in PROFILE_A_PART_JOBS):
+    forms = [form for form in PROFILE_A_SHARD_FORMS if any(name in named for name in form)]
+    if len(forms) > 1:
+        return None, "job:profile-a:mixed_shard_forms"
+    if not forms and PROFILE_A_GUARDS_JOB not in named:
         single = timing(jobs, PROFILE_A_JOB)
         if single is None:
             return None, "job:profile-a"
         return {**single, "shape": "single", "jobs": 1}, None
-    names = (PROFILE_A_JOB,) + PROFILE_A_PART_JOBS
+    names = (PROFILE_A_JOB, PROFILE_A_GUARDS_JOB) + (forms or PROFILE_A_SHARD_FORMS)[0]
     absent = [n for n in names if n not in named]
     if absent:
         return None, "job:profile-a:incomplete:" + ",".join(absent)

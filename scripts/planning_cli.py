@@ -48,10 +48,13 @@ File import + advisory drift (ADR-047: the tracks DB is the only plan source):
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import logging
 import os
 import re
+import shlex
 import signal
 import sqlite3
 import sys
@@ -1780,8 +1783,8 @@ def _close_with_attest(
     _attest_stamp(
         state_dir, track_id, project_id, attest_ref,
         {
-            "reason": reason,
-            "approval_id": approval_id,
+            "reason": reason, "approval_id": approval_id,
+            "closeout": _closeout_gate(args, payload, state_dir, project_id, track_id, repo_root, attest=True).record,
             "pr_ref": attest_ref,
             "pr_ref_before": existing_ref or "",
             "pr_arg_raw": raw_pr_args,
@@ -1845,7 +1848,7 @@ def _attest_render(args: argparse.Namespace, payload: dict[str, Any], track_id: 
         print(json.dumps(payload, indent=2, default=str))
     else:
         print(f"\nvnx objective close --attest — {track_id} (project '{project_id}')\n")
-        for line in lines:
+        for line in (*(f"  {gate}" for gate in payload.get("closeout_gate", {}).get("lines", [])), *lines):
             print(line)
 
 
@@ -2077,17 +2080,35 @@ def cmd_objective_close(args: argparse.Namespace) -> int:
                      f"(ALLOWED_TRANSITIONS). No change made.", 2)
     payload["path"] = [declared, *path]
 
-    if not args.apply:
-        return _emit(
-            "dry_run", False,
-            f"[dry-run] would transition {' -> '.join([declared, *path])}. "
-            f"Re-run with --apply --approval-id <id> to write.", 0,
-        )
-    if not args.approval_id:
+    return _close_behind_gate(args, payload, state_dir, repo_root, evidence_merged_pr_numbers, path, _emit)
+
+
+def _close_behind_gate(args, payload, state_dir, repo_root, evidence_merged_pr_numbers, path, _emit) -> int:
+    """The dry run, or the write: approval, then the closeout gate (CG-4), then the phase walk."""
+    import track_close_gate
+
+    track_id, project_id = payload["track_id"], payload["project_id"]
+    declared, target = payload["declared_phase"], "done"
+    if args.apply and not args.approval_id:
         return _emit(
             "rejected_no_approval", False,
             "ERROR: --apply requires --approval-id (the human gate). No change made.", 2,
         )
+    gate = _closeout_gate(args, payload, state_dir, project_id, track_id, repo_root)
+    if not args.apply:
+        would = (f"would transition {' -> '.join([declared, *path])}. Re-run with --apply --approval-id <id> to write."
+                 if gate.go else f"the closeout gate would refuse this close: {track_close_gate.way_out(track_id)}.")
+        return _emit("dry_run", False, f"[dry-run] {would}", 0)
+    if not gate.go:
+        track_close_gate.open_point(state_dir, project_id, track_id, gate.record["not_passed"])
+        return _emit("rejected_closeout", False, "ERROR: close refused by the closeout gate; the track is not "
+                     f"changed: {track_close_gate.way_out(track_id)}.", 2)
+    try:
+        tracks_lib._emit_track_event(state_dir, "track_closeout_gate", track_id, project_id, "operator",
+                                     {**gate.record, "approval_id": args.approval_id})
+    except Exception as exc:  # no audit line, no close (ADR-005)
+        return _emit("rejected_no_audit", False,
+                     f"ERROR: the audit event could not be written: {exc}. The track is not changed.", 2)
 
     # Delegate the walk (and a fresh reconcile) to the shared library function.
     # close_track_if_done reconciles fresh before walking so the transition acts on
@@ -2102,7 +2123,17 @@ def cmd_objective_close(args: argparse.Namespace) -> int:
         repo_root=repo_root,
         merged_pr_numbers=evidence_merged_pr_numbers,
     )
-    return _close_emit_library_result(lib, args, payload, declared, derived, path, target, _emit)
+    return _close_emit_library_result(lib, args, payload, declared, payload["derived_status"], path, target, _emit)
+
+
+def _closeout_gate(args, payload, state_dir, project_id, track_id, repo_root, *, attest=False):
+    """Run the closeout gate and put its record and lines on the payload both renderers print."""
+    import track_close_gate
+
+    gate = track_close_gate.check(state_dir, project_id, track_id, repo_root=repo_root, attest=attest,
+                                  run_commands=getattr(args, "run_commands", False))
+    payload["closeout_gate"] = {**gate.record, "lines": gate.lines}
+    return gate
 
 
 def _close_repo_root(args):
@@ -2168,7 +2199,9 @@ def _close_render(
                 print("  ! WARNING: derived 'done' has NO success signal "
                       "(no completed dispatch, no merged PR) — likely all-failed. "
                       "Confirm this is really done before --apply.")
-        print(f"  {message}\n")
+        for line in (*payload.get("closeout_gate", {}).get("lines", []), message):  # no gate: an earlier outcome
+            print(f"  {line}")
+        print()
         # OI-1071: surface the gh-unavailable degradation so a 'not terminal'
         # refusal never reads as "not done" when its real cause is "could not
         # reach GitHub".
@@ -3529,6 +3562,12 @@ def _track_blocks_promotion(
     return True
 
 
+def _operator_only_kind(row: Any) -> Optional[str]:
+    """The output kind of the row when no agent ever promotes it (learning, dreaming), else None."""
+    kind = row["output_kind"] if "output_kind" in row.keys() else None
+    return kind if kind in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS else None
+
+
 def _promotion_refusal(
     state_dir: Path, project_id: str, row: Any, track_id: Optional[str],
 ) -> tuple[Optional[str], dict]:
@@ -3542,8 +3581,7 @@ def _promotion_refusal(
     cls = actor_class.derive()
     if cls == actor_class.OPERATOR:
         return None, {}
-    kind = row["output_kind"] if "output_kind" in row.keys() else None
-    if kind in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS:
+    if kind := _operator_only_kind(row):
         return f"output_kind {kind!r} is never promoted by an agent (actor class {cls!r})", {}
     mandate, why = _promotion_mandate(state_dir, project_id)
     if mandate is None:
@@ -3752,13 +3790,16 @@ def _promotion_grant(project_id: str, track_id: str) -> "plan_gate_enforcement.P
         return absent
 
 
-def cmd_deliverable_promote(args: argparse.Namespace) -> int:
-    state_dir = _resolve_state_dir(args.state_dir)
-    project_id = args.project_id
-    dispatch_id = args.dispatch_id
-
+def _promote_deliverable(
+    state_dir: Path, project_id: str, dispatch_id: str, may_promote: Callable[..., tuple[Optional[str], dict]],
+    actor: str = "operator", reason: str = "operator gate: proposed -> ready",
+) -> Optional[str]:
+    """The one body of ``cmd_deliverable_promote`` and ``promote_under_grant``: None when promoted, else the refusal without ids
+    (stderr gets the text of the command). ``may_promote(conn, row, track_id)`` gives ``(refusal, metadata)``.
+    Read, update and event are one transaction under the write lock; without the commit everything is rolled back."""
     conn = _db_conn(state_dir)
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM dispatches WHERE dispatch_id = ? AND project_id = ?",
             (dispatch_id, project_id),
@@ -3769,7 +3810,7 @@ def cmd_deliverable_promote(args: argparse.Namespace) -> int:
                 f"Dispatch not found: {dispatch_id!r} (project {project_id!r})",
                 file=sys.stderr,
             )
-            return 1
+            return "not_startable: no such deliverable"
 
         current_state = row["state"]
         if current_state != "proposed":
@@ -3778,40 +3819,43 @@ def cmd_deliverable_promote(args: argparse.Namespace) -> int:
                 f"expected state 'proposed', found {current_state!r}",
                 file=sys.stderr,
             )
-            return 1
+            return "not_startable: the state is not proposed"
 
         # PM plan-first lock (PM-SKILL-DESIGN-2026-06-20 step 3): refuse promotion
         # while the deliverable's track is blocked. Graceful: a deliverable with
         # no track, or a track whose gate is clear, is not gated here.
         track_id = row["track"] if _has_col(conn, "dispatches", "track") else None
         if track_id and _track_blocks_promotion(state_dir, project_id, dispatch_id, track_id):
-            return 1
+            return "promote_refused: the track is blocked"
 
-        refusal, grant_meta = _promotion_refusal(state_dir, project_id, row, track_id)
+        refusal, grant_meta = may_promote(conn, row, track_id)
         if refusal:
             print(f"Cannot promote {dispatch_id!r}: {refusal}", file=sys.stderr)
-            return 1
+            return refusal
 
         now = _now_utc()
         has_oaa = _has_col(conn, "dispatches", "operator_approved_at")
         if has_oaa:
-            conn.execute(
+            changed = conn.execute(
                 """
                 UPDATE dispatches
                 SET state = 'ready', operator_approved_at = ?, updated_at = ?
-                WHERE dispatch_id = ? AND project_id = ?
+                WHERE dispatch_id = ? AND project_id = ? AND state = 'proposed'
                 """,
                 (now, now, dispatch_id, project_id),
-            )
+            ).rowcount
         else:
-            conn.execute(
+            changed = conn.execute(
                 """
                 UPDATE dispatches
                 SET state = 'ready', updated_at = ?
-                WHERE dispatch_id = ? AND project_id = ?
+                WHERE dispatch_id = ? AND project_id = ? AND state = 'proposed'
                 """,
                 (now, dispatch_id, project_id),
-            )
+            ).rowcount
+        if changed != 1:
+            print(f"Cannot promote dispatch {dispatch_id!r}: no row changed", file=sys.stderr)
+            return "not_startable: no row changed"
 
         _append_coordination_event(
             conn,
@@ -3819,16 +3863,164 @@ def cmd_deliverable_promote(args: argparse.Namespace) -> int:
             dispatch_id=dispatch_id,
             from_state="proposed",
             to_state="ready",
-            **_derived_actor("operator", grant_meta),
-            reason="operator gate: proposed -> ready",
+            **_derived_actor(actor, grant_meta),
+            reason=reason,
             project_id=project_id,
         )
         conn.commit()
     finally:
         conn.close()
+    return None
 
-    print(f"Promoted {dispatch_id}: proposed -> ready")
-    return 0
+
+def _operator_command(args: argparse.Namespace, *target: str) -> str:
+    """The promote command the operator types; built from ids and arguments only, never from a title."""
+    words = ["vnx", "deliverable", "promote", *target, "--project-id", args.project_id]
+    if project_dir := getattr(args, "project_dir", None):
+        words += ["--project-dir", str(Path(project_dir).resolve())]
+    return shlex.join(words)
+
+
+def _print_promote_way_out(args: argparse.Namespace, row: Any, track_id: Optional[str], refusal: str) -> None:
+    """After a refusal for who asks: the operator's command, and the setting when a wider value helps (OI-3679)."""
+    lines = ["The operator runs this in an own terminal:", f"  {_operator_command(args, args.dispatch_id)}"]
+    if track_id and track_id != "-":
+        lines += ["or, for the whole track:", f"  {_operator_command(args, '--track', track_id)}"]
+    if _MANDATE_KEY in refusal and actor_class.derive() == actor_class.T0 and not _operator_only_kind(row):
+        mandate, _why = _promotion_mandate(_resolve_state_dir(args.state_dir), args.project_id)
+        if wider := {"off": "signed or plan_gate_cleared", "signed": "plan_gate_cleared"}.get(mandate):
+            binary = Path(__file__).resolve().parents[1] / "bin" / "vnx"  # the packaged `vnx` has no `config`
+            command = shlex.quote(str(binary) if binary.is_file() else "vnx")
+            lines += [f"{_MANDATE_KEY} in the project configuration is {mandate} now (VALUE: {wider}):",
+                      f"  {command} config set {_MANDATE_KEY} VALUE --reason REASON --approval-id APPROVAL_ID "
+                      f"--project-id {shlex.quote(args.project_id)}"]
+    print("\n".join(lines), file=sys.stderr)
+
+
+def cmd_deliverable_promote(args: argparse.Namespace) -> int:
+    state_dir, project_id = _resolve_state_dir(args.state_dir), args.project_id
+    if getattr(args, "track", None) is not None:
+        return _promote_track(args, state_dir, project_id)
+    asked: list[tuple[Any, Optional[str], str]] = []  # filled only when the refusal is about who asks
+
+    def may_promote(_conn: sqlite3.Connection, row: Any, track_id: Optional[str]) -> tuple[Optional[str], dict]:
+        answer = _promotion_refusal(state_dir, project_id, row, track_id)
+        asked.extend([(row, track_id, answer[0])] if answer[0] else [])
+        return answer
+
+    refused = _promote_deliverable(state_dir, project_id, args.dispatch_id, may_promote)
+    for row, track_id, refusal in asked:  # after the reason, outside the write lock
+        _print_promote_way_out(args, row, track_id, refusal)
+    if refused is None:
+        print(f"Promoted {args.dispatch_id}: proposed -> ready")
+    return 0 if refused is None else 1
+
+
+def _listed_line(row: sqlite3.Row) -> str:
+    return f"  {row['dispatch_id']}  {json.loads(row['metadata_json'] or '{}').get('title', '')!r}"
+
+
+def _list_and_confirm(state_dir: Path, project_id: str, track_id: str) -> list[str]:
+    """Show the proposed rows and ask for their number; the ids to promote, empty without that exact number."""
+    conn = _db_conn(state_dir)
+    try:
+        rows = conn.execute("SELECT * FROM dispatches WHERE project_id = ? AND track = ? AND state = 'proposed' "
+                            "ORDER BY id", (project_id, track_id)).fetchall()
+    finally:
+        conn.close()
+    listed = [row for row in rows if not _operator_only_kind(row)]
+    if apart := [_listed_line(row) for row in rows if _operator_only_kind(row)]:
+        print("Not included (learning and dreaming outcomes are decided per item):", *apart, sep="\n")
+    if not listed:
+        print(f"No proposed deliverable to promote on track {track_id!r}.")
+        return []
+    print(f"Proposed deliverables of track {track_id!r}:", *map(_listed_line, listed), sep="\n")
+    try:
+        answer = input(f"Type the number of deliverables listed ({len(listed)}) to promote them: ")
+    except EOFError:
+        answer = ""
+    if answer.strip() != str(len(listed)):
+        print("Not confirmed. Nothing promoted.", file=sys.stderr)
+        return []
+    return [row["dispatch_id"] for row in listed]
+
+
+def _promote_listed(state_dir: Path, project_id: str, track_id: str, dispatch_id: str) -> bool:
+    """Promote one listed id with the rule of the single command, in its own transaction."""
+    def may_promote(_conn: sqlite3.Connection, row: Any, track: Optional[str]) -> tuple[Optional[str], dict]:
+        if track != track_id or _operator_only_kind(row):
+            return "it changed since it was listed", {}
+        return _promotion_refusal(state_dir, project_id, row, track)
+
+    try:
+        if promoted := _promote_deliverable(state_dir, project_id, dispatch_id, may_promote) is None:
+            print(f"Promoted {dispatch_id}: proposed -> ready")  # at once: a later crash must not hide it
+    except sqlite3.Error as exc:
+        print(f"Cannot promote {dispatch_id!r}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return False
+    return promoted
+
+
+def _promote_track(args: argparse.Namespace, state_dir: Path, project_id: str) -> int:
+    """``deliverable promote --track``: the operator only, after typing the number of listed deliverables."""
+    track_id = args.track
+    if (cls := actor_class.derive()) != actor_class.OPERATOR:
+        print(f"Cannot promote a track: actor class {cls!r} may not, only the operator. The operator runs this in an "
+              f"own terminal:\n  {_operator_command(args, '--track', track_id)}", file=sys.stderr)
+        return 1
+    if _track_blocks_promotion(state_dir, project_id, track_id, track_id):
+        return 1
+    ids = _list_and_confirm(state_dir, project_id, track_id)
+    if left := [did for did in ids if not _promote_listed(state_dir, project_id, track_id, did)]:
+        print(f"Not promoted: {', '.join(left)}", file=sys.stderr)
+    return 0 if ids and not left else 1
+
+
+def _standing_grant_refusal(
+    conn: sqlite3.Connection, state_dir: Path, project_id: str, row: Any, grant_id: str, execution: int,
+) -> Optional[str]:
+    """Why this process may not promote ``row`` under this claim (ADR-116), or None when every condition holds."""
+    import standing_grants as sg  # lazy: only a promote under a grant needs it
+    if sg.enabled(project_id, state_dir) is not True:
+        return "disabled: standing grants are not on for this project"
+    if actor_class.derive() != actor_class.T0:
+        return "role_unknown: only a T0 promotes under a grant"
+    if _operator_only_kind(row):
+        return "promote_refused: this output kind is never promoted by an agent"
+    if not _has_table(conn, "coordination_events"):
+        return "promote_refused: the promotion cannot be recorded"
+    try:
+        started, fold = sg._own_start(), sg.read_fold(state_dir, project_id)  # the ledger last: a revocation counts
+    except sg.GrantError as exc:
+        return f"{exc.code}: the grants ledger or the start of this process cannot be read"
+    grant = fold.grants.get(grant_id)
+    claim = fold.executions.get((grant_id, execution)) if type(execution) is int else None  # True == 1
+    if grant is None:
+        return "unknown_grant: the ledger holds no such grant"
+    if claim is None or fold.proposals[grant.proposal_sha256].action != sg.PLAN_TASK or claim.item_id != row["dispatch_id"]:
+        return "item_not_in_scope: this execution is no claim for this deliverable"
+    if claim.outcome is not None:
+        return "promote_refused: this execution has an outcome"
+    if (claim.pid, claim.pid_started) != (os.getpid(), started):  # the exact text: another zone refuses, never lets through
+        return "promote_refused: the claim is of another process"
+    return "revoked: the grant is taken back" if grant.revoked_at is not None else None
+
+
+def promote_under_grant(
+    state_dir: Path, project_id: str, dispatch_id: str, *, grant_id: str, execution: int,
+) -> Optional[str]:
+    """Promote the deliverable of an open claim of this process (ADR-116); the refusal, None when promoted.
+    `vnx grant run` calls this. It raises and prints nothing; a refusal starts with a code and names no path, role or id."""
+    try:
+        if not (state_dir / tracks_lib.DB_FILENAME).is_file():
+            return "not_startable: there is no planning database"  # connecting would create one
+        with contextlib.redirect_stderr(io.StringIO()):  # the text of the command names ids
+            return _promote_deliverable(state_dir, project_id, dispatch_id, lambda conn, row, _track: (
+                _standing_grant_refusal(conn, state_dir, project_id, row, grant_id, execution),
+                {"standing_grant": {"grant_id": grant_id, "execution": execution}}),
+                actor_class.T0, "standing grant: proposed -> ready")
+    except Exception as exc:  # vnx-silent-except: the type is the refusal; the open transaction is rolled back
+        return f"internal_error: {type(exc).__name__}"
 
 
 def cmd_deliverable_close(args: argparse.Namespace) -> int:
@@ -4840,8 +5032,11 @@ def _withdraw_check(conn: sqlite3.Connection, project_id: str, dispatch_id: str)
     return row
 
 
-def _withdraw_write(conn: sqlite3.Connection, project_id: str, dispatch_id: str, row: sqlite3.Row, reason: str) -> bool:
-    """Swap the row from its read track+state to withdrawn with its event in one transaction; False if it changed.
+def _withdraw_write(
+    conn: sqlite3.Connection, project_id: str, dispatch_id: str, row: sqlite3.Row, reason: str,
+    to_state: str = WITHDRAWN_STATE, event_type: str = WITHDRAWN_EVENT, extra: Optional[dict] = None,
+) -> bool:
+    """Swap the row from its read track+state to *to_state* (default withdrawn) with its event in one transaction; False if it changed.
 
     The track is in the swap: a retarget that moved the row in between leaves it untouched, so the
     event never names a track the deliverable has left. Any error, a failed commit included, rolls
@@ -4853,12 +5048,12 @@ def _withdraw_write(conn: sqlite3.Connection, project_id: str, dispatch_id: str,
         if conn.execute(
             "UPDATE dispatches SET state = ?, updated_at = ? "
             "WHERE dispatch_id = ? AND project_id = ? AND track IS ? AND state = ?",
-            (WITHDRAWN_STATE, _now_utc(), dispatch_id, project_id, track, prior),
+            (to_state, _now_utc(), dispatch_id, project_id, track, prior),
         ).rowcount == 1:
             _append_coordination_event(
-                conn, event_type=WITHDRAWN_EVENT, dispatch_id=dispatch_id, from_state=prior,
-                to_state=WITHDRAWN_STATE, actor="operator", reason=reason, project_id=project_id,
-                metadata={"track": track, "prior_state": prior},
+                conn, event_type=event_type, dispatch_id=dispatch_id, from_state=prior,
+                to_state=to_state, actor="operator", reason=reason, project_id=project_id,
+                metadata={"track": track, "prior_state": prior, **(extra or {})},
             )
             conn.commit()
             return True
@@ -4916,6 +5111,96 @@ def cmd_deliverable_withdraw(args: argparse.Namespace) -> int:
     else:
         print(f"\nvnx deliverable withdraw: {args.dispatch_id} (project '{project_id}')\n")
         print(f"  {prior} -> withdrawn on {row['track']} (reason: {reason})\n")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# A failed round: end-attempt (OI-3375)
+# ---------------------------------------------------------------------------
+
+# Its own name: the derived status reads deliverable_superseded and pr_merged as proof of delivery.
+ATTEMPT_ENDED_EVENT = "dispatch_attempt_ended"
+_ENDABLE_ATTEMPT_STATES = ("failed_delivery", "timed_out")
+
+
+def _end_attempt_refused(message: object, rc: int = 2) -> int:
+    print(f"deliverable end-attempt: {message}. No change made.", file=sys.stderr)
+    return rc
+
+
+def _end_attempt_check(
+    conn: sqlite3.Connection, project_id: str, dispatch_id: str, replaced_by: Optional[str],
+) -> sqlite3.Row:
+    """The failed round to end, or ``_WithdrawRefused`` naming why it may not be ended."""
+    query = "SELECT * FROM dispatches WHERE dispatch_id = ? AND project_id = ?"
+    row = conn.execute(query, (dispatch_id, project_id)).fetchone()
+    if row is None:
+        raise _WithdrawRefused(f"dispatch not found: {dispatch_id!r} (project {project_id!r})")
+    ref = (row["output_ref"] or "").strip() if "output_ref" in row.keys() else ""
+    if ref and _is_deliverable_row(row["metadata_json"]):
+        raise _WithdrawRefused(f"{dispatch_id!r} is a deliverable: use `vnx deliverable close` "
+                               "or `vnx deliverable withdraw`")
+    if row["state"] not in _ENDABLE_ATTEMPT_STATES:
+        raise _WithdrawRefused(f"{dispatch_id!r} has state {row['state']!r}: "
+                               "only failed_delivery or timed_out can be ended")
+    if replaced_by is not None:
+        if replaced_by == dispatch_id:
+            raise _WithdrawRefused("--replaced-by names the row itself")
+        successor = conn.execute(query, (replaced_by, project_id)).fetchone()
+        if successor is None:
+            raise _WithdrawRefused(f"--replaced-by {replaced_by!r} is not in project {project_id!r}")
+        if successor["track"] != row["track"]:
+            raise _WithdrawRefused(f"--replaced-by {replaced_by!r} stands on another track")
+        if successor["state"] != "completed":
+            raise _WithdrawRefused(f"--replaced-by {replaced_by!r} has state {successor['state']!r}, not 'completed'")
+    if not _has_table(conn, "coordination_events"):
+        raise _WithdrawRefused("the store has no coordination_events table, so the end cannot be recorded")
+    return row
+
+
+def cmd_deliverable_end_attempt(args: argparse.Namespace) -> int:
+    """End a failed round (``failed_delivery``/``timed_out`` -> ``expired``) with one event (OI-3375).
+
+    It says nothing about delivery. Order and exits as ``withdraw``: all checks (refusal: exit 2),
+    the ``state_mutation`` receipt, then the compare-and-swap with its event.
+    """
+    project_id, reason = (args.project_id or "").strip(), (args.reason or "").strip()
+    if not project_id:
+        return _end_attempt_refused("--project-id is required (ADR-007): none was supplied or resolved")
+    if not reason:
+        return _end_attempt_refused("--reason is required and may not be empty")
+    successor = {} if args.replaced_by is None else {"replaced_by": args.replaced_by}
+    conn = _db_conn(_resolve_state_dir(args.state_dir))
+    try:
+        row = _end_attempt_check(conn, project_id, args.dispatch_id, args.replaced_by)
+        prior = row["state"]
+        decision = {
+            "end_attempt_id": uuid.uuid4().hex, "dispatch_id": args.dispatch_id, "project_id": project_id,
+            "track": row["track"], "prior_state": prior, "to_state": "expired", "actor": "operator",
+            "reason": reason, **successor,
+        }
+        failed = _deliverable_mutation(
+            conn, _resolve_state_dir(args.state_dir), project_id, decision, "end_attempt",
+            lambda: _withdraw_write(conn, project_id, args.dispatch_id, row, reason,
+                                    "expired", ATTEMPT_ENDED_EVENT, successor),
+            f"{prior!r} on {row['track']!r}",
+        )
+        if failed:
+            return _end_attempt_refused(failed, rc=1)
+    except _WithdrawRefused as exc:
+        return _end_attempt_refused(exc)
+    except _RetargetLedgerFailed as exc:
+        return _end_attempt_refused(exc, rc=1)
+    except sqlite3.Error as exc:  # a read in the checks failed: no receipt, no change
+        return _end_attempt_refused(f"the store refused the end-attempt ({exc})", rc=1)
+    finally:
+        conn.close()
+
+    if args.json:
+        print(json.dumps({"dispatch": args.dispatch_id, "project_id": project_id, "track": row["track"],
+                          "prior_state": prior, "state": "expired", "reason": reason, **successor}, indent=2))
+    else:
+        print(f"deliverable end-attempt: {args.dispatch_id} {prior} -> expired on {row['track']} (reason: {reason})")
     return 0
 
 
@@ -6631,13 +6916,7 @@ def _add_deliverable_parsers(sub: Any, common: Any) -> None:
     p_dlist.add_argument("--all", action="store_true", help="also show withdrawn deliverables (hidden by default)")
     p_dlist.set_defaults(func=cmd_deliverable_list)
 
-    p_dpromote = dlv_sub.add_parser(
-        "promote",
-        help="human gate: promote deliverable from proposed -> ready",
-    )
-    common(p_dpromote)
-    p_dpromote.add_argument("dispatch_id")
-    p_dpromote.set_defaults(func=cmd_deliverable_promote)
+    _add_deliverable_promote_parser(dlv_sub, common)
 
     p_dclose = dlv_sub.add_parser(
         "close",
@@ -6686,6 +6965,16 @@ def _add_deliverable_parsers(sub: Any, common: Any) -> None:
     _add_deliverable_dependency_parsers(dlv_sub, common)
 
 
+def _add_deliverable_promote_parser(dlv_sub: Any, common: Any) -> None:
+    """``deliverable promote``: one id, or every proposed deliverable of ``--track`` (OI-3679)."""
+    p = dlv_sub.add_parser("promote", help="human gate: promote deliverable from proposed -> ready")
+    common(p)
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("dispatch_id", nargs="?")
+    target.add_argument("--track", metavar="TRACK_ID", help="operator only: every proposed deliverable of the track")
+    p.set_defaults(func=cmd_deliverable_promote)
+
+
 def _add_deliverable_dependency_parsers(dlv_sub: Any, common: Any) -> None:
     """``deliverable depend``, ``undepend`` and ``deps``: order between deliverables (ADR-096)."""
     p = dlv_sub.add_parser("depend", help="record that a deliverable depends on another (a cycle is refused)")
@@ -6718,7 +7007,7 @@ def _add_deliverable_dependency_parsers(dlv_sub: Any, common: Any) -> None:
 
 
 def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
-    """``deliverable retarget`` and ``withdraw``: move a deliverable, or end it without delivery."""
+    """``deliverable retarget``, ``withdraw`` and ``end-attempt``: move or end, without delivery."""
     p = dlv_sub.add_parser("retarget", help="move a proposed/ready deliverable to another track")
     common(p)
     p.add_argument("dispatch_id")
@@ -6731,6 +7020,12 @@ def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
     p.add_argument("dispatch_id")
     p.add_argument("--reason", required=True, help="why it is not built (REQUIRED, in the audit event)")
     p.set_defaults(func=cmd_deliverable_withdraw)
+    p = dlv_sub.add_parser("end-attempt", help="end a failed_delivery/timed_out round (not a deliverable)")
+    common(p)
+    p.add_argument("dispatch_id")
+    p.add_argument("--reason", required=True, help="why the round is ended (REQUIRED, in the audit event)")
+    p.add_argument("--replaced-by", dest="replaced_by", metavar="DISPATCH_ID", help="completed successor round")
+    p.set_defaults(func=cmd_deliverable_end_attempt)
 
 
 def _add_objective_queue_parser(obj_sub: Any, common: Any) -> None:
@@ -7059,6 +7354,8 @@ def _add_objective_close_parser(obj_sub: Any, common: Callable[[Any], None]) -> 
              "close handles one track so the cap is rarely reached). Bounds the "
              "evidence gather so it is explicit rather than unbounded.",
     )
+    p_close.add_argument("--run-commands", action="store_true", dest="run_commands",
+                         help="let the closeout gate run the declared check: commands on current origin/main")
     p_close.set_defaults(func=cmd_objective_close)
 
 

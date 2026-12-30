@@ -133,6 +133,9 @@ def _make_clean_project(tmp_path: Path, monkeypatch) -> Path:
     (project / _engine.PROJECT_FILE_NAME).write_text("vnx-dev\n", encoding="utf-8")
     _inject_launchd(monkeypatch, "vnx-dev")
     monkeypatch.setattr(doctor_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    # OI-3664: the login of the machine is a host fact too.
+    monkeypatch.setattr(doctor_module, "_check_claude_login",
+                        lambda: doctor_module.Check("claude:login", doctor_module.PASS, "pinned"))
     # The clean tree is about the project, not the host: the installed claude CLI and its
     # measurement record (check `claude-cli`) must not decide the strict exit code.
     monkeypatch.setattr(doctor_module, "_claude_cli_version", lambda: None)

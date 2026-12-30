@@ -65,6 +65,11 @@ def is_gate_event(receipt: Dict[str, Any]) -> bool:
     return False
 
 
+def is_review_gate_line(receipt: Dict[str, Any]) -> bool:
+    """True for a request or result line: its provider and model are the reviewer's, not those of ``dispatch_id``."""
+    return receipt.get("event_type") in ("review_gate_request", "review_gate_result")
+
+
 def should_route_to_gate_stream(receipt: Dict[str, Any]) -> bool:
     """True when this receipt should go to gate_events.ndjson instead of t0_receipts.ndjson.
 
@@ -92,5 +97,6 @@ __all__ = [
     "gate_events_file",
     "is_gate_event",
     "is_ghost_dispatch_id",
+    "is_review_gate_line",
     "should_route_to_gate_stream",
 ]

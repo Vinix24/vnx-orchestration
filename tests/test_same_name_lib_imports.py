@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 _SCRIPTS = str(ROOT / "scripts")
 _LIB = str(ROOT / "scripts" / "lib")
@@ -154,3 +156,43 @@ assert sys.modules["broken_mod"] is prev
 """
     proc = subprocess.run([sys.executable, "-c", body], capture_output=True, text=True, cwd=tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+# The wrappers in scripts/ that take their names from the lib module of the same name.
+WRAPPERS = [
+    "crash_recovery_sweep",
+    "orphan_sweep",
+    "pattern_reattribution",
+    "regression_attribution",
+    "scout_effectiveness",
+]
+# Found on disk, so a new pair is covered without a change here.
+PAIRS = sorted(
+    {p.stem for p in Path(_SCRIPTS).glob("*.py")} & {p.stem for p in Path(_LIB).glob("*.py")}
+)
+
+
+@pytest.mark.parametrize("first", ["scripts", "lib"])
+@pytest.mark.parametrize("name", WRAPPERS)
+def test_import_of_a_wrapper_name_gives_the_lib_module(name, first, tmp_path):
+    swap = "sys.path[0], sys.path[1] = sys.path[1], sys.path[0]\n" if first == "lib" else ""
+    body = swap + f"""
+import {name}
+assert in_lib({name}), {name}.__file__
+assert sys.modules[{name!r}] is {name}
+"""
+    _ok(_run(body, tmp_path))
+
+
+@pytest.mark.parametrize("name", WRAPPERS)
+def test_wrapper_help_ends_with_zero(name, tmp_path):
+    _ok(subprocess.run(
+        [sys.executable, str(Path(_SCRIPTS) / f"{name}.py"), "--help"],
+        capture_output=True, text=True, cwd=tmp_path, timeout=120,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+    ))
+
+
+@pytest.mark.parametrize("name", PAIRS)
+def test_every_name_in_both_directories_imports_with_scripts_first(name, tmp_path):
+    _ok(_run(f"import {name}\n", tmp_path))

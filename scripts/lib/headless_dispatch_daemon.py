@@ -114,6 +114,11 @@ def _extract_pr_id(text: str) -> Optional[str]:
     return None
 
 
+def _declared_base(text: str) -> Optional[str]:
+    """None (the head of the PR) only under a ``PR-ID:`` header; a PR named in prose makes no round."""
+    return None if _PR_ID_RE.search(text) else "origin/main"
+
+
 def parse_dispatch_metadata(path: Path) -> Optional[DispatchMeta]:
     """Extract TARGET, Track, Role, Gate, PR-ID from dispatch .md header."""
     try:
@@ -409,7 +414,18 @@ def _find_capable_terminal(
     return None
 
 
-def _execute_adapter(adapter, meta, terminal, model):
+def _start_refusal(provider: str, model: str, instruction: str, state_dir: Path) -> Optional[str]:
+    """The content check (ADR-117) on what the adapter gets."""
+    from content_class import start_refusal  # noqa: PLC0415
+    from vnx_paths import project_id_from_state_dir  # noqa: PLC0415
+
+    if provider == "claude":  # follows ANTHROPIC_BASE_URL
+        from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
+        provider = _prompt_receiver("claude-subprocess", model)
+    return start_refusal(provider, instruction, project_id=project_id_from_state_dir(state_dir))
+
+
+def _execute_adapter(adapter, meta, terminal, model, state_dir):
     context = {
         "terminal_id": terminal,
         "dispatch_id": meta.dispatch_id,
@@ -419,6 +435,10 @@ def _execute_adapter(adapter, meta, terminal, model):
         "max_retries": 1,
         "pr_id": meta.pr_id,  # CFX-W5-2: forward pr_id so prior_round_finding fires
     }
+    refusal = _start_refusal(adapter.name(), model, meta.raw_instruction, state_dir)
+    if refusal is not None:
+        logger.error("Dispatch %s not started: %s", meta.dispatch_id, refusal)
+        return False
     result = adapter.execute(meta.raw_instruction, context)
     return result.status == "done"
 
@@ -498,7 +518,7 @@ def _deliver(
 
             terminal, adapter = alt, alternate_adapter
 
-        return _execute_adapter(adapter, meta, terminal, pair["model"]), eff_terminal, eff_generation
+        return _execute_adapter(adapter, meta, terminal, pair["model"], state_dir), eff_terminal, eff_generation
 
     except (ValueError, OSError, yaml.YAMLError) as exc:
         logger.error("Worker resolution/delivery refused for %s: %s", meta.dispatch_id, exc)
@@ -536,7 +556,7 @@ def _deliver(
             ),
             instruction_text=meta.raw_instruction, dispatch_id=meta.dispatch_id,
             role=meta.role, target_slot=meta.target_terminal, provider="claude",
-            model=model, pr_id=meta.pr_id,
+            model=model, pr_id=meta.pr_id, base_ref=_declared_base(meta.raw_instruction),
         )
         return bool(success), eff_terminal, eff_generation
     except Exception as exc:

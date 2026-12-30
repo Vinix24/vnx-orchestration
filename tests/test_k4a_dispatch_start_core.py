@@ -220,7 +220,7 @@ def test_happy_path_records_the_line_then_the_projection(state_dir, spec_file, v
     assert line["attempt"] == 1 and line["role"] == ROLE and line["base_sha"] == BASE_SHA
     assert line["spec_sha256"] == hashlib.sha256(spec_file.read_bytes()).hexdigest()
     assert line["lifecycle_mode"] == "v3" and line["door_started_at"] == handover.door_started_at
-    assert line["requested_by"] == "terminal:T1"
+    assert line["requested_target"] == "terminal:T1"
     assert line["schema_version"] == 3 and line["writer_sha"]
     row = _row(state_dir)
     assert row["attempt_count"] == 1 and _metadata(row)["lifecycle_mode"] == "v3"

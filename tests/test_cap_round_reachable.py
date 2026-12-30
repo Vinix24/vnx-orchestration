@@ -107,6 +107,23 @@ class TestDispatchIdIsClaimed:
         with pytest.raises(ValueError, match="cannot tell"):
             dispatch_bridge.claim_dispatch_id("dlv-eeeeeeeeeeee", PID)
 
+    def test_an_id_that_only_stands_in_a_damaged_line_is_refused(self, env):
+        import dispatch_bridge
+        (env["state_dir"] / "t0_receipts.ndjson").write_text('{"dispatch_id": "dlv-eeeeeeeeeeee", "sta\n')
+        with pytest.raises(ValueError, match=r"already used \(receipt\)"):
+            dispatch_bridge.claim_dispatch_id("dlv-eeeeeeeeeeee", PID)
+
+    @pytest.mark.parametrize("lines, by_default, strict", [
+        (['{"dispatch_id": "dlv-a"}'], True, True), (['{"dispatch_id": "dlv-ab"}', '{"dispatch_id": "x-dlv-a"}'], False, False),
+        (['{"dispatch_id": "dlv-a", "sta'], True, False), (['{"dispatch_id": "dlv-a", "sta', '{"dispatch_id": "dlv-a"}'], True, True),
+        (['{"dispatch_id": "dlv-b", "parent": "dlv-a"}', '["dlv-a"]', '{"dispatch_id": ["dlv-a"]}'], False, False), (None, False, False)])
+    def test_what_counts_as_a_receipt_of_an_id(self, tmp_path, lines, by_default, strict):
+        import dispatch_id_use
+        if lines is not None:
+            (tmp_path / "t0_receipts.ndjson").write_text("\n".join(lines))
+        assert dispatch_id_use.has_receipt(tmp_path, "dlv-a") is dispatch_id_use.has_receipt(tmp_path, "dlv-a", corrupt_counts=True) is by_default
+        assert dispatch_id_use.has_receipt(tmp_path, "dlv-a", corrupt_counts=False) is strict
+
 
 class TestThePatchDoesNotLeak:
     def test_after_two_threaded_fires_the_engine_functions_are_the_originals(self, env, door_run):

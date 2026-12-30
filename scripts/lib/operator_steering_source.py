@@ -245,7 +245,7 @@ def _text_of(message: object) -> Optional[str]:
     return "\n".join(parts)
 
 
-def _automatic(text: str) -> bool:
+def is_automatic(text: str) -> bool:
     return text.startswith(AUTOMATIC_PREFIXES) or (text.startswith("/goal ") and GOAL_MARKER in text)
 
 
@@ -272,7 +272,7 @@ def classify_line(obj: object) -> Tuple[Optional[str], str]:
     for tag, reason in SYSTEM_TAGS:
         if own.startswith(tag) and not own.startswith(BASH_INPUT):  # a typed `!` command is the operator's own action
             return reason, ""
-    return ("automatic", "") if _automatic(own) else (None, own)
+    return ("automatic", "") if is_automatic(own) else (None, own)
 
 
 def _prompt_id(session: str, uuid: str) -> str:

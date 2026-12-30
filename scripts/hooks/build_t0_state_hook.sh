@@ -64,8 +64,8 @@ PY="$(vnx_hook_python "$ENGINE_ROOT")"
 # derive(); it is not reimplemented here.
 # Fail-open to the current behaviour: if the classification itself fails
 # (non-zero exit, no output, import error) the build runs as today.
-_ACTOR_CLASS="$(PYTHONPATH="$ENGINE_ROOT/scripts/lib:${PYTHONPATH:-}" \
-    "$PY" -c 'from actor_class import derive; print(derive())' 2>/dev/null)" || _ACTOR_CLASS=""
+_ACTOR_CLASS="$(PYTHONPATH="$ENGINE_ROOT/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" \
+    PYTHONSAFEPATH=1 "$PY" -c 'from actor_class import derive; print(derive())' 2>/dev/null)" || _ACTOR_CLASS=""
 if [ "$_ACTOR_CLASS" = "worker" ]; then
     printf '[vnx] build_t0_state_hook: skipped: worker session %s\n' \
         "${VNX_CURRENT_DISPATCH_ID:-${VNX_DISPATCH_ID:-}}" >&2

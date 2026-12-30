@@ -25,6 +25,7 @@ DEFER_BUDGET = "budget"
 DEFERRED_STATUSES = ("restricted_deferred", "deferred")
 from .generator import DigestGenerator
 from . import intelligence_bridge
+from .waiting import count_waiting_too_long
 
 # Deliberately NOT fatal at import: dry-run and parse-only entry points on
 # ConversationAnalyzer never touch _resolve_project_id and should not break
@@ -359,6 +360,7 @@ class ConversationAnalyzer:
         run_date = datetime.now().strftime("%Y-%m-%d")
         stats = RunStats()
         self.deep.reset_restricted_run()
+        self.deep.load_refusals()  # the beacon and digest name a bad list, also in a night without sessions
 
         boundary = content_class.load_boundary()
         if not boundary.configured:
@@ -386,7 +388,8 @@ class ConversationAnalyzer:
         if not sessions:
             log("INFO", "Nothing to analyze")
             self._copy_deep_counters(stats)
-            if not dry_run and stats.suggestions:
+            self._set_waiting_too_long(stats, dry_run)
+            if not dry_run and (stats.suggestions or stats.refusal_state or stats.waiting_too_long):
                 self._finalize_run(stats, session_rows, run_date)
             return stats
 
@@ -398,12 +401,18 @@ class ConversationAnalyzer:
                 jsonl_path, dry_run, deep_remaining, stats, session_rows)
 
         self._copy_deep_counters(stats)
+        self._set_waiting_too_long(stats, dry_run)
 
         if not dry_run:
             self._finalize_run(stats, session_rows, run_date)
 
         self._print_summary(stats, dry_run, run_date)
         return stats
+
+    def _set_waiting_too_long(self, stats: RunStats, dry_run: bool) -> None:
+        if not dry_run and getattr(self, "conn", None) is not None:
+            stats.waiting_too_long = count_waiting_too_long(
+                self.conn, self._resolve_project_id(), _get_claude_projects_dir())
 
     def _copy_deep_counters(self, stats: RunStats) -> None:
         # OI-1258: copy the analyzer's per-run attempt accounting into the run
@@ -419,6 +428,9 @@ class ConversationAnalyzer:
         stats.deep_restricted_claude = self.deep.deep_restricted_claude
         stats.deep_restricted_deferred = self.deep.deep_restricted_deferred
         stats.deep_no_lane_deferred = self.deep.deep_no_lane_deferred
+        stats.account_counts = dict(self.deep.account_counts)
+        stats.deep_client_refused = self.deep.deep_client_refused
+        stats.refusal_state = self.deep.refusal_state
 
     def _stored_no_lane_backlog(self) -> int:
         """Stored no-lane deferrals this run can replay: they count against the Claude cost brake."""
@@ -543,10 +555,13 @@ class ConversationAnalyzer:
                               session_rows: List[dict]) -> int:
         if dry_run:
             _log_step(f"step=parse {jsonl_path}")
-            metrics, _ = self.parser.parse_file(jsonl_path)
+            metrics, messages = self.parser.parse_file(jsonl_path)
             log("INFO", f"  [DRY RUN] tokens={metrics.total_output_tokens:,} "
                         f"tools={metrics.tool_calls_total}")
-            origin_cls = self._classify_origin(metrics).cls
+            origin = self._classify_origin(metrics)
+            self.deep.preview_account(jsonl_path, metrics,
+                                      self.detector.detect_patterns(metrics, messages), origin)
+            origin_cls = origin.cls
             stats.sessions_by_origin[origin_cls] = stats.sessions_by_origin.get(origin_cls, 0) + 1
             stats.sessions_analyzed += 1
             stats.total_tokens += metrics.total_output_tokens
@@ -573,10 +588,21 @@ class ConversationAnalyzer:
                       run_date: str):
         digest_id = f"digest_{run_date}"
         self._store_suggestions(stats.suggestions, digest_id)
+        stats.refusal_waiting = self._count_waiting(stats.refusal_state)
         markdown = self.digest_gen.generate(run_date, stats, session_rows, self.db_path)
         digest_path = self.digest_gen.write_digest(markdown, run_date)
         self._store_digest(run_date, stats, markdown, digest_path)
         log("SUCCESS", f"Digest written to: {digest_path}")
+
+    def _count_waiting(self, reason: str) -> int:
+        """Stored sessions that wait for the refusal list to be repaired."""
+        if not reason:
+            return 0
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM session_analytics WHERE project_id = ? "
+            "AND deep_deferred_reason = ? AND deep_analysis_json IS NULL",
+            (self._resolve_project_id(), reason),
+        ).fetchone()[0]
 
     def _print_summary(self, stats: RunStats, dry_run: bool, run_date: str):
         print(f"\n{Colors.GREEN}{'=' * 70}")
@@ -595,6 +621,8 @@ class ConversationAnalyzer:
               f"{stats.deep_restricted_deferred} deferred")
         if stats.deep_no_lane_deferred:
             print(f"Deep Deferred:     {stats.deep_no_lane_deferred} (no_eligible_lane)")
+        for group, n in sorted(stats.account_counts.items()):
+            print(f"Account:           {group}: {n}")
         if stats.sessions_by_origin:
             by_origin = ", ".join(f"{cls} x{n}" for cls, n in sorted(stats.sessions_by_origin.items()))
             print(f"Sessions by origin: {by_origin}")

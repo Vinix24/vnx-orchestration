@@ -20,10 +20,19 @@ if str(REPO_ROOT) not in sys.path:
 from vnx_cli import _engine
 from vnx_cli import _reexec
 
+REEXEC_ENV_NAMES = (_reexec.REEXEC_ENV_FLAG, "PYTHONPATH", "PYTHONSAFEPATH")
+
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
+
+def _clear_reexec_env(monkeypatch) -> None:
+    for name in REEXEC_ENV_NAMES:
+        # A plain delenv of an unset name records nothing, so what the code sets would stay.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
 
 @pytest.fixture()
 def central_store(tmp_path, monkeypatch):
@@ -38,9 +47,7 @@ def central_store(tmp_path, monkeypatch):
     (running / "VERSION").write_text("1.3.0\n", encoding="utf-8")
     monkeypatch.setattr(_engine, "engine_root", lambda: running)
     # Hermetic: no inherited loop-guard flag / PYTHONPATH from the outer env.
-    monkeypatch.delenv(_reexec.REEXEC_ENV_FLAG, raising=False)
-    monkeypatch.delenv("PYTHONPATH", raising=False)
-    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _clear_reexec_env(monkeypatch)
     return versions
 
 
@@ -261,6 +268,23 @@ def test_cwd_used_when_no_project_dir_arg(central_store, execv_spy, tmp_path, mo
     assert len(execv_spy) == 1
 
 
+@pytest.mark.parametrize("before", [None, "before"], ids=["unset", "set"])
+def test_reexec_env_is_given_back(central_store, tmp_path, monkeypatch, before):
+    """OI-3711: what a re-exec writes into os.environ ends with the test."""
+    _add_version(central_store, "v1.2.0", "1.2.0")
+    _pin(tmp_path, "v1.2.0")
+    if before is not None:
+        for name in REEXEC_ENV_NAMES:
+            monkeypatch.setenv(name, before)
+    calls = []
+    with pytest.MonkeyPatch.context() as inner:
+        _clear_reexec_env(inner)
+        inner.setattr(os, "execv", lambda path, args: calls.append(path))
+        _reexec.maybe_reexec_pinned(["--project-dir", str(tmp_path)])
+    assert len(calls) == 1
+    assert [os.environ.get(name) for name in REEXEC_ENV_NAMES] == [before] * 3
+
+
 # ---------------------------------------------------------------------------
 # Fail-open cases (warning + continue, never execv, never crash)
 # ---------------------------------------------------------------------------
@@ -444,6 +468,7 @@ def test_dev_checkout_warns_on_pin_divergence(central_store, execv_spy, fake_hom
     branch where 'pin found, running version diverges' produced zero
     output."""
     (central_store / "v1.3.0" / ".vnx-install-mode").unlink()
+    (central_store / "v1.3.0" / ".git").mkdir()
     project = fake_home / "project"
     _pin(project, "v1.2.0")
     submap = project / "sub"
@@ -510,3 +535,20 @@ def test_main_invokes_reexec_first(monkeypatch):
         main_mod.main()
     assert excinfo.value.code == 0
     assert calls == ["reexec"]
+
+
+def test_engine_without_version_file_reports_what_the_cli_prints(tmp_path):
+    from vnx_cli import __version__
+
+    assert _reexec._running_version(tmp_path) == __version__
+
+
+def test_unreadable_version_file_gives_no_version_and_no_command(tmp_path, capsys):
+    """A VERSION that exists and cannot be read is not replaced by another number."""
+    (tmp_path / "VERSION").mkdir()
+
+    _reexec._warn_unhonored_pin("1.2.0", tmp_path, tmp_path)
+
+    err = capsys.readouterr().err
+    assert _reexec._running_version(tmp_path) is None
+    assert "could not be read" in err and "echo" not in err

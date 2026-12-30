@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
 import session_state_freshness as ssf  # noqa: E402
@@ -80,3 +82,28 @@ def test_terminal_state_is_not_an_artifact_and_never_blocks(tmp_path: Path) -> N
         result = ssf.assess_artifact_freshness(tmp_path, now=NOW)
         assert "terminal_state" not in result["artifacts"]
         assert result["any_stale"] is False
+
+
+def _exclusions(tmp_path: Path, capsys, text, *extra: str):
+    if text is not None:
+        (tmp_path / "scripts" / "ci").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "scripts" / "ci" / "test_exclusions.txt").write_bytes(text)
+    ssf.main(["--state-dir", str(tmp_path), "--json", "--today", "2026-11-22", *extra])
+    return json.loads(capsys.readouterr().out)["expired_exclusions"]
+
+
+def test_only_a_row_that_ended_before_today_is_expired(tmp_path: Path, capsys) -> None:
+    text = b"a.py oi=OI-1000 until=2026-11-21 # r\nb.py oi=OI-1001 until=2026-11-22 # r\nc.py runs-in=w:s # r\n"
+    root = ("--project-root", str(tmp_path))
+    assert _exclusions(tmp_path, capsys, text, *root) == [
+        {"row": "a.py", "oi": "OI-1000", "until": "2026-11-21", "days": 1}]
+    assert _exclusions(tmp_path, capsys, text) == []  # no --project-root
+    assert _exclusions(tmp_path / "none", capsys, None, "--project-root", str(tmp_path / "none")) == []
+
+
+@pytest.mark.parametrize("text", [
+    b"\xff\xfe", b"a.py oi=OI-1000 # r", b"a.py until= # r", b"a.py until=soon # r",
+    b"a.py until=2026-13-01 # r", b"a.py untill=2026-11-01 # r", b"a.py runs-in= # r",
+])
+def test_a_list_or_an_end_that_cannot_be_read_is_null(tmp_path: Path, capsys, text: bytes) -> None:
+    assert _exclusions(tmp_path, capsys, text, "--project-root", str(tmp_path)) is None

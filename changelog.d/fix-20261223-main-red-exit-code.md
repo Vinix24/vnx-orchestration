@@ -1,1 +1,0 @@
-- The end-hook test expects exit code 20 with verdict `error` for an instruction that is not UTF-8, as verify_claims.py now answers.

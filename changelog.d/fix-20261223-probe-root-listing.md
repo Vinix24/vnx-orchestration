@@ -1,1 +1,0 @@
-- The seat probe's outer sandbox profile allows reading the root directory itself, so processes start under it on macOS 27 (ADR-100 amendment 2026-12-23).

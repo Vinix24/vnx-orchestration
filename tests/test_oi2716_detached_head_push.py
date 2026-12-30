@@ -80,7 +80,7 @@ def test_unpushed_detached_head_is_committed_and_push_lands(repo, tmp_path):
     assert _git(repo, "ls-remote", "origin", f"refs/heads/{BRANCH}").split()[0] == _git(wt, "rev-parse", "HEAD")
 
 
-def test_attached_worktree_keeps_push_dash_u(repo, tmp_path):
+def test_attached_worktree_pushes_only_what_was_read(repo, tmp_path):
     wt = tmp_path / "wt"
     _git(repo, "worktree", "add", "-b", BRANCH, str(wt), "origin/main")
     calls = []
@@ -89,10 +89,10 @@ def test_attached_worktree_keeps_push_dash_u(repo, tmp_path):
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    with patch("pr_enforcement.subprocess.run", side_effect=fake):
+    with patch("pr_enforcement.subprocess.run", side_effect=fake), patch("pr_enforcement.push_refusal", return_value=(None, "", ["u", "HEAD:refs/heads/b"])), patch("pr_enforcement.record_push"):
         # symbolic-ref answers 0 on the fake, so HEAD reads attached
         assert pe._push_branch(branch=BRANCH, cwd=wt).ok
-    assert calls[-1][-4:] == ["push", "-u", "origin", BRANCH]
+    assert calls[-1][-4:] == ["push", "--no-verify", "u", "HEAD:refs/heads/b"]
 
 
 def test_custom_branch_still_wins(repo, tmp_path):

@@ -132,11 +132,11 @@ def test_collect_does_not_attribute_a_record_of_another_attempt(tmp_path):
     assert entry["shadow"] is None and "artifact:impact-shadow:attempt_mismatch" in entry["missing"]
 
 
-def _sharded_jobs(*, drop=None, aggregator_end="10:07:00", shard_start="10:00:30", bad_time=None):
+def _sharded_jobs(*, drop=None, aggregator_end="10:07:00", shard_start="10:00:30", bad_time=None, total=8):
     spec = {ledger.PROFILE_A_JOB: ("10:06:00", aggregator_end)}
     spec["Profile A guards"] = ("10:00:10", "10:03:00")
-    for k in range(1, 5):
-        spec[f"Profile A shard ({k}/4)"] = (shard_start if k == 2 else "10:01:00", "10:05:30")
+    for k in range(1, total + 1):
+        spec[f"Profile A shard ({k}/{total})"] = (shard_start if k == 2 else "10:01:00", "10:05:30")
     jobs = [{"name": ledger.SHADOW_JOB, "started_at": "2026-11-13T10:00:00Z",
              "completed_at": "2026-11-13T10:05:00Z", "conclusion": "success"}]
     for name, (start, end) in spec.items():
@@ -156,10 +156,11 @@ def _timing_of(tmp_path, jobs):
     return entry
 
 
-def test_sharded_profile_a_spans_the_six_jobs_not_the_aggregator_alone(tmp_path):
-    entry = _timing_of(tmp_path, _sharded_jobs())
+@pytest.mark.parametrize("total", [8, 4], ids=["eight-shards", "four-shards-before-409"])
+def test_sharded_profile_a_spans_every_job_not_the_aggregator_alone(tmp_path, total):
+    entry = _timing_of(tmp_path, _sharded_jobs(total=total))
     assert entry["profile_a_job"] == {"started_at": "2026-11-13T10:00:10Z", "completed_at": "2026-11-13T10:07:00Z",
-                                      "conclusion": "success", "seconds": 410, "shape": "sharded", "jobs": 6}
+                                      "conclusion": "success", "seconds": 410, "shape": "sharded", "jobs": total + 2}
     assert entry["missing"] == []
 
 
@@ -169,13 +170,23 @@ def test_single_job_profile_a_is_what_timing_gave_plus_the_shape(tmp_path):
                                       "conclusion": "success", "seconds": 2400, "shape": "single", "jobs": 1}
 
 
-@pytest.mark.parametrize("drop", [ledger.PROFILE_A_JOB, "Profile A guards", "Profile A shard (3/4)"])
-def test_incomplete_sharded_run_gives_no_timing_and_names_the_missing_job(tmp_path, drop):
-    entry = _timing_of(tmp_path, _sharded_jobs(drop=drop))
+@pytest.mark.parametrize("drop, total", [(ledger.PROFILE_A_JOB, 8), ("Profile A guards", 8), ("Profile A shard (3/8)", 8),
+                                         ("Profile A guards", 4), ("Profile A shard (3/4)", 4)])
+def test_incomplete_sharded_run_gives_no_timing_and_names_the_missing_job(tmp_path, drop, total):
+    entry = _timing_of(tmp_path, _sharded_jobs(drop=drop, total=total))
     assert entry["profile_a_job"] is None and entry["missing"] == [f"job:profile-a:incomplete:{drop}"]
 
 
-@pytest.mark.parametrize("name", [ledger.PROFILE_A_JOB, "Profile A shard (1/4)"])
+def test_a_run_with_shards_of_two_forms_or_only_guards_gives_no_timing():
+    eight, four = _sharded_jobs()["jobs"], _sharded_jobs(total=4)["jobs"]
+    assert ledger.profile_a_timing(eight + [four[-1]]) == (None, "job:profile-a:mixed_shard_forms")
+    assert ledger.profile_a_timing(four + [eight[-1]]) == (None, "job:profile-a:mixed_shard_forms")
+    no_shards = [j for j in eight if "shard (" not in j["name"]]
+    shards = ",".join(f"Profile A shard ({k}/8)" for k in range(1, 9))
+    assert ledger.profile_a_timing(no_shards) == (None, f"job:profile-a:incomplete:{shards}")
+
+
+@pytest.mark.parametrize("name", [ledger.PROFILE_A_JOB, "Profile A shard (1/8)"])
 def test_sharded_job_without_a_parseable_time_gives_no_partial_span(tmp_path, name):
     entry = _timing_of(tmp_path, _sharded_jobs(bad_time=name))
     assert entry["profile_a_job"] is None and entry["missing"] == [f"job:profile-a:unparseable_time:{name}"]

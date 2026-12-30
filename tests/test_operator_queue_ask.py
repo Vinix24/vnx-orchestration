@@ -97,7 +97,7 @@ def test_malformed_refs_are_refused_and_the_cli_exits_2_writing_nothing(env, cap
 
 
 def test_cli_ask_answer_and_a_secret_is_refused_by_name_only(env, capsys):
-    base = ["--project-id", PID, "--state-dir", str(env["q"])]
+    base = ["--project-id", PID, "--state-dir", str(env["q"]), "--logdir", str(env["root"] / "daily-log")]
     ask = ["ask", "--bron", "vraag", "--ref", "antwoord", "--sluit-bij", "yes", "--vraag"]
     assert inbox_cli.main(base + ask + ["Go?"]) == 0
     assert inbox_cli.main(base + ["answer", next(iter(_points(env))), "--quote", "ja"]) == 0

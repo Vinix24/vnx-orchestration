@@ -1,5 +1,6 @@
 """env_scrub_patterns.py — the default set of env-var name patterns to strip from a
-claude subprocess's environment before Popen.
+claude subprocess's environment before Popen: secrets, and the names that say who the
+firing session is (``SESSION_IDENTITY_NAMES``).
 
 Measured gap (2026-09-03): SubprocessAdapter.deliver() and spawn_claude() accept a
 ``scrub_env_keys`` parameter, but only the DeepSeek- and GLM-harness lanes ever passed
@@ -34,7 +35,15 @@ from __future__ import annotations
 import fnmatch
 from typing import Dict, Iterable, Mapping
 
-DEFAULT_SCRUB_KEY_PATTERNS: frozenset = frozenset({
+from actor_class import ROLE_MARKER, TERMINAL_MARKERS
+
+# Who the firing session is; a child must not inherit it (OI-3815). A T0 shell carries CLAUDE_ROLE=orchestrator and
+# actor_class.derive() reads the role (and terminal T0) before the dispatch marker, so a builder counted as ``t0``.
+# Measured 30-12 on two running builders; the SessionStart reconcile ran at 21 of the last 22 builder starts.
+# No lane sets one of these for a builder.
+SESSION_IDENTITY_NAMES: frozenset = frozenset({ROLE_MARKER, *TERMINAL_MARKERS})
+
+DEFAULT_SCRUB_KEY_PATTERNS: frozenset = SESSION_IDENTITY_NAMES | frozenset({
     "*_PASS",
     "*_PASSWORD",
     "*_SECRET",
@@ -45,6 +54,14 @@ DEFAULT_SCRUB_KEY_PATTERNS: frozenset = frozenset({
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
 })
+
+# For a claude start that must reach the subscription of this machine: the review seat and the nightly analysis.
+# The default set already removes the keys and tokens (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN);
+# ANTHROPIC_* adds the redirect (ANTHROPIC_BASE_URL) and every model or header override, and the two cloud
+# switches would bill another account.
+SUBSCRIPTION_SCRUB_KEYS: frozenset = frozenset(
+    DEFAULT_SCRUB_KEY_PATTERNS | {"ANTHROPIC_*", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}
+)
 
 
 def scrub_env(env: Mapping[str, str], patterns: Iterable[str]) -> Dict[str, str]:

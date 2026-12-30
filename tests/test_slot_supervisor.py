@@ -55,7 +55,7 @@ def ps_text(*rows):
     return "\n".join(f"{pid} {ppid} {sess} {LSTART}" for pid, ppid, sess in rows) + "\n"
 
 class Proc:
-    def __init__(self, pid=500, polls=0, code=0):
+    def __init__(self, pid=4200500, polls=0, code=0):
         self.pid, self.returncode, self._polls = pid, code, polls
 
     def poll(self):
@@ -88,8 +88,8 @@ class World:
             raise item
         return item
 
-ALIVE_TABLE = ps_text((77, 1, 77), (500, 77, 500), (600, 500, 500))
-SESSION_ONLY = ps_text((77, 1, 77), (600, 500, 500))
+ALIVE_TABLE = ps_text((77, 1, 77), (4200500, 77, 4200500), (600, 4200500, 4200500))
+SESSION_ONLY = ps_text((77, 1, 77), (600, 4200500, 4200500))
 EMPTY = ps_text((77, 1, 77))
 
 def test_start_uses_a_new_session_books_identities_and_refuses_a_second_start(sup):
@@ -103,9 +103,9 @@ def test_start_uses_a_new_session_books_identities_and_refuses_a_second_start(su
     (argv, kwargs), = world.spawned
     assert argv == ["make", "test"] and kwargs["start_new_session"] is True and kwargs["env"][mod.PARENT_ENV] == "L1"
     rec = store.state["holders"]["L1"]
-    assert (rec["session_id"], rec["owner_pid"], rec["owner_start_time"]) == ("500", 500, LSTART)
+    assert (rec["session_id"], rec["owner_pid"], rec["owner_start_time"]) == ("4200500", 4200500, LSTART)
     assert (rec["supervisor_pid"], rec["supervisor_start_time"], rec["parent_lease"]) == (77, LSTART, None)
-    world.proc = Proc(pid=501)
+    world.proc = Proc(pid=4200501)
     with pytest.raises(PermissionError, match="owner_mismatch"):   # same lease, same token: refused before the spawn
         world.supervisor.start("L1", 1, ["y"])
     assert order == ["admitted", "commit", "refused"] and store.state["holders"]["L1"] is rec and len(world.spawned) == 1
@@ -132,9 +132,9 @@ def test_a_start_that_may_not_run_is_refused_before_the_spawn(sup, fields, paren
 
 def test_killed_supervisor_keeps_the_slots_until_the_session_is_empty(sup):
     mod, live, _ = sup
-    store = Store({"L1": lease(session_id="500", supervisor_pid=77, supervisor_start_time=LSTART),
-                   "C": lease("C", parent_lease="L1", session_id="501")})
-    gone_supervisor = ps_text((600, 1, 500), (601, 1, 501))
+    store = Store({"L1": lease(session_id="4200500", supervisor_pid=77, supervisor_start_time=LSTART),
+                   "C": lease("C", parent_lease="L1", session_id="4200501")})
+    gone_supervisor = ps_text((600, 1, 4200500), (601, 1, 4200501))
     holders = store.state["holders"]
     assert live.supervisor_gone_tree_alive(holders["L1"], live.snapshot(lambda a: gone_supervisor), holders)
     world = World(store, mod, [gone_supervisor], now=1000 + 86400)   # heartbeat long expired
@@ -151,8 +151,8 @@ def test_workload_exit_waits_for_the_session_and_returns_its_exit_code(sup):
     assert "L1" not in store.state["holders"] and world.logs[-1]["event"] == "released"
     assert world.now > 1000 + 15 * 2   # it kept waiting while a process of the session lived
 
-@pytest.mark.parametrize("script,session", [([RuntimeError("ps broke")], "500"), (["garbage\n"], "500"),
-                                            ([""], "500"), ([EMPTY], None)])
+@pytest.mark.parametrize("script,session", [([RuntimeError("ps broke")], "4200500"), (["garbage\n"], "4200500"),
+                                            ([""], "4200500"), ([EMPTY], None)])
 def test_unknown_liveness_releases_nothing(sup, script, session):
     store = Store({"L1": lease(session_id=session)})
     world = World(store, sup[0], script)
@@ -172,7 +172,7 @@ def test_samples_land_in_the_bucket_of_now_and_a_second_writer_writes_nothing(su
 
 @pytest.mark.parametrize("token", [2, None, "1", True])
 def test_token_mismatch_fences_every_later_call_even_with_the_current_token(sup, token):
-    store = Store({"L1": lease(session_id="500")})
+    store = Store({"L1": lease(session_id="4200500")})
     world = World(store, sup[0], [EMPTY])
     world.supervisor.tick("L1", token)
     world.supervisor.tick("L1", 1)   # fenced for good: the current token neither heartbeats, releases nor starts
@@ -184,10 +184,10 @@ def test_token_mismatch_fences_every_later_call_even_with_the_current_token(sup,
     assert [(e["event"], e["reasons"]) for e in world.logs] == [("refused", ["stale_token"])]   # one ledger line
 
 def test_a_child_committed_before_the_transaction_keeps_both_leases(sup):
-    store = Store({"L1": lease(session_id="500")})
-    store.before = lambda s: s.state["holders"].update(C=lease("C", parent_lease="L1", session_id="501"))
+    store = Store({"L1": lease(session_id="4200500")})
+    store.before = lambda s: s.state["holders"].update(C=lease("C", parent_lease="L1", session_id="4200501"))
     world = World(store, sup[0], [EMPTY])
-    world.supervisor.ps = lambda argv: ps_text((77, 1, 77), (700, 1, 501)) if "C" in store.state["holders"] else EMPTY
+    world.supervisor.ps = lambda argv: ps_text((77, 1, 77), (700, 1, 4200501)) if "C" in store.state["holders"] else EMPTY
     assert world.supervisor.try_release("L1", 1) is False and set(store.state["holders"]) == {"L1", "C"}
 
 def test_a_workload_that_ends_before_the_first_tick_still_ends_in_gone(sup):

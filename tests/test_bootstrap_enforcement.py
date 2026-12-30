@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,6 +81,17 @@ class _BaseCase(unittest.TestCase):
 class TestGetDirsBootOne(unittest.TestCase):
     """BOOT-1: _get_dirs() must not fall back to /tmp."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        # The CLI resolves its project from its own file: a copy in a repo of its own keeps
+        # the git-based resolution under test and its writes out of this checkout.
+        own = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(own.cleanup)
+        cls.scripts = Path(own.name) / "scripts"
+        shutil.copytree(SCRIPTS_DIR, cls.scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SCRIPTS_DIR.parent / "schemas", cls.scripts.parent / "schemas")
+        subprocess.run(["git", "init", "-q", own.name], check=True)
+
     def _run_cli(self, env: dict, cmd: list[str] | None = None) -> subprocess.CompletedProcess:
         """Run runtime_core_cli.py compat-check in a subprocess with the given env."""
         base_env = {k: v for k, v in os.environ.items()}
@@ -89,8 +101,9 @@ class TestGetDirsBootOne(unittest.TestCase):
         base_env.update(env)
         args = cmd or ["compat-check"]
         return subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "runtime_core_cli.py")] + args,
+            [sys.executable, str(self.scripts / "runtime_core_cli.py")] + args,
             env=base_env,
+            cwd=self.scripts.parent,
             capture_output=True,
             text=True,
         )

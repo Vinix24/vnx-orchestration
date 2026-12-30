@@ -61,6 +61,9 @@ import report_to_receipt_converter as rc  # noqa: E402
 import append_receipt  # noqa: E402  — registers facade, exposes append_receipt_payload
 from append_receipt_internals.validation import _validate_model_present  # noqa: E402
 from append_receipt_internals.common import AppendReceiptError  # noqa: E402
+from ghost_receipt_filter import is_review_gate_line  # noqa: E402
+from identity_block import model_fields  # noqa: E402
+from receipt_schema import REPORT_INGESTED_EVENT_TYPE  # noqa: E402
 from report_lifecycle_mode import ReportPathRefused, report_line  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -266,7 +269,7 @@ def build_ledger_model_index(state_dir: Path) -> Dict[str, Resolution]:
                 except json.JSONDecodeError:
                     continue
                 dispatch_id = record.get("dispatch_id")
-                if not dispatch_id or dispatch_id in index:
+                if not dispatch_id or dispatch_id in index or is_review_gate_line(record):
                     continue
                 model = str(record.get("model") or "").strip()
                 if not _is_real_model(model):
@@ -318,6 +321,14 @@ def resolve_identity(
     )
 
 
+def _set_restored_model(receipt: Dict[str, Any], model: str) -> None:
+    """The restored model; a v3 line also gets the raw name and flag that go with it (ADR-119 decision 2)."""
+    receipt["model"] = model
+    if receipt.get("event_type") == REPORT_INGESTED_EVENT_TYPE:
+        receipt.pop("model_unresolved", None)
+        receipt.update(model_fields(model))
+
+
 def apply_restoration(
     candidate: Candidate, resolution: Resolution, *, data_dir: Path, state_dir: Path,
 ) -> Tuple[bool, str]:
@@ -348,7 +359,7 @@ def apply_restoration(
     if receipt is None:
         return False, "dispatch_id no longer resolvable — report changed since scan"
 
-    receipt["model"] = resolution.model
+    _set_restored_model(receipt, resolution.model)
     if resolution.provider:
         try:
             receipt["provider"] = rc._normalise_provider(resolution.provider)

@@ -157,7 +157,7 @@ class TestLaneL3GlmHarness:
 
 def _alive_process() -> MagicMock:
     proc = MagicMock(spec=subprocess.Popen)
-    proc.pid = 12345
+    proc.pid = 4212345
     proc.poll.return_value = None
     proc.returncode = None
     return proc

@@ -5,7 +5,9 @@ names keep their old constant defaults.
 """
 from __future__ import annotations
 
+import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -86,35 +88,74 @@ def test_worker_model_env_is_restored_by_registry(monkeypatch):
 
 # ── T0 auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────
 
+FALLBACK_SETTINGS = '{"autoCompactWindow":700000,"idleCompaction":false}'
 
-def _claude_t0_cmd(vnx_home: Path) -> tuple:
+
+def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO) -> tuple:
     """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash."""
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
-    start = text.index("      local t0_compact_window")
+    start = text.index("      local t0_settings")
     end = text.index(";;", text.index("t0_cmd=\"claude --model", start))
     branch = text[start:end]
     script = ('log() { echo "LOG: $*" >&2; }\n'
               't0_model=default; t0_flags=""; t0_skip_flag=""\n'
-              f"{branch}\n"
-              'printf "%s" "$t0_cmd"\n')
-    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home)},
+              f"f() {{\n{branch}\n"
+              'printf "%s" "$t0_cmd"\n}\nf\n')
+    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home),
+                                                "PROJECT_ROOT": str(project_root)},
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return proc.stdout, proc.stderr
 
 
 def test_the_claude_t0_launch_carries_the_auto_compact_window():
-    cmd, _ = _claude_t0_cmd(REPO)
-    assert cmd.startswith("claude --model default --settings '{\"autoCompactWindow\":700000}'")
+    cmd, err = _claude_t0_cmd(REPO)
+    assert cmd.startswith(f"claude --model default --settings '{FALLBACK_SETTINGS}'")
+    assert "failed" not in err  # the helper's answer, not the fallback that reads the same
+
+
+def test_the_budget_call_of_start_sh_carries_the_project_root(tmp_path):
+    lib = tmp_path / "home" / "scripts" / "lib"
+    lib.mkdir(parents=True)
+    (lib / "t0_context_budget.py").write_text(
+        "import json, pathlib, sys\n"
+        "pathlib.Path(__file__).with_name('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
+        f"print('{FALLBACK_SETTINGS}')\n")
+    project = tmp_path / "my project"
+    _claude_t0_cmd(tmp_path / "home", project)
+    argv = json.loads((lib / "argv.json").read_text())
+    assert argv == ["--claude-settings", "--project-root", str(project)]
 
 
 def test_start_sh_builds_t0_cmd_once_for_both_launch_sites():
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
     assert text.count("&& $t0_cmd\" C-m") == 2
-    assert text.count("--settings '{\\\"autoCompactWindow\\\":") == 1
+    assert text.count("--settings '$t0_settings'") == 1
 
 
 def test_a_failing_budget_call_still_starts_with_700000_and_logs_it(tmp_path):
     cmd, err = _claude_t0_cmd(tmp_path)  # no scripts/lib/t0_context_budget.py under this home
-    assert '"autoCompactWindow":700000' in cmd
-    assert "compact-window: t0_context_budget.py --compact-window failed" in err
+    assert f"--settings '{FALLBACK_SETTINGS}'" in cmd
+    assert err.count("compact-window: t0_context_budget.py --compact-window failed") == 1
+
+
+def test_a_vnx_home_with_a_space_keeps_the_settings_one_argument(tmp_path):
+    home = tmp_path / "vnx home"
+    home.symlink_to(REPO, target_is_directory=True)
+    cmd, err = _claude_t0_cmd(home)
+    argv = shlex.split(cmd)
+    assert argv[argv.index("--settings") + 1] == FALLBACK_SETTINGS and "failed" not in err
+
+
+@pytest.mark.parametrize("provider", ["codex_cli", "codex", "gemini_cli", "gemini"])
+def test_a_t0_of_another_provider_gets_no_claude_settings(provider):
+    text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
+    start = text.index('  case "$t0_provider" in')
+    case = text[start:text.index("\n  esac\n", start) + len("\n  esac\n")]
+    script = ("_vnx_codex_t0_gate() { :; }\n"
+              f"t0_provider={provider}; t0_skip=0; codex_model=c; gemini_model=g; PROJECT_ROOT=/p; state_dir=/s\n"
+              f"f() {{\n{case}printf '%s' \"$t0_cmd\"\n}}\nf\n")
+    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith(("codex ", "gemini "))
+    assert "--settings" not in proc.stdout and "idleCompaction" not in proc.stdout

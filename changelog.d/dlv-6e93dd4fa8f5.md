@@ -1,1 +1,0 @@
-- docs(adr): ADR-109, the local gate tests the PR head merged with the newest main, and the merge door binds the evidence to the (head, main) pair; no code (MR-1, inbox 45890363563a0bab).

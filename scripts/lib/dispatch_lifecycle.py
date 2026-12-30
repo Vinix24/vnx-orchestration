@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import io
 import json
 import logging
 import os
@@ -51,7 +52,8 @@ from append_receipt_internals.lifecycle import (
 from atomic_io import atomic_write_json
 from coordination_db import STORE_ABSENT, STORE_UNREADABLE, TERMINAL_DISPATCH_STATES, db_path_from_state_dir, get_connection, store_state
 from dispatch_spec import DEADLINE_SECONDS_MAX, DEADLINE_SECONDS_MIN
-from ndjson_io import NdjsonCorruptionError, TORN_TAIL_CLOSED, read_ndjson_strict_bytes, scan_ndjson_stream
+from ndjson_hash_chain import ledger_segments
+from ndjson_io import NdjsonCorruptionError, TORN_TAIL_CLOSED, read_ndjson_strict_naming, scan_ndjson_stream
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 from runtime_state_machine import transition_dispatch_idempotent
 
@@ -142,7 +144,7 @@ def _ledger_for(state_dir: str | Path, ledger_path: Optional[str | Path]) -> Pat
 
 
 def _ledger_size(ledger: Path) -> int:
-    """The intent's byte offset: what sits before it is not this attempt's business."""
+    """The intent's ``ledger_offset``: how large the ledger was when it froze. No reader uses it."""
     try:
         return ledger.stat().st_size
     except FileNotFoundError:
@@ -152,42 +154,33 @@ def _ledger_size(ledger: Path) -> int:
             "ledger_unreadable", EXIT_IO_ERROR, f"cannot stat the ledger {ledger}: {exc}") from exc
 
 
-def _end_lines_from_offset(ledger: Path, document: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """Every parseable end record for this intent's key at or after its offset.
-
-    The blob is read strictly: the torn tail is skipped, and an interior broken
-    line carrying this ``dispatch_id`` refuses ``ledger_corrupt`` (it may be the
-    end line itself, OI-2528); the append layer decides otherwise.
+def _end_lines_for_key(ledger: Path, document: Mapping[str, Any], *, live_is_enough: bool) -> List[Dict[str, Any]]:
+    """Every parseable end record for this intent's key; with ``live_is_enough`` a live line leaves the archives closed.
+    A broken line with this ``dispatch_id`` (it may be the end line, OI-2528) and an unreadable archive refuse.
     """
-    offset = int(document["ledger_offset"])
+    dispatch_id = str(document["dispatch_id"])
+    wanted = (document["project_id"], dispatch_id, document["attempt"])
+    found: List[Dict[str, Any]] = []
     try:
-        if ledger.stat().st_size <= offset:
-            return []
-        with ledger.open("rb") as handle:
-            handle.seek(offset)
-            blob = handle.read()
-    except FileNotFoundError:
-        return []
+        for segment in reversed(ledger_segments(ledger)):
+            found += [line for line in read_ndjson_strict_naming(segment.read(), dispatch_id, source=segment.path)
+                      if isinstance(line, dict) and is_lifecycle_end(line)
+                      and (line.get("project_id"), line.get("dispatch_id"), line.get("attempt")) == wanted]
+            if found and live_is_enough:
+                break
     except OSError as exc:
         raise AppendReceiptError(
             "ledger_unreadable", EXIT_IO_ERROR, f"cannot read the ledger {ledger}: {exc}") from exc
-    dispatch_id = str(document["dispatch_id"])
-    try:
-        records = read_ndjson_strict_bytes(
-            blob, source=ledger, predicate=lambda raw: dispatch_id in raw)
     except NdjsonCorruptionError as exc:
         raise AppendReceiptError("ledger_corrupt", EXIT_IO_ERROR,
-            f"the ledger {ledger} has unparseable line {exc.line_number} carrying "
+            f"the ledger {exc.path} has unparseable line {exc.line_number} carrying "
             f"{dispatch_id!r}: {exc.detail}") from exc
-    key = (document["project_id"], dispatch_id, document["attempt"])
-    return [line for line in records if isinstance(line, dict)
-            and str(line.get("event_type") or "").strip() == DISPATCH_FINISHED_EVENT_TYPE
-            and (line.get("project_id"), line.get("dispatch_id"), line.get("attempt")) == key]
+    return found
 
 
 def _find_end_line(ledger: Path, document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """The first parseable end line for this intent's key after its offset, if any."""
-    found = _end_lines_from_offset(ledger, document)
+    """A parseable end line for this intent's key, if any; the archives are read to say there is none."""
+    found = _end_lines_for_key(ledger, document, live_is_enough=True)
     return found[0] if found else None
 
 
@@ -225,7 +218,21 @@ def _append_end_line(document: Mapping[str, Any], *,
         return LINE_ALREADY_IN_LEDGER
 
 
-def _verify_the_end_line(ledger: Path, document: Mapping[str, Any]) -> None:
+def _without_env_stamps(line: Mapping[str, Any], document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """*line* as an intent from before ADR-119 V-7 froze it.
+
+    The writer of that time put these four names on the line from its environment, after the freeze. When it
+    died before the publication, the next recovery finds a line that is right and must still publish it.
+    ``model_source`` is on every end line since then, so an intent without it is from before.
+    """
+    frozen = json.loads(document["line"])
+    if "model_source" in frozen:
+        return line
+    return {name: value for name, value in line.items()
+            if name in frozen or name not in ("parent_dispatch", "task_class", "tier_from", "tier_to")}
+
+
+def _verify_the_end_line(ledger: Path, document: Mapping[str, Any], *, just_appended: bool = False) -> None:
     """Step 3b: the ledger, not the append's return, proves the record landed.
 
     The append's ``appended`` status only says what the append layer believes
@@ -235,8 +242,9 @@ def _verify_the_end_line(ledger: Path, document: Mapping[str, Any]) -> None:
     became permanent. One parseable record for this ``(project_id,
     dispatch_id, attempt)`` that equals the frozen intent is required before
     anything is projected or published; anything else is a named refusal.
+    ``just_appended``: step 3 has read every archive, so the live file is enough.
     """
-    found = _end_lines_from_offset(ledger, document)
+    found = _end_lines_for_key(ledger, document, live_is_enough=just_appended)
     key = (document["project_id"], document["dispatch_id"], document["attempt"])
     if len(found) != 1:
         raise AppendReceiptError(
@@ -245,7 +253,7 @@ def _verify_the_end_line(ledger: Path, document: Mapping[str, Any]) -> None:
             f"{DISPATCH_FINISHED_EVENT_TYPE} records for (project_id={key[0]!r}, "
             f"dispatch_id={key[1]!r}, attempt={key[2]!r}) after the append, not exactly "
             "one; nothing was projected or published")
-    if not end_line_matches_intent(found[0], document):
+    if not end_line_matches_intent(_without_env_stamps(found[0], document), document):
         raise AppendReceiptError(
             "end_line_not_verified", EXIT_VALIDATION_ERROR,
             f"the ledger record for (project_id={key[0]!r}, dispatch_id={key[1]!r}, "
@@ -457,7 +465,8 @@ def _run_steps_2_to_5(*, intent_path: Path, state_dir: Path, actor: str,
             return LifecycleResult(status=STATUS_ALREADY_PUBLISHED, intent_path=intent_path,
                                    end_state=document["end_state"], published_at=published_at)
         line_status = _append_end_line(document, lock_deadline=lock_deadline)   # step 3
-        _verify_the_end_line(Path(document["ledger_path"]), document)          # step 3b
+        _verify_the_end_line(Path(document["ledger_path"]), document,          # step 3b
+                             just_appended=line_status == "appended")
         projection = _project(state_dir, document, actor=actor, reason=reason)  # step 4
         published_at = _publish_intent(intent_path, document)                  # step 5
     _rebuild_state_for_end_line(document)  # after the projection, outside the lock
@@ -557,7 +566,7 @@ MODE_V3 = "v3"
 SPEC_DIRS = ("pending", "completed", "failed")  # where a staged bundle may sit
 LIVENESS_LIVE, LIVENESS_DEAD, LIVENESS_UNKNOWN = "live", "dead", "unknown"
 _LEDGER_TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-_THE_COUNTS = ("recovered", "abandoned", "live", "unknown_liveness", "lifecycle_off_in_flight", "in_flight", "legacy_ended")
+_THE_COUNTS = ("recovered", "abandoned", "cancelled", "live", "unknown_liveness", "lifecycle_off_in_flight", "in_flight", "legacy_ended")
 #: K-6b r4 (OI-2527/OI-2530): the two item kinds of one bounded sequence.
 KIND_INTENT, KIND_ATTEMPT = "intent", "attempt"
 _THE_KINDS = (KIND_INTENT, KIND_ATTEMPT)
@@ -586,6 +595,7 @@ class SweepResult:
     budget_exhausted: bool = False  # K-6b: a bounded run stopped early and left this much
     budget_left: int = 0
     legacy_ended: int = 0  # DS-1: rows from before the start line, ended on the row only
+    cancelled: int = 0  # ADR-112: a dead lane whose cancel request stood
 
 
 LifecycleKey = Tuple[str, str, int]
@@ -681,6 +691,29 @@ def v3_in_flight(state_dir: str | Path, project_id: Optional[str] = None
     ), tuple(errors)
 
 
+def attempt_lines(state_dir: str | Path, dispatch_ids: AbstractSet[str]
+                  ) -> Tuple[Dict[LifecycleKey, Dict[str, Any]], Dict[LifecycleKey, Dict[str, Any]], List[bytes]]:
+    """``(v3 starts, ends, broken raw lines)`` of these dispatches by exact key, archives and live file.
+
+    No ledger is no lines; a live file or an archive that cannot be read raises; the caller judges a broken line.
+    """
+    starts, ends, broken = {}, {}, []
+    ledger = Path(state_dir) / LEDGER_FILENAME
+    try:
+        for segment in ledger_segments(ledger):  # one segment in memory at a time; only the live one may be torn
+            for _number, raw, line, error, torn in scan_ndjson_stream(io.BytesIO(segment.read())):
+                if error is not None:
+                    if not torn and not raw.endswith(TORN_TAIL_CLOSED):
+                        broken.append(raw)
+                    continue
+                key = lifecycle_key(line) if isinstance(line, dict) else None
+                if key is not None and key[1] in dispatch_ids and (is_v3_start(line) or is_lifecycle_end(line)):
+                    (starts if is_v3_start(line) else ends).setdefault(key, line)
+    except OSError as exc:
+        raise AppendReceiptError("ledger_unreadable", EXIT_IO_ERROR, f"cannot read {ledger}: {exc}") from exc
+    return starts, ends, broken
+
+
 def _intent_dirs(root: Path, project_id: Optional[str]) -> Tuple[List[Path], List[str]]:
     """The project intent dirs to read, plus the ones that could not be listed.
 
@@ -708,12 +741,12 @@ def _intent_dirs(root: Path, project_id: Optional[str]) -> Tuple[List[Path], Lis
     return sorted(dirs), errors
 
 
-def _intent_files(place: Path) -> Tuple[List[Path], List[str]]:
-    """The ``*.json`` intent files in *place* (not the ``*.spawn.json`` markers)."""
+def _intent_files(place: Path, suffix: str = ".json") -> Tuple[List[Path], List[str]]:
+    """The ``*.json`` intent files in *place* (not the ``*.spawn.json`` markers), or those of *suffix*."""
     try:
         with os.scandir(place) as entries:
             found = [Path(entry.path) for entry in entries
-                     if entry.name.endswith(".json") and not entry.name.endswith(".spawn.json")]
+                     if entry.name.endswith(suffix) and not entry.name.endswith(".spawn.json")]
     except FileNotFoundError:
         return [], []  # a project that never froze an intent
     except OSError as exc:
@@ -888,6 +921,57 @@ def _stamp_lifecycle_mode(state_dir: Path, row: Optional[Mapping[str, Any]],
         conn.commit()
 
 
+def _sweep_cancelled(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> Optional[str]:
+    """ADR-112 decision 6: a dead lane with a standing request ends ``failed``/``cancelled``, never ``abandoned``.
+
+    The counter, or ``None`` for today's path: no open request, or one that cannot be trusted (one warning).
+    """
+    from dispatch_cancel import CancelRequestError, error_text, is_closed, read_request, settle  # noqa: PLC0415
+    from dispatch_exit import REASON_CANCELLED, build_end_line  # noqa: PLC0415
+
+    key, grace = (state_dir, *attempt[:3]), timedelta(seconds=ABANDON_GRACE_SECONDS)
+    try:
+        request = read_request(*key)
+        if request is None or is_closed(*key):
+            return None
+        asked = _as_utc(request["requested_at"])
+        if asked > now + grace:
+            raise ValueError("requested_at lies in the future")
+    except (CancelRequestError, AppendReceiptError, OSError, ValueError) as exc:
+        logger.warning("sweep: cancel request of %s#%s ignored: %s", attempt.dispatch_id, attempt.attempt, exc)
+        return None
+    if now <= asked + grace:  # the lane may still be writing its receipt: it keeps the first word
+        return "open"
+    line = build_end_line(attempt, role=str(attempt.start_line.get("role") or ""), end_state="failed", reason=REASON_CANCELLED,
+                          failure_reason=error_text(request), no_push=f"no_push:{REASON_CANCELLED}")
+    booked = finalize(state_dir=state_dir, project_id=attempt.project_id, dispatch_id=attempt.dispatch_id,
+                      attempt=attempt.attempt, end_state="failed", end_line=line, actor="sweep",
+                      reason=line["failure_reason"], lock_timeout=SWEEP_LOCK_TIMEOUT_SECONDS)
+    if booked.status != STATUS_FINALIZED: return "open"
+    settle(key, stopped=True)
+    return "cancelled"
+
+
+def _close_ended_requests(state_dir: Path, project_id: Optional[str], errors: List[str]) -> None:
+    """ADR-112: close, once, the request of an attempt that already has its end line; that line stays."""
+    from dispatch_cancel import CAME_TOO_LATE, HONOURED, close_request, is_closed  # noqa: PLC0415
+    from dispatch_exit import REASON_CANCELLED  # noqa: PLC0415
+
+    try:
+        waiting = []
+        for place in _intent_dirs(state_dir / END_INTENT_DIRNAME, project_id)[0]:  # open_intents reports the errors
+            for path in _intent_files(place, ".cancel")[0]:
+                dispatch_id, _, number = path.stem.rpartition(".")
+                if number.isdecimal() and not is_closed(state_dir, place.name, dispatch_id, int(number)):
+                    waiting.append((place.name, dispatch_id, int(number)))
+        ends = attempt_lines(state_dir, {key[1] for key in waiting})[1] if waiting else {}
+        for key in waiting:
+            if key in ends:  # its own cancelled end line: the closer died between that line and the close
+                close_request(state_dir, *key, outcome=HONOURED if ends[key].get("reason") == REASON_CANCELLED else CAME_TOO_LATE)
+    except (AppendReceiptError, OSError) as exc:  # reported; the next tick tries again
+        errors.append(f"cancel requests of ended attempts not closed: {exc}")
+
+
 def sweep_attempt(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> Tuple[str, Optional[str], Optional[str]]:
     """Decide and book one in-flight attempt as ``(counter, source, error)``."""
     from dispatch_exit import build_end_line  # noqa: PLC0415
@@ -897,6 +981,8 @@ def sweep_attempt(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> T
     verdict, _signal = liveness(state_dir, attempt)
     if verdict != LIVENESS_DEAD:
         return ("unknown_liveness" if verdict == LIVENESS_UNKNOWN else "live"), None, None
+    if (counter := _sweep_cancelled(state_dir, attempt, now)) is not None:
+        return counter, "cancel_request", None
     deadline, source = deadline_for(state_dir, attempt.start_line, row)
     started = _as_utc(attempt.start_line.get("timestamp"))
     if started is None:
@@ -1025,6 +1111,7 @@ def _collect(state_dir: Path, project_id: Optional[str], now: datetime,
             collected["sources"].append(f"{attempt.dispatch_id}#{attempt.attempt}:{source}")
         if error:
             errors.append(error)
+    _close_ended_requests(state_dir, project_id, errors)
     _end_legacy_rows(state_dir, project_id, now, budget_deadline, collected)
     return collected
 

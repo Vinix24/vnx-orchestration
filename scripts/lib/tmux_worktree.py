@@ -7,6 +7,7 @@ reap()      → three-state cleanup based on classification
 from __future__ import annotations
 
 import fcntl
+import functools
 import logging
 import re
 import shutil
@@ -16,6 +17,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+from nested_repository import IGNORE_NESTED, find_nested_repository
 
 logger = logging.getLogger(__name__)
 
@@ -299,6 +302,19 @@ def resolve_effective_branch(
     return effective_branch
 
 
+def _dirty_when_nested(classify):
+    """A tree that holds a repository is 'dirty', before git reads its files (OI-3819)."""
+    @functools.wraps(classify)
+    def guarded(**kwargs):
+        if (nested := find_nested_repository(kwargs["wt"])) is not None:
+            logger.warning("classify_path: nested_repository %r in worktree %s; classified 'dirty'",
+                           nested, kwargs["wt"])
+            return "dirty"
+        return classify(**kwargs)
+    return guarded
+
+
+@_dirty_when_nested
 def classify_path(
     *,
     wt: "Path | str",
@@ -380,7 +396,7 @@ def classify_path(
         status_result = _run(
             [
                 "git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input",
-                "-C", str(wt), "status", "--porcelain",
+                "-C", str(wt), "status", "--porcelain", IGNORE_NESTED,
             ]
         )
         if status_result.returncode == 0 and status_result.stdout.strip():

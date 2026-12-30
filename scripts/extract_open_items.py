@@ -21,6 +21,7 @@ if _lib_dir not in sys.path:
     sys.path.insert(0, _lib_dir)
 
 from vnx_paths import resolve_paths as _resolve_vnx_paths
+from governance_emit import is_attempt_sidecar
 
 _paths = _resolve_vnx_paths()
 REPORTS_DIR = Path(_paths["VNX_REPORTS_DIR"])
@@ -135,7 +136,7 @@ def main():
     if args.report:
         report_files = [Path(args.report)]
     else:
-        report_files = sorted(REPORTS_DIR.glob("*.md"))
+        report_files = sorted(p for p in REPORTS_DIR.glob("*.md") if not is_attempt_sidecar(p))
 
     total_items = 0
     added_items = 0

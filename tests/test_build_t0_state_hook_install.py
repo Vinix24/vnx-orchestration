@@ -100,6 +100,14 @@ def _wait_for(predicate, timeout: float = 20.0) -> bool:
     return predicate()
 
 
+def _wait_for_text(path: Path, ready, why: str = "") -> str:
+    """Wait until ``ready`` accepts the text of ``path``; a timeout shows that text."""
+    def held() -> str:
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+    assert _wait_for(lambda: ready(held())), f"{why}; {path.name} held {held()!r}"
+    return held()
+
+
 def _run_hook(engine: Path, data_dir: Path) -> subprocess.CompletedProcess:
     env = _clean_env(
         {
@@ -142,8 +150,7 @@ def test_hook_resolves_builder_via_engine_not_repo_relative(tmp_path: Path) -> N
     assert r.returncode == 0, r.stdout + r.stderr
 
     marker = data_dir / "state" / "invoked_builder.txt"
-    assert _wait_for(lambda: marker.is_file() and marker.stat().st_size > 0)
-    invoked = marker.read_text(encoding="utf-8")
+    invoked = _wait_for_text(marker, bool, "the builder must record its path")
     # The hook MUST have invoked the builder under the ENGINE tree, not some
     # repo-relative scripts/ path. This is the resolved-command assertion.
     assert invoked == str(engine / "scripts" / "build_t0_state.py"), (
@@ -204,8 +211,7 @@ def test_failing_build_is_visible_and_does_not_block(tmp_path: Path) -> None:
     assert r.returncode == 0, "a broken state file must not block the session"
     assert "background rebuild" in r.stderr
     err_log = data_dir / "logs" / "build_t0_state.err"
-    assert _wait_for(err_log.is_file), "the reaper must log the failed build"
-    text = err_log.read_text(encoding="utf-8")
+    text = _wait_for_text(err_log, lambda t: t.endswith("=====\n"), "the reaper must log the failed build")
     assert "rc=3" in text
     assert "failed build" in text
     assert not (data_dir / "state" / "t0_state.json").exists()
@@ -224,15 +230,14 @@ def test_failing_build_appends_across_multiple_runs_with_timestamps(tmp_path: Pa
 
     r1 = _run_hook(engine, data_dir)
     assert r1.returncode == 0
-    assert _wait_for(lambda: err_log.is_file() and err_log.read_text(encoding="utf-8").count("rc=1") == 1)
+    _wait_for_text(err_log, lambda t: t.count("rc=1") == 1 and t.endswith("=====\n"), "first failed run")
 
     # The second session start must not be throttled by the first one.
     (data_dir / "state" / ".last_state_rebuild_ts").unlink()
     r2 = _run_hook(engine, data_dir)
     assert r2.returncode == 0
-    assert _wait_for(lambda: err_log.read_text(encoding="utf-8").count("rc=1") == 2), (
-        "second failed run must be APPENDED, not overwrite the first"
-    )
+    _wait_for_text(err_log, lambda t: t.count("rc=1") == 2 and t.endswith("=====\n"),
+                   "second failed run must be APPENDED, not overwrite the first")
     # Each incident carries its own timestamp banner (ISO-ish UTC stamp).
     assert err_log.read_text(encoding="utf-8").count("=====") >= 4
 
@@ -257,8 +262,7 @@ def test_degraded_health_rc_is_not_reported_as_not_refreshed(tmp_path: Path) -> 
     r = _run_hook(engine, data_dir)
     assert r.returncode == 0, "still non-blocking"
     assert "FAILED" not in r.stderr
-    assert _wait_for(err_log.is_file)
-    text = err_log.read_text(encoding="utf-8")
+    text = _wait_for_text(err_log, lambda t: t.endswith("=====\n"), "the reaper must log the degraded build")
     assert "degraded/failed" in text
     assert "not refreshed" not in text, f"rc=1 (degraded) is not a refresh failure: {text!r}"
     assert (data_dir / "state" / "t0_state.json").is_file()
@@ -299,9 +303,9 @@ def test_succeeding_build_writes_file_and_stamps_timestamp(tmp_path: Path) -> No
     r = _run_hook(engine, data_dir)
     assert r.returncode == 0, r.stdout + r.stderr
     state_path = data_dir / "state" / "t0_state.json"
-    assert _wait_for(state_path.is_file), "succeeding build must write t0_state.json"
+    written = _wait_for_text(state_path, lambda t: t.endswith("}"), "succeeding build must write t0_state.json")
     import json as _json
-    payload = _json.loads(state_path.read_text(encoding="utf-8"))
+    payload = _json.loads(written)
     assert payload["generated_at"] == stamp, "payload must carry its build timestamp"
     # No failure signal on a healthy build (the hook does not noise it up).
     assert "FAILED" not in r.stderr

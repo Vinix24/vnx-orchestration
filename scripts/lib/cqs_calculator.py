@@ -29,7 +29,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List
 
-from completion_reading import completion_outcome, completion_status, is_v3_end_line
+from completion_reading import completion_outcome, completion_status, is_refusal, is_v3_end_line
+from failure_classification import is_login_ended
 from quality_advisory import RISK_WEIGHT_BLOCKING, RISK_WEIGHT_WARNING
 
 # Normalize the ~166 unique status values into 5 categories
@@ -79,7 +80,12 @@ def normalize_receipt_status(receipt: Dict[str, Any]) -> str:
     line is a failure here, never a fixed literal. An end line with no governed
     outcome reads as its projected category (``timeout``) or ``unknown``, both
     excluded by CQS. Every other receipt keeps the raw-status mapping.
+
+    A refusal of the door (no builder ran) and an end on the claude login say
+    nothing about quality: both read as ``unknown``.
     """
+    if is_refusal(receipt) or is_login_ended(receipt):
+        return "unknown"
     if is_v3_end_line(receipt):
         outcome = completion_outcome(receipt)
         if outcome is not None:

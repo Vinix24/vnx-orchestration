@@ -130,10 +130,56 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_PROJECT_HARNESSES": _e(
+        "VNX_PROJECT_HARNESSES", "string", "claude", "dispatch",
+        "Harnesses with interactive sessions here (ADR-125): claude, or claude with codex and/or gemini, by commas. The skill "
+        "mirrors .agents/skills and .gemini/skills follow it, not the CLI on PATH. A door dispatch needs no mirror.",
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_PROJECT_ROLE_TEXT": _e(
+        "VNX_PROJECT_ROLE_TEXT", "bool", "0", "dispatch",
+        "Put the project's own agents/<role>/CLAUDE.md beside the central role text in a worker "
+        "prompt (OI-3690). Set in project_config. The fabric's own .fabric.md does not depend on it.",
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_TURNS_PER_WEEK": _e(
+        "VNX_SLOT_REPORT_TURNS_PER_WEEK", "integer", "10", "dispatch",
+        "Noted turns per week from which the advice of `vnx slot report` is to go on to part B.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_WAIT_MINUTES": _e(
+        "VNX_SLOT_REPORT_WAIT_MINUTES", "integer", "10", "dispatch",
+        "The advice of `vnx slot report` goes on when a project's 75th percentile wait for a turn is above this many minutes.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_RED_THEN_GREEN": _e(
+        "VNX_SLOT_REPORT_RED_THEN_GREEN", "integer", "2", "dispatch",
+        "Red gates next to other work and green later from which the advice of `vnx slot report` is to go on.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_MIN_DAYS": _e(
+        "VNX_SLOT_REPORT_MIN_DAYS", "integer", "14", "dispatch",
+        "Days with a log that `vnx slot report` needs before it gives an advice.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_MIN_GATES": _e(
+        "VNX_SLOT_REPORT_MIN_GATES", "integer", "30", "dispatch",
+        "Gate runs that `vnx slot report` needs before it gives an advice.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_STATE_REBUILD_NICE": _e(
+        "VNX_STATE_REBUILD_NICE", "integer", "15", "dispatch",
+        "Niceness added to the state rebuild and to the SessionStart reconcile.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SESSION_RECONCILE_INTERVAL_S": _e(
+        "VNX_SESSION_RECONCILE_INTERVAL_S", "integer", "1800", "dispatch",
+        "Seconds after a good SessionStart reconcile in which the next start skips it; 0 always runs. A failed "
+        "run does not count.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_STATE_REBUILD_TIMEOUT_S": _e(
+        "VNX_STATE_REBUILD_TIMEOUT_S", "integer", "900", "dispatch",
+        "Seconds one state rebuild may take before its process group is ended.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_CLOSEOUT_COMMAND_TIMEOUT": _e(
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_TRACK_CLOSEOUT_GATE": _e(
+        "VNX_TRACK_CLOSEOUT_GATE", "enum", "warn", "gate",
+        "What `objective close` does with a closeout that does not pass: off (no closeout is run), warn (names "
+        "what is missing and closes) or refuse (closes only on a pass; --attest stays the way out). An unknown "
+        "or unreadable value counts as refuse.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("off", "warn", "refuse")),
     "VNX_DISPATCH_TMP_ROOT": _e(
         "VNX_DISPATCH_TMP_ROOT", "string", "", "dispatch",
         "Root of the per-dispatch TMPDIR (ADR-101). May contain {project}; the dispatch directory is "
@@ -164,6 +210,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "Ollama model of the conversation analyzer. The ollama adapter and the classifier provider "
         "still carry other defaults of their own (PR-4a unifies them).",
         scope="global", subsystem="intelligence-self-learning-loop", status="ACTIVATE", read_site_wired=False),
+    "VNX_ANALYZER_WAIT_ALERT_NIGHTS": _e(
+        "VNX_ANALYZER_WAIT_ALERT_NIGHTS", "integer", "3", "intelligence",
+        "Nights a deferred session may wait before the digest, its mail and the beacon name it.",
+        scope="global", subsystem="intelligence-self-learning-loop", status="ACTIVATE", minimum=1),
     "VNX_DIGEST_EMAIL": _e(
         "VNX_DIGEST_EMAIL", "string", "", "intelligence",
         "Recipient of the nightly digest email; empty skips the email phase.",
@@ -242,6 +292,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_PAID_LANE_DAILY_BUDGET_USD", "float", "5.00", "dispatch",
         "Daily USD cap of the paid provider lanes. Raising it waives the 5 USD/day paid-lane cost cap.",
         approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    # ADR-100 decision 4, part 4: read by dispatch_cli._codex_builder_enabled.
+    "VNX_CODEX_BUILDER": _e(
+        "VNX_CODEX_BUILDER", "bool", "0", "dispatch",
+        "A dispatch with provider=codex may build: codex runs in its own sandbox and the lane commits its work. Off, the "
+        "door refuses it as lane_unsandboxed. Only the project row with an approval id counts, no global file, no environment.",
+        approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     # bouwer-sandbox P3d (operator decision c64df14c): read by harness_probe_budget.probe_cap_usd.
     "VNX_HARNESS_PROBE_CAP_USD": _e(
         "VNX_HARNESS_PROBE_CAP_USD", "float", "2.0", "dispatch",
@@ -277,6 +333,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_MSG_CROSS_ACCOUNT", "bool", "0", "dispatch",
         "Messages between roles on different accounts; off until the operator decides.",
         scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_REFUSE_SENDMESSAGE": _e(
+        "VNX_MSG_REFUSE_SENDMESSAGE", "bool", "0", "dispatch",
+        "Refuse a SendMessage to a session whose role the mailbox takes. It goes through when the key is off, "
+        "the receiver is not listening, the mailbox or its sweep is not ready, the hourly limit is reached, "
+        "there is no message text, or anything cannot be read.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_MSG_DIR": _e(
         "VNX_MSG_DIR", "string", "", "dispatch",
         "Directory of the message ledger; empty means ~/.vnx-data/_messages.",
@@ -335,6 +397,16 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_OUTCOME_GROUNDING_V2", "bool", "0", "intelligence",
         "Junction-grounded confidence updates from receipts.",
         subsystem="intelligence-self-learning-loop", status="ACTIVATE"),
+    "VNX_BUILDER_STALL_SECONDS": _e(  # both keys: ADR-112 decision 3, read by builder_thresholds.py
+        "VNX_BUILDER_STALL_SECONDS", "string", "1800", "dispatch",
+        "Seconds of silence after which a builder that is proven to hang may be stopped; 600 to 14400, "
+        "any other value falls back to 1800.", approval=True,
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_BUILDER_WAIT_WARN_SECONDS": _e(
+        "VNX_BUILDER_WAIT_WARN_SECONDS", "string", "3600", "dispatch",
+        "Seconds a silent builder may wait before a warning, which never stops it; 600 to 86400, "
+        "any other value falls back to 3600.", approval=True,
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_HAIKU_CLASSIFY": _e(
         "VNX_HAIKU_CLASSIFY", "bool", "0", "intelligence",
         "Use Haiku for high-volume receipt classification.",
@@ -414,8 +486,8 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         subsystem="governance-enforcement-stack", status="LIVE"),
     "VNX_SALVAGE_PUSH_TIMEOUT_S": _e(
         "VNX_SALVAGE_PUSH_TIMEOUT_S", "string", "900", "dispatch",
-        "Seconds the door's push of a dispatch branch may take (OI-2744). A project whose "
-        "pre-push hook runs its CI script needs more than the old 120 s; on a timeout the "
+        "Seconds the door's push of a dispatch branch may take (OI-2744). The push runs no client hook "
+        "(OI-3817); on a timeout the "
         "worktree with the salvage commit is kept. A value that is not a positive int falls back to 900.",
         approval=True,
         subsystem="governance-enforcement-stack", status="LIVE"),
@@ -471,10 +543,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "standard.", approval=True,
         subsystem="governance-enforcement-stack", status="LIVE"),
     "VNX_REVIEW_SAME_MODEL_GATES": _e(
-        "VNX_REVIEW_SAME_MODEL_GATES", "string", "codex_gate", "gate",
+        "VNX_REVIEW_SAME_MODEL_GATES", "string", "", "gate",
         "Comma-separated model review gates allowed on the builder's known, equal model. "
-        "Empty restores strict R7b; unknown gates are refused by review_vendor. "
-        "Default codex_gate: operator decision 2026-12-01.", approval=True,
+        "Unknown gates are refused by review_vendor. Default empty, the strict R7b rule: operator decision "
+        "2026-12-27, no gate reads a build of its own model (it replaces the default of 2026-12-01).", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Track tweede-stoel-op-signaal, PR 5. The key review_seat_evaluation.active_seat_rule
     # reads through config_runtime.get (the merge door and vnx-gate/review share that one
@@ -497,6 +569,25 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "row with an approval id since 2026-11-09; every other project has no row and "
         "keeps the risk rule.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    # Read by review_seat_evaluation.switched_off_signals, only under the signal rule.
+    "VNX_REVIEW_SIGNALS_OFF": _e(
+        "VNX_REVIEW_SIGNALS_OFF", "string", "", "gate",
+        "Comma-separated signals that no longer ask the second seat under "
+        "first_seat_or_every_seat_on_signal. Only sample and real_warning can be switched off; "
+        "any other name switches nothing off and is logged. Unset switches nothing off.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_PR_CARRY_MERGE": _e(
+        "VNX_PR_CARRY_MERGE", "string", "0", "gate",
+        "1 lets the pr-carry chain merge a small PR of class low or medium through the merge door (ADR-127); else off.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    # Read by review_risk_class.project_high_risk_paths.
+    "VNX_REVIEW_HIGH_RISK_PATHS": _e(
+        "VNX_REVIEW_HIGH_RISK_PATHS", "string", "", "gate",
+        "Comma-separated repository paths that make a review high risk, next to the fabric's "
+        "own path tables. An entry without * is a file or a folder with everything under it; "
+        "an entry with * is matched on the whole path; case is ignored. An unreadable value, an "
+        "absolute path, .. or an entry of only * and / makes every head high. Unset adds nothing.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Track reviews-zonder-uitkomst D1. Both keys change what the codex review seat runs the
     # PR's tests with, so what a review sees: approval=True like VNX_REVIEW_SEAT_RULE, written
     # to project_config with an approval id. Read by gate_runner.resolve_review_interpreter and
@@ -564,12 +655,51 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "line to content_class_observed.ndjson on a fire and goes on; refuse, and any unreadable or unknown value, "
         "refuses it. It never opens personal or client content.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "refuse")),
+    "VNX_PUBLICATION_NAME_CHECK": _e(
+        "VNX_PUBLICATION_NAME_CHECK", "string", "public", "gate",
+        "ADR-100 A2: what the lane reads for private names and client domains before a push. public (default): a push to a "
+        "public repository, when this machine has a list; without one it publishes with a notice. refuse, and any unreadable "
+        "or unknown value: every push, and no list refuses. off: nothing.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("public", "refuse", "off")),
+    # Read by publication_names.path_refusal.
+    "VNX_PUBLICATION_FORBIDDEN_PATHS": _e(
+        "VNX_PUBLICATION_FORBIDDEN_PATHS", "string", "", "gate",
+        "ADR-100 A2: comma-separated repository paths the lane never publishes, in the form of VNX_REVIEW_HIGH_RISK_PATHS. "
+        "A pushed commit that adds or changes one refuses the publication; VNX_PUBLICATION_NAME_CHECK decides for which "
+        "pushes. An unreadable value or an entry that can never be right refuses too. Unset checks nothing.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_ENABLED": _e("VNX_STANDING_GRANTS_ENABLED", "bool", "0", "gate",
         "ADR-116: 1 allows grants (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_DEFAULT_DAYS": _e("VNX_STANDING_GRANTS_DEFAULT_DAYS", "integer", "14", "gate",
         "ADR-116: days with no end.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_MAX_DAYS": _e("VNX_STANDING_GRANTS_MAX_DAYS", "integer", "30", "gate",
         "ADR-116: most days of a grant.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_BUSINESS": _e("VNX_BUSINESS", "enum", "off", "gate",
+        "ADR-118 (row). off: the box takes no offer, claim, decision, withdrawal or probe. shadow: everything except "
+        "a claim. trial: a claim only for a trial pair. on: a claim for every other pair.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE",
+        allowed_values=("off", "shadow", "trial", "on")),
+    "VNX_ACTION_EXPIRY_H": _e("VNX_ACTION_EXPIRY_H", "integer", "72", "gate",
+        "ADR-118: hours until a proposal expires.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_APPROVAL_TTL_H": _e("VNX_ACTION_APPROVAL_TTL_H", "integer", "24", "gate",
+        "ADR-118: hours an approval stands.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_UNCLAIMED_H": _e("VNX_ACTION_UNCLAIMED_H", "integer", "24", "gate",
+        "ADR-118: hours until an unclaimed offer waits for the operator.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_CLAIM_LEASE_S": _e("VNX_ACTION_CLAIM_LEASE_S", "integer", "900", "gate",
+        "ADR-118: seconds a claim is leased.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_PROBE_MAX_AGE_H": _e("VNX_ACTION_PROBE_MAX_AGE_H", "integer", "36", "gate",
+        "ADR-118: most hours since the last passed probe.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_CONTENT_DIR": _e("VNX_ACTION_CONTENT_DIR", "string", "", "gate",
+        "ADR-118: folder for content files; empty gives content_missing.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_REVIEW_SILENCE_LIMIT": _e("VNX_REVIEW_SILENCE_LIMIT", "integer", "20", "gate", "Builds without a review verdict that open an "
+        "inbox point (row; 1 to 100, else 20).", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_REVIEW_SILENCE_OFF": _e("VNX_REVIEW_SILENCE_OFF", "string", "", "gate", "`<YYYY-MM-DD> <reason>`: no review silence signal through "
+        "that day in UTC (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    # No ``minimum``: it would make a value that does not count look like a store that cannot be read.
+    "VNX_LOGIN_NOTICE_DAYS": _e("VNX_LOGIN_NOTICE_DAYS", "integer", "7", "gate", "Days before the first end date of a claude login that "
+        "its inbox point opens (row; 0 to 30, else 7; 0 is no point).", approval=True, subsystem="governance-enforcement-stack",
+        status="ACTIVATE", read_site_wired=True),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "
@@ -622,6 +752,30 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_CI_WORKFLOWS", "string", "", "gate",
         "PR-CI workflow names, comma-separated (ADR-097 section 1; owner M3a). Empty means "
         "every workflow with a PR run counts.", scope="project",
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_GATE_OBLIGATION_QUIET_MINUTES": _e(
+        "VNX_GATE_OBLIGATION_QUIET_MINUTES", "integer", "0", "gate",
+        "OI-3649: minutes a PR head must be old (by commit date) before the gate obligation "
+        "runner starts a review of it. 0 starts at once. Must be an integer >= 0.",
+        scope="project", minimum=0,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_GATE_OBLIGATION_SKIP_DRAFTS": _e(
+        "VNX_GATE_OBLIGATION_SKIP_DRAFTS", "bool", "0", "gate",
+        "1: the gate obligation runner starts no review of a draft PR; it waits until the PR is "
+        "marked ready.",
+        scope="project",
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_RED_MAIN_FOLLOW_SINCE": _e(
+        "VNX_RED_MAIN_FOLLOW_SINCE", "string", "", "gate",
+        "First day (YYYY-MM-DD) whose red runs of main the daily job follows. Empty: it does "
+        "not follow them.",
+        scope="project", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_RED_MAIN_RERUN_WORKFLOWS": _e(
+        "VNX_RED_MAIN_RERUN_WORKFLOWS", "string", "", "gate",
+        "Workflow names, comma separated, whose old red runs of main may be started again. "
+        "Never name a workflow that deploys. Empty: none.",
+        scope="project", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_CI_RECORD_MAX_CALLS": _e(
         "VNX_CI_RECORD_MAX_CALLS", "integer", "1000", "gate",
@@ -702,6 +856,24 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "when it is older than this many whole days (and lsof finds nobody inside). "
         "A value that is not a whole number keeps the tree.",
         approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    # ADR-109 decision 8: read by scripts/merge_result_cli.py. The command is code that runs on this machine.
+    **{key: _e(
+        key, kind, default, "gate", f"ADR-109: {text}", scope="project", approval=key == "VNX_MERGE_RESULT_COMMAND",
+        subsystem="governance-enforcement-stack", status="ACTIVATE") for key, kind, default, text in (
+            ("VNX_MERGE_RESULT_COMMAND", "string", "", "test command of a merge-result run; empty falls back to pre_push_command."),
+            ("VNX_MERGE_RESULT_TIMEOUT_S", "integer", "3600", "time limit of the test command in seconds."),
+            ("VNX_MERGE_RESULT_HEARTBEAT_S", "integer", "30", "seconds between two heartbeats of a run."),
+            ("VNX_MERGE_RESULT_HEARTBEAT_TTL_S", "integer", "120", "heartbeat age after which a run is interrupted; at least 3 intervals."))},
+    "VNX_MERGE_RESULT_MODE": _e(
+        "VNX_MERGE_RESULT_MODE", "enum", "off", "gate",
+        "ADR-109: enforce: the merge door refuses a PR without a green test on the merge with the base of now. "
+        "off: it does not look. An unknown value reads as enforce.", scope="project", approval=True,
+        allowed_values=("off", "enforce"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_TEST_STABILITY_MODE": _e(
+        "VNX_TEST_STABILITY_MODE", "enum", "off", "gate",
+        "ADR-129: require: the merge door refuses a PR without a green Test stability on its exact head. warn: it "
+        "says so and merges. off: it does not look. An unknown value reads as require.", scope="project", approval=True,
+        allowed_values=("off", "warn", "require"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # A wired flag, not PR-2 metadata. Kept as the LAST governance-enforcement-stack entry: the
     # ledger generator takes the last-inserted key, canonical_flags() the marked one, so both agree.
     "VNX_CI_GATE_REQUIRED": _e(
@@ -1101,15 +1273,15 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
     },
     "phantom_guard": {
         "status": "LIVE",
-        "description": "Receipt deduplication and replay protection.",
+        "description": "Rejects a worker receipt that claims success while the worktree diff shows no work.",
     },
     "tmux-operational-scar": {
         "status": "LIVE",
-        "description": "Terminal/session lifecycle, session handover, F1.1 safe linkage.",
+        "description": "The tmux that is left after the build lane was removed: `vnx start`/`vnx stop`, T0 rotation windows and the morning-round wake-up.",
     },
     "zero-llm-injection": {
         "status": "LIVE",
-        "description": "No prompt injection via environment or receipts; strict input boundaries.",
+        "description": "Selects stored intelligence for a dispatch prompt with deterministic queries, thresholds and payload limits, without a model call.",
     },
     "dispatch-plan": {
         "status": "LIVE",

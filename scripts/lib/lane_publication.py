@@ -34,12 +34,15 @@ from bisect import bisect_left
 from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass
+from functools import cache
 from itertools import chain
 from pathlib import Path
 from typing import Optional
 
+import publication_names
 import publication_record
 import secret_patterns
+from gh_failure import RATE_LIMITED
 from gh_pr_ensure import ensure_pr
 
 LANE_PATHS = ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_commit"),
@@ -96,6 +99,7 @@ class PublishOutcome:
     detail: str = ""  # what the lane fell back on (e.g. auto title), for the receipt
     pre_push: str = ""  # green, no_command, red, dirty, stale or not_run (the builder's pre-push record)
     pre_push_lines: "tuple[str, ...]" = ()  # the red lines, masked and capped
+    pushed: Optional[bool] = False  # True once the push landed, also without a PR; None: git broke off, unknown where
 
 
 def _git(*args: str, cwd: "Path | str", timeout: int = 30,
@@ -173,6 +177,19 @@ def _published_range(env: dict, tmp: str, base_sha: str, sha: str,
     return [sha, "--not", base_sha, main], main, ""
 
 
+def _pushed_names(env: dict, tmp: str, revs: "list[str]", *only: str) -> "tuple[list[str], str]":
+    """``(paths, error)``: every path a commit in *revs* touches; *only* narrows the kinds of change.
+
+    Every commit is listed on its own, so a file added and removed again is still found. Git runs without
+    the commit-graph; --root and --ignore-submodules overrule the operator's git config.
+    """
+    log = _git("-c", "core.commitGraph=false", "log", "--diff-merges=separate", "--no-renames", "--no-show-signature",
+               "--root", "--ignore-submodules=none", "--format=", "--name-only", "-z", *only, *revs, "--", cwd=tmp, env=env)
+    if log.returncode != 0:
+        return [], f"git log rc={log.returncode}: {log.stderr.strip()[:400]}"
+    return [name.lstrip("\n") for name in log.stdout.split("\0")], ""
+
+
 def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
                        remote_url: Optional[str] = None) -> "tuple[Optional[str], str]":
     """``(reason, detail)`` if a commit the push publishes touches a lane-owned path, else ``(None, note)``.
@@ -180,8 +197,7 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
     The commits are those in ``base_sha..sha`` that the remote main does not already hold;
     *note* is empty, or names why the remote main could not be left out.
 
-    Every commit is listed on its own, so a file added and removed again is still found. Git runs
-    in the trusted bare repo without the commit-graph: grafts, a shallow file or config that the
+    Git runs in the trusted bare repo without the commit-graph (``_pushed_names``): grafts, a shallow file or config that the
     builder can write in the common dir must not hide a commit that the push would send.
     """
     unknown = "pushed_range_unknown"
@@ -195,11 +211,9 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
         if ancestor.returncode != 0:
             return unknown, f"base {base_sha} is not a proven ancestor (rc={ancestor.returncode})"
         revs, _main, note = _published_range(env, tmp, base_sha, sha, remote_url)
-        log = _git(*graph_off, "log", "--diff-merges=separate", "--no-renames", "--no-show-signature",
-                   "--format=", "--name-only", "-z", *revs, "--", cwd=tmp, env=env)
-    if log.returncode != 0:
-        return unknown, _joined(f"git log rc={log.returncode}: {log.stderr.strip()[:400]}", note)
-    touched = [name.lstrip("\n") for name in log.stdout.split("\0")]
+        touched, error = _pushed_names(env, tmp, revs)
+    if error:
+        return unknown, _joined(error, note)
     for path, reason in LANE_PATHS:
         for name in touched:
             if name == path or name.startswith(f"{path}/"):
@@ -297,6 +311,15 @@ def trusted_push(*, wt_path: Path, sha: str, ref: str, remote_url: Optional[str]
         if proc.returncode != 0:
             return f"push_failed rc={proc.returncode}: {(proc.stderr or '').strip()[:400]}"
     return None
+
+
+def failed_push_state(error: str, *, started: bool) -> Optional[bool]:
+    """What a failed push did to the remote: ``False`` when nothing reached it, else ``None`` (unknown).
+
+    *error* is what git wrote. Its own ``[rejected]`` or ``[remote rejected]`` proves a refusal, and a push that
+    never *started* sent nothing. After a timeout or a lost connection the remote may hold the commit.
+    """
+    return None if started and "rejected]" not in error else False
 
 
 def commit_message(wt_path: Path, sha: str) -> "tuple[str, str]":
@@ -411,10 +434,10 @@ def _blob_text(env: dict, tmp: str, sides: "list[tuple[str, str, str]]",
     return text, set(range(text.count("\n") + 1)) if added is None else added
 
 
-def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Optional[str]):
+def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Optional[str], *, headers: bool = True):
     """Yield ``(place, text, added)`` for what the commits in *revs* publish; no file name decides anything.
 
-    Raw commit objects (headers and message), then every changed tree entry of every commit:
+    Raw commit objects (without *headers* only the message), then every changed tree entry of every commit:
     its path and, for a file or symlink, the new blob with the lines that commit adds. A gitlink
     publishes its sha.
     """
@@ -426,7 +449,7 @@ def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Option
         _scan_git(env, tmp, ["merge-base", "--is-ancestor", sha, main], "commit_list")
     for commit in dict.fromkeys([sha, *commits] if commits else []):
         message = _object_bytes(env, tmp, commit, "commit").decode("utf-8", "replace")
-        yield "commit_message", message, None
+        yield "commit_message", message if headers else message.partition("\n\n")[2], None
         parents = sum(line.startswith("parent ") for line in message.split("\n\n", 1)[0].split("\n"))
         for (mode, raw), sides in _commit_entries(env, tmp, commit).items():
             path = raw.decode("utf-8", "replace")
@@ -610,6 +633,46 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
     return ("secret_in_publication", _joined(*hits, note)) if hits else (None, note)
 
 
+def _push_destination(wt_path: Path, remote_url: Optional[str]) -> str:
+    """The address git pushes *remote_url* to, after the rewrites of the operator's git config; ``""`` when not proven."""
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error or not remote_url or remote_url.startswith("-") or _push_goes_elsewhere(env, tmp, remote_url):
+            return ""
+        return _git("remote", "get-url", "--push", "vnxpub", cwd=tmp, env=env).stdout.strip()
+
+
+def _name_texts(wt_path: Path, base_sha: str, sha: str, title: str, body: str, ref: str, remote_url: Optional[str]):
+    """The places and texts of ``find_published_secrets``, without the commit headers: an author is no finding."""
+    yield from (("pr_title", title, None), ("pr_body", body, None), ("branch_name", ref, None))
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            raise _ScanRefused(error)
+        revs, main, _note = _published_range(env, tmp, base_sha, sha, remote_url)
+        yield from _pushed_texts(env, tmp, revs, sha, main, headers=False)
+
+
+def _changed_paths(wt_path: Path, base_sha: str, sha: str, remote_url: Optional[str]) -> "list[str]":
+    """Every path that a commit the push publishes adds or changes; a deletion publishes nothing."""
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            raise _ScanRefused(error)
+        revs, _main, _note = _published_range(env, tmp, base_sha, sha, remote_url)
+        names, error = _pushed_names(env, tmp, revs, "--diff-filter=d")
+    if error:
+        raise _ScanRefused("change_list")
+    return names
+
+
+def _find_published_names(wt_path: Path, base_sha: str, sha: str, title: str, body: str, ref: str,
+                          remote_url: Optional[str]) -> "tuple[Optional[str], str]":
+    """``(reason, detail)`` when the push would publish a forbidden path, a private name or a client domain (ADR-100 A2)."""
+    private = cache(lambda: publication_names.is_private(lambda: _push_destination(wt_path, remote_url)))  # one question
+    reason, detail = publication_names.path_refusal(lambda: _changed_paths(wt_path, base_sha, sha, remote_url), private)
+    if reason:
+        return reason, detail
+    return publication_names.refusal(_name_texts(wt_path, base_sha, sha, title, body, ref, remote_url), private)
+
+
 def publish(**kwargs) -> PublishOutcome:
     """Pin the worktree HEAD, push it, open or update the PR. Applicable only past *base_sha*.
 
@@ -620,9 +683,10 @@ def publish(**kwargs) -> PublishOutcome:
     except subprocess.TimeoutExpired as exc:
         # Shared by every step: mask each argument before repr (an escaped newline would hide a match).
         argv = [secret_patterns.mask(str(arg)) for arg in exc.cmd]
-        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s")
+        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s", pushed=None)
     except OSError as exc:
-        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"))
+        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"),
+                              pushed=None)
 
 
 def _publish(
@@ -651,6 +715,9 @@ def _publish(
     reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref, remote_url)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
+    reason, found = _find_published_names(wt_path, base_sha, sha, title, body, ref, remote_url)
+    if reason:
+        return PublishOutcome(False, reason, sha=sha, detail=_joined(found, range_note, why), pre_push=pre)
     notes = (range_note, why)  # a fallback range reaches the receipt of a successful publication too
     record = _PublicationRecord(dispatch_id, wt_path, repo_root, sha, ref)
     reason, why = record.write(publication_record.PENDING)  # the same sha after a crash: push it again
@@ -658,14 +725,18 @@ def _publish(
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
-        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre))
+        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre,
+                                         pushed=failed_push_state(
+                                             err, started=err.startswith(("push_timeout", "push_failed")))))
     if skip_pr:
-        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre))
+        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre, pushed=True))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
-        return record.end(PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre))
+        why = str(pr["reason"])  # the push stands; a limit says nothing about whether a PR exists
+        return record.end(PublishOutcome(False, RATE_LIMITED if why.startswith(RATE_LIMITED) else "lane_pr_failed", sha=sha,
+                                         detail=f"commit {sha} is pushed to {ref}; {why}", pre_push=pre, pushed=True))
     return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=_joined(fallback, *notes),
-                                     pre_push=pre))
+                                     pre_push=pre, pushed=True))
 
 
 class _PublicationRecord:
@@ -707,13 +778,14 @@ class _PublicationRecord:
         return dataclasses.replace(outcome, ok=False, reason=reason, detail=detail)
 
 
-def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[bytes], str]":
+def _read_regular(wt_path: Path, parts: "tuple[str, ...]", attempt_started_at=None) -> "tuple[Optional[bytes], str]":
     """Read ``wt_path/<parts>`` through a descriptor walk. Returns (data, why).
 
     ``data`` is None with ``why`` "absent" (nothing there) or a refusal reason. Every
     component is opened relative to its parent descriptor with O_NOFOLLOW, so a parent
     swapped for a symlink is refused, never followed; the leaf is opened O_NONBLOCK (a
-    FIFO cannot hang the open) and only read after fstat proves a regular file.
+    FIFO cannot hang the open) and only read after fstat proves a regular file. With
+    *attempt_started_at*, a file that fstat shows as older is refused (``before_attempt``).
     """
     fds = []
     try:
@@ -724,6 +796,10 @@ def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[by
         info = os.fstat(fds[-1])
         if not stat.S_ISREG(info.st_mode):
             return None, "not_a_regular_file"
+        if attempt_started_at is not None:
+            from governance_emit import time_predates_attempt  # noqa: PLC0415
+            if time_predates_attempt(info.st_mtime, attempt_started_at):
+                return None, "before_attempt"
         if info.st_size > REPORT_MAX_BYTES:
             return None, "too_large"
         chunks, total = [], 0
@@ -746,13 +822,37 @@ def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[by
             os.close(fd)
 
 
+def _set_aside_earlier_attempt(dest_dir: Path, dispatch_id: str, suffix: str, attempt_started_at) -> None:
+    """Move a store file older than this attempt aside; a failed move leaves it in place (and warns)."""
+    if attempt_started_at is None:
+        return
+    from governance_emit import report_predates_attempt, rotate_stale_report  # noqa: PLC0415
+    dest = dest_dir / f"{dispatch_id}{suffix}"
+    if report_predates_attempt(dest, attempt_started_at):
+        rotate_stale_report(dest, dest_dir, dispatch_id, suffix)
+
+
+def _set_aside_earlier_junit(dest_dir: Path, dispatch_id: str, attempt_started_at, copied: "list[str]") -> None:
+    """A report of this attempt is never verified with the JUnit of an earlier one (OI-3548)."""
+    if attempt_started_at is None or f"{dispatch_id}.junit.xml" in copied:  # its own JUnit just arrived
+        return
+    from governance_emit import report_predates_attempt  # noqa: PLC0415
+    report = dest_dir / f"{dispatch_id}.md"
+    # copied, or written straight to the store during this attempt
+    if report.name in copied or (os.path.isfile(report) and not report_predates_attempt(report, attempt_started_at)):
+        _set_aside_earlier_attempt(dest_dir, dispatch_id, ".junit.xml", attempt_started_at)
+
+
 def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts: "tuple[str, ...]" = REPORT_SUBDIR,
-                   suffixes: "tuple[str, ...]" = REPORT_SUFFIXES) -> "list[str]":
+                   suffixes: "tuple[str, ...]" = REPORT_SUFFIXES, attempt_started_at=None) -> "list[str]":
     """Copy the worker's ``.vnx/report/<id>.md`` and ``<id>.junit.xml`` into ``unified_reports/``.
 
     Only those two names, built from the lane's own *dispatch_id*. An existing file at the
     destination is never replaced (a report the worker wrote straight to the store stays
-    as it is). A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
+    as it is), except that one older than *attempt_started_at* first moves to
+    ``<id>.attempt-<n>``, when this attempt has a file to put in its place; an older JUnit also moves when
+    this attempt has a report and no JUnit of its own. A source older than *attempt_started_at*
+    is not copied; a file that git puts in the worktree at checkout gets a new time and is outside this rule. A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
     Returns the names copied. Refusals and skips are logged, never raised.
     """
     if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
@@ -762,7 +862,7 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
     copied = []
     for suffix in suffixes:
         name = f"{dispatch_id}{suffix}"
-        data, why = _read_regular(Path(wt_path), (*src_parts, name))
+        data, why = _read_regular(Path(wt_path), (*src_parts, name), attempt_started_at)
         if data is None:
             if why != "absent":
                 logger.warning("lane report collection refused %s dispatch=%s: %s", name, dispatch_id, why)
@@ -775,6 +875,7 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
+                _set_aside_earlier_attempt(dest_dir, dispatch_id, suffix, attempt_started_at)  # after the new one is safe
                 os.link(tmp, dest_dir / name)  # fails when the name exists: never overwrites
                 copied.append(name)
             except FileExistsError:
@@ -784,4 +885,6 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
                 os.unlink(tmp)
         except OSError as exc:
             logger.warning("lane report collection failed %s dispatch=%s: %s", name, dispatch_id, exc)
+    if ".junit.xml" in suffixes:
+        _set_aside_earlier_junit(dest_dir, dispatch_id, attempt_started_at, copied)
     return copied

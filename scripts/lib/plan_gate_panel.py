@@ -1680,6 +1680,40 @@ def _archive_seat_stream(base: Path, dispatch_id: str) -> Optional[Path]:
     )
 
 
+def _content_checked_checkout(dispatch_id: str, model: str, instruction: str, base: Path, scratch: Path) -> Path:
+    """The seat's checkout, after the content check on who really gets the prompt (ADR-117): Claude, or the host of a redirect.
+
+    The instruction only names the plan, so the files in *scratch* are judged with it. A refusal carries ``REJECT_CODE``, as
+    that of a ``provider_dispatch`` child does: the seat is not run again and no other outside provider takes it over."""
+    from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
+    checkout, receiver = _seat_checkout(), _prompt_receiver("claude-subprocess", model)
+    if review_content_check.is_inside(receiver):
+        return checkout
+    try:
+        text = "\n".join([instruction, *(p.read_text(encoding="utf-8") for p in sorted(scratch.iterdir()) if p.is_file())])
+    except (OSError, ValueError):
+        text = None  # refuses: what cannot be read cannot be judged
+    try:
+        review_content_check.require(receiver, text, state_dir=base / "state", project_root=checkout, start_id=dispatch_id)
+    except review_content_check.ContentRefused as refused:
+        raise RuntimeError(f"{review_content_check.REJECT_CODE}: {refused}") from refused
+    return checkout
+
+
+def _close_seat_tmp(dispatch_id: str, base: Path, checkout: Path) -> None:
+    """Remove the seat's dispatch TMPDIR: after govern (SV-4b), or after the reap of a child (OI-3796).
+
+    Under the pins of the run, so the key and the project resolve as they did for the spawn that made
+    the directory. ``close_dispatch_tmp`` logs a refusal or a failure and never raises: it cannot
+    change the outcome of the seat. A *checkout* that is itself a worktree has its process record in
+    the main checkout, where the spawn wrote it.
+    """
+    import worktree_location  # noqa: PLC0415
+    root = worktree_location.repo_root_of_worktree(checkout) or checkout
+    with _seat_env_pins(base):
+        worktree_location.close_dispatch_tmp(dispatch_id, base / "state", repo_root=root)
+
+
 def _run_claude_headless_seat(
     *,
     dispatch_id: str,
@@ -1730,7 +1764,7 @@ def _run_claude_headless_seat(
     from envelope_adapters_claude import ClaudeSubprocessAdapter  # noqa: PLC0415
     from envelope_types import EnvelopeSpec  # noqa: PLC0415
 
-    checkout = _seat_checkout()
+    checkout = _content_checked_checkout(dispatch_id, model, instruction, base, scratch)
     spec = EnvelopeSpec(
         dispatch_id=dispatch_id,
         terminal_id=_PANEL_TERMINAL_ID,
@@ -1780,7 +1814,7 @@ def _run_claude_headless_seat(
         ),
         lane=_HEADLESS_LANE,
     )
-
+    _close_seat_tmp(dispatch_id, base, checkout)  # not reached when govern raises: the directory then stays
     report = _read_report(base, dispatch_id, "")
     if report is None:
         raise RuntimeError(
@@ -1849,6 +1883,9 @@ def _run_provider_lane_child(
     with dispatch_worktree_isolation.reap_child_worktree_on_exit(
         dispatch_id, data_dir=data_dir, terminal_id=_PARENT_REAP_TERMINAL_ID,
         review_only=True,
+        # OI-3796: a killed child removed no TMPDIR. Closed from here because the
+        # child's env pins (_close_seat_tmp) are not set inside the reap.
+        on_reaped=lambda root: _close_seat_tmp(dispatch_id, data_dir, root),
     ):
         return subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout_seconds,

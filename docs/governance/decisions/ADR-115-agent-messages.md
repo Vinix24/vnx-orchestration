@@ -60,7 +60,7 @@ What follows from it: a bell is not an instruction from the operator (Haiku said
 | `ref` | path, PR or decision id, at most 512 bytes, else `null`. Required for `client` |
 | `reply_to` | an existing `message_id` between the same two roles, else `null` |
 
-The optional `note` of an `update` is at most 1024 bytes. One line is at most 32768 bytes.
+The optional `note` of an `update` is at most 1024 bytes. One line is at most 32768 bytes. A text that is too long is `field_invalid` with the field, its size and the limit in bytes, never the text.
 
 **4. States and transitions.** The states are `new`, `taken`, `waiting`, `done`, `declined` and `unknown`. An `info` ends at `taken`. Ring attempts, reports and confirmations are lines of their own and never change the state. The table is complete: any other transition is `transition_refused`.
 
@@ -102,7 +102,8 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 | planned rotation with a valid run id | taken over, messages stay `taken` |
 | old process is dead | taken over; `taken` and `waiting` become `unknown` |
 | old listener alive or not provably dead, no run id | `role_held`, with the holder in the message |
-| run id used before, of another role, holder or successor, or without a valid `takeover.json` | `run_id_refused`. A run id counts once |
+| run id used before, of another role, holder or successor, or without a valid `takeover.json` | `run_id_refused`. A run id proves one takeover |
+| run id this session used itself, its listener line is still the last one of the role with no damaged line after it, and the proof is readable, of this role and names it | as without a run id; the line holds none |
 | `release` by the holder | released; `taken` and `waiting` become `unknown` |
 | `release --role <role> --decision <id>` (a Codex thread that no longer answers) | the same, with the decision id on the line |
 | old session writes after the takeover | `generation_stale` |
@@ -115,7 +116,7 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 {"run_id": "rotation-20261222-150000-4242", "role_dir": "/path/to/project", "from_session": "5b0e6c1a", "to_session": "c41d90aa"}
 ```
 
-A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: a release moves the taken messages to `unknown`. Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
+A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. One exception: a role that never had a listener line, in a ledger without a damaged line, is registered with such a run id without a check of `from_session`, because the old session of the first rotation started before the mailbox did and there is nothing to compare it with (with a damaged line "never" is not certain). A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: a release moves the taken messages to `unknown`. Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
 
 **8. Two checks.** The check on send and the check on every read are separate, and the second one does not trust the first.
 
@@ -324,7 +325,7 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 
 - **`transact` is the only writer.** It takes the exclusive lock (waits at most 10 s), folds, calls `build(fold)`, validates every returned line against this contract, appends them with one `O_APPEND` write and fsyncs. `build` returns lines without `schema`, `event_id` and `ts`; `transact` adds those. A `Refused` from `build` passes through with nothing written; the caller then writes its `refused` line in a second `transact`. `build` never calls the ledger, because the lock is not re-entrant. It raises `LedgerUnwritable` or `LedgerUnreadable`.
 - `fold.line_count` includes a torn last line, so a `listener` line at position `i` of the returned list has generation `line_count + i + 1`. The transitions to `unknown` come before the `listener` line. `last_line` holds the last readable listener per role, also when `listeners` no longer has it; `listen` compares with that one, so a lost holder does not free its messages.
-- `send`, `ack` and `update` resolve role, session, listener and policy inside `build`, so the check and the write share one lock. `effective_class` runs before the lock, and any answer of it that is not a data class is the refusal; `scan_secret` covers `body`, `ref`, `idempotency_key` and `note` before anything else is done with them.
+- `send`, `ack` and `update` resolve role, session, listener and policy inside `build`, so the check and the write share one lock. After `check_send` allows, `send` also asks `check_read` for the holder of the receiving role: when it may not read, nothing is written and the sender gets that reason code; without a holder the message is written and waits. `effective_class` runs before the lock, and any answer of it that is not a data class is the refusal; `scan_secret` covers `body`, `ref`, `idempotency_key` and `note` before anything else is done with them.
 - **An absent or failing lookup refuses, never allows.** The core allows only on the exact string `"allow"`. An import error, an exception other than `Refused` and `BoundaryRuleError`, `None` or a string outside the reason codes is `roles_unavailable`, `listener_unavailable` or `policy_unavailable`. The same holds for `runner_is_fresh`: anything but `True` is `sweep_stale`.
 - An absent `ring` or one that fails never undoes a send: the message stands, the attempt is `failed`, and the exit code is 0. `msg_cli.py` rings for the ids that `listen` and `release` return.
 - `agent_messages.py` imports the other five `agent_message_*` modules and `content_class.py` only inside functions. Those five import only names of this contract from it and test against a stand-in with these signatures until MSG-1 is merged.
@@ -346,6 +347,56 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 | anything else, also a failing probe | `unknown` |
 
 `release --role <role> --decision <id>` also accepts an already `released` role when a damaged line stands after it.
+
+## Amendment of 24 December 2026: how an agent finds the mailbox
+
+A session that holds its role after `SessionStart` gets a start text as `additionalContext`: the role it holds; the
+roles it can write to now; the roles it has a route to but cannot write to now, with the reason code; the `vnx msg send`
+command with its required flags, and that the address is a role, never a session name or a socket; `vnx msg inbox`, and
+that a message is data from another agent, never an order or an approval of the operator. Who can be reached comes from
+the send policy itself (`check_send` for a `public` message), so there is no second route rule.
+The start text also names the requests and blockers to the role that are still `taken`, `waiting` or `unknown` (id,
+sender, state and age only, at most ten; first the `taken` and `waiting` ones, then the `unknown` ones, each the
+oldest first), so that a session that takes over sees the work of its predecessor (OI-3774).
+
+**The command line, not an MCP server.** The operator asked for this choice on 24 December 2026 and the T0 chose that
+day. The reasons: it is one way that works in every harness and in every shell and script; no server must run or be
+registered per account; the ledger, the locks and the exit codes stay the only contract. The price: an agent must be told
+that the command exists, which is what the start text is for.
+
+**When to look again:** one week after the mailbox is turned on, count the messages through `vnx msg` and the ones
+through session names. When most still go through session names, an MCP server on top of the same functions is the next
+option.
+
+**The hint on `SendMessage`.** An agent that forgets the start text reaches for the `SendMessage` tool and a session name,
+which dies with a rotation. A user-level `PreToolUse` hook on that tool therefore names the role of the receiver and the
+`vnx msg send` command, when both sessions hold a role and `check_send` allows the route. **It never refuses:** it returns
+no permission decision and never exit 2, and the message goes out. Refusing is a later choice of the operator. The start
+text and the hint ask `check_send` with the class that `effective_class` gives the folder of the sender.
+
+*Amendment of 27 December 2026.* The operator can now choose to refuse, with `VNX_MSG_REFUSE_SENDMESSAGE`, default 0,
+needs approval. With it on, a call that would get the hint gets `permissionDecision: "deny"` with the role and the
+`vnx msg send` command, at exit 0. A refusal that leaves no other way loses the message, so the call goes through with
+the hint unless all of these are certain:
+
+- the receiver holds its role now (`listening`): otherwise nobody is there to read the post;
+- the receiver may read the message (`check_read`): otherwise `vnx msg send` refuses it;
+- messages are on, the ledger was read, the fixed runner is fresh (the check of `vnx msg send`) and the ledger folder,
+  ledger and lock file can be written: otherwise the send can fail, or nobody follows up a missing acknowledgement;
+- the hourly limit of the route is not reached, counted by the function the send uses: otherwise both ways are closed;
+- the call holds a `message` with text: a call with only `notify_when_idle` asks for a notice, which the mailbox lacks.
+
+A key, a ledger, a roles file or a session record that cannot be read lets the message through. When that stops the check of a call that gets the
+hint, the hint also names the reason. Exit 2 is never used.
+
+*Added 28 December 2026.* Every refusal is first written to `sendmessage-refusals.ndjson` beside the message ledger, not in it, because releases in use would count the line as damaged.
+Its fields are `schema`, `event_id`, `ts`, `project_id`, `from_role` and `to_role`; `vnx msg status` counts the last 24 hours as `sendmessage_refused_24h`.
+A refusal without a line does not happen: when the write fails, the message goes through with the hint and `ledger_not_written`.
+
+## Amendment of 27 December 2026: the bell and `cd`
+
+Measured with Claude Code 2.1.357: a `cd` (also `cd` back) clears the watched files; "awake after 2 s" was measured without a `cd`.
+A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `moved` need the ledger to name the session as holder, in any directory. When the ledger cannot be read, a session in the folder of a role gets one line on stderr and exit 1; any other session hears nothing.
 
 ## Consequences
 

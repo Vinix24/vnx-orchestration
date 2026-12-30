@@ -6,6 +6,711 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-27
+
+This release shows which agents wait for you, gives a project that builds on without a review one inbox point, and warns a week before a Claude login ends. The approval box gets its commands and ships switched off. I counted 74 commits since v1.14.0 (`git log --format='%h %s' v1.14.0..origin/main`: 46 feat, 22 fix, 5 test, 1 docs), #3496 to #3708, and 74 changelog fragments, which the entries below come from. The themes follow, with every pull request in one of them. Three commits typed `test` carry behaviour too: #3648, #3666 and #3700.
+
+The overview of agents (`vnx agents`, ADR-121). One line per agent, those that wait for you first, with `show`, `seen` and `--json`: the ledger of turns (#3642), the Claude and the Codex reader (#3645, #3649) and the command (#3652). The ledger holds pointers and never text. It stays empty until you turn the round on, see "Off by default".
+
+A project that builds on without a review verdict. The T0 state counts the finished builds since the last verdict and opens one inbox point at the limit (#3687). `vnx doctor` names the missing reviews and a finished build without a pull request is no longer written off (#3691), and the session start shows the line (#3692).
+
+A Claude login that ends. The dispatch door starts no Claude builder on it (#3694), the T0 state and `vnx doctor` say a week ahead when each login ends (#3698), one inbox point brings the command that renews it (#3699), and a builder that stops on it gets the reason `login_ended` on its receipt (#3700).
+
+Install and upgrade. After a pip upgrade `vnx` names the installed version and the command that moves the pin, and `vnx doctor` reads the project you point at (#3640). A fresh `install.sh` ships `vnx_cli`, and `vnx init` says when a step failed (#3663, #3678). A missing Python package is named with a command that installs it (#3664, #3678).
+
+A lighter and faster build of the T0 state. It groups the receipts ledger per dispatch once instead of walking it for every dispatch (#3690), and it no longer holds the whole ledger in memory (#3696).
+
+The receipt processor holds its own lock (#3708), and a reload says `Loaded` only when the job runs (#3702).
+
+`vnx dispatch cancel <id> --reason "<text>"` stops a running Claude builder and books it as `cancelled` (#3622, ADR-112). The lane that listens shipped in 1.14.0; this is the command that writes the request.
+
+A track closes only on evidence. `vnx track done` asks for the evidence of `vnx objective close` (#3648), and the closeout reads a track's own plan point from the store (#3653).
+
+The nightly analysis and the content rules. A client session runs on the Claude account of its client group (#3661), a client on the refusal list is not analysed (#3677), sessions that keep waiting are named in the digest, its mail and the beacon (#3681), and a digest mail that does not go out leaves a beacon with the failed step (#3683). The dispatch door refuses an outside provider the four cases that a review already refused (#3657).
+
+The slot report. `vnx slot report` turns the heavy-run log into waiting time, overlap and gates that went red and then green (#3631), starts at the first recorded day (#3651) and ends with one advice (#3682). You run it by hand.
+
+The early round and the stability run in CI, for this repository. The early round picks the tests a change is most likely to break and says the result in one word (#3701, #3704), beside the full round and off by default (#3706, ADR-122). The stability run takes the changed test files through other company, order and load, as advice on each pull request (#3608, #3666). The check on environment reads covers shell files too (#3496).
+
+The approval box (`vnx action`, ADR-118) is under construction. It is to hold one record per action that leaves the machine, tied to the exact content. What stands: the ledger with its one writer, its reader and its repair (#3639, #3647, #3650, #3654, #3655, #3660), the binding of a client to an account (#3641), the commands `offer`, `list`, `classes`, `claim` and `result` (#3656, #3658, #3665, #3667, #3668, #3669, #3670, #3671), `resolve` and `sweep` (#3672, #3673, #3676, #3684), one inbox point per proposal that waits (#3680, #3688, #3689) and the probe that tests the box with made-up content (#3685, #3693, #3695). It stays off until `VNX_BUSINESS` is approved for a project. VNX itself places no draft and sends nothing: another program does the action, and the box answers whether it may. Nothing starts without a command, and this release schedules none. No command approves a proposal of the class `outward`; in the register only the made-up `probe.noop` of that class is open.
+
+Repairs of dispatch, review and the CLI. A round on an existing pull request starts on its head branch (#3633), reading a pull request by number works again while staging (#3638), and the T0 template sends work through `vnx dispatch` (#3644). The merge door, the review gate and the dispatch door are security paths (#3643). The obligation runner can wait until a head is quiet, also after a rate-limit refusal (#3679, #3686). A Python file in the folder of the caller does not run inside `vnx` (#3662). The seat probe has a free rehearsal (#3626) and prints the error of git (#3697).
+
+Tests: #3646, #3659, #3674, #3675.
+
+Switches every project feels. I measured them by loading `CONFIG_REGISTRY` from `git show v1.14.0:scripts/lib/config_registry.py` and from `HEAD`: 142 keys became 152, with ten new, none gone and no changed default. I searched every new key with `git grep` outside the registry, and each has code that reads it. The first three act by themselves.
+
+| Key | 1.14.0 | 1.15.0 default | What it does after the upgrade |
+|---|---|---|---|
+| `VNX_REVIEW_SILENCE_LIMIT` | absent | `20` | From this many finished builds without a review verdict on, the project gets one inbox point. A verdict closes it. From 1 to 100; there is no value for off. Writing it needs an approval id. |
+| `VNX_LOGIN_NOTICE_DAYS` | absent | `7` | This many days before a Claude login can end, the first registered project gets one inbox point with the command that renews it. From 0 to 30; `0` opens no point. Writing it needs an approval id. |
+| `VNX_ANALYZER_WAIT_ALERT_NIGHTS` | absent | `3` | A session that waits longer than this many nights for its analysis is counted in the digest, its mail and the analyzer beacon. The lowest value is 1; there is no value for off. |
+| `VNX_REVIEW_SILENCE_OFF` | absent | empty | `<YYYY-MM-DD> <reason>` switches the review signal off through that day in UTC. Writing it needs an approval id. |
+| `VNX_GATE_OBLIGATION_QUIET_MINUTES` | absent | `0` | How old a head commit must be before the obligation runner starts a review. `0` starts at once, as in 1.14.0. |
+| `VNX_SLOT_REPORT_MIN_DAYS`, `VNX_SLOT_REPORT_MIN_GATES` | absent | `14`, `30` | The days and gate runs that `vnx slot report` needs before it gives an advice. |
+| `VNX_SLOT_REPORT_TURNS_PER_WEEK`, `VNX_SLOT_REPORT_WAIT_MINUTES`, `VNX_SLOT_REPORT_RED_THEN_GREEN` | absent | `10`, `10`, `2` | The limits from which that advice is to go on. They count only when you run the report. |
+
+How to switch the three off, per project where the key is per project. The review signal: `vnx config set VNX_REVIEW_SILENCE_OFF '<YYYY-MM-DD> <reason>' --project-id <project-id> --approval-id <id> --reason "<why>"`; it comes back after that day. The login point: `vnx config set VNX_LOGIN_NOTICE_DAYS 0 --project-id <first registered project> --approval-id <id> --reason "<why>"`; `vnx doctor` still warns a week ahead, and the session start in the last three days. The waiting sessions have no off: `vnx config set VNX_ANALYZER_WAIT_ALERT_NIGHTS <nights> --global --reason "<why>"` with a high number moves the moment.
+
+Before you upgrade.
+
+Look for an old receipt processor. An update can leave it running: in 1.14.0 the processor kept the lock of its supervisor, so after a restart the new supervisor finds that lock held and stops. `ps -axo pid,ppid,command | grep '[r]eceipt_processor'` shows it as a processor whose path names the old version, while the project is on the new one. A project that is pinned to the old version shows that path rightly.
+
+Reload the processor per project with the script of the new version: `VNX_HOME="$HOME/.vnx-system/versions/v1.15.0" bash "$HOME/.vnx-system/versions/v1.15.0/scripts/launchd/reload_plist.sh" com.vnx.receipt-processor <project-id>`. It prints `Loaded:` with a pid only when the job stays up. Otherwise it exits 1 and names the live pid that may hold the lock; it never stops that process itself. Check the process, then `kill <pid>`, then `launchctl kickstart gui/$(id -u)/com.vnx.receipt-processor.<project-id>`. A paused project fails here too. The rules of the script are in `docs/operations/install-central-runbook.md`, "Before a rollout", step 3.
+
+Give each client group its Claude account when your content boundary file names client folders. After the upgrade the nightly analysis defers a restricted session of or about a client without a row in `session_accounts` of `~/.vnx/content_boundary.json`, with the reason `no_account_row`. One row is `{"root": "<client folder>", "config_dir": "<Claude config folder or default>", "decision": "<decision id>"}`. `docs/operations/CONVERSATION_ANALYZER_HEALTH.md` lists the reasons.
+
+Look at your logins and packages with `vnx doctor` right after the install: `claude:login` says when each login ends, and a missing Python package comes with its command. A login that has ended stops every Claude dispatch at the door; `claude auth login` renews it.
+
+Check what reads the exit code of `scripts/send_digest_email.py` or `vnx track done`; both changed, see the next section.
+
+The rotation of the receipts ledger stays unscheduled, as in 1.14.0. If the old nightly line is still in your crontab (`crontab -l` shows `compact_state.py --mode all`), take it out with `crontab -e`, and do not run `scripts/install_nightly_crons.sh` again. The 1.14.0 section says why.
+
+Behaviour that changes without its own key.
+
+The dispatch door starts no Claude builder on a login that has ended or that is not visible from where the door runs (#3694). It refuses with `claude-login-ended` and the command that renews the login, and the dispatch stays in pending. In the last three days it warns. When the check itself cannot answer, the builder starts.
+
+`vnx track done` closes a track only on evidence (#3648): merged pull requests, no open deliverable, no blocker and no open dependency. Without that, or when GitHub cannot be read, it exits 2, writes nothing and names what is open. In 1.14.0 it closed any track. For work without a pull request it names the `vnx objective close --attest` command.
+
+A round on an existing pull request, given by `--work-ref` or a number in `--pr-id`, starts on the head branch of that pull request and is delivered there (#3633). In 1.14.0 it started on `origin/main`. A pull request that is closed, merged or unreadable refuses the staging; with your own `--base-ref` it only warns.
+
+A change to only the merge door, the review gate or the dispatch door is a security path (#3643). It asks both reviewers and falls under `VNX_PR_SIZE_HOLD_SECURITY`, 300 lines by default. The paths are files of VNX itself, so you feel it in a repository that holds them.
+
+A Python file in the folder where you type a command no longer runs inside that command (#3662). If you leaned on that, put the folder in `PYTHONPATH` yourself.
+
+`scripts/send_digest_email.py` ends with 2 (settings), 3 (connect), 4 (login) or 5 (send) where it ended with 1 (#3683). A digest that cannot be composed still ends in a traceback with 1.
+
+The obligation runner keeps a finished build without a pull request and without a branch pending, with the reason `build_ended_without_review` (#3691). In 1.14.0 it retired it.
+
+The dispatch door and the envelope refuse an outside provider work with a client id in other capitals, a path that links out of a restricted folder, a project root that is not there, and work that nothing names (#3657). No setting opens these.
+
+`reload_plist.sh` exits 1 when a job that must keep running does not stay up (#3702), and the supervisor of the receipt processor exits 75 while another process holds the processor lock (#3708).
+
+`vnx recover` leaves a cancelled builder for the T0 and no longer times out a builder that still runs (#3622).
+
+On main, called by nothing yet. Two parts of standing grants still have no caller, as in 1.14.0: `git grep -n -E 'promote_under_grant|sg\.claim\(|standing_grants\.claim\(' -- scripts bin vnx_cli` prints only the definition of the first and one docstring that names it. The approval box reads the events `approved` and `rejected` and nothing writes them for the operator: `git grep -n -E 'vnx action (decide|withdraw|approve)|action_decide' -- scripts bin vnx_cli` prints nothing.
+
+Off by default. This is every switch and marker file that this release ships off or empty; `VNX_BUSINESS` and the last six rows are from 1.14.0 with an unchanged default.
+
+| Switch | Default | What turning it on does |
+|---|---|---|
+| `VNX_BUSINESS` | `off` | `shadow` opens the approval box for everything except a claim, `trial` allows a claim for a trial pair only, `on` for every other pair. Per project, with an approval id. |
+| `client_account_rules` in `~/.vnx/content_boundary.json` | absent | Binds a client to the accounts the approval box accepts. Without it every action with an account check is refused. |
+| the file `~/.vnx-data/_agent_turns/enabled` | absent | Lets `vnx msg sweep` record the turns that `vnx agents` shows. Nothing in this release schedules that sweep. |
+| the file `~/.vnx/agent_names.json` | absent | Gives agents a name in `vnx agents --json`; without it each is `unnamed`. |
+| `client_refusal_list` in the same boundary file | absent | Keeps the nightly analysis away from clients that said no to AI. A list that cannot be read holds every session back. |
+| `VNX_GATE_OBLIGATION_QUIET_MINUTES` | `0` | Lets the obligation runner wait until a head is that old. |
+| `VNX_REVIEW_SILENCE_OFF` | empty | Silences the review signal through a date. |
+| the repository variable `VNX_CI_EARLY_ROUND` on GitHub | unset | `1` runs the early round beside the full round. Its check is always green and counts for no merge. |
+| `VNX_MSG_ENABLED` | `0` | Opens `vnx msg` for writing and lets the doorbell ring. |
+| `VNX_MSG_CROSS_ACCOUNT` | `0` | Allows messages between roles on different accounts. |
+| `VNX_STANDING_GRANTS_ENABLED` | `0` | Allows `vnx grant propose`. A grant still cannot be used. |
+| `VNX_CONTENT_CLASS_OWN` | `observe` | `refuse` stops work without a rule for an outside provider. |
+| `VNX_TRACK_CLOSEOUT_GATE` | `warn` | `refuse` keeps a track open until its closeout passes. |
+| `VNX_CODEX_INSTRUCTION_SOURCES` | empty | Lets the codex rules inline the files you list. |
+
+What 1.15.0 does not claim yet. A standing grant can be proposed, listed, accepted and revoked, and not used. Agent messages stay off until the operator turns them on. The approval box is not finished, and I name no date for it. The door does not see a login that was revoked on the server while the CLI still calls it good. Only a Claude builder listens to `vnx dispatch cancel`.
+
+Migrations and rollback. None. `git diff --stat v1.14.0..HEAD -- schemas scripts/lib/migrations scripts/quality_db_init.py` prints nothing. `git diff v1.14.0..HEAD -U0 -- '*.py' '*.sql' '*.sh' ':!tests' | grep -i -E '^[-+].*(CREATE TABLE|ALTER TABLE|user_version|RENAME)'` prints one line, a `--no-renames` flag of git. `HIGHEST_QI_VERSION` is 37 in v1.14.0 and in `HEAD`. No existing row changes and no down path is needed.
+
+Re-pinning a project from 1.15.0 to 1.14.0 is a reading of the 1.14.0 code, not a run. No command in 1.14.0 names the approval ledger `action_proposals.ndjson`, the ledger of the probe or the ledger of agent turns, so all three stay as they are, unread and unchanged, and 1.15.0 reads them again when you return. Time limits of a proposal keep running meanwhile and are booked at the first sweep after your return, so finish an open claim first: 1.14.0 has no `vnx action result`. The inbox stays readable. An `action:` point stays listed as unknown, and neither it nor a point about a login or missing reviews can be answered there.
+
+Three things come back in 1.14.0. It ignores `client_refusal_list` and `session_accounts`, so its nightly analysis reads sessions of clients that said no; stop that job before you go back. Its door starts builders on a login that has ended, and it wants `--refire` for a dispatch that 1.15.0 refused on one. Its obligation runner can retire the builds that 1.15.0 kept pending. The new keys are ignored where they were set, and setting one answers `unknown config key`.
+
+The entries below were written per pull request, each at its own moment. Where one says that nothing calls a part yet, a later one in this same release can have changed that; the themes above say what holds now.
+
+After the tag the operator publishes and verifies the release, raises the pins, regenerates settings per project, reloads the launchd jobs and ends on a preflight with exit 0 (`docs/operations/install-central-runbook.md`, "Before a rollout").
+
+- A free rehearsal of the seat probe (`scripts/probes/rehearse_seat_probe.py`), and ADR-100 says who may start the paid run.
+
+- `vnx slot report` and `vnx slot note-turn` turn the heavy-run log into waiting time, overlap and red-then-green gates (ADR-062, A2).
+
+- Staging no longer puts scripts/ ahead of scripts/lib on the import path, so reading a PR by number no longer fails on the daily_metrics script shadowing the package.
+
+- dispatch: `vnx dispatch cancel <id> --reason "<text>"` stops a running claude builder and books it as `cancelled`; the sweep and `vnx recover` respect the cancel, and recover no longer times out a builder that is still running (ADR-112, BS-3 part 2).
+
+- After a pip upgrade `vnx` names the installed version and the command that moves the pin, and `vnx doctor` reads the store of `--project-dir` instead of the installed package (OI-3591, OI-3592).
+
+- The reader of the approval box takes a `repaired` line only when it says exactly what the reader computed itself, and `waits` gives the choices of the operator (ADR-118, AB-3a part 2).
+
+- Approval box (ADR-118): the operator binds accounts to clients with `client_account_rules` in the content boundary file, and `action_accounts.check_pair` refuses every other pair. Nothing calls it yet.
+
+- One ledger for the overview of agents (ADR-121, part 1): `scripts/lib/agent_turns.py` keeps pointers to the turns of agent sessions, never their text, and `tests/agent_turn_contract.py` holds the contract test every adapter runs; nothing calls it yet.
+
+- A round on an existing PR (`--work-ref`, or a decimal `--pr-id`) starts on the head branch of that PR instead of `origin/main`, a round that only names its PR is also delivered on that branch, an unreadable, merged or closed PR refuses the staging (with a given `--base-ref` it only warns), and the merge door reads the target of such a round from its parent (OI-3575).
+
+- `vnx msg sweep` also records which answers of Claude agent sessions are new, as pointers and never as text (ADR-121, part 2). Off until `~/.vnx-data/_agent_turns/enabled` exists.
+
+- fix(tests): a stop signal that bash loses in a parse error is sent once more, and the msg test renames its used store instead of deleting it (OI-3608, OI-3622)
+
+- The approval box reads its ledger under the shared lock and only from a regular file of this user; a file that it cannot read is a refusal, never an empty ledger. More than ten years of hours in a setting gives the default (ADR-118, AB-3b part 1, OI-3590).
+
+- The overview of agents also reads Codex sessions (ADR-121, part 3): `scripts/lib/agent_turns_codex.py` turns the rollout files of the last 14 days into pointers, the sessions of review seats and builders are left out, and a sent question the rules do not recognise is shown as `unknown`.
+
+- The approval box has its one writer, `action_ledger_write.transact`: it holds the lock, sets the clock, writes the passed limits first and lets the reader check every new line (ADR-118, AB-3b).
+
+- `vnx slot report` without `--since` now starts at the first recorded day (trial runs do not count) instead of a fixed date in January 2027.
+
+- `vnx objective closeout` judges a track's own plan point from its link row in the store instead of reporting it unmeasured; ADR-101 names `worktree_root_contains_checkout` and the planner skill gives a complete `vnx inbox ask` command (OI-3584, OI-3334, OI-3415).
+
+- A damaged approval ledger can be repaired without freeing a claim: `action_repair.plan` shows what becomes `unknown`, `action_repair.repair` writes the one `repaired` line, and a damaged `repaired` line now counts as a line that cannot be read (ADR-118, AB-3c, OI-3614).
+
+- `vnx agents` (with `show`, `seen` and `--json`) shows which agents wait for you and which answers are unread; text only on a terminal and never of a restricted folder (ADR-121 part 4).
+
+- CI: the env-read check now also covers shell files and the Python inside their heredocs and `-c` strings; a new unregistered `VNX_*` read there fails (PR-9b). `printenv` and `-v` count only where a command starts, and a false alarm can be allowed per file, function and name, with a reason, in `env_read_dynamic.txt`.
+
+- The reader and the one writer of the approval box know the ledger of the probe, `action_probe.ndjson`: a `probe_result` line must prove its own result, and a repair empties the results, so the claims stay closed until the next passed run (ADR-118, OI-3615).
+
+- ci: `scripts/ci/test_stability.py` runs the test files a PR touches in other company, order and load, when you start it by hand; it gives advice and blocks nothing.
+
+- Approval box (ADR-118): `action_offer.offer` turns a proposal into one line in the approval ledger, or refuses it without a line. Content of another kind than the action names, and client content from a producer without an exception, are now refused. No command calls it yet.
+
+- fix(tests): a stand-in git no longer leaves its answer as the writer commit of the test process, which turned main red by test order.
+
+- fix(content): the dispatch door and the envelope refuse an outside provider the four cases that a review already refused (a client id in other capitals, a place written below a restricted folder that links out of it, a project root that is not there, work that nothing names), the Claude call of the nightly analysis cannot be redirected, and a session that `VNX_CONTENT_CLASS_OWN=observe` lets through to DeepSeek has one line in the ledger of its own project, also when its worktree is gone (ADR-117, OI-3554, OI-3555, OI-3565).
+
+- Approval box (ADR-118): `vnx action offer --project <id>` takes an offer as JSON on stdin and answers with one JSON object, a refusal and an error too. The box stays off until `VNX_BUSINESS` is approved for the project.
+
+- Approval box (ADR-118): `vnx action repair --project <id> [--restored | --clock] [--probe]` repairs a damaged ledger. Only the operator can run it, at a terminal and after typing the project id; it shows first which proposals become `unknown`. A damaged ledger of the probe can now be repaired too (OI-3630).
+
+- A fresh `install.sh` ships `vnx_cli`, and `vnx init` reports a failed or timed-out settings merge as FAIL instead of passing silently (OI-3641).
+
+- The nightly analysis runs the sessions of a client group on the Claude account of that group (`session_accounts` in the content boundary file); a client session without a row is deferred (OI-3572).
+
+- A Python file in the folder where you type a `vnx` command no longer runs inside that command, `vnx` runs the `vnx_cli` of its own checkout for `migrate`, `pool`, `dream`, `daily-metrics` and `rework-attribution`, and `scripts/ci/check_caller_folder.py` refuses a new shell line that brings it back (OI-3639).
+
+- `install.sh`, `vnx init` and `vnx doctor` name a missing Python package with its install command; doctor no longer ends in a traceback without PyYAML (OI-3643).
+
+- Approval box (ADR-118): `vnx action list --project <id> | --all [--closed]` shows what stands in the box now. A ledger that cannot be read is a source that says why, never an empty box.
+
+- `vnx action classes` shows the register of action classes and actions as one JSON line, with its version and hash (ADR-118, AB-5c).
+
+- Approval box (ADR-118): `action_claim.claim` lets an approved proposal through once, after every check again under the lock, or refuses it with one code. The content check and the account check of one call now judge the same state of the boundary file (OI-3638). No command calls `claim` yet.
+
+- `vnx action claim` claims an approved proposal at most once and answers with the claim number and the lease; `offer` and `claim` read the switch again under the lock (ADR-118, AB-6a).
+
+- A claim of the approval box ends as `executed` only when the read-back is equal in every field; anything else stays visible as `unknown` (ADR-118, AB-6b).
+
+- `vnx action result` writes what the executor saw after its claim; exit 0 says that the line stands, so read `state`, and the same call again is safe (ADR-118, AB-6b).
+
+- `action_resolve` ends a proposal of the approval box by hand (`done_by_hand` or `dead_letter`, never `executed`) and only as the operator saw it, and its `sweep` closes what the clock has ended and names the lines that it wrote (ADR-118, AB-6c part 1).
+
+- Test harness: a test that replaces `os.write` no longer reaches the resource tracker of multiprocessing.
+
+- The test stability run is an advice check on each PR; a run that did not finish fails it as "Not measured" (FQ-1, part 2).
+
+- `action_screen` gives the lines that the operator sees of a proposal: only content with the hash of the ledger, masked, with hidden characters as codes and every value behind a bar; an unsafe folder or file gives its code and no content (ADR-118, AB-6c part 2).
+
+- test(ci): the stability test takes a row that passed in another run, whatever the order, and the resource tracker child leaves no launchctl shim folder behind.
+
+- `vnx action resolve` lets the operator end a proposal by hand after seeing its content (ADR-118, AB-6c).
+
+- The nightly analysis follows the operator's client refusal list (`client_refusal_list`): a session of or about a client that said no is not analysed, and an unusable list closes the analysis (OI-3651).
+
+- `vnx init` and `vnx setup` say why a step failed (agent files included), and a missing Python package on a Python that refuses pip gets an install command that works (OI-3644, OI-3645).
+
+- The gate obligation runner can wait until a PR head is quiet for `VNX_GATE_OBLIGATION_QUIET_MINUTES` minutes before it starts a review (default 0, off; OI-3649).
+
+- Sessions that keep waiting for their deep analysis are named in the nightly digest, its mail and the analyzer beacon.
+
+- Approval box (ADR-118, AB-7a part 1): a waiting proposal can be one `action:<proposal_id>` point in the inbox that closes on its own state; `vnx inbox ask` and `answer` refuse this form, and an unreadable approval ledger keeps the point open. No command opens the points yet.
+
+- `vnx slot report` ends with one advice (go on to part B, stop at part A, or not enough data); its limits are the `VNX_SLOT_REPORT_*` settings (ADR-062, A2).
+
+- A digest mail that does not go out writes a `digest_email` beacon with the failed step, the last line of the nightly analysis names every failed step, and waits nobody can end no longer degrade the analyzer beacon.
+
+- `vnx action sweep` closes what has passed its time, and `resolve` shows the content when only the service named another account (ADR-118, AB-6c).
+
+- The approval box can run the checks of its own probe with a made-up pair that stands in memory only; `claim` refuses that pair on the real ledger with `probe_on_real_ledger` (ADR-118, AB-8).
+
+- After a GitHub rate-limit refusal the quiet time stops reading commit dates and the review waits for the next tick (OI-3657).
+
+- fix(inbox): a writer can say how long it waits for the lock of the inbox (`deadline` on `open_point` and `append_line`, `wait_s` on `open_missing`); without it nothing changes.
+
+- A project that builds on without a review verdict gets one inbox point from 20 builds on, and `t0_index.json` carries the count as `review_silence`. `VNX_REVIEW_SILENCE_LIMIT` sets the limit, `VNX_REVIEW_SILENCE_OFF` (`<YYYY-MM-DD> <reason>`) switches the signal off through that day (OI-3660, part 1).
+
+- Each write command of the approval box opens the missing points in the operator inbox after its answer, and `vnx action sweep` names the ones it opened in `points` (ADR-118, AB-7a).
+
+- The open outcomes, the ledger verdict and the learning loop group the ledger per dispatch once instead of walking the whole ledger for every dispatch (OI-3668).
+
+- `vnx doctor` names missing reviews, and the obligation runner keeps a finished build without a PR and without a branch pending (`build_ended_without_review`) instead of retiring it (OI-3660, part 2).
+
+- The session start now shows the review-silence line from t0_index.json (OI-3660, part 3).
+
+- A run of the probe of the approval box is one line in its ledger: both halves, the result of its day, the row of good days and until when it opens the claims (ADR-118, AB-8).
+
+- `vnx action probe` runs the probe of the approval box from a timer: exit 0 for `passed`, 3 for `partial`, 4 for `failed`, and every answer carries `probe_form` (ADR-118, AB-8).
+
+- The door starts no claude builder on a login that has ended or is signed out (`claude-login-ended`), and warns when the login ends within three days (OI-3664, part 1).
+
+- A build of the T0 state reads the receipt ledger line by line or from the end, and the open outcomes leave its heaviest fields out, so it no longer holds the whole ledger in memory (OI-3658).
+
+- The T0 state (`logins`) and `vnx doctor` (`claude:login`) say when each claude login ends, a week ahead; the door now says "no login is visible from here" instead of "is signed out" (OI-3664, part 2a).
+
+- The sandbox probe now prints the failing git subcommand, exit code and stderr (`probe_root_git`) when its root cannot be built (OI-3669).
+
+- The first registered project gets one inbox point a week before a Claude login ends, with the command that renews it (`VNX_LOGIN_NOTICE_DAYS`, 0 is off), and every T0 session start shows the line. `vnx doctor` now warns when one login is good and another cannot be seen. `t0_index.json` is schema `t0_index/1.7` (OI-3664, part 2b).
+
+- A builder that stops on an ended Claude login gets the reason `login_ended` on its receipt and end line, the refused start is booked, and neither counts in the figures (OI-3664, part 3).
+
+- The T0 template and the orchestrate skill now send work through `vnx dispatch` instead of a lane script.
+
+- `vnx track done` now closes a track only on the evidence `vnx objective close` asks for; without it, it exits 2, writes nothing and names what is open.
+
+- A change to only the merge door, the review gate or the dispatch door is now a security path: it needs both reviewers and gets the 300-line size limit.
+
+- CI: `scripts/ci/early_round.py plan` picks the tests a change is most likely to break, within a time cap (ER1, ADR-122).
+
+- `reload_plist.sh` reports a KeepAlive job as loaded only when it runs, and exits 1 otherwise; the receipt processor no longer makes the `current_state.md` write that never succeeded from an installed release (OI-3687, OI-3691).
+
+- CI: `scripts/ci/early_round.py signal` turns the early round into one word, confirms a failure with one rerun and names a flaky file (ER1, ADR-122).
+
+- The early round runs in its own workflow `Early round` beside the full round, off unless `VNX_CI_EARLY_ROUND=1` (ER2).
+
+- A receipt processor now holds its own lock (bash 3.2 kept the supervisor's), the supervisor exits 75 while another process holds it, and `reload_plist.sh` also names a live supervisor (OI-3695).
+
+## [1.14.0] - 2026-12-25
+
+This release gives agents a way to send each other messages, puts the content rules of the operator in front of every outside provider, and lets a track close only after its evidence was read. Messages and standing grants ship switched off. I counted 154 commits since v1.13.0 (`git log --format='%h %s' v1.13.0..origin/main`: 68 feat, 58 fix, 14 docs, 10 test, 3 refactor, 1 ci), #3436 to #3636, and 154 changelog fragments, which the entries below come from. The themes follow, with every pull request in one of them. Code that no command, hook or daemon reaches yet stands apart, under "Groundwork".
+
+Agent messages (`agent-messages`, ADR-115). `vnx msg` sends, reads, takes and updates messages between agent roles through one append-only ledger, the same from `bin/vnx` and from the pip `vnx`: the decision (#3501), the registry keys (#3505, #3513), the ledger and its commands (#3508, #3512, #3517, #3523), the checks on send and on read (#3507, #3509, #3510, #3534), roles and takeover after a rotation (#3506, #3511), the doorbell and its hooks (#3521, #3533, #3550, #3553, #3572), the sweep (#3516), who listens (#3539), and what a session with a role is told at its start and at a `SendMessage` (#3597, #3606). It is off until `VNX_MSG_ENABLED` is on.
+
+Content rules per provider (`agent-os-core`, ADR-117). The dispatch door, the envelope right before a start, a review gate, a plan gate and a panel seat ask one rule which provider may receive the work: #3515, #3518, #3541, #3546, #3551, #3610. A restricted folder keeps its class in every spelling of its path (#3520, #3559).
+
+Review seats. Read deny for restricted roots in every outside review seat (#3525, #3535, #3545, #3554, #3561, #3569), a Codex review without MCP servers, apps and plugins (#3538), and a seat probe that starts again on macOS 27 and on claude 2.1.357 (#3526, #3548, #3587).
+
+Worker permissions and the builder sandbox (`agent-os-core`). A project that widens its own worker permissions is measured (#3522) and needs an operator row outside the project (#3537). A report shows per lane which prohibition a run has proven (#3547, #3555). A builder no longer writes in the folders of other sessions (#3560).
+
+Standing grants (`standing-grant`, ADR-116). `vnx grant propose`, `list`, `accept` and `revoke` ask for a grant in the operator inbox, show it, record the answer and take it back: #3544, #3549, #3552, #3564, #3576, #3584, #3611, #3620. The switch is off, and nothing runs under a grant yet.
+
+Track closeout. `vnx objective closeout <track>` checks the deliverables, the open items, the pull requests, CI on main, the declared done-when commands and one review over the whole diff (#3485, #3486, #3500, #3562), and `vnx objective close` reads that answer before it closes a track (#3581). A false phantom-guard block can be cleared on proof (#3472, #3540).
+
+The merge replay. Three scripts list the refused merges and replay merged pull requests, saved refusals and constructed cases through two versions of the merge door, and name every looser verdict (#3558, #3580, #3586). You run them by hand.
+
+One event stream per dispatch (`audit-spoor-volledig`, ADR-119 and its first readers). The decision (#3571), the identity block and its first writer, the review gate lines (#3585, #3604), readers that now see the end line of a dispatch (#3568, #3570, #3573, #3577), a central mirror that never breaks a sealed ledger (#3588), the pull request number of a commit from a merge train (#3519), `vnx receipt show` on the pip CLI (#3600) and one digest line per override that was used (#3592).
+
+The rotation of a chained ledger. `scripts/compact_state.py` counts before it refuses a chained receipts ledger (#3502) and can now rotate one per epoch (#3612). Nothing in this release schedules it; read "Before you upgrade" when you have an older crontab.
+
+Worktree cleanup. The nightly cleanup releases a tree without a dispatch id on proof that it is old and unused (#3473), an internal symlink no longer keeps a finished tree (#3474), and the files beside a report are archived before a tree goes (#3574).
+
+Linux. The dashboard lock age, the credentials of the gate App and the capacity slot have a Linux path (#3489, #3493, #3494). The commits of the last two say that nothing ran on a real Linux machine.
+
+One shared snapshot of the CI runs (ADR-120). `vnx ci wait` and `vnx ci status` read one file per GitHub login and repository, so waiting costs calls per refresh and not per waiter (#3605, #3627). The merge door does not read it.
+
+One state rebuild at a time. A burst of end lines gives one rebuild and at most one after it, at low priority and with a time limit (#3624), and a session start skips the reconcile right after a good one (#3635).
+
+Repairs of receipts and dispatches. The receipt processor ends on a signal and keeps its exit code (#3475, #3504, #3613), a failing converter shows in its beacon (#3531), a second attempt brings its own report (#3596, #3621), a row without a start line is ended (#3488), `vnx dispatch-agent --dispatch-id` claims its id atomically (#3483), and every builder prompt gives one instruction for commit, push and tests (#3503).
+
+Repairs of review and closure. A quoted blocker inside an advisory is no rejection (#3487), the tiebreaker sees the file and line of every open blocker (#3480), more paths count as security paths (#3532), the contradiction report reads the snapshot (#3583), refused and cut-off runs book the right cost and verdict (#3590, #3618), a gate result says what the reviewer's test runs gave (#3602), and `vnx update-main` waits for a seat that still reads the main checkout (#3599).
+
+Repairs of publication and CI. Code values after a key or token name no longer refuse a publication (#3484), artifacts have a retention (#3476), red-on-base reads one-sided parameter rows and changed test helpers (#3497, #3619), the pre-push check selects on the imported module (#3528), and one unusable run attempt no longer keeps the CI measurement on fail (#3566, #3575).
+
+Settings, models and the T0 session. The analyzer default (#3436), two strictness switches that follow the enforcement profile (#3491), Opus 5.6 and Sonnet 5.6 in the registry (#3492), rotation thresholds from the project's own store (#3481), an explicit effort level after a rotation (#3529), a SessionStart hook that survives a long list (#3536), `vnx doctor` naming every stopped beacon (#3565), `--help` that only prints (#3563), and an inbox agenda that prints a command for every point you can answer (#3634).
+
+Two tools you start by hand: `scripts/slot_client/vnx_heavy_run.py` records what a heavy command cost (#3498), and `scripts/codex_instructions_sync.py` writes the codex operator rules from the Claude source (#3524).
+
+Docs: #3495, #3567, #3589, #3598, #3603. Tests: #3471, #3490, #3527, #3530, #3542, #3579, #3591, #3601, #3607, #3609, #3616, #3617, #3636.
+
+Groundwork: on main, called by nothing yet. The largest part is the approval box (ADR-118), the module set that is to decide over an action that leaves the machine: the amended decision (#3556), the canonical form of an action (#3594), the register of action classes and its CI test (#3614, #3623), the settings (#3630), the content check (#3628), and the form and the reader of its ledger (#3629, #3632). There is no command for it, and its settings change nothing. The review router does already treat its files as security paths. Two parts of standing grants have no caller either: claiming one use (#3593) and promoting one deliverable under a claim (#3615). The claude build lane stops on a cancel request (#3582, ADR-112 in #3557), but no command writes such a request. Three decisions have no code yet: the local gate on the pull request merged with the newest main (ADR-109, #3477), a granted PASS that survives a merge of main (#3482) and the overview of agents (ADR-121, #3625).
+
+What 1.13.1 and 1.13.2 already shipped. Both patches were cut from the 1.13 release branch, and their release notes are on their tags. 1.13.1 brought #3509, #3520, #3525, #3535 and #3538. 1.13.2 brought #3526, #3545, #3548, #3554, #3559, #3560, #3561 and #3569, plus twelve lines of #3534. If you run 1.13.2 you have the read deny for restricted roots, the closed Codex review and the builder write deny already. Everything else in this text is new for you. The entries of those pull requests stand below again, because this is their first release from main.
+
+Switches every project feels. I measured them by loading `CONFIG_REGISTRY` from `git show v1.13.0:scripts/lib/config_registry.py` and from `HEAD`: 113 keys became 142, with 30 new, one gone and one changed default. I searched every new key with `git grep` outside the registry, and each has code that reads it. For the seven approval box keys that code is a settings reader that nothing calls. The last row holds env names outside the registry.
+
+| Key | 1.13.0 | 1.14.0 default | What it does after the upgrade |
+|---|---|---|---|
+| `VNX_ANALYZER_LLM` | `ollama-only` | `auto` | The conversation analyzer tries Claude within the cost brake and then Ollama, never DeepSeek. A session with no eligible lane is deferred, not failed. A value you set yourself stays, and the shipped nightly job still sets `deepseek-harness`. |
+| `VNX_CONTENT_CLASS_OWN` | absent | `observe` | Counts only with a content boundary file. Work without a rule for an outside provider passes with a warning and a line in `content_class_observed.ndjson`. `refuse`, and any value that cannot be read, refuses it. Writing it needs an approval id. |
+| `VNX_TRACK_CLOSEOUT_GATE` | absent | `warn` | `vnx objective close` names what the closeout misses and closes. `refuse` keeps the track open, `off` runs no closeout, an unknown value counts as `refuse`. Writing it needs an approval id. |
+| `VNX_CLOSEOUT_COMMAND_TIMEOUT` | absent | `600` | Seconds one declared command of `closeout --run-commands` may take. |
+| `VNX_WORKTREE_UNOWNED_MIN_AGE_DAYS` | absent | `3` | The nightly cleanup may remove a tree without a dispatch id once it is older than this and nobody is inside. Writing it needs an approval id. |
+| `VNX_STATE_REBUILD_NICE`, `VNX_STATE_REBUILD_TIMEOUT_S` | absent | `15`, `900` | The niceness added to a state rebuild and to the reconcile at a session start, and the seconds one rebuild may take. |
+| `VNX_SESSION_RECONCILE_INTERVAL_S` | absent | `1800` | A session start skips the reconcile this many seconds after a good one. `0` always runs it. |
+| `VNX_T0_ROTATE_EFFORT` | absent | `xhigh` | The effort level of the T0 that a rotation starts. |
+| `VNX_CI_RUNS_MAX_UNREADABLE` | absent | `5` | How many run attempts GitHub may answer unusably before the `ci_runs` beacon fails. |
+| `VNX_CODEX_INSTRUCTION_SOURCES` | absent | empty | Which files of the Claude config dir `codex_instructions_sync.py` may inline. What is listed goes to OpenAI. Writing it needs an approval id. |
+| `VNX_MSG_ENABLED` | absent | `0` | Off: `vnx msg send`, `ack`, `update` and `listen` refuse and write nothing. |
+| `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE` | absent | empty | The folder of the message ledger (empty: `~/.vnx-data/_messages`) and the roles file (empty: one `t0` role per registered project). |
+| `VNX_MSG_DOORBELL`, `VNX_MSG_CROSS_ACCOUNT` | absent | `1`, `0` | The bell, and messages between accounts. Neither does anything while messages are off. |
+| `VNX_MSG_RATE_PER_HOUR`, `VNX_MSG_RING_AFTER_S`, `VNX_MSG_RING_RETRIES`, `VNX_MSG_STALE_H`, `VNX_MSG_SWEEP_FRESH_S` | absent | `20`, `120`, `2`, `24`, `900` | Limits of sending, ringing again, reporting and the age of the last sweep. They wait for the same switch. |
+| `VNX_STANDING_GRANTS_ENABLED` | absent | `0` | Off: `vnx grant propose` refuses. Only an approved project row counts, never the environment. |
+| `VNX_STANDING_GRANTS_DEFAULT_DAYS`, `VNX_STANDING_GRANTS_MAX_DAYS` | absent | `14`, `30` | How long a grant stands without an end date, and at most. |
+| `VNX_BUSINESS` | absent | `off` | The approval box. No command reaches it, so another value changes nothing. |
+| `VNX_ACTION_APPROVAL_TTL_H`, `VNX_ACTION_CLAIM_LEASE_S`, `VNX_ACTION_CONTENT_DIR`, `VNX_ACTION_EXPIRY_H`, `VNX_ACTION_PROBE_MAX_AGE_H`, `VNX_ACTION_UNCLAIMED_H` | absent | `24`, `900`, empty, `72`, `36`, `24` | Settings of the same box, also without effect. |
+| `VNX_GOVERNANCE_ENFORCED` | `0`, registered only | gone | Ignored, as before: no code read it in 1.13.0 either. `vnx config set` now answers `unknown config key`. |
+| `VNX_CONSTRAINTS_STRICT`, `VNX_CONTRACT_VALIDATE` | read | gone | Ignored, without alias. A missing `provider_constraints.yaml` and an invalid worker report follow `VNX_ENFORCEMENT_PROFILE`: `shadow` logs, `enforced` refuses. |
+
+Before you upgrade.
+
+Take the old nightly line out of your crontab. A crontab that `scripts/install_nightly_crons.sh` wrote earlier runs `compact_state.py` every night at 02:30. Once the checkout in that line is on 1.14.0, the same line also rotates a chained receipts ledger, while many readers, `scripts/receipt_query.py` among them, still read only the live file. `crontab -l` shows the line and `crontab -e` lets you remove it: `30 2 * * * cd <project root> && python3 scripts/compact_state.py --mode all >> .vnx-data/logs/compact_state.log 2>&1`. Do not run the installer again before a later release says so: it writes a line that names the central store. A ledger is chained only when you sealed it or switched `VNX_HASH_CHAIN_REQUIRED` on. An unchained one rotates by lines, as it did in 1.13.0.
+
+Reload the receipt processor when launchd runs it, per project: `VNX_HOME="$HOME/.vnx-system/versions/v1.14.0" bash "$HOME/.vnx-system/versions/v1.14.0/scripts/launchd/reload_plist.sh" com.vnx.receipt-processor <project-id>`. A restart alone is not enough: it keeps the job file as it was written, with the old `VNX_HOME` and without `ExitTimeOut` 30, and a project without a pin then runs the version that file names. Until the processor runs 1.14.0, its own state rebuilds do not follow the one-at-a-time rule.
+
+Look which projects widen their worker permissions: `python3 scripts/permission_posture_report.py --projects` only reports. A widening without its exact row in `~/.vnx/permission_exceptions.json` stops working after the upgrade, with one warning that names it (`docs/operations/WORKER_PERMISSIONS.md`).
+
+Messages take three steps, and none is needed for the upgrade itself. `vnx config set VNX_MSG_ENABLED 1 --global --reason "<why>" --approval-id <id>` turns them on. The first write then refuses with `sweep_stale` until a named runner has run `vnx msg sweep --runner <name>` in the last 900 seconds, and nothing in this release schedules that. The doorbell needs `vnx guard install --bell on`, which writes its hooks in the settings of every Claude Code account, or of each `--config-dir` you name. It refuses while `current` is an older release, and it does nothing while `VNX_MSG_ENABLED` is 0.
+
+Coming from 1.13.1 or older, take the live proof of the DeepSeek and GLM review seats again with `scripts/probes/harness_sandbox_probe.py`; it spends money on the seat's provider. The boundary digest changed in what 1.13.2 shipped.
+
+Behaviour that changes without its own key.
+
+`vnx <command> --help` prints usage and never runs the command (#3563). In 1.13.0 `vnx stop --help` stopped the session. A command without arguments, and `vnx update`, now refuse an unknown option with exit 2, so check your scripts for a flag that was silently ignored.
+
+With a content boundary file, a review gate, a plan gate seat and a panel seat check the project and the text before an outside provider starts, codex included (#3546). Restricted content that `provider_exceptions` does not open is refused with `content_class_provider`, and a boundary file that cannot be used refuses every provider except Claude and local models. The refusal is no verdict, is not retried, and no other outside provider takes the seat. The dispatch door and the envelope ask the same rule (#3518, #3541, #3551). Without a boundary file nothing is refused.
+
+A Codex review starts without MCP servers, apps and plugins, and `codex mcp list` proves it right before the start (#3538). A review that leaned on one of them no longer has it. A server that stays on refuses the start as `connectors_not_closed`.
+
+A project that widens its own worker permissions needs an operator row outside the project (#3537). Without that row the shipped permissions hold. A project file can still take rights away.
+
+A builder no longer writes or deletes in the folders of other sessions below the temp folder that Claude Code shares between sessions (#3560). It still reads there.
+
+The `sonnet` alias points to Sonnet 5.6, and a run of a model that is not in the registry books an unknown cost with a warning instead of the price of a neighbour (#3492).
+
+The contract check runs again for a dispatch with lifecycle lines, after its successful end line (#3568, #3573). Expect results for dispatches that had none before.
+
+Off by default. This is everything the release ships off or in observe mode.
+
+| Key | Default | What turning it on does |
+|---|---|---|
+| `VNX_MSG_ENABLED` | `0` | Opens `vnx msg` for writing and lets the doorbell ring. |
+| `VNX_MSG_CROSS_ACCOUNT` | `0` | Allows messages between roles on different accounts. |
+| `VNX_STANDING_GRANTS_ENABLED` | `0` | Allows `vnx grant propose`. A grant still cannot be used. |
+| `VNX_CONTENT_CLASS_OWN` | `observe` | `refuse` stops work without a rule for an outside provider. |
+| `VNX_TRACK_CLOSEOUT_GATE` | `warn` | `refuse` keeps a track open until its closeout passes. |
+| `VNX_CODEX_INSTRUCTION_SOURCES` | empty | Lets the codex rules inline the files you list. |
+| `VNX_BUSINESS` | `off` | Nothing yet: no command reaches the approval box. |
+
+The doorbell hooks have no key of their own at user level: they are absent until `vnx guard install --bell on`.
+
+What 1.14.0 does not claim yet. A standing grant can be proposed, listed, accepted and revoked, and it cannot be used yet; its switch is off. Running one and the morning report are planned for a later release. One identity block per dispatch is an ADR with its first readers. The review gate lines carry the block, and the other writers follow. The rotation of the receipts ledger works and stays unscheduled until every reader reads the archives too. The overview of agents is an ADR without code.
+
+Migrations and rollback. None. `git diff --stat v1.13.0..HEAD -- schemas scripts/lib/migrations scripts/quality_db_init.py` prints nothing. `git diff v1.13.0..HEAD -U0 -- '*.py' '*.sql' '*.sh' ':!tests' | grep -i -E '^[-+].*(CREATE TABLE|ALTER TABLE|user_version|RENAME)'` prints 13 lines, all about renaming files or a git flag; none touches a table, a column or a schema version. `HIGHEST_QI_VERSION` is 37 in v1.13.0 and in `HEAD`. No existing row changes and no down path is needed.
+
+Re-pinning a project from 1.14.0 to 1.13.2 is a reading of the 1.13.2 code, not a run. No code in 1.13.2 names the message ledger or the standing grants ledger, so both files stay as they are, unread and unchanged, and 1.14.0 reads them again when you return. A grant keeps its end date meanwhile, and 1.13.2 has no command to revoke one, so revoke first. An inbox point of a message or a grant stays listed in 1.13.2 as unknown and cannot be answered or closed there. The new keys are ignored where they were set, and setting one answers `unknown config key`. Run `vnx guard install --bell off` before you go back; without that step the leftover hooks find no file in `current` and do nothing. The permission exceptions file is not read, so a project that widens its own worker permissions gets that widening back. If a chained receipts ledger was rotated per epoch, do not go back: 1.13.2 reads only the live file and does not see the archives, also not when it verifies the chain.
+
+The entries below were written per pull request, each at its own moment. Where one says that nothing calls a part yet, a later one in this same release can have changed that; the themes above say what holds now.
+
+After the tag the operator publishes and verifies the release, raises the pins, regenerates settings per project, reloads the launchd jobs and ends on a preflight with exit 0 (`docs/operations/install-central-runbook.md`, "Before a rollout").
+
+- test(hygiene): the foreign-writer test injects the previous parameter's state dir under the current tmp_path itself, so it no longer depends on pytest reusing a tmp_path name (OI-3377).
+
+- Planning (OI-3416): `vnx objective resolve-finding` closes a `gate:phantom_guard:*` block on a merged PR of the
+  same track, for T0 or the operator only. It refuses without a later `pr_merged` receipt that carries a `merge_sha`.
+
+- The nightly worktree cleanup can release a tree without a dispatch id (inventory kind `other`) once it is older than `VNX_WORKTREE_UNOWNED_MIN_AGE_DAYS` (default 3) and `lsof` finds nobody inside it (WL-1, part 2 of 2).
+
+- fix(worktrees): an untracked symlink that resolves inside the repo no longer keeps a finished tree. The nightly cleanup unlinks it right before the removal, never touches its target, puts it back when the removal fails and names it in the report (WL-2, OI-3426).
+
+- fix(receipt-processor): SIGTERM now ends the processor (exit 143, SIGINT 130), the singleton lock file is never removed, the first heartbeat is written before the startup scan, and that scan runs one `find` per directory instead of a `stat` per report. The launchd job gets `ExitTimeOut` 30 (RP-1, OI-3424).
+
+- ci: every artifact upload now sets retention-days: 30 for profile-a-evidence, 7 for all others, so the artifact storage quota stops filling at the 90-day default (B-20261219-759c1f1e).
+
+- docs(adr): ADR-109, the local gate tests the PR head merged with the newest main, and the merge door binds the evidence to the (head, main) pair; no code (MR-1, inbox 45890363563a0bab).
+
+- fix(t0): the rotation guard and `--compact-window` read the T0 rotation thresholds from the session project's project_config, so `vnx config set VNX_T0_ROTATE_WARN_TOKENS` takes effect; an unreadable store falls back to env/default with one stderr line, and values out of order give the defaults (TL-1, OI-3314).
+
+- planning: `vnx objective closeout <track> [--json]` checks without a model whether a track is complete: deliverables and open items, each `pass`, `fail` or `unmeasured`, read-only; pull requests and `VNX CI` on main are `unmeasured` until CG-1b, so exit 2 at best (0 and 1 are for fail/pass of what is built, 3 unknown track) (CG-1a).
+
+- Conversation analyzer (config-een-oppervlak PR-4b): `VNX_ANALYZER_LLM` now defaults to `auto` (claude-max within the cost brake, then Ollama; never DeepSeek). Ollama gets one preflight per run (2 s, model in `/api/tags`, provider switch), also under `ollama-only`. A session with no eligible lane is deferred (`no_eligible_lane`), not failed, with one WARNING per run naming each lane and why it dropped out; the run exits 0. Stored no-lane deferrals count against the cost brake and their replay Claude calls against `--deep-budget`. The nightly plist keeps `deepseek-harness`.
+
+- fix(closure): a quoted [BLOCKING] or `severity: blocking` inside an advisory message no longer counts as a rejection; the normalized findings section is read by its written structure, and a disagreeing `Blocking count` takes the larger value (OI-3445).
+
+- The review-cap tiebreaker brief now lists the file and line of every open blocker per round (masked, bounded), and tells a `verkleinen` intervention to name the files that still block on the latest head (B3-2, OI-3437).
+
+- planning: `vnx objective closeout <track>` now also checks the linked pull requests (all `MERGED`) and `VNX CI` on main for the last merge commit, via `gh`, with `--repo-root`; a clean track exits 0 (CG-1b).
+
+- docs(adr): amend ADR-064 and ADR-041 with the rule for a granted PASS past the B3 cap that survives a merge of main: carry on tree proof, single consumption kept, shadow first under VNX_REVIEW_CARRY, B3-3 build in three parts (OI-3438).
+
+- A missing `provider_constraints.yaml` in `provider_dispatch.py` and an invalid worker report in `dispatch_govern.py` now follow `VNX_ENFORCEMENT_PROFILE` (config-een-oppervlak PR-Q3b): `shadow`, the default, logs and goes on; `enforced` refuses. `VNX_CONSTRAINTS_STRICT` and `VNX_CONTRACT_VALIDATE` are gone without an alias: setting them does nothing. `VNX_GOVERNANCE_ENFORCED`, which no code read, is gone from the registry; the subsystem ledger now shows `VNX_CI_GATE_REQUIRED` for `governance-enforcement-stack`.
+
+- fix(lifecycle): the sweep ends a dispatch row that hangs in `delivering`, `accepted` or `running` from before the start line, as `timed_out` with reason `legacy_no_start_line`; counted as `legacy_ended`, previewed by `dispatch_lifecycle_count.py` (DS-1).
+
+- fix(linux): the dashboard lock age reads `stat -c %Y` before `stat -f %m`, and `tests/test_no_bsd_first_stat.py` refuses a new BSD-first `stat` in any tracked shell file (LX-2).
+
+- Merge door on Linux (LX-3, ADR-110): the gate App's private key and installation id are
+  read from two protected files under `~/.config/vnx/gate-app/`. macOS still uses only the keychain.
+
+- feat(slot): the capacity slot has Linux defaults (LX-4). The store is `/var/lib/vnx-slots` and the policy
+  `/etc/vnx/slots-policy/host.json`; the memory sample reads `/proc/meminfo`; the rights check reads ACLs
+  from extended attributes and requires setgid instead of the macOS ACL. ADR-062 has the amendment.
+
+- test(door): a refused second start of a live dispatch id is now covered by a regression test: no failure line, the report, row and attempt stay as they are (OI-1329).
+
+- `scripts/launchd/reload_plist.sh` fails when launchd refuses the job: it uses `bootout`/`bootstrap`, prints `Loaded:` only after `launchctl print` finds the exact label, and stops before writing when the label is disabled or that state cannot be read.
+
+- CI red-on-base: a parameter row that exists on one side only (a PR that adds or removes a row of a list in the code) gets `new_parameter` or `removed_parameter` instead of `incomplete`, and no longer turns the job red (OI-2672, OI-3367, OI-3452).
+
+- fix(publication): the publication scan no longer refuses a keyword argument or f-string field whose name holds key or token when the value is code: a literal True, False or None, a number, an f-string replacement field, or a quoted env-var name. A literal counts as code only as a keyword argument in a call (a name right after an opening parenthesis or a comma); a name at the start of a line or after an indent, as in a configuration file, still refuses, and a name that holds password or secret is never excused by a literal. Real secrets still refuse (S9a6, OI-3342, OI-3372).
+- fix(publication): a literal is excused as code only when it is the complete keyword-argument value: after it come only blanks (a newline too) and then a comma or a closing parenthesis. A quoted constant followed by a second string, a plus sign and more value, or a number followed by more value still refuses, so a joined or concatenated credential is no longer excused. The argument may sit on its own line of a multi-line call (S9a6, OI-3372).
+- fix(publication): a literal is excused as code only inside a real call. The scan walks back from the name over round, square and curly brackets, skipping quoted strings, to the innermost bracket that is still open; that must be a round bracket right after a function name, a closing round bracket or a closing square bracket. A comma before the name no longer proves a call, so an inline TOML table, a dict or set literal, a list, a bare tuple or a configuration line after a line ending in a comma refuses again, while a keyword argument after a closed dict inside a call, and one on its own line of a multi-line call, stay accepted. The 200-character look-back is gone (S9a6, OI-3372, OI-3444).
+- fix(publication): a literal is excused as code only when Python's tokenizer confirms it: the name must begin a name token and the open round bracket must be an operator token, so a comment or a string never earns the exemption, and text that does not tokenize gets none (S9a6, OI-3372, OI-3444).
+- fix(publication): a literal is excused as code only when Python's own parser finds it as a keyword argument of a call; this replaces the bracket scan and the tokenizer check, so a function definition, a lambda default or a class keyword refuses again, and text that does not parse gets no exemption (S9a6, OI-3372, OI-3444).
+
+- dispatch: `vnx dispatch-agent --dispatch-id <id>` fires under a chosen id (claimed atomically, refused when it has a bundle, row or receipt, a claim left by a killed call is taken over by a retry) and `dispatch_bridge.py stage` takes `--base-ref`/`--work-ref`/`--pr-id` (B3-1a, OI-3197).
+- dispatch: the stale-claim takeover of `--dispatch-id` runs under an exclusive lock beside the bundle dir, so two retries cannot both take one claim (B3-1a r3, OI-3197).
+- dispatch: the claim of `--dispatch-id` checks symlink containment before any change under `pending`; a takeover or release never renames or deletes a linked or escaping bundle dir (B3-1a r4, OI-3197).
+
+- Slot: `scripts/slot_client/vnx_heavy_run.py` runs a heavy command unchanged and records its wait, duration, load, CPU and memory as two NDJSON lines. It takes no slot and holds nothing back (ADR-062).
+
+- Registry: added `opus-5-6` and `sonnet-5-6`; the `sonnet` alias now points to Sonnet 5.6; `sonnet-5-5` cache hit is 0.10 from 2026-12-21 (the older price row stays).
+- `price_run` prices a run with the version in force on its date, and gives an unregistered model an unknown cost with a warning instead of a family neighbour's price.
+
+- fix(compact): the receipts step of `compact_state` counts the lines before it refuses a chained ledger. At or under the 10000-line limit it now reports `receipts_skip` / `within_cap` with exit 0; above the limit a chained ledger is still refused (`receipts_skip_chained_ledger`, exit 1, ADR-083). OI-2977.
+
+- docs(adr): ADR-115 (proposed) records how agents send each other messages through one append-only ledger, with the build contract for MSG-1 to MSG-3b. No code changes.
+
+- `vnx objective closeout` has a fifth check, `done_when`: with `--run-commands` it runs the track's `check:` lines on current `origin/main`. A track is only all-pass with declared, passing commands.
+
+- Builder prompts give one instruction for commit, push, tests and state writes; the security-engineer role remediates instead of auditing.
+
+- fix(receipt-processor): the shutdown cleanup runs to its end and keeps the signal exit code also under `set -e`, and it logs a missing, empty or unreadable pid file and a file it cannot remove (OI-3454).
+
+- config: registry keys for `vnx msg` (`VNX_MSG_*`) and the codex instruction allow-list (`VNX_CODEX_INSTRUCTION_SOURCES`), all global scope. No reader yet.
+
+- feat(content): `content_class.provider_may_read` and `sender_may_declare_own` read the operator's message rules (`provider_class_rules`, `own_message_senders`) from the boundary file; no matching row means no, and a malformed key raises `BoundaryRuleError` without changing any other decision (ADR-115, MSG-2d).
+
+- Agent messages (ADR-115, MSG-1): `scripts/lib/agent_messages.py`, the append-only message ledger with one validated writer, a complete transition table and a fold that never makes a message executable again after a damaged line. Nothing calls it yet.
+
+- feat(msg): the check on every read of an agent message and the secret scan before a write (agent-messages MSG-2c, ADR-115). The reader is judged by the account and harness of its listener line at that moment. What cannot be judged is refused, and a refused message shows only its id, sender and reason code.
+
+- rotation: the spawner writes `takeover.json` (`run_id`, `role_dir`, `from_session`, `to_session`; mode 0600, once) into the run directory before the successor's window opens, as the proof for the message role (MSG-2e).
+
+- config: `VNX_MSG_ENABLED`, `VNX_MSG_DIR` and `VNX_MSG_ROLES_FILE` are marked `read_site_wired=True`, one merge ahead of their readers, because the security path `config_registry.py` has a 300-line limit per PR. No default or behaviour changes.
+
+- Agent messages (ADR-115, MSG-2a): roles from one file, one listener per role, and takeover proved by `takeover.json`.
+
+- feat(msg): the core of agent messages can now send, ack, update, list, show and report status on the ledger (ADR-115). The secret scan, the role, the listener and the policy refuse when they are absent or fail, and a bell that fails never undoes a message. The `vnx msg` command follows separately.
+
+- docs(adr): ADR-117 records two registers for agents, the content boundary per provider for dispatched work, exceptions outside the project for wider permissions, and what counts as proof that a harness enforces a prohibition.
+
+- feat(msg): `vnx msg` sends, reads, takes, updates and reports messages between agent roles, and lets a session hold or release a role (ADR-115). It has its own exit codes, works the same from any directory, and stays off until `VNX_MSG_ENABLED` is on. The page is `docs/core/AGENT_MESSAGES.md`.
+
+- feat(msg): `agent_message_policy.py` decides whether an agent message may be sent (ADR-115, MSG-2b): route, data class, account and hourly rate, one fixed reason code per refusal. Nothing calls it until the core (MSG-1) is merged.
+
+- provenance: a commit that arrived in a merge train (`train: #<pr> at <head>`) now gets its PR number in the provenance registry, `tracks.pr_ref` and `dispatch_metadata.pr_id`.
+
+- fix(content): a client or personal folder keeps its class in every spelling. `classify_path` and `classify_text` match a restricted root in any capitals and in NFC or NFD; the text check also finds the path as the boundary file writes it (through a symlink) and behind `~/`, `$HOME/` or `${HOME}/`. A registered client project in other capitals is `client`, and no provider exception applies to that match. What grants something keeps its exact comparison. OI-3464.
+
+- feat(msg): the doorbell of `vnx msg` for Claude Code and Codex, with session hooks that do nothing while `VNX_MSG_ENABLED` is off (ADR-115, MSG-3).
+
+- `vnx msg` now exists on the installed (pip) `vnx` as well as in `bin/vnx`. Both run `scripts/msg_cli.py`, so the command the doorbell names works from any folder.
+
+- `scripts/codex_instructions_sync.py {generate,check}` writes the codex operator rules (`AGENTS.md`) from `CLAUDE.md`: only files on the `VNX_CODEX_INSTRUCTION_SOURCES` allow-list are inlined, a secret hit refuses the write, and `check` reports one of current, stale, missing, refused or unverified (harness-bewijs HB-2).
+
+- A receipt processor stop test that fails now shows the signal, the exit code, the logs and the process group, with the signal masks on Linux (OI-3461).
+
+- The seat probe's outer sandbox profile allows reading the root directory itself, so processes start under it on macOS 27 (ADR-100 amendment 2026-12-23).
+
+- `permission_posture_report.py --projects` measures per registered project whether its `.vnx/worker_permissions.yaml` widens the shipped worker permissions (ADR-117, AO-3). It only reports.
+
+- The pre-push check selects a test on the module it imports (dotted origin), not on a function name or string that equals the file stem.
+
+- review: the read deny for restricted roots exists as a codex permission profile with a check right before a start (`scripts/lib/review_read_deny.py`, `scripts/lib/codex_review_argv.py`); no review start uses it yet.
+
+- fix(tests): sixteen tests that failed only in the builder sandbox pass there: `tests/conftest.py` makes the temp dir the one pytest puts `tmp_path` in.
+
+- fix(health): the report-to-receipt converter beacon is fail while a report errored, cannot be read or stays malformed in the scanned directory
+
+- The rotation spawner starts the fresh T0 with an explicit `--effort` level (`VNX_T0_ROTATE_EFFORT`, default `xhigh`), so a new model version behind `opus` no longer drops it to its own default.
+
+- `agent-messages` MSG-3b: `sweep` rings an unanswered message again, reports `no_ack`, `unknown` and `stale` once in `vnx inbox` (new ref `msg:<message_id>:<reason>`), rings an unclaimed outcome and stamps each round; `runner_is_fresh` judges the scheduled stamp.
+
+- feat(content): personal content reaches only Claude and local models: the door refuses it with `content-class-provider`, and the envelope checks the final prompt again right before the start, also for a Claude redirected through `ANTHROPIC_BASE_URL`. A boundary file that cannot be used refuses every outside provider (AO-P).
+
+- feat(review): the security paths in `smart_router` now cover the prompt building of the review gates, the delta review fence, the sandbox probe files without `sandbox` in their name, and the inbox intake, so a PR there is high risk, keeps the second seat and has the 300-line limit.
+
+- A content boundary file with a malformed `client_roots`, `personal_roots` or `client_project_ids` now refuses an agent message (`boundary_unreadable`), and the refusal says what to repair.
+
+- review: every codex review start carries a read deny for restricted roots when the content boundary names them, proven with one `codex sandbox` run before the start; a deny that cannot be built or proven refuses the start as `read_deny_unavailable`.
+
+- feat(msg): this repository registers the doorbell hook for session start, session end and a changed bell file, and the T0 role says what a ring is. Nothing rings while `VNX_MSG_ENABLED` is off.
+
+- The SessionStart hook no longer dies with exit 141 (SIGPIPE) when many health components are unhealthy.
+
+- review: every codex review starts without MCP servers, apps and plugins, proven with `codex mcp list` right before the start; a server that is still enabled or a listing that cannot be used refuses the start as `connectors_not_closed`.
+
+- `vnx msg status` says per role whether somebody listens (`listening`, `none`, `unknown`) and whether messages are on; after a damaged line a released role can be released once more.
+
+- feat(content): the dispatch door checks every class of content per provider (ADR-117): client content only through `provider_exceptions`, own work and code by the operator's `provider_work_rules`. `VNX_CONTENT_CLASS_OWN` (`observe` by default, or `refuse`) decides over work without a rule; `observe` writes `content_class_observed.ndjson`. A boundary file with a malformed root, client id or work rule now closes every provider except Claude and local (AO-1a).
+
+- feat(permissions): a project's own `.vnx/worker_permissions.yaml` can no longer give a role more than the shipped file; a widening counts only with an exact operator row in `~/.vnx/permission_exceptions.json` (ADR-117).
+
+- ADR-116 (standing grants): how a standing grant is proposed, answered in `vnx inbox`, used through one of two execution paths, counted, taken back and reported. A decision record only; no command changes yet.
+
+- A dispatch whose only writable path is its own report is no phantom when that report is valid, and `vnx objective resolve-finding --report-only` closes a block set on one (OI-3147, OI-3259).
+
+- feat(permissions): `permission_posture_report.py` shows per lane and dimension whether a prohibition was proven by a run; `probe_agent_layout.sh --proof` measures it (ADR-117, AO-5).
+
+- The line contract of the standing grants ledger and its fold (ADR-116): canonical form, hashes, grant ids and the complete transition table; one invalid line refuses the whole ledger.
+
+- Seat probe: the refusal that Glob and Grep give on a denied path (`Permission to read <path> has been denied.`) now counts as `refused` instead of `unknown`.
+
+- review: the DeepSeek and GLM review seats get a read deny for the restricted roots, and every outside review seat (codex too) one for the project files of the optional boundary key `review_read_deny`; a malformed key refuses the start.
+
+- fix(permissions): the posture report and the two scope analysis scripts lower the worker_permissions log level only when run as a program, so importing or calling them no longer silences its warnings.
+
+- review: the read deny for restricted roots, credential paths and project files names every path in both macOS spellings (`/<path>` and `/System/Volumes/Data/<path>`), for a harness seat and for a builder; the seat probe has three steps for it and an older proof no longer counts.
+
+- feat(msg): `vnx guard install --bell on|off` writes or removes the doorbell entries in the settings of every Claude Code account.
+
+- standing grants (ADR-116, SG-1 part 2): `scripts/lib/standing_grant_scope.py` checks which programs and which paths an item of a grant may name; nothing calls it yet.
+
+- feat(content): the envelope applies the operator's content rules (`work_refusal`) to the final prompt right before every start, a redirected Claude start is judged by the family of its host, and a test accounts for every caller of every provider start (AO-1b, part 1).
+
+- content boundary: on macOS a path or a boundary root behind `/System/Volumes/Data` gets the same class as its short spelling, so the restricted roots hold in both.
+
+- review: an outside review seat may not read the private folders of the home directory (now with `~/Library/Messages` and `~/Library/Mail`) or the shared temp folder; codex gets these rows when the content boundary file denies something, and a checkout in the shared temp folder is refused as `read_deny_unavailable`. The seat's boundary digest changes, so its live proof must be taken again.
+
+- fix(sandbox): a builder and a panel seat can no longer write or delete in the folders of other sessions below the shared temp folder that Claude Code adds to every sandbox; the live probe checks both.
+
+- Review gates, the plan gate and the panel check the project and the text before an outside provider starts: client and personal content is refused with `content_class_provider`, and a content boundary file that cannot be used refuses every provider except Claude and local models.
+
+- docs(adr): ADR-112 (proposed) records that a builder stops only on a proven stall or a cancel, never on a clock: the states and their evidence, the thresholds, what `deadline_seconds` means per kind of lane, the cancel contract, and the order of the builds.
+
+- feat(merge): `scripts/merge_replay_inputs.py` lists every refused merge with its class and saves once what the refusing gate read, for the replay of the approval box (AB-R1).
+
+- feat(doctor): `vnx doctor` has a row `health:beacons` that names every health beacon whose producer stopped, and the door audit replaces the old verdict of a project outside the audit with a fresh `not_enrolled` beacon (OI-3398, OI-3500).
+
+- The standing grants ledger (ADR-116) has one reader and one writer in `scripts/lib/standing_grants.py`: a lock, a check of every line before it is written, and an unreadable ledger that refuses instead of answering. No command uses it yet.
+
+- feat(msg): the doorbell hooks that `vnx guard install --bell on` registers act only in the folders of the roles file, and stop when the project itself surely runs the hook.
+
+- fix(cli): `bin/vnx <command> --help` prints usage in every mode and never runs the command; a command without arguments, and `vnx update`, now refuse an unknown option with exit 2 (OI-3448, OI-3494, OI-3498).
+
+- review: read deny for the names list in every outside review seat; a builder still reads it, and a list that may not be read now stops the commit check. The seat's boundary digest changes, so its live proof must be taken again.
+
+- Docs and package metadata (OI-3420, OI-3366): the README, the lanes page and the quickstart say that only Claude builds and that a builder needs macOS, no text offers the retired key `VNX_DISPATCH_LEGACY` as a rollback any more, `vnx.env.example` lists only variables the code reads, and `install-remote.sh` clones the repository under its current name.
+
+- fix(daily-metrics): a run attempt GitHub answers unusably is named once in the `ci_runs` beacon and no longer keeps it on `fail` for two weeks; more than `VNX_CI_RUNS_MAX_UNREADABLE` (default 5) of them, and every other failed read, still fail (OI-3501).
+
+- `vnx guard check` reports the doorbell entries per account and fails when the bell is on but half, differing, duplicate or without its hook file.
+
+- fix(receipts): the contract check runs again for a dispatch with lifecycle lines. It is read from the ledger, waits for a successful end line of the same attempt, is done once per attempt, and is tried at most five times after an error. The pattern adoption stays off for these dispatches until a next change.
+
+- The contract check finds the instruction of a door dispatch (`<folder>/<id>/instruction.md`), matches the dispatch id exactly and reads the id alone from the `Dispatch-ID:` line (OI-3509).
+
+- The end line of a dispatch (`dispatch_finished`) now triggers a rebuild of the T0 state, as its start already did.
+
+- `vnx objective closeout` asks one review seat over the whole diff of an architecture track or a track that touched a security path; `--stage-review` stages it, never fires it (CG-3).
+
+- The end-hook test expects exit code 20 with verdict `error` for an instruction that is not UTF-8, as verify_claims.py now answers.
+
+- The standing grants library (ADR-116) can accept an answered proposal, revoke a grant and record the result of a use. `accept` grants only on one presented point with exactly the copy block as its one answer; a revocation always stands, whatever its reason holds. No command uses it yet.
+
+- daily-metrics: a job carried over from an earlier attempt no longer makes a rerun attempt unreadable (OI-3508).
+
+- ADR-118 (proposed): the approval box. One record per action that leaves the machine, an approval tied to the exact content, one claim, five end states, and the fixed form of the daily probe.
+
+- feat(merge): `scripts/merge_replay.py` replays the merged pull requests of the last days in two versions of the code and names every looser risk class, seat or size verdict; `--loosen` proves that the comparison can fail (AB-R2, part 1).
+
+- The gate obligation runner no longer asks GitHub for the head of every merged PR in its contradiction report; it reads the tick snapshot and counts what it could not check (OI-2459).
+
+- docs(adr): ADR-119 (proposed) decides the identity block per ledger line, one event stream per dispatch with a hash on the end line, and the rotation of a chained ledger at an epoch boundary, with the order: rotation in a release first, then the seal.
+
+- fix(worktrees): the files a builder leaves beside its report in `.vnx/report` or `.vnx/pr` are archived under `salvage/lane-files/` before the lane removes the worktree; when that fails the worktree is kept (OI-3507).
+
+- Five readers (metadata and experiment backfills, intelligence backfill, both headless T0 watchers) now read `dispatch_finished`; a dispatch counts once, a non-success never becomes a gate `pass`, and one end wakes T0 once.
+
+- test(ci): seven test files are back in the Profile A sweep; the T0 decision and escalation log cursors now notice a rewritten events file that kept its inode.
+
+- feat(grants): `standing_grants.propose` writes the proposal of a standing grant, with the switch, the caller and the path check it needs (ADR-116); no command calls it yet, and the three `VNX_STANDING_GRANTS_*` keys leave everything off.
+
+- fix(tests): the init and doctor round trip in `tests/test_cli_init.py` no longer depends on a `.vnx-data` folder in the checkout.
+
+- dispatch: the claude build lane can stop a running builder on a cancel request and books it as `failed` with reason `cancelled` (ADR-112, BS-3 part 1); the command that writes the request follows in part 2.
+
+- feat(planning): `vnx objective close` reads the closeout before it closes a track; `VNX_TRACK_CLOSEOUT_GATE` (`off`, `warn`, `refuse`; default `warn`) decides whether a missing check is named or refuses the close, `--attest` records what was missing, and a refusal opens one operator inbox point.
+
+- feat(audit): `scripts/lib/identity_block.py`, the one pure module that builds the identity fields of an audit line with one fixed spelling per field for "not known" (ADR-119, V-6); no writer or reader uses it yet.
+
+- feat(merge): `scripts/merge_replay.py --refusals <folder>` gives every saved refusal and one constructed case per cause to two versions of the merge door, for all nine preflight gates. A refusal that the new version lets through is `looser`, a gate or refusal without a proven case is `not_proven`; both end with exit 1 (AB-R2, part 2).
+
+- fix(audit): the central mirror of a receipt lets the tail of the central ledger decide whether its line chains, and waits as mirror debt when a sealed or ambiguous ledger refuses it (V-3, ADR-119 decision 12).
+
+- docs(governance): the threat model names the misled orchestrator as the fourth attacker, with what the code answers today, which unlocks ask only for a reason, and what ADR-116 and ADR-118 do not cover.
+
+- A session that holds a role is told at its start which role it holds, whom it can write to with `vnx msg` and how (MSG-7).
+
+- Docs: the `phantom_guard` and `tmux-operational-scar` subsystem rows say what the code does, and `requirements.txt` lists the runtime dependencies of `pyproject.toml`, kept equal by a test.
+
+- `vnx receipt show <dispatch-id>` prints the receipts of one dispatch from the pip CLI, so reading a receipt no longer needs a checkout.
+
+- Docs: the pages on the plan gate record, the actor `operator` and the `zero-llm-injection` row say what the code does; a test fails when the merge path starts to read the record.
+
+- ADR-120: everything that waits for CI reads one shared snapshot, and the merge door asks GitHub itself (GW-0).
+
+- The review seat's sandbox probe starts on claude 2.1.357, accepts a search tool that the CLI does not offer as `not_offered`, records why a child stopped (`child_end`), and tests the start of the child without the key before it reserves money.
+
+- The standing grants library (ADR-116) can claim one use of a grant. `claim` checks every refusal of the ADR again under the lock and stamps the line with the time at which the lock is held; the same use a second time returns the first claim. No command uses it yet.
+
+- feat(audit): review-gate request and result lines name the project, the track, parent and role of the dispatch under review, and the provider and model of the reviewer; these lines and `pr_merged` carry `writer_sha`, and a repeated request for a new head is a line of its own (ADR-119, V-9).
+
+- fix(review): `vnx update-main` fast-forwards the main checkout after the review seats that read it, so an update no longer throws a finished review away as `harness_lane_touched_main_checkout` (OI-1900).
+
+- test(sandbox): the collected-report test now writes the report while the worker runs, as a real builder does (prepares OI-3336).
+
+- Gate cost lines: a review run the budget refused books a measured zero, and a run that ended without a report books the tokens its own receipt holds.
+
+- actions: `scripts/lib/action_content.py` gives the canonical bytes of an action, their sha256 and the names of the fields that differ in a read-back (ADR-118 decision 3), with test vectors for the consumer in `tests/data/action_content_vectors.json`; nothing calls it yet.
+
+- A `SendMessage` to a session that holds a role now gets a user-level hint to use `vnx msg send` (never a refusal), the start text counts the class of the sender folder, and the new `agent-messages` skill lists the commands.
+
+- `receipt_query.py digest` has an `overrides` section: every override used in the window, one line each, and every trace it could not read.
+
+- A review gate result, its report and the merge door now say what the reviewer's test runs gave (OI-3542); the line blocks nothing.
+
+- test(isolation): a test that leaves a new entry in the root of the checkout, .vnx-data/ or build/ now fails by name (collected, not failed, under xdist); the wheel and build-artifact tests work from a copy under tmp_path (FQ-3).
+
+- A second attempt of a dispatch now puts its own report in the store; the earlier one is kept as `<id>.attempt-<n>` (OI-3336, OI-3323).
+
+- test(state): the build error log tests wait for the text, not for the file (OI-3547).
+
+- feat(content): a review gate, a plan gate, a panel seat and a redirected Claude seat follow the operator's content rules (`provider_work_rules`, `VNX_CONTENT_CLASS_OWN`) right before the start (ADR-117, AO-1b part 2).
+
+- feat(inbox): the operator inbox knows a `grant:<proposal_sha256>` point: it opens only with the exact texts of a proposal in the grants ledger, only `operator` or `t0` answers it after a presentation, and it closes on an answer or at `expires_at` (ADR-116, SG-2 part 1).
+
+- The receipt processor's report scan runs from `scripts/lib/rp_scan_reports.py` instead of a heredoc inside a process substitution, the suspected cause of a SIGTERM stop ending with 1 instead of 143 (OI-3550).
+
+- test: three more tests wait for the text of a file, not only for the file (OI-3552).
+
+- feat(actions): `scripts/lib/action_classes.json` decides which actions exist and which gate they pass, and any doubt in it makes the whole register unreadable; the files of the approval box and of the standing grants are security paths (ADR-118, AB-1a).
+
+- feat(content): a review that `VNX_CONTENT_CLASS_OWN=observe` lets through writes a line in `content_class_observed.ndjson`, and the nightly analysis follows `provider_work_rules` before it sends a session to DeepSeek (AO-1b, part 3).
+
+- Gate readers: a cut-off reviewer test run is red, a B3 rounds override made after a review of another head keeps its own line, and a started run with conflicting or unreadable usage, a quoted takeover refusal or a stall is booked as unknown instead of zero (OI-3551, OI-3549, OI-3546).
+
+- A second attempt is no longer verified with the JUnit of the first, also when it dies without a report, and the red-on-base check takes new or changed test helpers to the base tree (OI-3548, OI-3566, OI-3544).
+
+- A report written within 50 ms before the recorded attempt start is no longer refused as `before_attempt` (coarse Linux file clock, OI-3567).
+
+- feat(actions): `scripts/lib/action_ledger.py` fixes the one form of a line in the ledger of the approval box: `encode` writes it or names the field it refuses (ADR-118, AB-3a part 1a); there is no reader yet and nothing calls it.
+
+- The content check of the approval box (ADR-118 decision 4): `action_output.check_content` refuses content whose class or secret may not pass, and `action_output.masked` is the one way out for a text. Nothing calls them yet.
+
+- The approval box has its settings (ADR-118 AB-K): `VNX_BUSINESS` (off by default) and six more keys, read only from the approved project row and the default.
+
+- A pull request that lowers an action class, opens an action or adds a second list of classes is red in CI (ADR-118, AB-1b); the exit table of the approval box stands in one place.
+
+- One state rebuild runs at a time and at most one after it, at low priority and with a time limit; the SessionStart reconcile runs at the same low priority (OI-3447, OI-3503).
+
+- Standing grants (ADR-116, SG-2 part 2): `promote_under_grant` in `scripts/planning_cli.py` moves the one deliverable of an open claim of this process from `proposed` to `ready`; no command calls it yet. `vnx deliverable promote` now reads, updates and records in one transaction, with the same output. An answer on a `grant:` point is refused in the second in which the point was presented (OI-3557).
+
+- feat(grants): `vnx grant propose`, `list`, `accept` and `revoke` ask for a standing grant in the operator inbox, list its state, record the answer and take it back (ADR-116, SG-2 part 3). Nothing runs under a grant yet.
+
+- docs(adr): ADR-121, the overview of agents reads the session files of each harness, keeps a pointer and a hash per turn and never the text (AV-1); no code uses it yet.
+
+- feat(actions): `fold` in `scripts/lib/action_ledger.py` reads the ledger of the approval box: every step of the table, and each damaged line by offset, length and hash (ADR-118, AB-3a part 1b); nothing calls it yet.
+
+- The SessionStart auto-close tick skips the reconcile within `VNX_SESSION_RECONCILE_INTERVAL_S` (default 1800 s) after a good run (OI-3447).
+
+- The morning agenda takes the ref kinds `vnx inbox answer` accepts from one list, so `proposal:` and `rulegap:` points get a command; a new `close_note` field says how the other kinds close (OI-3558).
+
+- The long-ledger test of the action ledger counts executed lines instead of processor seconds, so it gives the same answer on every machine.
+
+- `vnx ci wait` and `vnx ci status` read one shared snapshot of the CI runs per GitHub login and repository, so waiting costs calls per refresh and not per waiter (ADR-120, GW-1).
+
+- feat(ledger): `compact_state` rotates a chained receipt ledger at an epoch boundary, with the closed epoch bound by the next marker and `--state-dir` naming the store. An anchored ledger never rotates: the seal says so in the ledger, and git is asked first. `verify_ledger`, the lifecycle count, the receipt coverage, the end-line and the start-line lookup read the archives and the live file; an unsealed ledger rotates as before (ADR-119 decisions 10 and 11).
+
 ## [1.13.0] - 2026-12-17
 
 This release exists mostly to take things out and to prove what is left. The tmux delivery layer and the dashboards are gone, and a codex T0 now has a guard layer that has to pass a live test before `vnx start` will launch it. I counted 117 commits since v1.12.0 (`git log --format='%h %s' v1.12.0..origin/main`: 33 feat, 31 fix, 24 docs, 17 refactor, 8 test, 3 ci, 1 chore) and 42 changelog fragments, which the entries below come from. Most merged PRs have no fragment, so the themes are named here from commit titles. They are these. The nightly worktree cleanup finds a worktree's PR by its HEAD commit, archives leftover lane files and reports a night that released nothing (#3468, part 1 of 2), and a round worktree is released once the PR it pushed to is merged (#3377). The tmux layer is gone (`tmux-laag-opruimen`): smart tap (#3372), the queue popup (#3393), `vnx jump` (#3352), `unified_state_manager.py` and `t0_query.py` (#3402), the dispatcher, its supervisor and the tick host (#3430), the dispatcher's libraries (#3432), the process supervisor (#3433), with a health-register test (#3399) and the docs closeout (#3435). The dashboards, the recommendation files and the door's rollback route are gone (`opruimronde`): the token dashboard (#3354, #3366), the dashboard web server (#3403), the recommendation producer and the readers of its file (#3426, #3428), the rollback keys (ADR-106, #3349, #3362, #3367) and an ADR status sweep (#3384).

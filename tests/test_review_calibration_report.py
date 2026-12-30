@@ -115,3 +115,25 @@ def test_script_never_writes(tmp_path):
     before = (path.read_bytes(), path.stat().st_mtime_ns, sorted(p.name for p in tmp_path.rglob("*")))
     assert run(tmp_path).returncode == 0 and run(tmp_path, "--json").returncode == 0
     assert (path.read_bytes(), path.stat().st_mtime_ns, sorted(p.name for p in tmp_path.rglob("*"))) == before
+
+
+@pytest.mark.parametrize("moves", [1, 2])
+def test_a_reanchored_row_is_no_second_round_and_no_second_contradiction(tmp_path, moves):
+    first = row(calibration=cal("confirmed_advisory"))
+    moved = [{**first, "head_sha": str(n) * 40, "reanchored_from": "a" * 40} for n in range(moves)]
+    (r,) = report(ledger(tmp_path, [first, *moved]))["rows"]
+    assert (r["rounds"], r["contradictions"], r["confirmed_advisory"]) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("kind", ["folder", "no_access", "bad_line"])
+def test_an_unreadable_unavailable_ledger_exits_2_and_still_prints(tmp_path, kind):
+    path = ledger(tmp_path, [row()]).with_name("calibration_unavailable.ndjson")
+    if kind == "folder":
+        path.mkdir()
+    else:
+        path.write_text("{torn\n")
+        path.chmod(0o000 if kind == "no_access" else 0o600)
+    done = run(tmp_path, "--weeks", "500")
+    assert done.returncode == (0 if kind == "bad_line" else 2), done.stderr
+    assert "codex_gate" in done.stdout and "UNREADABLE" in done.stdout
+    assert ("ledger unreadable: calibration_unavailable.ndjson" in done.stderr) == (kind != "bad_line")

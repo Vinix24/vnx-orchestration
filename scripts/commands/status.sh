@@ -29,7 +29,7 @@ _s_header() {
 _s_t0_state() {
   local f="${VNX_STATE_DIR}/t0_state.json"
   if [ -f "$f" ]; then
-    python3 -c "
+    PYTHONSAFEPATH=1 python3 -c "
 import json, sys
 try:
     d = json.load(open('$f'))
@@ -60,7 +60,7 @@ _s_gate_results() {
     printf '[]'
     return
   fi
-  python3 -c "
+  PYTHONSAFEPATH=1 python3 -c "
 import json, os, glob, sys
 
 gate_dir = '$gate_dir'
@@ -93,7 +93,7 @@ _s_print_terminals() {
   local state
   state=$(_s_t0_state)
 
-  python3 -c "
+  PYTHONSAFEPATH=1 python3 -c "
 import json, sys
 state = json.loads('''$state''')
 live = state.get('live_work') or {}
@@ -180,7 +180,7 @@ _s_print_gates() {
   local results
   results=$(_s_gate_results)
 
-  python3 -c "
+  PYTHONSAFEPATH=1 python3 -c "
 import json, sys
 results = json.loads('''$results''')
 if not results:
@@ -212,7 +212,7 @@ _s_print_workers() {
     return
   fi
 
-  python3 -c "
+  PYTHONSAFEPATH=1 python3 -c "
 import json, sys
 
 health_file = '$health_file'
@@ -266,7 +266,7 @@ _s_print_summary() {
   _s_header "VNX Status"
   local state
   state=$(_s_t0_state)
-  python3 -c "
+  PYTHONSAFEPATH=1 python3 -c "
 import json, sys
 state = json.loads('''$state''')
 gen_at = state.get('generated_at', '?')[:19]
@@ -351,7 +351,7 @@ HELP
       local _py_args=()
       [ "$json_out" -eq 1 ] && _py_args+=("--json")
       [ "$live" -eq 1 ] && _py_args+=("--live")
-      PYTHONPATH="${VNX_HOME}/scripts/lib:${PYTHONPATH:-}" \
+      PYTHONPATH="${VNX_HOME}/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" \
         python3 "$_status_py" "${_py_args[@]+"${_py_args[@]}"}"
       return $?
     fi
@@ -368,7 +368,7 @@ HELP
     _status_err_log="${VNX_LOGS_DIR:-$VNX_DATA_DIR/logs}/build_t0_state.err"
     mkdir -p "$(dirname "$_status_err_log")" 2>/dev/null || true
     _status_build_rc=0
-    _status_build_err="$(PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" \
+    _status_build_err="$(PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" \
       python3 "$VNX_HOME/scripts/build_t0_state.py" 2>&1 >/dev/null)" || _status_build_rc=$?
     if [ "$_status_build_rc" -ne 0 ] && [ -n "$_status_build_err" ]; then
       printf '===== %s (rc=%s, via vnx status) =====\n%s\n' \

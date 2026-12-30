@@ -67,6 +67,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import gate_recorder  # noqa: E402
 from atomic_io import slot_lock  # noqa: E402
+from gate_identity import carry_review_identity  # noqa: E402
 from gate_outcome import (  # noqa: E402
     GateOutcome, GateRequest, RequestWriteFailed, commit_gate_outcome,
 )
@@ -311,6 +312,7 @@ def _commit_orphan(
         **_request_identity(request_data),
         "original_request": request_data,
     }
+    carry_review_identity(record, request_data)
     # ``pr_id`` stays what the filename names: a filled-in ``str(pr_number)``
     # makes ``persist_request`` end a contract slot, not this orphan's own file.
     outcome = GateOutcome(

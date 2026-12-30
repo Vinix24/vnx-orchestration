@@ -100,6 +100,21 @@ class TestInventory:
         main = [e for e in wi.inventory(fx.repo) if e.path == fx.repo.resolve()]
         assert len(main) == 1 and main[0].kind == "other" and not main[0].owned
 
+    @pytest.mark.parametrize("where", ["create_root", "old_root"])
+    def test_only_a_name_the_fabric_gives_is_owned(self, fx, monkeypatch, where):
+        """``vnx_worktree_setup.sh`` puts ``wt-<name>`` in the create root: listed, never owned."""
+        (fx.tmp / "vol").mkdir()
+        monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{fx.tmp}/vol/{{project}}")
+        root = fx.tmp / "vol" / "alpha" if where == "create_root" else fx.dispatch.parent
+        names = ("wt-fp04", "localtest-x", "dispatch-n1", "gate-n1", "pool-n1")
+        for name in names:
+            git(fx.repo, "worktree", "add", "-q", "-b", f"b-{name}", str(root / name), "main")
+        entries = {e.path: e for e in wi.inventory(fx.repo)}
+        assert {name: (entries[(root / name).resolve()].kind, entries[(root / name).resolve()].owned) for name in names} == {
+            "wt-fp04": ("other", False), "localtest-x": ("other", False),
+            "dispatch-n1": ("dispatch", True), "gate-n1": ("gate", True), "pool-n1": ("pool", True),
+        }
+
     def test_measurements(self, fx):
         owned = fx.owned()
         dispatch, gate, bench = owned[fx.dispatch.resolve()], owned[fx.gate.resolve()], owned[fx.bench_tree.resolve()]

@@ -282,7 +282,7 @@ def test_the_committed_skip_set_names_the_run_it_was_measured_on():
     assert "OI-2589" in header  # the third to fifth keys added after that run
     entries, problems = cxp.read_expected_skips(EXPECTED_SKIPS)
     assert problems == []
-    assert len(entries) == 77  # O1 dropped the token-dashboard key; five host_sandbox keys; 13 repo map keys
+    assert len(entries) == 79  # O1 dropped the token-dashboard key; seven host_sandbox keys; 13 repo map keys
     for name in ("never_reads_pid_1_as_dead", "prints_the_same_start_as_ps",
                  "reads_a_reaped_child_as_dead"):  # S9b: darwin only
         assert f"tests/test_k4a_dispatch_start_core.py::test_libproc_{name}" in entries
@@ -558,6 +558,9 @@ class ActionsExpression:
 
     def _parse_primary(self):
         kind, text = self._take()
+        if (kind, text) == ("name", "cancelled"):
+            assert [self._take(), self._take()] == [("operator", "("), ("operator", ")")]
+            return bool(self.variables.get("cancelled()"))
         if (kind, text) == ("operator", "!"):
             return not self._truthy(self._parse_primary())
         if (kind, text) == ("operator", "("):
@@ -671,7 +674,7 @@ def _xdist_off_places() -> dict:
 def test_xdist_off_is_one_expression_in_the_shard_if_the_timeout_and_the_flag():
     """Criterion 7 without the repository variable: the workflow_dispatch input is in each place the variable is."""
     places = _xdist_off_places()
-    assert len(places) == 6, places
+    assert len(places) == 10, places
     for where, text in places.items():
         assert isinstance(text, str) and XDIST_OFF in text, f"{where}: {text!r}"
         assert set(re.findall(r"\b(vars|inputs)\.([A-Za-z_]+)", text)) == {("vars", "VNX_CI_XDIST"), ("inputs", "xdist_off")}, where
@@ -687,13 +690,13 @@ def test_a_shard_runs_only_when_xdist_is_on():
         assert [ActionsExpression(job.body["if"], v).value() for v in ON] == [True] * 4, job.name
 
 
-def test_the_aggregator_needs_all_five_and_always_runs():
+def test_the_aggregator_needs_every_shard_and_the_guards_and_always_runs():
     a = _profile_a().required_job
     assert a.job_id == "profile-a" and a.body["if"] == "${{ always() }}"
-    assert a.needs == [f"profile-a-shard-{k}" for k in range(1, 5)] + ["profile-a-guards"]
+    assert a.needs == [f"profile-a-shard-{k}" for k in range(1, 9)] + ["profile-a-guards"]
     assert not a.body.get("continue-on-error")
     decide = _step(a.body, "aggregate")
-    assert "--shard-jobs " + ",".join(a.needs[:4]) in decide["run"] and "--guards-job profile-a-guards" in decide["run"]
+    assert "--shard-jobs " + ",".join(a.needs[:8]) + " " in decide["run"] and "--guards-job profile-a-guards" in decide["run"]
     assert decide["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}" and "continue-on-error" not in decide
 
 
@@ -708,21 +711,22 @@ def test_the_decision_comes_before_every_mode_step_and_each_mode_step_reads_its_
     assert _step(a.body, "completeness")["if"] == "${{ steps.aggregate.outputs.mode == 'sharded' }}"
 
 
-def test_the_completeness_check_is_a_required_step_over_the_four_shards():
+def test_the_completeness_check_is_a_required_step_over_the_eight_shards():
     step = _step(_profile_a().required_job.body, "completeness")
     assert not step.get("continue-on-error"), "a failing completeness check must fail the job"
     run = step["run"]
     assert "check_xdist_parity.py\" completeness" in run and "--candidate" not in run
-    assert re.findall(r'--shard-dir "\$PROFILE_A_EVIDENCE/(shard-\d)"', run) == [f"shard-{k}" for k in range(1, 5)]
+    assert re.findall(r'--shard-dir "\$PROFILE_A_EVIDENCE/(shard-\d)"', run) == [f"shard-{k}" for k in range(1, 9)]
     for arg in ("--constraints", "xdist_expected_skips.txt", "xdist-completeness-verdict.json", "--summary",
                 "--head-sha", "--tested-sha", "--run-id", "--run-attempt", "--event", "--ref"):
         assert arg in run, arg
 
 
-def test_no_shard_has_needs_and_only_the_uploads_of_shards_and_guards_are_non_blocking():
+def test_shards_need_only_the_source_and_only_the_uploads_of_shards_and_guards_are_non_blocking():
     a = _profile_a()
     for job in a.jobs_with_role(shape.ROLE_SHARD) + a.jobs_with_role(shape.ROLE_GUARDS):
-        assert job.needs == [] and not job.body.get("continue-on-error"), job.name
+        needs = ["profile-a-source"] if job.role == shape.ROLE_SHARD else []
+        assert job.needs == needs and not job.body.get("continue-on-error"), job.name
         soft = [s.get("name") for s in job.steps if s.get("continue-on-error") is not None]
         assert all("actions/upload-artifact@" in (s.get("uses") or "") for s in job.steps if s.get("continue-on-error") is not None), soft
     assert a.jobs_with_role(shape.ROLE_GUARDS)[0].timeout == 15 and "if" not in a.jobs_with_role(shape.ROLE_GUARDS)[0].body
@@ -730,14 +734,14 @@ def test_no_shard_has_needs_and_only_the_uploads_of_shards_and_guards_are_non_bl
 
 def test_every_shard_exports_its_profile_and_uploads_under_its_own_job_id():
     shards = _profile_a().jobs_with_role(shape.ROLE_SHARD)
-    assert [j.job_id for j in shards] == [f"profile-a-shard-{k}" for k in range(1, 5)]
+    assert [j.job_id for j in shards] == [f"profile-a-shard-{k}" for k in range(1, 9)]
     for job in shards:
         assert job.body["outputs"] == {"profile": "${{ steps.prelude.outputs.profile }}"}, job.name
         assert job.body["permissions"] == {"contents": "read", "actions": "read"} and job.body["runs-on"] == "ubuntu-24.04"
         assert job.steps == shards[0].steps, f"{job.name} does not run the same steps as shard 1"
     [upload] = [s for s in shards[0].steps if "actions/upload-artifact@" in (s.get("uses") or "")]
     assert upload["with"]["name"] == "${{ github.job }}" and "always()" in upload["if"]
-    gh_steps = [s for s in shards[0].steps if "gh " in (s.get("run") or "")]
+    gh_steps = [s for s in shards[0].steps if "fetch-source" in (s.get("run") or "")]
     assert gh_steps and all(s["env"]["GH_TOKEN"] == "${{ github.token }}" for s in gh_steps)
 
 
@@ -815,7 +819,7 @@ def test_the_merge_readers_see_every_check_run_not_only_the_vnx_ci_workflow():
 
 
 def test_the_serial_mode_s_skipped_shard_checks_pass_the_closure_verifier_and_the_ci_gate():
-    """Xdist off: the four shard check runs conclude `skipped` on the PR head (C3).
+    """Xdist off: the eight shard check runs conclude `skipped` on the PR head (C3).
 
     ``closure_verifier._rollup_all_green`` reads a skipped Profile A shard or guards check as green next to a green
     aggregator, so the serial mode no longer blocks a closure that the run itself passes (OI-2993).
@@ -828,7 +832,7 @@ def test_the_serial_mode_s_skipped_shard_checks_pass_the_closure_verifier_and_th
     finally:
         sys.path.pop(0)
     closure = _load("closure_verifier", REPO_ROOT / "scripts" / "closure_verifier.py")
-    names = [shape.REQUIRED_CHECK_NAME, "Profile A guards"] + [f"Profile A shard ({k}/4)" for k in range(1, 5)]
+    names = [shape.REQUIRED_CHECK_NAME, "Profile A guards"] + [f"Profile A shard ({k}/8)" for k in range(1, 9)]
     serial = {n: "SKIPPED" if "shard" in n else "SUCCESS" for n in names}
     rollup = [{"__typename": "CheckRun", "name": n, "status": "COMPLETED", "conclusion": c} for n, c in serial.items()]
     assert closure._rollup_all_green(rollup) is True
@@ -872,42 +876,212 @@ def test_the_nightly_header_says_why_the_main_guard_exists():
     assert "skipped" in header and "_rollup_all_green" in header, "the header names what the guard really does"
 
 
-def test_the_serial_truth_job_allows_eighty_minutes_and_the_others_keep_theirs():
+def test_the_serial_truth_job_allows_three_hundred_minutes_and_the_others_keep_theirs():
     jobs = _jobs(NIGHTLY)
-    assert jobs["serial-truth"]["timeout-minutes"] == 80
-    assert jobs["xdist-shape"]["timeout-minutes"] == 35
+    assert jobs["serial-truth"]["timeout-minutes"] == 300
+    assert jobs["xdist-shape"]["timeout-minutes"] == 70
     assert jobs["parity"]["timeout-minutes"] == 20
     assert [jobs[j]["timeout-minutes"] for j in ("shard-parity", "shard-shape")] == [20, 26] == [20, _jobs(WORKFLOW)["profile-a-shard-1"]["timeout-minutes"]]
+    for job_id in ("serial-truth", "xdist-shape"):
+        assert _step(jobs[job_id], "limit_warning")["env"]["LIMIT_MINUTES"] == jobs[job_id]["timeout-minutes"], job_id
 
 
 def test_the_serial_truth_timeout_comment_names_the_measured_wall_time():
     text = _nightly_text()
     job = text.split("  serial-truth:\n", 1)[1].split("\n  xdist-shape:\n", 1)[0]
-    assert "52" in job and "54.8" in job, job
-    assert "OI-2523" in job
-    assert "35.4" not in job, "the comment still cites the pre-switch measurement"
+    assert all(n in job for n in ("52290207168", "140 minutes", "124 minutes", "59027", "OI-3534")), job
+    assert "54.8" not in job, "the comment still cites the old measurement"
 
 
+def _limit_warning(tmp_path: Path, job_id: str, files: dict, **extra) -> tuple:
+    for phase, text in files.items():
+        (tmp_path / f"duration-{phase}-s").write_text(text, encoding="utf-8")
+    step = _step(_jobs(NIGHTLY)[job_id], "limit_warning")
+    assert step["continue-on-error"] is True and step["if"] == "${{ always() }}"
+    summary = tmp_path / "summary.md"
+    env = {**os.environ, "LIMIT_MINUTES": str(step["env"]["LIMIT_MINUTES"]), "PHASES": step["env"]["PHASES"],
+           "EVIDENCE": str(tmp_path), "GITHUB_JOB": job_id, "GITHUB_STEP_SUMMARY": str(summary),
+           "SERIAL_ACTIVE": "true", **extra}
+    proc = subprocess.run(["bash", "-c", step["run"]], capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr
+    lines = summary.read_text(encoding="utf-8").splitlines() if summary.exists() else []
+    assert proc.stdout.splitlines() == [f"::warning file=.github/workflows/vnx-ci-serial-truth.yml::{x}" for x in lines]
+    return tuple(lines)
 
-# --- C4b: the nightly also compares the serial truth with the four Profile A shards ----------------
+
+@pytest.mark.parametrize(("job_id", "files", "warns"), [
+    ("serial-truth", {"full": "13500\n"}, False),  # exactly 75% of 300 minutes
+    ("serial-truth", {"full": "13501\n"}, True),
+    ("xdist-shape", {"serial": "150\n", "parallel": "3000\n"}, False),
+    ("xdist-shape", {"serial": "151\n", "parallel": "3000\n"}, True),
+])
+def test_a_round_above_three_quarters_of_its_limit_warns(tmp_path, job_id, files, warns):
+    lines = _limit_warning(tmp_path, job_id, files)
+    assert len(lines) == int(warns)
+    limit = _jobs(NIGHTLY)[job_id]["timeout-minutes"]
+    assert all(f"limit of {limit} min" in x and "vnx-ci-serial-truth.yml" in x for x in lines)
 
 
-def test_the_nightly_runs_the_four_profile_a_shards_through_the_pr_shard_scripts():
+@pytest.mark.parametrize("files", [{}, {"full": ""}, {"full": "abc"}, {"full": "-1"}, {"full": "1\n2"}])
+def test_a_missing_or_unreadable_duration_is_said_in_one_line(tmp_path, files):
+    [line] = _limit_warning(tmp_path, "serial-truth", files)
+    assert "the duration is not there for: full" in line
+
+
+@pytest.mark.parametrize(("files", "missing", "above"), [
+    ({"parallel": "60"}, "serial", False), ({"serial": "60"}, "parallel", False), ({"parallel": "4000"}, "serial", True)])
+def test_one_of_the_two_phases_is_said_and_still_measured(tmp_path, files, missing, above):
+    [line] = _limit_warning(tmp_path, "xdist-shape", files)
+    assert f"not there for: {missing} " in line and ("above 75%" in line) is above
+
+
+@pytest.mark.parametrize(("active", "said"), [("false", 0), ("", 1), ("bogus", 1)])
+def test_only_an_inactive_serial_phase_may_have_no_duration(tmp_path, active, said):
+    assert len(_limit_warning(tmp_path, "xdist-shape", {"parallel": "60"}, SERIAL_ACTIVE=active)) == said
+
+
+GH_STAND_IN = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+world = json.loads(os.environ["GH_WORLD"])
+with open(os.environ["GH_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+call = " ".join(args[:2])
+if call == "issue list":
+    call += " label" if "--label" in args else " search"
+if call in world["fail"]:
+    sys.exit(4)
+if call == "label create":
+    open(os.environ["GH_LOG"] + ".label", "w").close()
+if call == "issue create" and "--label" in args:
+    if not (world["label"] or os.path.exists(os.environ["GH_LOG"] + ".label")):
+        sys.exit("could not add label: 'xdist-parity' not found")
+if call == "issue list label" and world["labelled"]:
+    print(world["labelled"])
+if call == "issue list search":
+    print(json.dumps(world["found"]))
+"""
+ISSUE_TITLE = "xdist parity: the nightly serial truth found a difference"
+
+
+def _report(tmp_path: Path, verdict: dict, **world) -> tuple:
+    (tmp_path / "verdict").mkdir()
+    (tmp_path / "verdict" / "xdist-parity-verdict.json").write_text(json.dumps(verdict), encoding="utf-8")
+    (tmp_path / "gh").write_text(GH_STAND_IN, encoding="utf-8")
+    (tmp_path / "gh").chmod(0o755)
+    log = tmp_path / "gh.log"
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log),
+           "GH_WORLD": json.dumps({"label": False, "labelled": None, "found": [], "fail": [], **world}),
+           "PARITY_WORK": str(tmp_path), "GITHUB_WORKSPACE": str(REPO_ROOT), "GITHUB_REPOSITORY": "o/r"}
+    proc = subprocess.run(["bash", "-c", _step(_jobs(NIGHTLY)["parity"], "report")["run"]],
+                          capture_output=True, text=True, env=env)
+    calls = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return proc, calls
+
+
+def _made(calls: list) -> list:
+    return [c for c in calls if c[:2] in (["issue", "create"], ["issue", "comment"])]
+
+
+DIRTY = {"exit": 1, "verdict": "different", "step_failures": []}
+
+
+@pytest.mark.parametrize("label", [False, True], ids=["label-missing", "label-present"])
+def test_a_red_night_makes_the_label_and_opens_its_issue(tmp_path, label):
+    proc, calls = _report(tmp_path, DIRTY, label=label)
+    assert proc.returncode == 1, proc.stderr
+    assert calls[0][:3] == ["label", "create", "xdist-parity"] and "--force" in calls[0]
+    [made] = _made(calls)
+    assert made[:2] == ["issue", "create"] and "xdist-parity" in made and ISSUE_TITLE in made
+
+
+@pytest.mark.parametrize("fail", [["label create"], ["issue list label"], ["issue list search"]])
+def test_a_failed_label_or_lookup_still_opens_the_issue_and_ends_red(tmp_path, fail):
+    proc, calls = _report(tmp_path, DIRTY, fail=fail)
+    assert proc.returncode == 1 and "::warning::" in proc.stdout, proc.stderr
+    [made] = _made(calls)
+    assert made[:2] == ["issue", "create"] and ("--label" in made) is (fail != ["label create"])
+
+
+@pytest.mark.parametrize(("world", "number"), [
+    ({"label": True, "labelled": 11}, "11"),
+    ({"fail": ["label create"], "found": [{"number": 12, "title": ISSUE_TITLE}]}, "12"),
+    ({"label": True, "found": [{"number": 8, "title": ISSUE_TITLE + " again"}, {"number": 13, "title": ISSUE_TITLE}]}, "13"),
+], ids=["with-label", "without-label", "near-title"])
+def test_an_open_issue_gets_a_comment_with_or_without_the_label(tmp_path, world, number):
+    proc, calls = _report(tmp_path, DIRTY, **world)
+    assert proc.returncode == 1, proc.stderr
+    [made] = _made(calls)
+    assert made[:3] == ["issue", "comment", number]
+
+
+def test_a_night_on_which_parity_holds_calls_gh_not_at_all(tmp_path):
+    proc, calls = _report(tmp_path, {"exit": 0, "step_failures": []})
+    assert proc.returncode == 0 and calls == [], proc.stderr
+
+
+# --- C4b: the nightly also compares the serial truth with the eight Profile A shards ----------------
+
+
+def test_the_nightly_runs_the_eight_profile_a_shards_through_the_pr_shard_scripts():
     shard = _jobs(NIGHTLY)["shard-shape"]
     assert shard["name"] == "Shard shape (the four Profile A shards)" and "needs" not in shard
-    assert shard["strategy"] == {"fail-fast": False, "matrix": {"k": [1, 2, 3, 4]}}
-    nightly, pr = ("\n".join(s.get("run") or "" for s in job["steps"]) for job in (shard, _jobs(WORKFLOW)["profile-a-shard-1"]))
-    for call in ("test_shard_plan.py\" select-source", "--before \"$created\" --artifact profile-a-evidence",
+    assert shard["strategy"] == {"fail-fast": False, "matrix": {"k": [1, 2, 3, 4, 5, 6, 7, 8]}}
+    jobs = _jobs(WORKFLOW)  # the PR chooses in one job and downloads in the shard; the nightly does both at once
+    nightly, pr = ("\n".join(s.get("run") or "" for job in group for s in job["steps"])
+                   for group in ([shard], [jobs["profile-a-source"], jobs["profile-a-shard-1"]]))
+    assert "test_shard_plan.py\" select-source" in nightly
+    assert "test_shard_plan.py\" choose-source" in pr and "test_shard_plan.py\" fetch-source" in pr
+    for call in ("--before \"$created\" --artifact profile-a-evidence",
                  "VNX_CI_SHARD_SOURCE=", "profile_a_pytest_args.sh", "pytest_collection_manifest.py\" inactive",
                  "profile_a_run_phase.sh\" serial", "profile_a_run_phase.sh\" shard"):
         assert call in nightly and call in pr, call
     plan = _step(shard, "plan")
-    assert 'VNX_CI_SHARD="$SHARD_K/4"' in plan["run"] and 'elif [ "$SHARD_K" = 1 ]' in plan["run"]
+    assert 'VNX_CI_SHARD="$SHARD_K/8"' in plan["run"] and 'elif [ "$SHARD_K" = 1 ]' in plan["run"]
     assert plan["env"]["SHARD_K"] == "${{ matrix.k }}" and plan["env"]["VNX_CI_XDIST"] == "1"
     assert _step(shard, "parallel")["run"].endswith('profile_a_run_phase.sh" shard "$XDIST_TRUTH_EVIDENCE"')
     assert shard["steps"][-1]["with"]["name"] == "vnx-shard-truth-evidence-${{ matrix.k }}"
     assert shard["env"] == {"XDIST_PHASE": "shard"} and all(
         _step(shard, s) == _step(_jobs(NIGHTLY)["xdist-shape"], s) for s in ("serial", "record"))
+
+
+def _one(pattern: str, text: str) -> str:
+    [found] = re.findall(pattern, text)
+    return found
+
+
+def _numbers(pattern: str, text: str) -> list[int]:
+    return [int(k) for k in re.findall(pattern, text)]
+
+
+def _upto(total: str) -> list[int]:
+    return list(range(1, int(total) + 1))
+
+
+def test_every_place_that_counts_the_profile_a_shards_holds_the_same_eight():
+    """The next change of the number cannot miss a place: each one is read as the shard numbers it stands for."""
+    a, nightly, ledger = _profile_a(), _jobs(NIGHTLY), _load("impact_ledger", REPO_ROOT / "scripts" / "lib" / "impact_ledger.py")
+    closure = _load("closure_verifier", REPO_ROOT / "scripts" / "closure_verifier.py")
+    decide, complete = (_step(a.required_job.body, s)["run"] for s in ("aggregate", "completeness"))
+    [place] = [s["run"] for s in a.required_job.steps if s.get("name") == "Place the shard evidence under shard-k"]
+    pr_plan = _step(a.jobs_with_role(shape.ROLE_SHARD)[0].body, "args")["run"]
+    names = "\n".join(j.name for j in a.jobs_with_role(shape.ROLE_SHARD))
+    places = {
+        "job ids": _numbers(r"shard-(\d+)", " ".join(j.job_id for j in a.jobs_with_role(shape.ROLE_SHARD))),
+        "job names k": _numbers(r"\((\d+)/", names),
+        "job names N": _upto(_one(r"/(\d+)\)", "".join(sorted(set(re.findall(r"/\d+\)", names)))))),
+        "aggregator needs": _numbers(r"shard-(\d+)", " ".join(a.required_job.needs)),
+        "--shard-jobs": _numbers(r"shard-(\d+)", _one(r"--shard-jobs (\S+)", decide)),
+        "evidence loop": _numbers(r"\d+", _one(r"for k in ([\d ]+);", place)),
+        "--shard-dir": _numbers(r'--shard-dir "\S+/shard-(\d+)"', complete),
+        "VNX_CI_SHARD": _upto(_one(r'VNX_CI_SHARD="\$k/(\d+)"', pr_plan)),
+        "nightly matrix": nightly["shard-shape"]["strategy"]["matrix"]["k"],
+        "nightly VNX_CI_SHARD": _upto(_one(r'VNX_CI_SHARD="\$SHARD_K/(\d+)"', _step(nightly["shard-shape"], "plan")["run"])),
+        "nightly --shard-dir": _numbers(r'--shard-dir "\$S-(\d+)"', _step(nightly["shard-parity"], "compare")["run"]),
+        "impact ledger": _numbers(r"\((\d+)/8\)", " ".join(ledger.PROFILE_A_PART_JOBS)),
+        "closure verifier": sorted(_numbers(r"\((\d+)/8\)", " ".join(closure._PROFILE_A_NEEDED_JOBS))),
+    }
+    assert places == dict.fromkeys(places, [1, 2, 3, 4, 5, 6, 7, 8])
 
 
 def test_the_shard_parity_job_shares_every_step_but_the_download_with_the_two_phase_parity_job():
@@ -944,10 +1118,10 @@ def _compare(tmp_path: Path, shape_env: dict) -> tuple:
     return _bash_step("shard-parity", "compare", env, tmp_path / "verdict" / "xdist-parity-verdict.json")
 
 
-def test_the_shards_shape_compares_four_shard_dirs_and_missing_shards_stay_invalid(tmp_path):
+def test_the_shards_shape_compares_eight_shard_dirs_and_missing_shards_stay_invalid(tmp_path):
     proc, verdict = _compare(tmp_path, {"PARITY_SHAPE": "shards"})
     assert proc.returncode == 2 and (verdict["exit"], verdict["verdict"]) == (2, "invalid_evidence")
-    assert (verdict["candidate_shape"], verdict["shards"]) == ("shards", 4) and "shadow.record=missing" in verdict["step_failures"]
+    assert (verdict["candidate_shape"], verdict["shards"]) == ("shards", 8) and "shadow.record=missing" in verdict["step_failures"]
 
 
 @pytest.mark.parametrize("value", ["", "shard", "two-phase", "SHARDS"])

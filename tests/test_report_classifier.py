@@ -33,6 +33,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 SCRIPTS_LIB = str(Path(__file__).resolve().parent.parent / "scripts" / "lib")
 if SCRIPTS_LIB not in sys.path:
     sys.path.insert(0, SCRIPTS_LIB)
@@ -90,6 +92,13 @@ def _valid_haiku_json(**overrides) -> str:
     }
     base.update(overrides)
     return json.dumps(base)
+
+
+@pytest.fixture(autouse=True)
+def _environment_as_before():
+    """The classes below set and pop VNX_HAIKU_CLASSIFY by hand."""
+    with patch.dict(os.environ):
+        yield
 
 
 # ─── Env-var Gate Tests ────────────────────────────────────────────────────────

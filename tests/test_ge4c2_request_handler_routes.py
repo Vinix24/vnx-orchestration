@@ -40,7 +40,7 @@ GOLDEN = json.loads((VNX_ROOT / "tests/fixtures/ge4c2/ge4c2_receipts_golden.json
 RANDOM_FIELDS = {"timestamp", "ingested_at", "outcome_id"}
 # What the append layer adds around whatever the emitter hands it.
 APPEND_FIELDS = {"event_type", "receipt_kind", "terminal", "source", "schema_version", "verdict",
-                 "open_items_created", "timestamp", "ingested_at", "outcome_id"}
+                 "open_items_created", "timestamp", "ingested_at", "outcome_id", "writer_sha", "observability_tier"}
 STORE_PATH = re.compile(r"[^\s\"]*/project/\.vnx-data")
 
 

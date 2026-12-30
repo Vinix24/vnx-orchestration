@@ -69,6 +69,55 @@ store is already changed or the artifact is already sealed.
 was not written, `5` the ledger is unreadable or `status` found an error, `6` `disabled` or `sweep_stale`, `69` the module
 of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAGES.md`; the contract is ADR-115.
 
+### Overview of agents (`vnx agents`, `scripts/agents_cli.py`)
+
+`0` done, `1` unexpected, `2` wrong arguments, `3` refused (agent not in the ledger, `show` without a terminal or of a
+restricted folder, nothing unread to mark), `4` not written (lock or write), `5` ledger unreadable.
+
+### Approval box (`vnx action`, `scripts/action_cli.py`)
+
+The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_CODES`. `probe` also gives `3` (`partial`) and `4` (`failed`), decision 11. No JSON on stdout: repeat the call.
+
+### Waiting for CI (`vnx ci`, `scripts/ci_cli.py`)
+
+`vnx ci wait` ends with one line on stdout; the first word on stderr is a fixed code. The contract is ADR-120.
+
+| Code | Meaning |
+|------|---------|
+| `0` | The newest run on exactly this head ended with `success` |
+| `2` | Wrong arguments; a short head is refused |
+| `3` | It ended in another way; the line names the conclusion and the run |
+| `6` | `other_head`, `closed`, `merged`, or `not_found` (no such pull request in a repository that could be read) |
+| `7` | Not known within the timeout: `running`, `no_run`, `incomplete`, `rate_limited`, `refresh_busy`, `unreadable` or `failed` |
+
+`vnx ci status` gives `0` when it shows a reading and `7` when there is none or the last refresh failed.
+
+### After the accept (`vnx pr-carry`, `scripts/pr_carry_cli.py`, ADR-127 and ADR-128)
+
+`start` needs `--head <sha>`, the commit T0 read (12 or more hex characters). `start`: `0` `started` or `already_running`; `3` refused (`no_accept`, `other_dispatch`, `head_moved`, `pr_closed`, `pr_unreadable`, `state_unreadable`, `start_failed`).
+
+`wait` prints the end of the chain as its last line:
+
+| Code | Meaning |
+|------|---------|
+| `0` | `merged`, or `ready` with a `reason` why the chain did not merge: `merge_off`, `class_high`, `above_limit`, `launchd_path`, `merge_unmeasured` |
+| `3` | A stop that needs T0: `ci_red`, `head_moved`, `pr_closed`, `no_ci`, `rejected`, `needs_reading`, `seat_unavailable`, `ledger_unwritable`, `ledger_unreadable`, `state_unreadable`, `internal_error`, `obligation_unregistered` (the merge door would find no review obligation), `door_refused` (`gates` names the gate), `merge_unrecorded` (merged, no receipt), and `ready_for_review` (a chain from before ADR-128: CI green, no review read; `start` goes on) |
+| `7` | `ci_unknown`, `seats_unknown`, `head_unknown`, `review_outcome_unknown` (a seat was asked on this head, its run is gone and there is no verdict; it is not asked again), `merge_unknown` (the merge door gave no answer and the PR is not seen merged on this head, or an earlier call of the door still runs), a limit (`timed_out in step <n>`), `no_chain`, `unknown` (the process cannot be measured) or `wait_timeout` (its own `--timeout`) |
+| `8` | `died at step <n>` |
+
+With `--wait-only` the chain asks no seat for a review and waits for the verdicts somebody else asked for.
+
+`status` gives `0`, or `7` when the chain is `no_chain` or `state_unreadable`.
+
+### Standing grants (`vnx grant`, `scripts/grant_cli.py`)
+
+Decision 4 of ADR-116 has the exit codes and the reason codes (first word on stderr). After a `propose` without a point, run `vnx grant sync`, or repeat it with the `--expires-at` of the message.
+`vnx grant run` also ends with the state of the use: `7` it failed, `8` `in_progress`, `9` `unknown` (its process is gone; `vnx grant sync` settles it when the door knows the dispatch, and a measurement stays `unknown`). Without `--seq` an item with `times` above 1 is `input_invalid`, exit `2`.
+`vnx grant report --since <date> [--json]` ends with `0` for `used <n> times` and `used 0 times`, and with `5` for `not readable: <reason>`. A time without an offset, or a date later than now, is `input_invalid`, exit `2`.
+
+### Merge result (`vnx merge-result`, `scripts/merge_result_cli.py`, ADR-109)
+`0` a pass (`run`), found (`status`) or cancelled (`cancel <run_id> --reason "<why>"`). `1` every other outcome of a run, no run found, `nothing to cancel: <state>`, or a store that is `unreadable`. `2` a wrong call (an empty reason is one) or a setting that is refused.
+
 ## Notes
 
 - Scripts should default to JSON output for machine parsing.

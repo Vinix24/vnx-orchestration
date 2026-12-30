@@ -34,7 +34,7 @@ def _make_popen_mock(stdout_bytes: bytes, stderr_bytes: bytes = b"", returncode:
     """Return a mock subprocess.Popen that immediately exits."""
     proc = MagicMock()
     proc.returncode = returncode
-    proc.pid = 12345
+    proc.pid = 4212345
 
     # stdin
     stdin_mock = MagicMock()

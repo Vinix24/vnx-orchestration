@@ -1,1 +1,0 @@
-- review: every codex review starts without MCP servers, apps and plugins, proven with `codex mcp list` right before the start; a server that is still enabled or a listing that cannot be used refuses the start as `connectors_not_closed`.

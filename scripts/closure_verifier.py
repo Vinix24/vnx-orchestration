@@ -26,6 +26,7 @@ from governance_receipts import emit_governance_receipt
 from review_contract import ReviewContract
 from codex_final_gate import enforce_codex_gate
 from codex_severity_translator import translate_findings as translate_codex_findings
+import gate_depth
 from gate_lane_contract import canonical_review_verdict
 from gate_status import (
     EXECUTION_ID_FIELD as _EXECUTION_ID_FIELD,
@@ -220,12 +221,14 @@ def _remote_branch_exists(branch: str, project_root: Path) -> bool:
 
 
 # Profile A of .github/workflows/vnx-ci.yml: the aggregator and the jobs it ``needs``. In the serial mode
-# (VNX_CI_XDIST=0 / xdist_off) the four shard jobs conclude SKIPPED while the aggregator is green.
+# (VNX_CI_XDIST=0 / xdist_off) the eight shard jobs conclude SKIPPED while the aggregator is green.
 # tests/test_closure_verifier.py pins these names to the workflow.
 _PROFILE_A_AGGREGATOR = "Profile A (doctor + core tests)"
 _PROFILE_A_NEEDED_JOBS = frozenset(
-    {f"Profile A shard ({k}/4)" for k in range(1, 5)} | {"Profile A guards"}
+    {f"Profile A shard ({k}/8)" for k in range(1, 9)} | {"Profile A guards"}
 )
+# Skipped in the serial mode too, but not needed by the aggregator: the job the shards need.
+_PROFILE_A_SKIPPABLE_JOBS = _PROFILE_A_NEEDED_JOBS | {"Profile A source"}
 
 
 def _profile_a_aggregator_green(rollup: List[Dict[str, Any]]) -> bool:
@@ -261,10 +264,10 @@ def _rollup_all_green(rollup: List[Dict[str, Any]]) -> bool:
             if (
                 item.get("status") == "COMPLETED"
                 and item.get("conclusion") == "SKIPPED"
-                and item.get("name") in _PROFILE_A_NEEDED_JOBS
+                and item.get("name") in _PROFILE_A_SKIPPABLE_JOBS
                 and _profile_a_aggregator_green(rollup)
             ):
-                # A skipped Profile A shard/guards job counts only next to a green aggregator.
+                # A skipped Profile A shard/guards/source job counts only next to a green aggregator.
                 continue
             if item.get("status") != "COMPLETED" or item.get("conclusion") != "SUCCESS":
                 return False
@@ -1239,6 +1242,13 @@ def _booking_evidence(
     return pointed, evidence_gate, ""
 
 
+def _message_with_reviewer_tests(evaluation: Any) -> str:
+    """The door's line plus, per seat, a red or empty test run (OI-3542). A report only."""
+    notes = [(f.seat, gate_depth.reviewer_tests(gate_depth.from_dict((f.record or {}).get("execution_depth"))))
+             for f in evaluation.fills]
+    return "; ".join([evaluation.message(), *(f"seat {seat} {text}" for seat, (text, show) in notes if show)])
+
+
 def check_review_gate_for_merge(
     pr_id: str,
     gate: str,
@@ -1337,7 +1347,7 @@ def check_review_gate_for_merge(
     )
     verdict: Dict[str, Any] = {
         "verdict": "GO" if evaluation.go else "NO-GO",
-        "message": evaluation.message(),
+        "message": _message_with_reviewer_tests(evaluation),
         "overridden": False,
         "override_reason": None,
         "gate": gate,

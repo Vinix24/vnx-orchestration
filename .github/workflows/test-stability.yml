@@ -1,0 +1,148 @@
+name: Test stability
+
+# The changed test files run in other company, order and load
+# (scripts/ci/test_stability.py); an unstable or broken test makes the job red.
+# A workflow of its own, never a job of vnx-ci.yml, because the merge door reads
+# that workflow's conclusion. The job name "Test stability" is fixed: the merge
+# door asks for it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: test-stability-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test-stability:
+    name: Test stability
+    runs-on: ubuntu-24.04
+    # 15 for the runs, 30 for the repeats of open findings, 10 for the rest.
+    timeout-minutes: 55
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false  # no step that runs tests may find the token
+      - name: Select the changed test files
+        id: select
+        run: |
+          set -euo pipefail
+          merge_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          : "${merge_base:?git merge-base returned an empty revision}"
+          echo "MERGE_BASE_SHA=$merge_base" >> "$GITHUB_ENV"
+          git -c core.quotePath=false diff --name-only --no-renames \
+            "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+          code=0
+          python3 scripts/ci/test_stability.py --select-only \
+            --base "$merge_base" --head "$HEAD_SHA" \
+            --paths-file "$RUNNER_TEMP/changed-paths.txt" \
+            --output "$RUNNER_TEMP/test_stability.json" || code=$?
+          case "$code" in
+            0) ;;
+            4) exit "$code" ;;  # the script printed the error
+            3) echo "::error title=Not measured::a run did not finish, see the summary"; exit "$code" ;;
+            *) echo "::error title=Test stability did not run::exit $code"; exit "$code" ;;
+          esac
+      - name: Read the open findings
+        id: memory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          program=scripts/ci/test_stability_memory.py
+          if [ ! -f "$program" ]; then
+            # A git that fails ends the step here: only an empty listing means "not there".
+            at_base=$(git ls-tree --name-only "${MERGE_BASE_SHA:?}" -- "$program")
+            if [ -n "$at_base" ]; then
+              echo "::error title=Memory removed::$program is at the merge base and not in this checkout"
+              exit 2
+            fi
+            echo "::warning title=No memory::this branch is from before $program; open findings are not repeated"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          found="$RUNNER_TEMP/open-findings.json"
+          code=0
+          python3 "$program" read --repo "$REPO" --branch "$BRANCH" --pr "$PR" \
+            --run-id "$RUN_ID" --attempt "$ATTEMPT" --output "$found" || code=$?
+          [ "$code" = 0 ] || echo "::error title=Memory not read::exit $code; the last step decides"
+          # "false" here closes nothing: the last step reads the same file and fails on a bad one.
+          if jq -e '(.open | type) == "array" and (.open | length) > 0' "$found" > /dev/null; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "open=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Profile A prelude
+        id: prelude
+        if: steps.select.outputs.run == 'true' || steps.memory.outputs.open == 'true'
+        uses: ./.github/actions/profile-a-prelude
+      - name: Run the changed tests in other company, order and load
+        if: steps.select.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          # The prelude's doctor may leave these; runs A and B start without them.
+          rm -rf -- "$GITHUB_WORKSPACE/.vnx-data" "$GITHUB_WORKSPACE/build"
+          code=0
+          python3 scripts/ci/test_stability.py \
+            --base "$MERGE_BASE_SHA" --head "$HEAD_SHA" \
+            --paths-file "$RUNNER_TEMP/changed-paths.txt" \
+            --output "$RUNNER_TEMP/test_stability.json" || code=$?
+          case "$code" in
+            0) ;;
+            4) exit "$code" ;;  # the script printed the error
+            3) echo "::error title=Not measured::a run did not finish, see the summary"; exit "$code" ;;
+            *) echo "::error title=Test stability did not run::exit $code"; exit "$code" ;;
+          esac
+      - name: Repeat the open findings
+        if: "!cancelled() && steps.prelude.outcome == 'success' && steps.memory.outputs.open == 'true'"
+        run: |
+          set -euo pipefail
+          rm -rf -- "$GITHUB_WORKSPACE/.vnx-data" "$GITHUB_WORKSPACE/build"
+          code=0
+          python3 scripts/ci/test_stability_memory.py again --head "$HEAD_SHA" \
+            --open "$RUNNER_TEMP/open-findings.json" --output "$RUNNER_TEMP/repeated-findings.json" || code=$?
+          [ "$code" = 0 ] || echo "::error title=Repeat did not run::exit $code; every finding stays open"
+      - name: Record what stays open
+        if: always() && steps.memory.outputs.present != 'false'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          code=0
+          python3 scripts/ci/test_stability_memory.py record --pr "$PR" --head "$HEAD_SHA" \
+            --report "$RUNNER_TEMP/test_stability.json" --open "$RUNNER_TEMP/open-findings.json" \
+            --again "$RUNNER_TEMP/repeated-findings.json" --output "$RUNNER_TEMP/stability-record.json" || code=$?
+          case "$code" in
+            0) ;;
+            4) echo "::error title=Still unstable::a repeat stayed red, see the summary" ;;
+            3) echo "::error title=Memory not complete::see the summary; a rerun of the job repairs a failed read" ;;
+            *) echo "::error title=Test stability did not run::exit $code" ;;
+          esac
+          exit "$code"
+      - name: Upload the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-stability-verdict
+          path: |
+            ${{ runner.temp }}/test_stability.json
+            ${{ runner.temp }}/open-findings.json
+            ${{ runner.temp }}/stability-record.json
+          if-no-files-found: ignore
+          retention-days: 7

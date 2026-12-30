@@ -60,7 +60,7 @@ You need macOS, because the sandbox a builder runs in exists only there today. Y
 
 ```bash
 pip install vnx-orchestration
-vnx init && vnx migrate     # inside your repo
+vnx init                    # inside your repo; `vnx migrate` only after an upgrade, or when init says so
 vnx doctor                  # checks that a worker CLI is on your PATH
 vnx dispatch-agent --agent research-analyst \
   --instruction "Summarise what this repo does in three bullets."

@@ -30,7 +30,13 @@ sys.path.insert(0, str(_REPO / "scripts" / "lib"))
 
 
 DISPATCH_ID = "20260101-test-dispatch"
-NOW_Z = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+NOW_Z: str  # set for each test
+
+
+@pytest.fixture(autouse=True)
+def _clock():
+    global NOW_Z
+    NOW_Z = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def _write_ledger(path: Path, records: list[dict]) -> Path:

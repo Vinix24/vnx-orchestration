@@ -36,7 +36,7 @@ def seam(tmp_path, monkeypatch):
     def fake_popen(cmd, **kwargs):
         calls["cmd"], calls["env"] = list(cmd), kwargs.get("env")
         proc = MagicMock()
-        proc.pid = 4242
+        proc.pid = 4204242
         proc.stdout = io.BytesIO(b"")
         return proc
 

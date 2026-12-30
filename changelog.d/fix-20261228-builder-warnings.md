@@ -1,0 +1,1 @@
+- Live work, `vnx status` and `PROJECT_STATUS.md` show the warnings about a waiting builder (nothing writes one yet); of a command only the words that cannot be a secret are shown.

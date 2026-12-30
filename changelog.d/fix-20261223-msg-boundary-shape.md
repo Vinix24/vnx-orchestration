@@ -1,1 +1,0 @@
-- A content boundary file with a malformed `client_roots`, `personal_roots` or `client_project_ids` now refuses an agent message (`boundary_unreadable`), and the refusal says what to repair.

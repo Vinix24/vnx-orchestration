@@ -1,0 +1,1 @@
+- The proportionality rubric and the planner questions now ask who sees what stopped, what happens after the last retry, and whether the user's literal action works; the T0 runbook says to repair a mistake as a class.

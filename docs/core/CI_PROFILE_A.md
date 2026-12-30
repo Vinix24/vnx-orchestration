@@ -205,29 +205,32 @@ A value other than `0` or `1` is refused with exit 2
 ## The nightly serial truth
 
 `.github/workflows/vnx-ci-serial-truth.yml` keeps the serial measurement after
-the switch. It runs on a schedule (`cron: "23 3 * * *"`,
-`.github/workflows/vnx-ci-serial-truth.yml:22-23`) and on manual dispatch
-(`.github/workflows/vnx-ci-serial-truth.yml:24`), always the full sweep with no
-light/heavy classifier (`.github/workflows/vnx-ci-serial-truth.yml:18-19`).
+the switch. It runs on a schedule (`cron: "23 3 * * *"`) and on manual
+dispatch, always the full sweep with no light/heavy classifier.
 
-It has **three jobs**:
+It has **six jobs** (`shard-shape` is a matrix of eight):
 
-1. `serial-truth` — the full serial sweep with `VNX_CI_XDIST: "0"`
-   (`.github/workflows/vnx-ci-serial-truth.yml:36-78`, timeout 80 at
-   `.github/workflows/vnx-ci-serial-truth.yml:42`).
+1. `serial-truth` — the full serial sweep with `VNX_CI_XDIST: "0"`, limit 300
+   minutes: one process over the whole tree, about 140 minutes on 28-12.
 2. `xdist-shape` — the same two-phase shape as Profile A, with
-   `VNX_CI_XDIST: "1"` (`.github/workflows/vnx-ci-serial-truth.yml:81-189`,
-   timeout 35 at `.github/workflows/vnx-ci-serial-truth.yml:84`).
-3. `parity` — needs both, downloads their evidence, runs
-   `check_xdist_parity.py compare`, records the verdict, then fails the
-   workflow and opens or comments on **one issue labelled `xdist-parity`**
-   (`.github/workflows/vnx-ci-serial-truth.yml:193-424`, issue step at
-   `.github/workflows/vnx-ci-serial-truth.yml:382-424`).
+   `VNX_CI_XDIST: "1"`, limit 70 minutes (longest measured round 33 min 39 s).
+3. `shard-shape` — the eight Profile A shards, limit 26 minutes each.
+4. `excluded-tests` — the tests on the exclusion list, limit 30 minutes.
+5. `parity` — compares `serial-truth` with `xdist-shape` through
+   `check_xdist_parity.py compare`, records the verdict, and on a difference
+   fails and opens or comments on **one issue labelled `xdist-parity`**.
+6. `shard-parity` — the same steps for `serial-truth` against the shards.
 
-Every job carries `if: github.ref == 'refs/heads/main'`
-(`.github/workflows/vnx-ci-serial-truth.yml:38`,
-`.github/workflows/vnx-ci-serial-truth.yml:83`,
-`.github/workflows/vnx-ci-serial-truth.yml:196`).
+`serial-truth` and `xdist-shape` write a `::warning` and a step summary line when
+their test time is above 75% of the limit, or when a duration is not there. This
+never fails the job.
+
+The issue step creates the `xdist-parity` label itself. When that fails, the
+issue is opened without it; an open issue is found by label, then by its fixed
+title. `parity` and `shard-parity` can run at the same moment: both may then
+find no open issue and each open one. Later nights comment on one of them.
+
+Every job carries `if: github.ref == 'refs/heads/main'`.
 
 **Why its name is not "VNX CI".** `merge_preflight_ci_check` and
 `pre_merge_gate` select runs by the workflow name "VNX CI"
@@ -237,5 +240,93 @@ and `closure_verifier` and `gate_executor` read every check run of a PR's head
 The nightly's check runs attach to `main`'s commit — a squash merge creates a
 new commit that no PR has as its head — so it can never become merge evidence.
 The header states the reason and says the D4 tests pin both the workflow name
-and the readers' selection
-(`.github/workflows/vnx-ci-serial-truth.yml:10-16`).
+and the readers' selection.
+
+## Test stability
+
+`scripts/ci/test_stability.py` runs the changed test files (at most 12) and the
+files a PR takes off an exclusion, serial or quarantine list, with the flags of
+Profile A. An unstable or broken test makes the job `Test stability` red. It runs on
+each PR (`.github/workflows/test-stability.yml`), and by hand, on the checked-out
+head, with the same command:
+
+```sh
+base=$(git merge-base origin/main HEAD)
+git diff --name-only --no-renames "$base" HEAD > "$TMPDIR/paths.txt"
+python3 scripts/ci/test_stability.py --base "$base" --head "$(git rev-parse HEAD)" --paths-file "$TMPDIR/paths.txt"
+```
+
+| Run | What it does | What it looks for |
+|---|---|---|
+| A | each file alone | a test that needs a neighbour |
+| B1-B3 | all files under the workers, order shuffled by a printed seed | order and company |
+| C | as B, each process with an empty `.vnx-data/` and `build/`; only when neither is there at the start | leftover folders |
+| D | as B, beside one busy process per core | time limits on a busy runner |
+
+Run C only runs when neither `.vnx-data` nor `build` is there at the start, so
+run the script in a clean worktree of its own, which no other process may use.
+
+The verdict is one word, the first that fits, and it gives the exit code:
+
+| Verdict | When | Exit |
+|---|---|---|
+| `unstable` | a test failed in one run and passed in another, not in D alone | 4 |
+| `broken` | a test failed wherever it ran | 4 |
+| `not_measured` | a run left no whole record, had no empty folders, or its state is unknown or missing | 3 |
+| `cut_off` | a run was cut off or never started | 3 |
+| `unstable_under_load` | the only failures are tests that failed in D alone and passed elsewhere | 0 |
+| `partial` | all runs done, but a file was left out or gave no passing or failing test | 0 |
+| `stable` | the rest | 0 |
+| `nothing_to_run` | no file selected and none left out (written by `--select-only`) | 0 |
+
+`unstable_under_load` only warns, because nobody has counted yet how often a failure
+under load alone is a false alarm. Exit 2: the script could not do its work.
+
+The PR check shows: exit 0 passes (read the verdict), exit 4 fails as "Test stability:
+<verdict>", exit 3 fails as "Not measured", exit 2 or any other code fails as "Test
+stability did not run".
+
+**Repeat a failure:** paste the printed command in the repository root, with a
+`python3` that has the tools of `scripts/ci/profile_a_constraints.txt`. The
+command of run C makes `.vnx-data/` and `build/` and stops when one is there:
+run it in a clean worktree of its own, and remove the new ones afterwards.
+
+### Open findings
+
+`scripts/ci/test_stability_memory.py` remembers an unstable test and repeats it.
+The job `Test stability` reads the open findings, repeats them (also on a push that
+changes no test) and records what stays open. A branch from before the program does
+not hold it: the job warns and runs without memory.
+
+A red job: repair the test and push; or put it on `scripts/ci/test_exclusions.txt`
+with an item; or, when the summary says that the read failed, press rerun.
+
+The record is the last line a run of `record` prints: `test-stability-record: ` and
+one line of JSON with `pr`, `head`, `unread` and `open`. A finding in `open` is
+`test` (node id), `shape` (`A`, `B`, `C` or `D`, the first run that failed), `files`
+(the files of that run) and `since` (the head that found it).
+
+| Subcommand | What it does |
+|---|---|
+| `read --repo --branch --pr --run-id --attempt --output` | the open findings of the job logs of earlier attempts |
+| `again --root --head --open --output [--times 30] [--budget-seconds 1800]` | repeats them, company and shape as they were |
+| `record --pr --head --report --open --again --output` | what stays open, a table in the job summary (none when nothing is open or new and the memory was read whole), the record |
+
+By hand, in a clean worktree, with a file you write yourself:
+
+```sh
+cat > "$TMPDIR/open.json" <<'JSON'
+{"open": [{"test": "tests/test_x.py::test_y", "shape": "B", "files": ["tests/test_x.py"], "since": "hand"}]}
+JSON
+python3 scripts/ci/test_stability_memory.py again --head "$(git rev-parse HEAD)" --open "$TMPDIR/open.json" --output "$TMPDIR/again.json"
+```
+
+`read` writes a state: `ok`, `expired` (a log is gone) or `read_error` (a rerun of
+the job repairs it). `again` gives each finding a word: `red` (one test of the
+company failed, whichever), `cleared` (all repeats green), `removed`, `excluded` (on
+`test_exclusions.txt`) or `cut_off` (not all repeats were done, or the named test was
+skipped). `read` names a completed job without steps (cancelled before it got a
+runner, so it has no log) under `without_record`. Only `cleared`, `removed` and `excluded` close a finding. `record` exits 4
+when a repeat stayed red, also on the head that found it, else 3 when `unread` is true or a
+finding is `cut_off`, else 0. Thirty repeats miss a test that fails 1 in 30 times in
+36% of the cases.

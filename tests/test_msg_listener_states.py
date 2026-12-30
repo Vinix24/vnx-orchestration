@@ -156,7 +156,8 @@ def test_an_old_sweep_and_an_unreadable_ledger(box):
     (box.box / am.LEDGER).mkdir()
     code, data = box.status()
     assert code == 5 and [e["reason"] for e in data.pop("errors")] == ["ledger_unreadable"]
-    assert data == {"counts": None, "messages": None, "listeners": {}, "enabled": True}
+    assert data == {"counts": None, "messages": None, "listeners": {}, "open_by_role": None, "enabled": True,
+                    "sendmessage_refused_24h": 0}
 
 
 def test_status_and_sweep_are_the_same_inside_and_outside_a_project(machine, monkeypatch):  # noqa: F811
@@ -170,8 +171,10 @@ def test_status_and_sweep_are_the_same_inside_and_outside_a_project(machine, mon
     for argv in (["status", "--json"], ["sweep", "--runner", "porter", "--json"]):
         seen = []
         for where in (machine.root / "alpha", machine.home):
-            shutil.rmtree(stores)
-            shutil.copytree(saved, stores)
+            # OI-3622: not rmtree. bin/vnx writes its invocation line after it ends (ADR-075 decision 7),
+            # and a file that appears under rmtree fails it. A rename leaves that writer alone.
+            os.rename(stores, machine.root / f"used-{argv[0]}-{len(seen)}")
+            shutil.copytree(saved, stores, dirs_exist_ok=True)
             done = machine(where, *argv, VNX_MSG_ENABLED="1")
             data = json.loads(done.stdout or "null")
             assert data is not None, done.stderr

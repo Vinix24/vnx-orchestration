@@ -29,7 +29,7 @@ def scratch_parent(tmp_path, monkeypatch):
 
 def _proc(returncode=0):
     fakes = {"poll.return_value": returncode, "stdout.fileno.return_value": 10, "stderr.fileno.return_value": 11}
-    return mock.Mock(returncode=returncode, pid=424242, **fakes)
+    return mock.Mock(returncode=returncode, pid=4624242, **fakes)
 
 
 def _run(tmp_path, *, returncode=0, io_status="done", popen_side_effect=None, leave=lambda scratch: None):

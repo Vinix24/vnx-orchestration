@@ -341,8 +341,7 @@ def vnx_dispatch_agent(args) -> int:
             return 1
 
     # OI-1390: --base-ref / --work-ref / --pr-id passthrough — a consumer fix-forward onto an
-    # existing PR branch. Unset (None) preserves exactly the current behavior (stage_spec_bundle's
-    # own defaults: base_ref="origin/main", pr_id/work_ref=None, a fresh dispatch/<id> branch).
+    # existing PR branch. Staging fills an unset base_ref (stage_origin.resolve_round_base, OI-3575).
     base_ref = getattr(args, "base_ref", None)
     work_ref = getattr(args, "work_ref", None)
     pr_id = getattr(args, "pr_id", None)

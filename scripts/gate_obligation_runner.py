@@ -237,6 +237,7 @@ runner fulfils them:
         + _LIVE_HEAD_READS_PER_GATE_LAUNCH * gate_launches        (<= 2 each)
         + min(per_obligation_fallbacks, _FALLBACK_CALL_CAP_PER_TICK)   (<= 20)
         + min(terminal_bookings, _LIVE_CONFIRM_CAP_PER_TICK)     (<= 20)
+        + open_heads (only with a quiet time above 0, item 17)
 
       The per-obligation fallback — used only when the snapshot failed or is
       suspect — is capped per tick; past the cap every lookup answers
@@ -245,7 +246,8 @@ runner fulfils them:
       a rate limit (gh names ``rate limit``, or HTTP 403/429) stops all further
       fallback calls in this tick — backoff to the next tick — so a broken
       snapshot can never reproduce the per-obligation request pattern that
-      exhausted the core quota.
+      exhausted the core quota. Commit-date reads (item 17) do not count against
+      the cap, else with more open heads than that the same ones always wait.
   16. OI-2461 (round 3): **the snapshot filters, a live read books.** A
       snapshot is a point-in-time view, so a fact taken from it may be stale
       by the time a TERMINAL status is booked on it. Measured on PR #2353
@@ -275,6 +277,17 @@ runner fulfils them:
       it can never reach ``escalate``/``not_executable`` through deferrals. A
       GENUINE failure (gh missing, timed out, an unrecognised reply) keeps
       today's ``unresolvable``/``escalate`` path exactly.
+  17. OI-3649: ``VNX_GATE_OBLIGATION_QUIET_MINUTES`` (default 0, off) defers a
+      launch on an OPEN PR whose head commit is younger than the value, by
+      ``commit.committer.date``: the moment of the commit, not of the push, so a
+      commit made long before its push is reviewed at once. An unreadable date
+      (one WARNING) or ``--force-rerun`` does not wait; a date GitHub refuses on a
+      NAMED rate limit (not a bare 403) waits for the next tick. The setting only delays:
+      the obligation stays pending and the merge door is unchanged.
+  18. ``VNX_GATE_OBLIGATION_SKIP_DRAFTS`` (default 0, off) defers a launch on an
+      OPEN PR that the tick's snapshot marks ``isDraft`` exactly ``true``, until
+      ``gh pr ready``. Nothing is written and no attempt is counted.
+      ``--force-rerun`` does not wait; an unusable value counts as off.
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
 900s); also safe to run manually at any time — fulfilment is idempotent
@@ -306,9 +319,12 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
+import config_registry
+import config_runtime
 import gate_run_guard
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
+    REASON_BUILD_ENDED_WITHOUT_REVIEW,
     REASON_DISPATCH_STILL_RUNNING,
     REASON_FAILED_BY_GATE_VERDICT,
     REASON_FAILED_BY_TAKEOVER,
@@ -348,6 +364,8 @@ from forge_project_target import project_checkout_path as _project_checkout_path
 _LOG = logging.getLogger("gate_obligation_runner")
 
 _GH_TIMEOUT_SECONDS = 20
+_QUIET_MINUTES_KEY = "VNX_GATE_OBLIGATION_QUIET_MINUTES"
+_SKIP_DRAFTS_KEY = "VNX_GATE_OBLIGATION_SKIP_DRAFTS"
 
 # An obligation whose PR can't be resolved because the environment is wrong
 # (repo unattributable, no GitHub remote, gh unusable) is a config FAULT, not a
@@ -680,7 +698,7 @@ def _gh_json(
         return None
     if proc.returncode != 0 or not proc.stdout.strip():
         if budget is not None and _is_rate_limit_failure(proc.stdout, proc.stderr):
-            budget.note_rate_limit()
+            budget.note_rate_limit(proc.stdout, proc.stderr)
         return None
     try:
         return json.loads(proc.stdout)
@@ -755,6 +773,8 @@ _LAUNCH_HEAD_SNAPSHOT_MAX_AGE_SECONDS = 60
 # API-level equivalent.
 _RATE_LIMIT_MARKERS = ("rate limit", "api rate limit exceeded")
 _RATE_LIMIT_HTTP_RE = re.compile(r"\b(?:http[ /:-]*)?(?:403|429)\b", re.IGNORECASE)
+# A bare 403 can be a missing right; only a NAMED limit makes a commit date wait.
+_HTTP_429_RE = re.compile(r"\bhttp[ /:-]*429\b", re.IGNORECASE)
 
 
 class _FallbackBudget:
@@ -781,6 +801,7 @@ class _FallbackBudget:
         self.calls = 0
         self.skipped = 0
         self.stopped_reason = ""
+        self.limit_named = False
 
     def consume(self) -> bool:
         """True when a call may be made now; False means the lookup DEFERS."""
@@ -794,10 +815,11 @@ class _FallbackBudget:
         self.calls += 1
         return True
 
-    def note_rate_limit(self) -> None:
+    def note_rate_limit(self, stdout: str = "", stderr: str = "") -> None:
         """Stop all further calls of this budget in this tick (backoff to the next tick)."""
-        if not self.stopped_reason:
-            self.stopped_reason = "rate limit"
+        if _names_rate_limit(stdout, stderr):
+            self.limit_named = True
+        self.stopped_reason = "rate limit"
 
     def finish(self) -> None:
         """One warning line for a tick that skipped lookups; silent when it did not."""
@@ -819,6 +841,14 @@ def _is_rate_limit_failure(stdout: str, stderr: str) -> bool:
     if any(marker in text for marker in _RATE_LIMIT_MARKERS):
         return True
     return _RATE_LIMIT_HTTP_RE.search(text) is not None
+
+
+def _names_rate_limit(stdout: str, stderr: str) -> bool:
+    """Whether gh's output NAMES the limit (a marker or HTTP 429), not merely a 403."""
+    text = f"{stdout or ''}\n{stderr or ''}".lower()
+    if any(marker in text for marker in _RATE_LIMIT_MARKERS):
+        return True
+    return _HTTP_429_RE.search(text) is not None
 
 
 def _fallback_budget(snapshot: Optional["_GithubSnapshot"]) -> Optional[_FallbackBudget]:
@@ -969,6 +999,10 @@ class _GithubSnapshot:
         self._prs_fetched_at: Optional[float] = None
         self._refs: Optional[Set[str]] = None
         self._refs_loaded = False
+        # OI-3649: the project's quiet time and one commit-date read per head.
+        self.quiet_minutes = 0
+        self.skip_drafts = False
+        self._commit_dates: Dict[str, Any] = {}
         # The tick's per-obligation fallback cap (OI-2459 round 2). Carried by
         # the snapshot because the snapshot IS the tick's GitHub context.
         self.fallback = _FallbackBudget()
@@ -984,7 +1018,7 @@ class _GithubSnapshot:
             self._prs_loaded = True
             data = _gh_json(
                 ["pr", "list", "--state", "all",
-                 "--json", "number,state,headRefName,headRefOid",
+                 "--json", "number,state,headRefName,headRefOid,isDraft",
                  "--limit", str(_PR_SNAPSHOT_LIMIT)],
                 owner_repo=self.owner_repo,
             )
@@ -1038,6 +1072,20 @@ class _GithubSnapshot:
             return False, None
         return True, None
 
+    def commit_date(self, sha: str) -> Any:
+        """The committer date of ``sha``; None (one WARNING) when unusable, DEFERRED on a rate limit."""
+        if sha not in self._commit_dates:
+            data = None
+            if not self.fallback.limit_named:
+                data = _gh_json(
+                    ["api", f"repos/{self.owner_repo}/commits/{sha}"], budget=self.fallback,
+                )
+            if data is None and self.fallback.limit_named:
+                self.fallback.skipped += 1
+                return DEFERRED
+            self._commit_dates[sha] = _parse_commit_date(data, sha)
+        return self._commit_dates[sha]
+
     def branch_refs(self) -> Optional[Set[str]]:
         """Every ``refs/heads/dispatch/*`` ref on GitHub; None when the call failed.
 
@@ -1065,6 +1113,108 @@ class _GithubSnapshot:
                         refs.add(item["ref"])
                 self._refs = refs
         return self._refs
+
+
+def _utc_now() -> Any:
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    return datetime.now(timezone.utc)
+
+
+def _parse_commit_date(data: Any, sha: str) -> Any:
+    """``commit.committer.date`` as an aware datetime in the past, else None with a WARNING."""
+    from datetime import datetime  # noqa: PLC0415
+
+    try:
+        text = data["commit"]["committer"]["date"]
+        date = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+        if date.tzinfo is None:
+            raise ValueError("no time zone")
+        if date > _utc_now():
+            raise ValueError("date in the future")
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        _LOG.warning(
+            "gate_obligation_runner: no usable commit date for %s (%s: %s) — the review "
+            "starts without a quiet wait", sha[:8], type(exc).__name__, exc,
+        )
+        return None
+    return date
+
+
+def _read_project_setting(state_dir: Path, key: str) -> str:
+    """``key`` for the project whose store is ``state_dir``; ValueError when a layer is unreadable."""
+    resolver, project_id = None, None
+    if config_runtime.autowire(state_dir=state_dir):
+        resolver, project_id = config_runtime.strict_resolver()
+    value, source = config_registry.resolve_with_source(
+        key, project_id, resolver, use_default_resolver=False, strict_resolver=True,
+    )
+    if source in config_registry.ERROR_SOURCES:
+        raise ValueError(source)
+    return value
+
+
+def _read_skip_drafts(state_dir: Path) -> bool:
+    """Whether drafts wait; unusable counts as off, so a broken setting never holds a review back."""
+    try:
+        value = str(_read_project_setting(state_dir, _SKIP_DRAFTS_KEY)).strip().lower()
+        if value not in ("1", "true", "yes", "on", "0", "false", "no", "off", ""):
+            raise ValueError(f"not a boolean: {value!r}")
+    except (TypeError, ValueError) as exc:
+        _LOG.warning("gate_obligation_runner: %s unusable (%s), drafts are reviewed", _SKIP_DRAFTS_KEY, exc)
+        return False
+    return value in ("1", "true", "yes", "on")
+
+
+def _read_quiet_minutes(state_dir: Path) -> int:
+    """The quiet time of the project whose store is ``state_dir``; unusable counts as 0."""
+    try:
+        return int(_read_project_setting(state_dir, _QUIET_MINUTES_KEY))
+    except (TypeError, ValueError) as exc:
+        _LOG.warning("gate_obligation_runner: %s unusable (%s), no quiet wait", _QUIET_MINUTES_KEY, exc)
+        return 0
+
+
+def _quiet_wait_decision(
+    pr_number: Optional[int], snapshot: Optional[_GithubSnapshot],
+) -> Optional[Dict[str, Any]]:
+    """A deferral while the PR head is younger than the quiet time, else None (OI-3649)."""
+    if snapshot is None or snapshot.quiet_minutes <= 0:
+        return None
+    sha = _pr_head_sha_for_gate(pr_number, snapshot)
+    if sha is DEFERRED:
+        return _deferred_decision(f"PR #{pr_number} head lookup skipped by the fallback budget")
+    if not sha:
+        _LOG.warning("gate_obligation_runner: PR #%s head unknown, no quiet wait", pr_number)
+    date = snapshot.commit_date(sha) if sha else None
+    if date is DEFERRED:
+        return {**_deferred_decision(
+            f"PR #{pr_number} head {sha[:8]} has no commit date: GitHub refused on its rate "
+            f"limit, the review waits for the next tick ({_QUIET_MINUTES_KEY})"
+        ), "quiet_wait": True}
+    age_seconds = (_utc_now() - date).total_seconds() if date else None
+    if age_seconds is None or age_seconds >= snapshot.quiet_minutes * 60:
+        return None
+    return {**_deferred_decision(
+        f"PR #{pr_number} head {sha[:8]} is {int(age_seconds // 60)} minutes old, younger "
+        f"than the quiet time of {snapshot.quiet_minutes} minutes ({_QUIET_MINUTES_KEY})"
+    ), "quiet_wait": True}
+
+
+def _draft_wait_decision(
+    pr_number: Optional[int], snapshot: Optional[_GithubSnapshot],
+) -> Optional[Dict[str, Any]]:
+    """A deferral while the snapshot says the PR is a draft, else None (item 18)."""
+    if snapshot is None or not snapshot.skip_drafts:
+        return None
+    row = snapshot.pr_by_number(pr_number)
+    if not row or row.get("isDraft") is not True:
+        return None
+    head = str(row.get("headRefOid") or "unknown")[:8]
+    return {**_deferred_decision(
+        f"PR #{pr_number} head {head} is a draft: the review waits until "
+        f"`gh pr ready {pr_number}` ({_SKIP_DRAFTS_KEY})"
+    ), "draft_wait": True}
 
 
 def _new_github_snapshot(owner_repo: Optional[str]) -> Optional[_GithubSnapshot]:
@@ -1110,7 +1260,11 @@ def _tick_github_context(
     resolves, in which case every lookup keeps today's unresolvable path.
     """
     owner_repo = _resolve_github_owner_repo(state_dir)
-    return owner_repo, _new_github_snapshot(owner_repo)
+    snapshot = _new_github_snapshot(owner_repo)
+    if snapshot is not None:
+        snapshot.quiet_minutes = _read_quiet_minutes(state_dir)
+        snapshot.skip_drafts = _read_skip_drafts(state_dir)
+    return owner_repo, snapshot
 
 
 def _pr_from_github(
@@ -1217,7 +1371,7 @@ def _branch_exists_on_github(
     if proc.returncode == 0:
         return True
     if budget is not None and _is_rate_limit_failure(proc.stdout, proc.stderr):
-        budget.note_rate_limit()
+        budget.note_rate_limit(proc.stdout, proc.stderr)
     combined = f"{proc.stdout}\n{proc.stderr}"
     if "404" in combined or "Not Found" in combined:
         return False
@@ -1983,6 +2137,16 @@ class GateResultIndex(NamedTuple):
 
     by_dispatch: Dict[Tuple[str, str], List[Tuple[Path, Dict[str, Any]]]]
     by_pr: Dict[Tuple[int, str], List[Tuple[Path, Dict[str, Any]]]]
+    #: ``review_silence.BuildReceipts``, read lazily and once per run (OI-3660).
+    builds: Any = None
+
+
+def _build_receipts(state_dir: Path) -> Any:
+    import review_silence  # noqa: PLC0415
+    import vnx_paths  # noqa: PLC0415
+
+    project_id = vnx_paths.project_id_from_state_dir(state_dir) or (os.environ.get("VNX_PROJECT_ID") or "").strip()
+    return review_silence.BuildReceipts(Path(state_dir) / "t0_receipts.ndjson", project_id)
 
 
 class ProviderNotInstalledSweepResult(NamedTuple):
@@ -2189,7 +2353,7 @@ def _index_gate_results(state_dir: Path) -> GateResultIndex:
     by_dispatch: Dict[Tuple[str, str], List[Tuple[Path, Dict[str, Any]]]] = {}
     by_pr: Dict[Tuple[int, str], List[Tuple[Path, Dict[str, Any]]]] = {}
     if not results_dir.is_dir():
-        return GateResultIndex(by_dispatch, by_pr)
+        return GateResultIndex(by_dispatch, by_pr, _build_receipts(state_dir))
     for entry in sorted(results_dir.glob("*.json")):
         try:
             record = json.loads(entry.read_text(encoding="utf-8"))
@@ -2206,7 +2370,7 @@ def _index_gate_results(state_dir: Path) -> GateResultIndex:
         pr_number = record.get("pr_number")
         if isinstance(pr_number, int):
             by_pr.setdefault((pr_number, gate), []).append((entry, record))
-    return GateResultIndex(by_dispatch, by_pr)
+    return GateResultIndex(by_dispatch, by_pr, _build_receipts(state_dir))
 
 
 # OI-1571 tak 3: four outcomes for "is this record usable evidence", never
@@ -3164,7 +3328,71 @@ def _awaiting_gone_decision(
             "mismatch_detail": lookup.get("detail"),
             "rejected_evidence": lookup["kind"],
         }
-    return _gone_branch_retire_decision(dispatch_id, resolution, lookup, snapshot)
+    return _unreviewed_build_decision(result_index, dispatch_id, lookup) or _gone_branch_retire_decision(
+        dispatch_id, resolution, lookup, snapshot)
+
+
+def _unreviewed_build_decision(
+    result_index: GateResultIndex, dispatch_id: str, lookup: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """A finished build is not written off (OI-3660); ``None`` means: retire as before.
+
+    Books no terminal state, so it needs no live read of the branch.
+    """
+    if result_index.builds is None:
+        return None
+    try:
+        ended = result_index.builds.ended_as_build(dispatch_id)
+    except OSError as exc:
+        return _deferred_decision(f"the receipts cannot be read ({type(exc).__name__}: {exc}) — not retired")
+    if ended is None:
+        return _deferred_decision(f"the receipts give no answer on how dispatch {dispatch_id} ended — not retired")
+    if not ended:
+        return None
+    return {
+        "kind": "unreviewed_build",
+        "detail": f"dispatch {dispatch_id} ended as a finished build and its work was never reviewed.",
+        "mismatch_detail": lookup.get("detail"),
+        "rejected_evidence": lookup["kind"],
+    }
+
+
+#: What a record marked ``build_ended_without_review`` still acts on; every other
+#: decision would move its counters or escalate its wait.
+_UNREVIEWED_ACTS_ON = frozenset({"deferred", "fulfill_by_evidence", "fulfill_by_failed_evidence", "attempt_gate"})
+
+
+def _decide(
+    state_dir: Path, record: Dict[str, Any], dispatch_id: str, gate: str, resolution: PrResolution,
+    attempts: int, result_index: GateResultIndex, snapshot: Optional[_GithubSnapshot] = None,
+) -> Dict[str, Any]:
+    """:func:`_pre_execution_decision`, holding a record already marked as an unreviewed build."""
+    marked = (record.get("reason") == REASON_BUILD_ENDED_WITHOUT_REVIEW
+              and record.get("status") == STATUS_PENDING)
+    if marked and result_index.builds is not None:
+        result_index.builds.known(dispatch_id)
+    decision = _pre_execution_decision(
+        state_dir, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot)
+    closed_pr = decision.get("retire_reason") in (REASON_PR_MERGED, REASON_PR_CLOSED)
+    if marked and not closed_pr and decision["kind"] not in _UNREVIEWED_ACTS_ON:
+        return {"kind": "unreviewed_build", "detail": str(record.get("reason_detail") or "")}
+    return decision
+
+
+def _deferred_or_unreviewed(
+    path: Path, record: Dict[str, Any], decision: Dict[str, Any], outcome: Dict[str, Any],
+) -> Dict[str, Any]:
+    """The two decisions that leave the obligation open without counting an attempt."""
+    if decision["kind"] == "deferred":
+        return _deferred_outcome(outcome, decision)
+    outcome["detail"] = decision["detail"]
+    if record.get("reason") != REASON_BUILD_ENDED_WITHOUT_REVIEW or record.get("status") != STATUS_PENDING:
+        update_obligation(
+            path, status=STATUS_PENDING, reason=REASON_BUILD_ENDED_WITHOUT_REVIEW,
+            reason_detail=decision["detail"] + _rejected_evidence_note(outcome["gate"], decision),
+            last_attempt_at=utc_now_iso(),
+        )
+    return outcome
 
 
 def _gone_branch_retire_decision(
@@ -3304,7 +3532,8 @@ def _pr_state_decision(
             "is booked, re-checked next tick (OI-2461)"
         )
     if pr_state == "OPEN":
-        return {"kind": "attempt_gate"}
+        return (_draft_wait_decision(pr_number, snapshot)
+                or _quiet_wait_decision(pr_number, snapshot) or {"kind": "attempt_gate"})
     if pr_state in ("MERGED", "CLOSED"):
         return _pr_retire_decision(pr_number, owner_repo, pr_state, lookup, snapshot)
     return _pr_state_unknown_decision(pr_number, owner_repo, lookup, attempts)
@@ -3397,6 +3626,7 @@ _DRY_RUN_ACTION_LABELS: Dict[str, str] = {
     # OI-2461: a deferred decision writes nothing, so a dry run forecasts the
     # obligation as still pending — distinct from "no PR yet" on purpose.
     "deferred": "would_defer",
+    "unreviewed_build": "would_stay_pending",
 }
 
 
@@ -3437,7 +3667,7 @@ def _dry_run_outcome(
 
     attempts = int(record.get("attempts") or 0) + 1
     resolution = resolve_pr_number(state_dir, record, snapshot=snapshot)
-    decision = _pre_execution_decision(state_dir, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot)
+    decision = _decide(state_dir, record, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot)
     outcome: Dict[str, Any] = {
         "dispatch_id": dispatch_id,
         "gate": gate,
@@ -3456,7 +3686,7 @@ def _dry_run_outcome(
         outcome["result_path"] = str(evidence_path)
     elif decision["kind"] == "sha_unverifiable":
         outcome["detail"] = decision.get("detail")
-    elif decision["kind"] == "deferred":
+    elif decision["kind"] in ("deferred", "unreviewed_build"):
         outcome["detail"] = decision.get("detail") or _DEFERRED_NO_DETAIL
     elif decision["kind"] == "retire":
         # OI-1508: retire_reason distinguishes the RESOLVED branch's own
@@ -3903,8 +4133,14 @@ def _apply_force_rerun(
 
     Only a decision in :data:`_FORCEABLE_DECISIONS`, only for a resolved PR,
     and only when gh confirms the PR is still OPEN: a merged or closed PR keeps
-    its rescue, and so does a PR whose state cannot be read.
+    its rescue, and so does a PR whose state cannot be read. A quiet wait
+    (OI-3649) or a draft wait (item 18) is passed too: the operator asked for
+    the run now.
     """
+    if force_rerun and decision.get("draft_wait"):
+        return {"kind": "attempt_gate", "forced_over": "draft_wait"}
+    if force_rerun and decision.get("quiet_wait"):
+        return {"kind": "attempt_gate", "forced_over": "quiet_wait"}
     if not force_rerun or decision["kind"] not in _FORCEABLE_DECISIONS:
         return decision
     if resolution.status != RESOLUTION_RESOLVED or not resolution.pr_number:
@@ -3913,6 +4149,13 @@ def _apply_force_rerun(
     if not owner_repo or _pr_state_from_github(resolution.pr_number, owner_repo, snapshot=snapshot) != "OPEN":
         return decision
     return {"kind": "attempt_gate", "forced_over": decision["kind"]}
+
+
+def _name_draft_override(outcome: Dict[str, Any], decision: Dict[str, Any]) -> Dict[str, Any]:
+    """The outcome, naming the draft wait when ``--force-rerun`` went over it."""
+    if decision.get("forced_over") == "draft_wait":
+        outcome["forced_over"] = "draft_wait"
+    return outcome
 
 
 def _launch_context(
@@ -4770,7 +5013,7 @@ def fulfill_obligation(
     record: Dict[str, Any],
     *,
     result_index: Optional[GateResultIndex] = None,
-    force_rerun: str = "", snapshot: Optional[_GithubSnapshot] = None,
+    force_rerun: str = "", snapshot: Optional[_GithubSnapshot] = None, no_review: bool = False,
 ) -> Dict[str, Any]:
     """Attempt fulfilment of one pending obligation.
 
@@ -4809,12 +5052,12 @@ def fulfill_obligation(
     resolution = resolve_pr_number(state_dir, record, snapshot=snapshot)
     decision = _apply_force_rerun(
         state_dir, resolution,
-        _pre_execution_decision(state_dir, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot),
+        _decide(state_dir, record, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot),
         force_rerun, snapshot=snapshot,
     )
 
-    if decision["kind"] == "deferred":
-        return _deferred_outcome(outcome, decision)
+    if decision["kind"] in ("deferred", "unreviewed_build"):
+        return _deferred_or_unreviewed(path, record, decision, outcome)
 
     if decision["kind"] in ("fulfill_by_evidence", "fulfill_by_failed_evidence"):
         # OI-1388 defect 1 / BETA3-C2: a gate already produced a decided,
@@ -4858,17 +5101,19 @@ def fulfill_obligation(
         return _fulfill_stay_pending(path, outcome, attempts=attempts, now=now)
 
     return _fulfill_attempt_gate(
-        state_dir, path, record, resolution, outcome, dispatch_id=dispatch_id, gate=gate,
-        attempts=attempts, now=now, force_rerun=force_rerun, snapshot=snapshot,
+        state_dir, path, record, resolution, _name_draft_override(outcome, decision), dispatch_id=dispatch_id,
+        gate=gate, attempts=attempts, now=now, force_rerun=force_rerun, snapshot=snapshot, no_review=no_review,
     )
 
 
 def _fulfill_attempt_gate(
     state_dir: Path, path: Path, record: Dict[str, Any], resolution, outcome: Dict[str, Any], *,
     dispatch_id: str, gate: str, attempts: int, now: str, force_rerun: str,
-    snapshot: Optional[_GithubSnapshot],
+    snapshot: Optional[_GithubSnapshot], no_review: bool = False,
 ) -> Dict[str, Any]:
     """:func:`fulfill_obligation`'s ``attempt_gate`` path: launch under the run lock."""
+    if no_review:  # the one path that starts a reviewer; nothing is written, so the next run decides again
+        return {**outcome, "detail": "needs a review run, which --no-review does not start"}
     # decision["kind"] == "attempt_gate": a PR is resolved — actually run it.
     pr_number = resolution.pr_number
     owner_repo = resolution.owner_repo or _resolve_github_owner_repo(state_dir)
@@ -5112,7 +5357,7 @@ def run(
     write: bool = True,
     since: Optional[str] = None,
     dispatch_prefix: Optional[str] = None,
-    force_rerun: str = "",
+    force_rerun: str = "", no_review: bool = False,
 ) -> Dict[str, Any]:
     """Fulfil every in-scope pending obligation under ``state_dir``. Returns a summary.
 
@@ -5235,7 +5480,7 @@ def run(
             continue
         outcome = fulfill_obligation(
             state_dir, path, record, result_index=result_index, force_rerun=force_rerun,
-            snapshot=snapshot,
+            snapshot=snapshot, **({"no_review": True} if no_review else {}),
         )
         outcomes.append(outcome)
         # R10: in_flight and retry_capped leave the obligation open as well.
@@ -5385,6 +5630,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         ),
     )
     parser.add_argument("--reason", default=None, help="Why: required with --force-rerun, recorded with it")
+    parser.add_argument("--no-review", action="store_true", help="Book existing verdicts only; never start a review")
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -5411,7 +5657,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         write=not args.no_write,
         since=args.since,
         dispatch_prefix=args.dispatch_prefix,
-        force_rerun=force_rerun,
+        force_rerun=force_rerun, no_review=args.no_review,
     )
     if args.json:
         print(json.dumps(summary, indent=2))

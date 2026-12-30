@@ -209,7 +209,7 @@ describe('the pane', () => {
 
     expect(lines.slice(0, 3)).toEqual(['project-a · index 3 min', 'Nu bezig', '  onbeschikbaar: lease store unreadable'])
     expect(lines).not.toContain('Nu bezig: niets')
-    expect(world.statuses.at(-1)).toBe('project-a · viaref: geen plan · fresh ▓▓▓▓▓▓▓▓ 1/1 · onleesbaar')
+    expect(world.statuses.at(-1)).toBe('project-a · viaref: geen plan · fresh ▓▓▓▓▓▓▓▓ 1/1 · onleesbaar: bouwers')
     await ui.unmount()
   })
 
@@ -338,7 +338,7 @@ describe('the pane', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
     expect(await linesOf(ui)).toEqual(['project-z · geen store'])
-    expect(world.statuses.at(-1)).toBe('project-z · tracks onbekend · onleesbaar')
+    expect(world.statuses.at(-1)).toBe('project-z · tracks onbekend · onleesbaar: store')
     await ui.unmount()
   })
 
@@ -745,7 +745,7 @@ describe('the room', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: sizeOf(44, 120) })
 
     expect((await linesOf(ui))[2]).toBe('  model ? · 12 min · onbeschikbaar: instruction.md ontbreekt')
-    expect(world.statuses.at(-1)).toContain('onleesbaar')
+    expect(world.statuses.at(-1)).toContain('onleesbaar: bouwer d-live-1')
     await ui.unmount()
   })
 

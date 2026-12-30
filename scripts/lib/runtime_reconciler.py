@@ -29,6 +29,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional  # Any used for sqlite3.Connection in methods
 
+from append_receipt_internals.common import AppendReceiptError
+from dispatch_exit import REASON_CANCELLED
+from dispatch_lifecycle import LIVENESS_DEAD, InFlightAttempt, attempt_lines, liveness
 from runtime_coordination import (
     DISPATCH_STATES,
     DISPATCH_TRANSITIONS,
@@ -491,10 +494,43 @@ class RuntimeReconciler:
         threshold_iso = threshold.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
 
         with get_connection(self._state_dir) as conn:
-            self._reconcile_stuck_dispatches(conn, result, dry_run=dry_run, threshold_iso=threshold_iso)
-            self._reconcile_recoverable_dispatches(conn, result, dry_run=dry_run)
+            lines = self._read_attempt_lines(conn, result)
+            self._reconcile_stuck_dispatches(conn, result, dry_run=dry_run, threshold_iso=threshold_iso, lines=lines)
+            self._reconcile_recoverable_dispatches(conn, result, dry_run=dry_run, lines=lines)
             if not dry_run:
                 conn.commit()
+
+    def _read_attempt_lines(self, conn: Any, result: ReconciliationResult) -> Optional[tuple]:
+        """The start and end lines of the rows ADR-112 protects, read once per run; ``None`` and one
+        error when the ledger cannot be read: unknown is never "dead" or "not cancelled"."""
+        ids = {row["dispatch_id"] for row in conn.execute(
+            "SELECT dispatch_id FROM dispatches WHERE state IN ('delivering', 'accepted', 'running', 'failed_delivery')")}
+        try:
+            starts, ends, broken = attempt_lines(self._state_dir, ids) if ids else ({}, {}, [])
+            if broken:
+                raise ValueError(f"{len(broken)} broken line(s)")
+            return starts, ends
+        except (AppendReceiptError, ValueError) as exc:
+            result.errors.append(f"Ledger unreadable, in-flight and failed_delivery rows left alone: {exc}")
+            return None
+
+    def _may_still_run(self, r: Dict[str, Any], lines: Optional[tuple]) -> bool:
+        """A row whose latest v3 attempt is live or unknown; the door leaves it on ``delivering`` while it builds."""
+        if r["state"] == "claimed" or lines is None:
+            return r["state"] != "claimed"
+        keys = [key for key in lines[0] if key[:2] == (r.get("project_id"), r["dispatch_id"])]
+        return bool(keys) and liveness(
+            self._state_dir, InFlightAttempt(*max(keys), lines[0][max(keys)]))[0] != LIVENESS_DEAD
+
+    def _keep_failed_delivery(self, r: Dict[str, Any], result: ReconciliationResult, lines: Optional[tuple]) -> bool:
+        """ADR-112: a row whose own attempt ended ``cancelled`` stays, and so does every row nobody can read."""
+        if r["state"] != "failed_delivery" or lines is None:
+            return r["state"] == "failed_delivery"
+        end = lines[1].get((r.get("project_id"), r["dispatch_id"], r.get("attempt_count")))
+        if end is None or end.get("reason") != REASON_CANCELLED:
+            return False
+        self._flag_dispatch_for_review(r, result, reason="Cancelled on request: only an explicit --refire starts it again")
+        return True
 
     def _reconcile_stuck_dispatches(
         self,
@@ -503,6 +539,7 @@ class RuntimeReconciler:
         *,
         dry_run: bool,
         threshold_iso: str,
+        lines: Optional[tuple],
     ) -> None:
         """Handle dispatches stuck in intermediate states past timeout threshold."""
         stuck_rows = conn.execute(
@@ -516,6 +553,8 @@ class RuntimeReconciler:
         ).fetchall()
 
         for row in stuck_rows:
+            if self._may_still_run(dict(row), lines):
+                continue
             self._handle_stuck_dispatch(conn, dict(row), result, dry_run=dry_run)
 
     @staticmethod
@@ -582,6 +621,7 @@ class RuntimeReconciler:
         result: ReconciliationResult,
         *,
         dry_run: bool,
+        lines: Optional[tuple],
     ) -> None:
         """Handle dispatches in recoverable states (timed_out, failed_delivery)."""
         recoverable_rows = conn.execute(
@@ -594,6 +634,8 @@ class RuntimeReconciler:
 
         for row in recoverable_rows:
             r = dict(row)
+            if self._keep_failed_delivery(r, result, lines):
+                continue
             attempt_count = r.get("attempt_count", 0)
 
             if attempt_count >= self._config.max_dispatch_attempts:
@@ -701,6 +743,7 @@ class RuntimeReconciler:
         self,
         r: Dict[str, Any],
         result: ReconciliationResult,
+        reason: Optional[str] = None,
     ) -> None:
         """Flag a recoverable dispatch for operator review."""
         attempt_count = r.get("attempt_count", 0)
@@ -711,7 +754,7 @@ class RuntimeReconciler:
             action="flagged",
             from_state=from_state,
             to_state=from_state,
-            reason=(
+            reason=reason or (
                 f"Dispatch in '{from_state}' with {attempt_count} attempts — "
                 f"requires operator review (auto_recover_dispatches=False)"
             ),

@@ -13,6 +13,8 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_REPO_ROOT / "scripts" / "lib"))
+from builder_warnings import warning_lines  # noqa: E402
 
 
 def _open_prs_text(index: dict) -> str:
@@ -21,6 +23,10 @@ def _open_prs_text(index: dict) -> str:
     if count is None:
         return f"unknown ({index.get('pr_queue_unavailable') or 'no reason given'})"
     return str(count)
+
+
+def _warning_bullets(dispatch_id, warnings) -> list:
+    return [f"  - {line}" for line in warning_lines(str(dispatch_id), warnings)]
 
 
 def build_project_status(state_dir: Path | None = None) -> str:
@@ -75,14 +81,18 @@ def build_project_status(state_dir: Path | None = None) -> str:
             f"- {item.get('dispatch_id','?')}: {item.get('state','?')},"
             f" {(item.get('age_seconds') or 0) // 60} min{pr}"
         )
+        lines.extend(_warning_bullets(item.get("dispatch_id"), item.get("warnings")))
     for item in live_work.get("stale") or []:
         lines.append(
             f"- stale {item.get('dispatch_id','?')}: {item.get('state','?')},"
             f" lock {item.get('lock','?')}"
         )
+        lines.extend(_warning_bullets(item.get("dispatch_id"), item.get("warnings")))
     # A lock probe that raised: in flight, running unknown (index: ids only).
     for dispatch_id in live_work.get("unmeasured") or []:
         lines.append(f"- unmeasured {dispatch_id}: lock probe failed")
+        warned = live_work.get("unmeasured_warnings") or {}
+        lines.extend(_warning_bullets(dispatch_id, warned.get(dispatch_id)))
 
     lines.extend(["", "## Recent activity (last 5 register events)"])
     for ev in register_events[-5:]:

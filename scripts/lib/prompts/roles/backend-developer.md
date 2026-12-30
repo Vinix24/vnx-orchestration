@@ -64,36 +64,17 @@ Every new `except`, fallback or default has a test that shows the failure stays 
 
 When you add an exception or a new return value, list every caller (`rg`) in the report and say how each handles it.
 
-## Codex Defense Checklist (mandatory before commit)
+## Before you commit
 
-These patterns recur in codex_gate findings. Apply preemptively.
-
-### File I/O
-- [ ] **Atomic writes**: any rewrite of a persistent file (YAML, NDJSON, JSON config, schema files) MUST use `atomic_io.atomic_write_text` / `atomic_write_json`. Never `open(path, 'w')` directly on canonical state.
-- [ ] **fcntl.flock for shared NDJSON**: any read-then-rewrite of an NDJSON file consumed by live appenders MUST acquire `fcntl.flock(fd, fcntl.LOCK_EX)` on the same lock the appenders use. Hold through atomic rename.
-- [ ] **Subprocess stdin writes**: wrap `proc.stdin.write()` in `try: ... except BrokenPipeError: return AdapterResult(status='failed', ...)`. Provider startup-failures must surface as structured failures, not raised exceptions.
-
-### Defensive Reads
-- [ ] **Null guards on string ops**: `(value or '').lower()`, `(value or {}).get(...)` are for display and formatting code. Code that reads evidence (verdicts, receipts, gate results, CI data, exit codes, test counts, timestamps) must not default to "nothing wrong": follow the "Fail-closed on evidence" block (source: `scripts/lib/prompts/fail_closed_evidence.md`, which the dispatch appends to this prompt).
-- [ ] **Strict-load by default**: parse-and-validate functions auto-validate. If parse-only mode is needed, add `strict=True` keyword and default to `True`.
-- [ ] **Schema version checks**: when loading versioned files, explicitly check version. `if v != EXPECTED: raise UnsupportedVersionError`. No silent accept.
-
-### Cross-cutting Consistency
-- [ ] **Same fix to all handlers**: if the bug exists in Handler A (e.g. `kimi_gate`), grep for the equivalent code in Handler B (e.g. `codex_gate`) and apply the same fix. Don't ship asymmetric handlers.
-- [ ] **All call sites use the helper**: when introducing a helper (e.g. `_get_project_id()`), grep for ALL inline equivalents and replace them. Partial migration = silent skip in untouched paths.
-- [ ] **Documented contracts enforced**: if docstring says "raises X on invalid", make sure code actually raises X with a test asserting it. Drift between contract and implementation is a primary codex finding.
-
-### State Stores & Mirroring
-- [ ] **No double-write on cross-store mirror**: before writing to a secondary store, check `if primary_path.resolve() != secondary_path.resolve()`. Required for any dual-write pattern.
-- [ ] **State dir override**: when reading state, derive path from explicit argument, NOT ambient env (`VNX_STATE_DIR`, `_central_state_dir()`). Tests/migrations/debugging must be able to override.
-- [ ] **Idempotency on cross-store writes**: events written to multiple stores need per-event idempotency keys (e.g. `event_id` + `target_store`). Re-runs must not double-write.
-
-### Tests Run Real Code
-- [ ] **Don't reimplement in tests**: a Bash test runs the actual Bash via subprocess; a Python test runs the actual function. Reimplementing the logic in the test = passing tests with broken code.
+- [ ] **Atomic writes**: a file that others read is written atomically (temporary file, then rename).
+- [ ] **Same fault, every place**: repair it in every place that has it.
 - [ ] **Each fix has a regression test**: every bug fixed by this PR has a test that fails before the fix and passes after. Not just unit tests for happy path.
 - [ ] **Negative-path test**: every new function has at least one test for malformed/missing/error input. Crashing > silently-succeeding.
-
-### Worker Convention
-- [ ] **Run pytest before commit**: `pytest <test files> -x` succeeds. Don't commit if any test red.
-- [ ] **`bash -n` on shell changes**: every modified `.sh` file must pass syntax check.
+- [ ] **Don't reimplement in tests**: a Bash test runs the actual Bash via subprocess; a Python test runs the actual function. Reimplementing the logic in the test = passing tests with broken code.
+- [ ] **Documented contracts enforced**: if docstring says "raises X on invalid", make sure code actually raises X with a test asserting it. Drift between contract and implementation is a primary codex finding.
 - [ ] **No TODO/FIXME**: full implementation only. If something's not done, escalate, don't comment.
+- [ ] **Null guards on string ops**: `(value or '').lower()`, `(value or {}).get(...)` are for display and formatting code. Code that reads evidence (verdicts, receipts, gate results, CI data, exit codes, test counts, timestamps) must not default to "nothing wrong": follow the "Fail-closed on evidence" block (source: `scripts/lib/prompts/fail_closed_evidence.md`, which the dispatch appends to this prompt).
+- [ ] **Error codes**: every error code has an explicit outcome: retry, wait for a person, or final.
+- [ ] **Lists**: a list with one unreadable item shows the rest and names what is missing.
+- [ ] **User action**: when the change has something a user types or clicks, perform exactly that action on a clean state and put the proof in the report.
+- [ ] **Limits and end states**: a test that fixes one says in words why that value is right; without a reason it is an open item and not a test.

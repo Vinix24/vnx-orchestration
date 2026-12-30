@@ -96,11 +96,14 @@ def _open_pr_row(pr: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+OPEN_PR_LIMIT = 50  # a list this long can be cut off
+
+
 def _get_open_prs(project_root: Path) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """Open PRs as ``(rows, error)``. ``rows`` is empty when the read failed."""
     data, error = _list_prs(
         project_root, "open",
-        "number,title,headRefName,isDraft,headRefOid,mergeable,mergeStateStatus", "50",
+        "number,title,headRefName,isDraft,headRefOid,mergeable,mergeStateStatus", str(OPEN_PR_LIMIT),
     )
     return [_open_pr_row(pr) for pr in data], error
 

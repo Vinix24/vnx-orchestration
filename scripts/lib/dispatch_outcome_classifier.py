@@ -84,6 +84,7 @@ from track_reconciler import (  # noqa: E402
     _load_merged_pr_numbers,
     _parse_pr_number,
 )
+from failure_classification import CANCELLED_PREFIX, LOGIN_ENDED_PREFIX, STALLED_PREFIX, is_login_refusal  # noqa: E402
 from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,9 @@ FAILURE_REASONS: FrozenSet[str] = frozenset({
     "worktree-reap",
     "deadline-kill",
     "provider-error",
+    "cancelled",  # ADR-112: stopped on a cancel request
+    "stalled",  # ADR-112: stopped on a proven stall
+    "login-ended",  # OI-3664: the claude login, not the work
 })
 
 CLOSED_OUTCOMES: FrozenSet[str] = frozenset({
@@ -185,6 +189,12 @@ def _map_captured_reason(raw: Optional[str]) -> Optional[str]:
     """
     if not raw:
         return None
+    if raw.startswith(CANCELLED_PREFIX):  # before every keyword: the rest is the free text of who asked
+        return "cancelled"
+    if raw.startswith(STALLED_PREFIX):
+        return "stalled"
+    if raw.startswith(LOGIN_ENDED_PREFIX):  # before every keyword: the rest names a folder
+        return "login-ended"
     low = raw.lower()
     if "phantom" in low or "fabricat" in low:
         return "fabrication-guard"
@@ -425,6 +435,8 @@ def _classify_receipts(
         return None, None
     failure_reason: Optional[str] = None
     saw_failure = False
+    # A refused start on an ended login is not the story of a later run under the same id.
+    receipts = [r for r in receipts if not is_login_refusal(r)] or receipts
     for rec in receipts:
         status = rec.get("status")
         if status in SUCCESS_STATUSES:

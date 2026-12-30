@@ -38,7 +38,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 #: A finding whose message starts with this is the deterministic pre-scan's
 #: notice, not a warning of the reviewer. ``gate_prompt.INSTRUCTION_FINDING_PREFIX``
@@ -50,6 +50,8 @@ _FINDINGS_SECTION_RE = re.compile(r"^## Findings[ \t]*$(.*?)(?=^## |\Z)", re.MUL
 _ADVISORY_SECTION_RE = re.compile(r"^### Advisory[ \t]*$(.*?)(?=^#{1,3} |\Z)", re.MULTILINE | re.DOTALL)
 _ADVISORY_COUNT_RE = re.compile(r"^Advisory count:[ \t]*(\d+)[ \t]*$", re.MULTILINE)
 _ADVISORY_BULLET_RE = re.compile(r"^[ \t]*-[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+_NOTICE_LINE_RE = re.compile(r"^Pre-scan notices:(.*)$", re.MULTILINE)
+_NOTICE_SECTION_RE = re.compile(r"^### Pre-scan notices[ \t]*$(.*?)(?=^#{1,3} |\Z)", re.MULTILINE | re.DOTALL)
 _HEADER_GATE_RE = re.compile(r"^\*\*Gate\*\*:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
 _HEADER_PR_RE = re.compile(r"^\*\*PR\*\*:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
 
@@ -62,6 +64,56 @@ class ReportCounts:
     notices: int
 
 
+def split_prescan_notices(advisory: List[Any]) -> Tuple[List[Any], List[Any]]:
+    """``(warnings, notices)``, each in its own order.
+
+    A notice has the pre-scan prefix and severity ``warning``, ``info`` or none
+    at all. Any other severity stays a warning: ``error`` counts as a blocker.
+    """
+    warnings: List[Any] = []
+    notices: List[Any] = []
+    for finding in advisory:
+        notice = (
+            isinstance(finding, dict)
+            and str(finding.get("message", "")).startswith(PRESCAN_NOTICE_PREFIX)
+            and ("severity" not in finding or finding["severity"] in ("warning", "info"))
+        )
+        (notices if notice else warnings).append(finding)
+    return warnings, notices
+
+
+def _notice_places(notices: List[Any]) -> Dict[str, List[int]]:
+    """Per named file its line numbers; ``""`` collects the notices without a path."""
+    places: Dict[str, set] = {}
+    for finding in notices:
+        path = " ".join(str(finding.get("file_path") or finding.get("file") or "").split())
+        line = finding.get("line")
+        lines = places.setdefault(path, set())
+        if type(line) is int and line > 0:
+            lines.add(line)
+    return {path: sorted(places[path]) for path in sorted(places)}
+
+
+def advisory_record_fields(advisory: List[Any]) -> Dict[str, Any]:
+    """The result record's advisory fields: every finding, warnings before notices."""
+    warnings, notices = split_prescan_notices(advisory)
+    fields: Dict[str, Any] = {"advisory_findings": warnings + notices}
+    if notices:
+        files = [path for path in _notice_places(notices) if path]
+        fields["prescan_notices"] = {"count": len(notices), "files": files}
+    return fields
+
+
+def notice_section(notices: List[Any]) -> List[str]:
+    """The report's ``### Pre-scan notices`` lines: one bullet for all of them."""
+    places = "; ".join(
+        (path or "no file named") + (":" + ", ".join(map(str, lines)) if lines else "")
+        for path, lines in _notice_places(notices).items()
+    )
+    bullet = f"- {len(notices)} pre-scan notice(s) at {places}. Full messages: the result record and the raw gate output."
+    return ["", "### Pre-scan notices", "", bullet]
+
+
 def parse_report_counts(text: Optional[str]) -> Optional[ReportCounts]:
     """Count ``text``'s real warnings and pre-scan notices; ``None`` when unknowable.
 
@@ -70,6 +122,10 @@ def parse_report_counts(text: Optional[str]) -> Optional[ReportCounts]:
     ``N`` is not zero) a ``### Advisory`` list of exactly ``N`` bullets. A
     report that fails any of those checks is unknown, never zero: a partially
     readable list could hide the one warning the second-seat rule waits for.
+
+    With a ``Pre-scan notices: n`` line the advisory list holds the warnings
+    only and ``n`` is the notice count; without it, the older form, where the
+    notices are advisory bullets.
     """
     section = _findings_section(text)
     if section is None:
@@ -80,8 +136,23 @@ def parse_report_counts(text: Optional[str]) -> Optional[ReportCounts]:
     bullets = _advisory_bullets(section)
     if len(bullets) != declared:
         return None
+    declared_notices = _NOTICE_LINE_RE.findall(section)
+    notice_lists = _NOTICE_SECTION_RE.findall(section)
+    if declared_notices or notice_lists:
+        return _split_form_counts(len(bullets), declared_notices, notice_lists)
     notices = sum(1 for message in bullets if message.startswith(PRESCAN_NOTICE_PREFIX))
     return ReportCounts(warnings=len(bullets) - notices, notices=notices)
+
+
+def _split_form_counts(warnings: int, declared: List[str], lists: List[str]) -> Optional[ReportCounts]:
+    """Counts of the split form; ``None`` unless one line, one section and one bullet agree."""
+    if len(declared) != 1 or len(lists) != 1 or not re.fullmatch(r"[ \t]*[1-9]\d*[ \t]*", declared[0]):
+        return None
+    notices = int(declared[0])
+    bullets = _ADVISORY_BULLET_RE.findall(lists[0])
+    if len(bullets) != 1 or not bullets[0].startswith(f"{notices} pre-scan notice(s) "):
+        return None
+    return ReportCounts(warnings=warnings, notices=notices)
 
 
 def counts_from_report(report_path: Any) -> Optional[ReportCounts]:

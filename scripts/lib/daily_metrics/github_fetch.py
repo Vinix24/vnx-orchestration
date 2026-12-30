@@ -22,6 +22,9 @@ MAX_DEPTH = 6
 GH_TIMEOUT_SECONDS = 60
 BASE_FIELDS = ("number", "createdAt", "mergedAt", "headRefOid")
 GH_FAILED, ROW_OUTSIDE_RANGE = "gh_failed", "row_outside_range"
+# gh 2.97+ refuses an answer with escape sequences (a job log) without this flag; an older gh
+# does not know it. scripts/ci/xdist_parity_history.py imports both names.
+ESCAPE_FLAG, UNKNOWN_FLAG = "--allow-escape-sequences", "unknown flag"
 
 log = logging.getLogger(__name__)
 
@@ -173,6 +176,8 @@ def fetch_merged(
 class RunReadFailure(ValueError):
     """A named, blocking Actions read failure; never an empty population."""
 
+    detail = ""  # the stderr of the ``gh`` call that failed, unscreened
+
 
 class RunReader:
     """One project/night budget, including discovery, pagination and any retries."""
@@ -183,6 +188,7 @@ class RunReader:
         self.root, self.maximum = root, maximum
         self.runner, self.calls, self.stopped = runner or _default_runner, 0, None
         self.binary_runner = runner or _binary_runner
+        self.escape_flag = True  # False once ``gh`` said it does not know the flag
 
     def _call(self, runner, args, reserve):
         """One budgeted ``gh`` call; returns stdout only on a positive zero exit."""
@@ -198,17 +204,37 @@ class RunReader:
         except Exception as exc:
             raise RunReadFailure("source_missing") from exc
         if type(code) is not int or code != 0:
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", "replace")
             if isinstance(stderr, str) and any(s in stderr.lower() for s in ("rate limit", "http 429")):
                 self.stopped = "rate_limited"
-            raise RunReadFailure(self.stopped or "source_missing")
+            failure = RunReadFailure(self.stopped or "source_missing")
+            failure.detail = stderr if isinstance(stderr, str) else ""
+            raise failure
         return stdout
+
+    def rerun(self, run_id):
+        """Start the whole run again on the same budget; a refusal raises ``RunReadFailure``."""
+        self._call(self.runner, ["run", "rerun", str(run_id)], 0)
 
     def download(self, endpoint):
         """The raw bytes of an artifact zip, on the same budget as every other call."""
-        data = self._call(self.binary_runner, ["api", endpoint], 0)
+        data = self._api_bytes(endpoint)
         if not isinstance(data, bytes) or not data:
             raise RunReadFailure("source_invalid")
         return data
+
+    def _api_bytes(self, endpoint):
+        """``gh api`` with the escape flag, and once without it for a ``gh`` that does not know it."""
+        # The flag goes last, so the endpoint stays the argument after ``api``.
+        if self.escape_flag:
+            try:
+                return self._call(self.binary_runner, ["api", endpoint, ESCAPE_FLAG], 0)
+            except RunReadFailure as exc:
+                if UNKNOWN_FLAG not in exc.detail:
+                    raise
+                self.escape_flag = False
+        return self._call(self.binary_runner, ["api", endpoint], 0)
 
     def read(self, args, *, reserve=0):
         stdout = self._call(self.runner, args, reserve)

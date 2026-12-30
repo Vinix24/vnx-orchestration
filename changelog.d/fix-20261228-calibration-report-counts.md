@@ -1,0 +1,1 @@
+- The weekly calibration report counts every contradiction once: re-anchored rounds are skipped, refused runs after a re-ask are counted, lost lines are named (OI-3757).

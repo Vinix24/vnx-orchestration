@@ -10,6 +10,7 @@ import json
 import argparse
 import os
 import plistlib
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -21,8 +22,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from coordination_db import init_schema
+from dispatch_start import ATTEMPT_UNREADABLE, read_attempt_state
 from vnx_init import (
     PASS, SKIP, FAIL,
+    init_runtime_db,
     StepResult,
     ensure_runtime_layout,
     write_profiles,
@@ -179,8 +183,9 @@ def test_daily_metrics_preparation_refuses_symlink(daily_metrics_init, relative,
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def vnx_env(tmp_path):
+def vnx_env(tmp_path, monkeypatch):
     """Create a minimal VNX project structure with paths dict."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     project_root = tmp_path / "project"
     project_root.mkdir()
     vnx_home = tmp_path / "vnx-system"
@@ -603,6 +608,110 @@ class TestInitDb:
         schema.unlink()
         result = init_db(vnx_env)
         assert result.status == SKIP
+
+
+# ---------------------------------------------------------------------------
+# Runtime database (OI-3809)
+# ---------------------------------------------------------------------------
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def real_paths(vnx_env, tmp_path, monkeypatch):
+    """An empty project driven by this checkout's bin/vnx, all state under tmp_path."""
+    for key in [k for k in os.environ if k.startswith("VNX_") or k == "PROJECT_ROOT"]:
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("VNX_DATA_HOME", str(tmp_path / "data-home"))
+    # Without it bin/vnx takes this checkout as the project and patches files here.
+    monkeypatch.setenv("VNX_PROJECT_ROOT", vnx_env["PROJECT_ROOT"])
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data-home" / "project"
+    paths = {**vnx_env, "VNX_HOME": str(REPO), "VNX_CANONICAL_ROOT": str(tmp_path),
+             "VNX_INTELLIGENCE_DIR": str(tmp_path / "intelligence"), "VNX_DATA_DIR": str(data)}
+    for key, name in (("STATE", "state"), ("DISPATCH", "dispatches"), ("LOGS", "logs"),
+                      ("PIDS", "pids"), ("LOCKS", "locks"), ("REPORTS", "unified_reports"),
+                      ("DB", "database")):
+        paths[f"VNX_{key}_DIR"] = str(data / name)
+    return paths
+
+
+def _stand_in_vnx(paths: dict) -> Path:
+    """A bin/vnx that records its arguments, ends with 0 and writes no database."""
+    binary = Path(paths["VNX_HOME"]) / "bin" / "vnx"
+    binary.parent.mkdir()
+    calls = binary.parent / "calls"
+    binary.write_text(f'#!/usr/bin/env bash\necho "$@" >> "{calls}"\n')
+    binary.chmod(0o755)
+    return calls
+
+
+def _runtime_store(paths: dict, columns: str) -> Path:
+    db = Path(paths["VNX_STATE_DIR"]) / "runtime_coordination.db"
+    db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(str(db))
+    conn.execute(f"CREATE TABLE dispatches ({columns})")
+    conn.close()
+    return db
+
+
+class TestInitRuntimeDb:
+    @pytest.mark.parametrize("starter", [False, True])
+    def test_new_project_can_start_a_dispatch(self, real_paths, starter):
+        results = run_init(real_paths, skip_hooks=True, starter=starter)
+
+        step = next((r for r in results if r.name == "runtime-db"), None)
+        assert step is not None and step.status == PASS, step
+        names = [r.name for r in results]
+        assert names.index("runtime-db") == names.index("init-db") + 1
+        db = Path(real_paths["VNX_STATE_DIR"]) / "runtime_coordination.db"
+        conn = sqlite3.connect(str(db))
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(dispatches)")}
+        conn.close()
+        assert "project_id" in columns
+        state = read_attempt_state(real_paths["VNX_STATE_DIR"], "project", "dlv-new")
+        assert state.status != ATTEMPT_UNREADABLE, state.detail
+
+    def test_base_schema_alone_is_unreadable(self, tmp_path):
+        init_schema(tmp_path / "state")
+        state = read_attempt_state(tmp_path / "state", "project", "dlv-new")
+        assert state.status == ATTEMPT_UNREADABLE
+
+    def test_present_store_runs_no_command(self, vnx_env):
+        calls = _stand_in_vnx(vnx_env)
+        _runtime_store(vnx_env, "dispatch_id TEXT, project_id TEXT")
+        assert init_runtime_db(vnx_env).status == SKIP
+        assert not calls.exists()
+
+    def test_store_without_project_id_is_left_alone(self, vnx_env):
+        calls = _stand_in_vnx(vnx_env)
+        db = _runtime_store(vnx_env, "dispatch_id TEXT")
+        before = db.read_bytes()
+        results = run_init(vnx_env, skip_hooks=True)
+        assert results[-1].name == "runtime-db" and results[-1].status == FAIL
+        assert "repair with: vnx migrate" in results[-1].message
+        assert db.read_bytes() == before
+        assert "migrate" not in (calls.read_text() if calls.exists() else "")
+
+    def test_unreadable_store_is_a_failure(self, vnx_env):
+        calls = _stand_in_vnx(vnx_env)
+        db = _runtime_store(vnx_env, "project_id TEXT")
+        db.write_bytes(b"not a sqlite database")
+        result = init_runtime_db(vnx_env)
+        assert result.status == FAIL and "cannot read" in result.message
+        assert not calls.exists()
+
+    def test_no_vnx_binary_is_a_skip(self, vnx_env):
+        result = init_runtime_db(vnx_env)
+        assert result.status == SKIP and "vnx binary" in result.message
+
+    def test_command_that_writes_nothing_is_a_failure(self, vnx_env):
+        calls = _stand_in_vnx(vnx_env)
+        result = init_runtime_db(vnx_env)
+        assert result.status == FAIL
+        assert str(Path(vnx_env["VNX_STATE_DIR"]) / "runtime_coordination.db") in result.message
+        assert "repair with: vnx migrate" in result.message
+        assert calls.read_text() == f"migrate --project-dir {vnx_env['PROJECT_ROOT']}\n"
 
 
 # ---------------------------------------------------------------------------

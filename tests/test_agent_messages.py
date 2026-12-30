@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -496,7 +497,9 @@ def test_the_real_read_policy_closes_opens_and_scans(world):
     """MSG-2c and MSG-2d as they are merged: no rule is closed, a row opens, a malformed key is unreadable."""
     (world.fakes / "agent_message_read_policy.py").unlink()
     world.forget("agent_message_read_policy")
-    mid = world.send().message_id
+    put(world.box, listener(B, "s-beta", am.read_fold(world.box).line_count + 1, "released"))
+    mid = world.send().message_id  # nobody holds the role, so the message is written and waits
+    put(world.box, listener(B, "s-beta", am.read_fold(world.box).line_count + 1))
     refused("secret_detected", lambda: world.send("k2", body="sk-" + "a" * 20))
     refused("provider_closed", lambda: world.ack(mid))
     assert am.inbox(world.box, cwd=world.at("beta")) == ({"message_id": mid, "from_role": A, "reason": "provider_closed"},)
@@ -508,6 +511,47 @@ def test_the_real_read_policy_closes_opens_and_scans(world):
         {"provider": "claude", "classes": ["own"], "projects": ["alpha"], "decision": "B-20261222-0a1b2c3d"}]}))
     assert am.show(world.box, mid, cwd=world.at("beta"))["body"] == "hello" and world.ack(mid).state == "taken"
     assert Path(sys.modules["agent_message_read_policy"].__file__).parent == LIB
+
+
+@pytest.mark.parametrize("account, code", [("vnx", "provider_closed"), ("sm", "account_crosses")])
+def test_send_says_at_once_that_the_holder_cannot_read(world, account, code):
+    """OI-3824: the reason of the read check goes to the sender and the ledger gets no line."""
+    (world.fakes / "agent_message_read_policy.py").unlink()
+    world.forget("agent_message_read_policy")
+    world.fake("agent_message_roles", FAKES["agent_message_roles"].replace('{"vnx"}', '{"vnx", "sm"}'))
+    count = am.read_fold(world.box).line_count
+    put(world.box, {**listener(B, "s-beta", count + 1), "account": account})
+    before = ledger(world.box)
+    error = refused(code, lambda: world.send(body="only for beta"))
+    assert error.detail == "the receiver cannot read this message now" and ledger(world.box) == before
+    put(world.box, listener(B, "s-beta", count + 2, "released"))
+    assert world.send(body="only for beta").state == "new"
+
+
+@pytest.mark.parametrize("damage", ["ledger", "lock", "receiver"])
+def test_a_sendmessage_is_refused_only_when_the_send_can_go(world, monkeypatch, damage):
+    """OI-3823: a ledger or lock that cannot be written, or a receiver that may not read, refuses nothing."""
+    monkeypatch.setenv("VNX_MSG_REFUSE_SENDMESSAGE", "1")
+
+    def asked():
+        fold = am.read_fold(world.box)
+        book = importlib.import_module("agent_message_roles").load_roles()
+        return am.refuses_sendmessage(world.box, fold, book, A, B, now=NOW)
+    assert asked() is True
+    if damage == "receiver":
+        world.fake("agent_message_read_policy",
+                   FAKES["agent_message_read_policy"] + "\ndef check_read(*a, **k): return 'provider_closed'\n")
+    else:
+        closed, real = world.box / (am.LEDGER if damage == "ledger" else am.LOCK), os.access
+        if damage == "ledger":
+            closed.chmod(0o400)  # the lock keeps its bits: the reads before the question need it
+
+        def access(path, mode, **kwargs):  # root may write everything, so the answer is given here
+            if Path(path) == closed and mode & os.W_OK:
+                return False
+            return real(path, mode, **kwargs)
+        monkeypatch.setattr(os, "access", access)
+    assert asked() is False
 
 
 def test_update_asks_the_read_policy_again(world):
@@ -686,6 +730,40 @@ def test_the_switch_off_writes_nothing_and_an_old_sweep_blocks_only_the_first_wr
     assert am.status(world.box, now=NOW)["errors"] == []
 
 
+def test_status_counts_the_refusals_of_the_last_24_hours(world):
+    def count():
+        told = am.status(world.box, now=NOW)
+        return told["sendmessage_refused_24h"], told["errors"]
+
+    world.send()
+    assert count() == (0, [])
+    for hours in (25, 2, 0):
+        am.record_refusal(world.box, "alpha/t0", "beta/t0", now=NOW - timedelta(hours=hours))
+    assert count() == (2, [])
+    path = world.box / "sendmessage-refusals.ndjson"
+    sound = path.read_bytes()
+    for damage in (b"{\n", b"[]\n", b'{"schema":"other/1"}\n', b'{"schema":"sendmessage_refusal/1","ts":null}\n', b"{"):
+        path.write_bytes(sound + damage)
+        assert count() == (None, []), damage
+    old, fresh = sound.split(b"\n", 1)
+    path.write_bytes(b"{\n" + sound)
+    assert count() == (2, [])
+    path.write_bytes(old + b"\n{\n" + fresh)
+    assert count() == (None, [])
+    path.unlink()
+    path.mkdir()
+    assert count() == (None, [])
+
+
+def test_two_writers_of_refusals_lose_no_line(world, monkeypatch):
+    monkeypatch.setattr(am, "REFUSAL_WAIT_S", 30.0)  # the count is under test, not the speed of this disk
+    world.send()
+
+    with ThreadPoolExecutor(2) as pool:  # ``list`` raises what a writer raised
+        list(pool.map(lambda _: [am.record_refusal(world.box, A, B, now=NOW) for _ in range(20)], range(2)))
+    assert am.refused_last_24h(world.box, NOW) == 40
+
+
 CONTRACT_MODULES = ("agent_message_roles", "agent_message_policy", "agent_message_read_policy",
                     "agent_message_bell", "agent_message_sweep")
 MERGED = [m for m in CONTRACT_MODULES if (LIB / f"{m}.py").exists()]  # of this checkout, not of another one on the path
@@ -698,3 +776,127 @@ def test_the_real_module_has_the_functions_of_the_contract(module):
              "agent_message_policy": ("effective_class", "check_send"), "agent_message_sweep": ("sweep", "runner_is_fresh"),
              "agent_message_read_policy": ("check_read", "scan_secret"), "agent_message_bell": ("ring",)}[module]
     assert all(callable(getattr(importlib.import_module(module), name)) for name in names)
+
+
+@pytest.mark.parametrize("event,name,limit", [
+    ("sent", "body", 4096), ("sent", "ref", 512), ("transition", "note", 1024), ("sweep", "runner", 64),
+    ("sent", "idempotency_key", 128)])
+def test_a_text_field_at_its_limit_passes_and_one_byte_more_names_it(event, name, limit):
+    wide = "k" if name == "idempotency_key" else "é"  # a key is ASCII; the others count two bytes a letter
+    fits = wide * (limit // len(wide.encode()))
+    am._check_fields(event, **{name: fits})
+    with pytest.raises(am.Refused) as caught:
+        am._check_fields(event, **{name: fits + "x"})
+    assert str(caught.value) == f"field_invalid {name} is too long: {limit + 1} bytes, the limit is {limit}"
+
+
+def test_a_line_with_a_long_text_is_refused_by_name_and_size_without_the_text(box):
+    with pytest.raises(am.Refused) as caught:
+        put(box, sent(body="z" * 4097))
+    assert str(caught.value) == "field_invalid sent: body is too long: 4097 bytes, the limit is 4096"
+
+
+def real_policy(world):
+    """The real ``effective_class`` with a boundary that has one client folder."""
+    boundary = world.root / "boundary.json"
+    boundary.write_text(json.dumps({"version": 1, "client_roots": [str(world.root / "clients")],
+                                    "personal_roots": [str(world.root / "personal")]}))
+    (world.fakes / "agent_message_policy.py").write_text((LIB / "agent_message_policy.py").read_text())
+    world.forget("agent_message_policy")
+    world.patch.setattr(importlib.import_module("content_class"), "default_boundary_path", lambda: boundary)
+    world.patch.setenv("HOME", str(world.root))  # the role folders are the operator's own
+
+
+def test_class_unknown_names_the_unknown_words_to_the_sender_only(world):
+    real_policy(world)
+    own = str(world.root / "alpha" / "a.py")
+    message = str(refused("class_unknown", lambda: world.send(body=f"see /nowhere/x and {own} or /nowhere/y")))
+    assert "'/nowhere/x', '/nowhere/y'." in message and own not in message and "--ref" in message
+    line = json.loads(ledger(world.box).splitlines()[-1])
+    assert line["reason"] == "class_unknown" and b"nowhere" not in ledger(world.box)
+
+
+def test_class_unknown_names_five_words_each_cut_at_sixty(world):
+    real_policy(world)
+    long = "/nowhere/" + "a" * 191
+    body = " ".join([long, *(f"/nowhere/{n}" for n in range(2, 7))])
+    message = str(refused("class_unknown", lambda: world.send(body=body)))
+    assert repr(long[:60]) in message and long[:61] not in message
+    assert "/nowhere/5'" in message and "/nowhere/6" not in message
+
+
+@pytest.mark.parametrize("data_class, body", [("own", "{client}/x.md /nowhere/x"), ("client", "/nowhere/x"),
+                                              ("own", "/nowhere/a\0b")])
+def test_no_word_is_named_beside_a_client_word_class_or_nul(world, data_class, body):
+    real_policy(world)
+    body = body.format(client=world.root / "clients")
+    message = str(refused("class_unknown", lambda: world.send(data_class=data_class, body=body)))
+    assert "no single word" in message and "nowhere" not in message and "clients" not in message
+
+
+def test_a_word_search_that_fails_keeps_the_refusal(world):
+    world.fake("agent_message_policy", "def names_restricted(sender_dir, texts):\n    return False\n"
+               "def effective_class(declared, sender_dir, texts):\n"
+               "    if len(texts) == 1: raise OSError('x')\n    return 'class_unknown' if texts else 'own'\n")
+    message = str(refused("class_unknown", lambda: world.send(body="/nowhere/x", ref="r")))
+    assert "no single word" in message and "nowhere" not in message
+
+
+@pytest.mark.parametrize("joint", [",", ":", ";"])
+@pytest.mark.parametrize("folder", ["clients", "personal"])
+@pytest.mark.parametrize("unknown_first", [True, False])
+def test_a_word_that_also_holds_a_restricted_path_is_not_named(world, joint, folder, unknown_first):
+    real_policy(world)
+    paths = ["/nowhere/x", str(world.root / folder / "acme" / "x.md")]
+    body = joint.join(paths if unknown_first else paths[::-1])
+    message = str(refused("class_unknown", lambda: world.send(body=body)))
+    assert "no single word" in message
+    assert not any(part in message for part in ("nowhere", "acme", folder))
+    line = json.loads(ledger(world.box).splitlines()[-1])
+    assert line["reason"] == "class_unknown"
+    assert not any(part.encode() in ledger(world.box) for part in ("nowhere", "acme"))
+
+
+@pytest.mark.parametrize("broken", ["boundary", "classification"])
+def test_names_restricted_is_true_when_it_cannot_settle(world, broken):
+    real_policy(world)
+    policy = importlib.import_module("agent_message_policy")
+    sender = world.root / "alpha"
+    assert policy.names_restricted(sender, ["/nowhere/x"]) is False
+    if broken == "boundary":
+        (world.root / "boundary.json").write_text("{")
+    else:
+        world.patch.setattr(policy, "_classes", lambda *args: {}["gone"])
+    assert policy.names_restricted(sender, ["/nowhere/x"]) is True
+    assert am._unknown_words("own", sender, ["/nowhere/x"]) == []
+
+
+def test_a_refused_note_names_its_unknown_word(world):
+    mid = world.send().message_id
+    world.ack(mid)
+    real_policy(world)
+    assert "'/nowhere/x'." in str(refused("class_unknown", lambda: world.update(mid, "done", note="see /nowhere/x")))
+    assert b"nowhere" not in ledger(world.box)
+
+
+def test_status_gives_the_open_work_per_role_from_the_last_change_of_state(world):
+    box = world.box
+
+    def at(hours, line):
+        am.transact(box, lambda _: [line], now=NOW - timedelta(hours=hours))
+
+    for ident, state in (("k1", "taken"), ("k2", "waiting"), ("k3", "new"), ("k4", "done")):
+        first = sent(ident)
+        at(9, first)
+        previous = "new"
+        for hours, to in zip((3, 2), OPEN_STATES[state]):
+            at(hours, moved(first["message_id"], previous, to))
+            previous = to
+    told = am.status(box, now=NOW)
+    assert told["open_by_role"] == {B: {"counts": {"taken": 1, "waiting": 1}, "oldest_age_s": 3 * 3600}}
+    assert told["counts"]["new"] == 1 and {m["age_s"] for m in told["messages"]} == {9 * 3600}
+    path = box / am.LEDGER
+    damaged = '{"message_id":"%s","event":"transition"}\n' % sent("k1")["message_id"]
+    path.write_bytes(path.read_bytes() + damaged.encode())
+    assert am.status(box, now=NOW)["open_by_role"] == {
+        B: {"counts": {"unknown": 1, "waiting": 1}, "oldest_age_s": None}}

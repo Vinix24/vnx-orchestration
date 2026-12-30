@@ -9,16 +9,24 @@ project, in order. `<project>` is the project id.
 
 - The lane's close removes the dir it created and marked as its own, after report and receipt
   (SV-4b, `7e5e689f9`, #3401; `close_dispatch_tmp` in `scripts/lib/worktree_location.py`, called
-  from `scripts/lib/dispatch_envelope.py` and `scripts/lib/claude_gate_lane.py`).
+  from `scripts/lib/dispatch_envelope.py`, `scripts/lib/provider_dispatch.py`,
+  `scripts/lib/claude_gate_lane.py` and, for a claude panel seat, `scripts/lib/plan_gate_panel.py`).
+- When the panel kills a provider lane child (timeout), the child's close never runs. The parent
+  that reaps the child's worktree removes the dir too (OI-3796); a tree that is kept, skipped or
+  unresolved keeps it.
 - A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
   The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
   `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.
-- The sandbox gives a claude spawn's tool commands `TMPDIR=/tmp/claude-<uid>`, whatever the lane
-  passes (measured 2026-12-11); neither of the two above removes that dir. `CLAUDE_CODE_TMPDIR`
+  One run removes the worktree and the dir of a crashed dispatch without a receipt (OI-3740); a
+  preserved dirty worktree keeps that dir, and so does a process record that is already gone.
+- The sandbox gives a claude spawn's tool commands `TMPDIR=/tmp/claude-<uid>`; neither of the two
+  above removes that dir. The lane moves that `TMPDIR` to the dispatch TMPDIR with a small file,
+  `<state dir>/claude_env/<dispatch-id>.sh`, passed as `CLAUDE_ENV_FILE` (OI-3506); the lane's close
+  removes the file, and one that stays after a crash does no harm. `CLAUDE_CODE_TMPDIR`
   moves Claude Code's own temp dir into the dispatch TMPDIR, and `PYTEST_DEBUG_TEMPROOT` moves
   pytest's `tmp_path` trees there, which were the bulk of `/tmp/claude-<uid>` (18 GB on 2026-12-11).
-  Other temp files of tool commands still land in `/tmp/claude-<uid>`. A claude builder (SV-4d) and
-  a claude gate seat (SV-4e) get both keys; a panel seat with an explicit write list gets neither.
+  A claude builder (SV-4d) and a claude gate seat (SV-4e) get all three; a panel seat with an
+  explicit write list gets none.
 
 ## 1. Preconditions
 
@@ -107,7 +115,8 @@ honoured:
 2. Run one review gate. While it runs, its worktree shows under the same root.
 3. While the dispatch runs, `/Volumes/Werkruimte/tmp/<project>/<dispatch-id>` exists.
 4. After its report and receipt, the lane's close has removed the directory. After a crash,
-   `orphan_sweep` removes it (see "What removes a per-dispatch TMPDIR").
+   `orphan_sweep` can remove it (see "What removes a per-dispatch TMPDIR"), but it does not run by
+   itself: somebody has to start `scripts/orphan_sweep.py`.
 5. Before the nightly run, list the dispatch worktrees on the volume:
    `git -C <repo> worktree list | grep <volume worktree root>`. After the run, every one of them is
    named in the last run of `/tmp/vnx-cleanup-reviewed-worktrees-<project>.log` (launchd appends each
@@ -154,6 +163,11 @@ and cleaners still find them and drain them in place. A root that is or contains
 refuses. One unusable claim file does not stop discovery; it is listed and its worktree stays
 protected (SV-3d). Once a root holds no worktree and no claim it drops out; `vnx doctor`, row
 `worktrees:roots`, shows when.
+
+Dispatch teardown follows the `worktree_path` in the dispatch claim when the root of now gives
+another path (OI-3738). Outside that root, `delete_refusal` must allow the delete and the folder
+must be named `dispatch-<id>`; otherwise the tree and the claim stay, with one warning. The same
+holds when the folder that held the tree cannot be read (volume not mounted).
 
 **Never use `mv` or `git worktree move` across the volume boundary.** Existing worktrees drain in
 place.

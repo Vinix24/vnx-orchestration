@@ -195,3 +195,15 @@ def test_normal_store_still_compresses(store):
     plain = _plain(store, "old", b'{"a":1}\n' * 20)
     assert cli.main(["--project-id", "demo", "--apply"]) == 0
     assert not plain.exists() and plain.with_name("old.ndjson.gz").exists()
+
+
+def test_a_failed_file_is_named_and_exits_1(store, monkeypatch, capsys):
+    plain = _plain(store, "a", b"x\n")
+
+    def denied(path, free_space):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(cli.eac, "_settle", denied)
+    assert cli.main(["--project-id", "demo", "--apply", "--json"]) == 1
+    (row,) = json.loads(capsys.readouterr().out)["files"]
+    assert (row["path"], row["outcome"], row["reason"]) == (str(plain), "failed", "PermissionError: Permission denied")

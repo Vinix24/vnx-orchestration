@@ -201,6 +201,40 @@ class TestSampleIsDeterministic:
         assert _decision(head_sha=HEAD).signals == ()
 
 
+BOTH_OFF = ("sample", "real_warning")
+
+
+class TestSwitchedOffSignals:
+    @pytest.mark.parametrize("overrides,off", [
+        ({"head_sha": SAMPLE_HEAD}, ("sample",)),
+        ({"real_warning_count": 1}, ("real_warning",)),
+        ({"head_sha": SAMPLE_HEAD, "real_warning_count": 1}, ("real_warning", "sample")),
+    ])
+    def test_a_switched_off_signal_asks_seat_one_only(self, overrides, off):
+        decision = rse.seats_for_signals(_input(**overrides), BOTH_OFF)
+        assert (decision.seats, decision.signals, decision.switched_off) == (("codex_gate",), (), off)
+
+    @pytest.mark.parametrize("name,overrides", [
+        ("security_path", {"risk_class": "high", "risk_paths": (("scripts/lib/auth_store.py", "security"),)}),
+        ("schema", {"risk_class": "high", "risk_paths": (("schemas/report.sql", "schema"),)}),
+        ("irreversible", {"irreversible": True}),
+        ("caller_escalation", {"caller_escalated": True}),
+    ])
+    def test_a_risk_signal_cannot_be_switched_off(self, name, overrides):
+        decision = rse.seats_for_signals(
+            _input(real_warning_count=1, **overrides), BOTH_OFF + (name,))
+        assert (decision.seats, decision.signals, decision.switched_off) == (STACK, (name,), ("real_warning",))
+
+    @pytest.mark.parametrize("field,value", [
+        ("seat1_outcome", "unknown"), ("seat1_outcome", "fail"), ("seat1_reviewer", "unknown"),
+        ("seat1_takeover_from", "unknown"), ("seat1_takeover_from", "kimi_gate"),
+        ("real_warning_count", None), ("prescan_count", None), ("risk_class", "unknown"),
+        ("path_signal", "unknown"), ("irreversible", None), ("head_sha", "unknown"),
+    ])
+    def test_every_fail_closed_case_still_asks_every_seat(self, field, value):
+        assert rse.seats_for_signals(_input(**{field: value}), BOTH_OFF).seats == STACK
+
+
 # ---------------------------------------------------------------------------
 # The door: a real store, a real seat evaluation, a shadow record
 # ---------------------------------------------------------------------------
@@ -502,3 +536,18 @@ def test_the_pr_merged_receipt_carries_the_shadow_record(store, monkeypatch):
     # The merge record still owns the decision, unchanged.
     assert receipt["review_seats"]["rule"] == "first_seat_or_every_seat_by_risk"
     assert receipt["review_seats"]["seats"] == ["codex_gate"]
+
+
+@pytest.mark.parametrize("off", [(), ("sample", "real_warning")])
+def test_a_path_the_project_lists_asks_the_second_seat(tmp_path, monkeypatch, off):
+    import review_risk_class as rrc
+
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj-a")
+    monkeypatch.setenv("VNX_REVIEW_HIGH_RISK_PATHS", "src/billing/")
+    risk = rrc.derive_risk_class(rrc.DiffReading(("src/billing/charge.py",), merge_base="a" * 40))
+    decision = rse.seats_for_signals(
+        _input(risk_class=risk.risk_class, risk_paths=risk.deciding, head_sha=SAMPLE_HEAD), off,
+    )
+    assert "security_path" in decision.signals
+    assert decision.seats == STACK

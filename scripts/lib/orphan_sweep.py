@@ -44,7 +44,10 @@ references stay stable.)
    receipt and the dir is older than 24 h (an unread receipt ledger keeps every dir);
    ``worktree_location.tmp_removal_refusal`` returns nothing (owner proven, inside the root,
    no symlink, no live, unknown or unmeasurable process group; without an end receipt also a
-   process record whose groups are all dead). The decision and its evidence are appended to
+   process record whose groups are all dead). The reap of kind 2 removes that record, so it
+   first notes the dispatches whose recorded groups are all dead (read before any kill); kind 4
+   accepts that note, and one run removes both. Without an end receipt a dirty worktree that
+   kind 2 preserves keeps the dir too. A record already gone keeps the dir. The decision and its evidence are appended to
    the register as ``dispatch_tmp_removed`` BEFORE the removal (ADR-005); a failed append keeps
    the dir. Every removal and every keep lands in ``tmp_removed`` / ``tmp_kept``.
 
@@ -128,6 +131,7 @@ class OrphanSweepResult:
     active_v3: dict = field(default_factory=dict)  # kind 3's v3 counts (ADR-045 §7)
     tmp_removed: list = field(default_factory=list)  # kind 4, one evidence dict per dir
     tmp_kept: list = field(default_factory=list)
+    dead_before_reap: set = field(default_factory=set)  # kind 2's proof for kind 4
     errors: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -425,14 +429,28 @@ def _log_sweep_summary(result: "OrphanSweepResult") -> None:
     )
 
 
-def _guarded_reap(reap, repo_root: Path):
-    """``reap`` that first re-runs the SV-3b location checks, right before the removal."""
+def _proven_dead(dispatch_id: str, repo_root: Path) -> bool:
+    """True only when the process record holds at least one group and every group is dead."""
+    from dispatch_process_registry import live_process_groups
+    try:
+        report = live_process_groups(dispatch_id, repo_root=repo_root)
+    except OSError as exc:  # vnx-silent-except: no proof, so kind 4 keeps the dir; reason logged
+        logger.warning("orphan_sweep: process record of %s unread: %s", dispatch_id, exc)
+        return False
+    return not report and bool(report.dead)
+
+
+def _guarded_reap(reap, repo_root: Path, dead_before_reap: set):
+    """``reap`` behind the SV-3b location checks; notes proven-dead dispatches before it."""
     from tmux_worktree import ReapResult
 
     def reap_fn(handle, classification):
         refusal = delete_refusal(handle.path, repo_root)
         if refusal:
             return ReapResult(removed=False, errors=[f"kept: {refusal}"])
+        # OI-3740: the reap clears the process record kind 4 needs.
+        if _proven_dead(handle.dispatch_id, repo_root):
+            dead_before_reap.add(handle.dispatch_id)
         return reap(handle, classification)
 
     return reap_fn
@@ -481,7 +499,7 @@ def _sweep_orphan_worktrees(
             result=result,
             handle_cls=WorktreeHandle,
             classify=classify_path,
-            reap_fn=_guarded_reap(reap, repo_root),
+            reap_fn=_guarded_reap(reap, repo_root, result.dead_before_reap),
             protected=protected,
             register_known_ids=register_known_ids,
             register_completed_ids=register_completed_ids,
@@ -620,7 +638,8 @@ def _sweep_dispatch_tmp(root: Path, project_id: str, state_dir: Optional[Path], 
 
 
 def _tmp_decide(entry: Path, tmp_root: Path, root: Path, receipts: "Optional[dict]",
-                unread: "Optional[str]", ev: dict, *, project_id: str, protected: "set[str]") -> None:
+                unread: "Optional[str]", ev: dict, *, project_id: str, protected: "set[str]",
+                result: "OrphanSweepResult") -> None:
     """Fill *ev* with the removal evidence, or raise :class:`_TmpKept` naming the condition that fails."""
     import time
     import worktree_location
@@ -634,8 +653,11 @@ def _tmp_decide(entry: Path, tmp_root: Path, root: Path, receipts: "Optional[dic
     if ev["end"] is None:
         raise _TmpKept(why)
     with_record = ev["end"] != "end_receipt"
-    refusal = worktree_location.tmp_removal_refusal(entry, tmp_root, did, project_id=project_id,
-                                                    repo_root=root, require_process_record=with_record)
+    if with_record and any(Path(p).name == f"dispatch-{did}" for p in result.worktrees_preserved):
+        raise _TmpKept("no end receipt and its dirty worktree is kept")
+    refusal = worktree_location.tmp_removal_refusal(
+        entry, tmp_root, did, project_id=project_id, repo_root=root,
+        require_process_record=with_record and did not in result.dead_before_reap)
     if refusal:
         raise _TmpKept(refusal)
     ev.update(inside_tmp_root=True, owner=project_id,
@@ -650,7 +672,8 @@ def _sweep_tmp_entry(entry: Path, tmp_root: Path, root: Path, receipts: "Optiona
     import dispatch_register
     ev = {"path": str(entry), "dispatch_id": entry.name, "symlink": entry.is_symlink(), "dry_run": dry_run}
     try:
-        _tmp_decide(entry, tmp_root, root, receipts, unread, ev, project_id=project_id, protected=protected)
+        _tmp_decide(entry, tmp_root, root, receipts, unread, ev, project_id=project_id, protected=protected,
+                    result=result)
         if not dry_run:
             if not dispatch_register.append_event("dispatch_tmp_removed", dispatch_id=entry.name,
                                                   extra=dict(ev), project_id=project_id, state_dir=state_dir):

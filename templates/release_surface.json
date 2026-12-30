@@ -1,0 +1,41 @@
+{
+ "schema": "release_surface/1",
+ "skills": {
+  "shipped": {
+   "agent-messages": ["SKILL.md"],
+   "api-developer": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "architect": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "backend-developer": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "data-analyst": ["SKILL.md", "references/_MAPPING.md", "scripts/analyze_seo_data.py", "template.md"],
+   "database-engineer": ["SKILL.md", "references/bug-taxonomy.md", "references/multi-tenant-patterns.md", "references/p4-postmortem-summary.md", "references/sqlite-fts5-gotchas.md"],
+   "debugger": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "excel-reporter": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "fabric-reference": ["SKILL.md"],
+   "featureplan-kickoff": ["SKILL.md"],
+   "frontend-developer": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "horizon": ["SKILL.md"],
+   "intelligence-engineer": ["SKILL.md", "references/dispatch-lifecycle.md", "references/intelligence-injection.md", "references/quality-intelligence-schema.md", "references/runtime-coordination-schema.md"],
+   "monitoring-specialist": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "performance-profiler": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "planner": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "pm": ["SKILL.md"],
+   "proportionality": ["SKILL.md"],
+   "python-optimizer": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "quality-engineer": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "refactor-safe": ["SKILL.md"],
+   "reviewer": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "security-engineer": ["SKILL.md", "references/_MAPPING.md", "template.md"],
+   "supabase-expert": ["SKILL.md", "references/_MAPPING.md", "scripts/analyze_database.py", "scripts/optimize_queries.sql", "template.md"],
+   "t0-orchestrator": ["SKILL.md", "references/_MAPPING.md", "references/dispatch-patterns.md", "references/example-workflows.md", "references/feature-plan.md", "references/provider-matrix.md", "scripts/dispatch_guard.sh", "scripts/intelligence.sh", "template.md"],
+   "test-engineer": ["SKILL.md", "references/_MAPPING.md", "scripts/intelligence.sh", "template.md"],
+   "vnx-manager": ["@vnx-manager.md", "SKILL.md", "references/_MAPPING.md", "template.md"]
+  },
+  "retired": {
+   "skills": [],
+   "files": {
+    "debugger": ["scripts/intelligence.sh"],
+    "t0-orchestrator": ["scripts/deliverable_review.sh", "scripts/provider_capabilities.sh", "scripts/queue_status.sh", "scripts/staging_helper.sh"]
+   }
+  }
+ }
+}

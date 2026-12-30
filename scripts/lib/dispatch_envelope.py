@@ -44,6 +44,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -94,11 +95,17 @@ from paid_lane_budget import (  # noqa: E402
     PaidLaneBudgetExceededError,
     enforce_daily_budget,
 )
+from builder_guard import BuilderGuard  # noqa: E402
+from lane_reproduction import is_verifier, release_commits, take_reproduction  # noqa: E402
+from dispatch_cancel import read_request, settle  # noqa: E402
+from nested_repository import IGNORE_NESTED, find_nested_repository
 # ADR-045 K-5: the one end line per lane exit, published BEFORE the occupancy
 # flock is released (remove_dispatch_worktree below).
 from dispatch_exit import (  # noqa: E402
+    REASON_CANCELLED,
     REASON_GOVERN_ERROR,
     REASON_PRE_SPAWN_ERROR,
+    REASON_STALLED,
     finalize_exit,
     finalize_lane_exit,
     now_utc,
@@ -132,21 +139,25 @@ def _raw_paths(plan) -> tuple:
     return tuple(dispatch_paths_raw(plan.dispatch_paths))
 
 
-def _collect_lane_report(dispatch_id, wt_path, data_dir) -> None:
+def _collect_lane_report(dispatch_id, wt_path, data_dir, attempt_started_at=None) -> None:
     if data_dir is None:
         return
     from lane_publication import collect_report  # noqa: PLC0415
     try:
-        collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir))
+        collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir),
+                       attempt_started_at=attempt_started_at)
     except Exception as exc:  # vnx-silent-except: logged; collection never blocks publication or governance
         logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
 
 
-def _append_pre_push_report(data_dir, dispatch_id, published) -> None:
+def _append_pre_push_report(data_dir, dispatch_id, published, attempt_started_at=None) -> None:
     """Show the pre-push state in the collected report (the red lines too), under its own heading."""
     path = Path(data_dir or "") / "unified_reports" / f"{dispatch_id}.md"
     if data_dir is None or not published.pre_push or not path.exists():
         return  # never create the report: a stub would stand in for the governed one
+    from governance_emit import report_predates_attempt  # noqa: PLC0415
+    if attempt_started_at is not None and report_predates_attempt(path, attempt_started_at):
+        return  # an earlier attempt's report: a write would make it look like this one's
     from atomic_io import atomic_write_text  # noqa: PLC0415
     body = "\n".join(published.pre_push_lines)
     section = f"\n\n## Pre-push check (lane)\n\npre_push: {published.pre_push}\n" + (f"\n```\n{body}\n```\n" if body else "")
@@ -157,7 +168,7 @@ def _append_pre_push_report(data_dir, dispatch_id, published) -> None:
 
 
 def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None, *,
-                  remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None):
+                  remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None, attempt_started_at=None):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
     and opens the PR; enforce_pr_exists then finds both in place (a worker that already
     pushed the same sha is not an error). Returns (result, state); state is None when the
@@ -165,7 +176,8 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
     enforce_pr_exists never runs its own, untrusted push. Only states that hold commits
     are published. Before that, whatever the worker left as ``.vnx/report/<id>.md`` and
     ``<id>.junit.xml`` is collected into the store's unified_reports (S3b), in every state."""
-    _collect_lane_report(dispatch_id, wt_path, data_dir)  # a no-op when _work_then_govern already collected it
+    _collect_lane_report(dispatch_id, wt_path, data_dir, attempt_started_at)  # a no-op when _work_then_govern already collected it
+    result.pushed = False  # nothing is pushed until the publication says so (ADR-119 decision 5)
     if state not in ("committed", "pushed"):
         return _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
                                          provider, terminal, ref), state
@@ -176,7 +188,8 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
         remote_url=remote_url, skip_pr=skip_pr,
     )
-    _append_pre_push_report(data_dir, dispatch_id, published)
+    result.pushed = published.pushed
+    _append_pre_push_report(data_dir, dispatch_id, published, attempt_started_at)
     if not published.ok:
         logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
                        dispatch_id, published.reason, published.detail)
@@ -196,6 +209,12 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         result = dataclasses.replace(
             result, completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}")
     return result, ("pushed" if published.detail != "nothing_to_publish" else state)
+
+
+def _note_later_push(result, pr_result) -> None:
+    """The own push of ``enforce_pr_exists`` (a salvage) counts too; one that broke off hides no push that landed."""
+    if pr_result.landed is True or (pr_result.landed is None and result.pushed is not True):
+        result.pushed = pr_result.landed
 
 
 def _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
@@ -228,7 +247,7 @@ def _only_untracked(wt_path) -> bool:
     import subprocess  # noqa: PLC0415
     proc = subprocess.run(
         ["git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input", "-C", str(wt_path),
-         "status", "--porcelain"], capture_output=True, text=True)
+         "status", "--porcelain", IGNORE_NESTED], capture_output=True, text=True)
     lines = proc.stdout.splitlines() if proc.returncode == 0 else []
     return bool(lines) and all(line.startswith("?? ") for line in lines)
 
@@ -255,6 +274,34 @@ def _capture_remote_url(repo_root):
         return None
 
 
+def _capture_commit_inputs(plan, project_root, wt_path, state_dir):
+    """``(inputs, write rule)`` for the commit by the lane, read before the worker; None unless codex builds."""
+    from dispatch_spec import Provider  # noqa: PLC0415
+    if plan.provider != Provider.CODEX or is_verifier(plan.role):
+        return None
+    from lane_commit import read_inputs, write_rule  # noqa: PLC0415
+    text = Path(plan.instruction_file).read_text(encoding="utf-8")
+    inputs = read_inputs(project_root=Path(project_root), wt_path=Path(wt_path), dispatch_id=plan.dispatch_id, instruction=text)
+    return inputs, write_rule(plan.role, list(_raw_paths(plan)), state_dir=state_dir)
+
+
+def _commit_builder_work(plan, result, captured, wt_path, project_root):
+    """Commit what a successful codex builder left (ADR-100); a refusal is a failed run with its reason."""
+    if captured is None or result.status != "success":
+        return result
+    from dispatch_worktree_isolation import read_worktree_base_sha  # noqa: PLC0415
+    from lane_commit import LaneCommitRefused, commit_builder_work  # noqa: PLC0415
+    try:
+        note = commit_builder_work(
+            inputs=captured[0], allowed=captured[1], project_root=Path(project_root), wt_path=Path(wt_path),
+            base_sha=read_worktree_base_sha(plan.dispatch_id, project_root=project_root)[0],
+            dispatch_id=plan.dispatch_id, provider=plan.provider.value, model=plan.model or "default")
+    except LaneCommitRefused as exc:
+        logger.warning("envelope: lane commit REFUSED dispatch=%s: %s", plan.dispatch_id, exc)
+        return dataclasses.replace(result, returncode=1, status="failure", error=str(exc))
+    return dataclasses.replace(result, completion_text=f"{result.completion_text}\n[lane-commit] {note}") if note else result
+
+
 def _enforce_push_pr(
     *,
     dispatch_id: str,
@@ -268,7 +315,7 @@ def _enforce_push_pr(
     skip_pr: bool = False,
     work_ref: "Optional[str]" = None,
     provider: "Optional[str]" = None,
-    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None, remote_url: "Optional[str]" = None,
+    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None, remote_url: "Optional[str]" = None, attempt_started_at=None,
 ) -> "_AdapterResult":
     """Enforce the rij-7 push+PR obligation on an envelope-lane worktree.
 
@@ -359,7 +406,7 @@ def _enforce_push_pr(
         state = _publication_state(wt_path, effective_branch, dispatch_id, base_sha)
         result, state = _lane_publish(
             state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir,
-            remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal)
+            remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal, attempt_started_at=attempt_started_at)
         if state is None:
             return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
@@ -397,6 +444,7 @@ def _enforce_push_pr(
         )
         return result
 
+    _note_later_push(result, pr_result)
     if not pr_result.applicable:
         return result
     if pr_result.ok:
@@ -417,15 +465,15 @@ def _enforce_push_pr(
         "envelope: PR-enforcement REJECTED dispatch=%s state=%s — %s",
         dispatch_id, state, pr_result.reason,
     )
-    return _AdapterResult(
-        returncode=1,
-        completion_text=result.completion_text,
-        status="failure",
-        token_usage=result.token_usage,
-        error=f"dispatch_branch_no_pr (state={state}): {pr_result.reason}",
-        session_id=result.session_id,
-        model=result.model,
-    )
+    # replace(): the failure keeps model_resolved and pushed.
+    return dataclasses.replace(result, returncode=1, status="failure",
+                               error=_publication_error(state, pr_result.reason or ""))
+
+
+def _publication_error(state: str, reason: str) -> str:
+    """``dispatch_branch_no_pr`` only when there is none; a question GitHub did not answer keeps its own code."""
+    code = "lane_pr_failed" if reason.startswith("failed:") else "dispatch_branch_no_pr"
+    return reason if reason.startswith("rate_limited") else f"{code} (state={state}): {reason}"
 
 
 def _resolve_base_sha(*, repo_root: Path, base_ref: str) -> "str | None":
@@ -752,11 +800,15 @@ class _LaneExit:
     """
 
     def __init__(self, handover, *, state_dir, wt_path, dispatch_id, project_root,
-                 terminal_id, spawn_marks=None):
+                 terminal_id, spawn_marks=None, cancel=False):
         self.handover, self.state_dir, self.wt_path = handover, state_dir, wt_path
         self.dispatch_id, self.project_root, self.terminal_id = (
             dispatch_id, project_root, terminal_id)
         self.spawn_marks: Dict[str, str] = {} if spawn_marks is None else spawn_marks
+        self.cancel_key = (state_dir, handover.project_id, handover.dispatch_id, handover.attempt) if (
+            cancel and getattr(handover, "is_v3", False)) else None  # ADR-112: the builder's call, and a nameable attempt
+        self.cancel_args = {"cancel_request": lambda: read_request(*self.cancel_key)} if self.cancel_key else {}
+        self.guard: Optional[BuilderGuard] = None
         self.result: "Optional[_AdapterResult]" = None
         self.status, self.reason, self._closed = None, None, False
         # OI-2519: the status the END LINE carries. Equal to ``status`` except
@@ -765,11 +817,25 @@ class _LaneExit:
         # what governance decided.
         self.exit_status: "Optional[str]" = None
         self.returncode, self.error = 1, None
+        self.disposable = False  # ADR-126: take_reproduction says when a finding-verifier's tree may go
         self._receipted = False  # SV-4b: the TMPDIR goes only after a report and a receipt
+
+    def guard_args(self, deadline_seconds: float) -> Dict[str, Any]:
+        """The guard that takes the place of both clocks: only for an attempt that can be cancelled (ADR-112)."""
+        if not self.cancel_key:
+            return {}
+        self.guard = BuilderGuard(self.cancel_key, self.wt_path, deadline_seconds)
+        return {"guard": self.guard}
 
     def govern(self, spec, result, start, end, *, phantom_diff=None, integrity=None,
                base_ref=None) -> "EnvelopeResult":
         self.result = result
+        if getattr(result, "cancelled", None):
+            self.reason = REASON_CANCELLED
+        elif getattr(result, "stalled", None):
+            self.reason = REASON_STALLED
+        if self.guard is not None:
+            result.guard_summary = self.guard.summary()
         try:
             report_path, receipt_path = _govern(
                 spec, result, start, end, phantom_diff=phantom_diff,
@@ -812,10 +878,14 @@ class _LaneExit:
                 status=self.exit_status or self.status or "failure", reason=self.reason,
                 wt_path=self.wt_path, spawned_at=self.spawn_marks.get("spawned_at"))
         finally:
+            if self.cancel_key:
+                settle(self.cancel_key, stopped=bool(getattr(self.result, "cancelled", None)))
             from dispatch_worktree_isolation import remove_dispatch_worktree  # noqa: PLC0415
             try:
+                if self.disposable:
+                    release_commits(self.dispatch_id, self.wt_path, self.project_root)
                 remove_dispatch_worktree(self.dispatch_id, project_root=self.project_root,
-                                         terminal_id=self.terminal_id)
+                                         terminal_id=self.terminal_id, **({"review_only": True} if self.disposable else {}))
             finally:
                 # K-5 r3: the teardown event is written AFTER _govern archived
                 # the stream (the teardown releases the occupancy flock, so it
@@ -1197,14 +1267,28 @@ def run_envelope_headless_plan(
     _spawn_marks: Dict[str, str] = {}  # ADR-045 §8 spawned_at, stamped by the spawn hook
     _exit = _LaneExit(handover, state_dir=state_dir, wt_path=wt_path,
                       dispatch_id=plan.dispatch_id, project_root=_consumer_project_root,
-                      terminal_id=plan.target_id, spawn_marks=_spawn_marks)
+                      terminal_id=plan.target_id, spawn_marks=_spawn_marks, cancel=True)
     return _work_then_govern(
         _exit, plan, enriched_spec,
         lambda: ClaudeSubprocessAdapter().run(
-            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True),
+            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True, **_exit.cancel_args, **_exit.guard_args(plan.deadline_seconds)),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)
+
+
+def _refuse_nested(dispatch_id, result, nested: str):
+    error = f"nested_repository: {nested!r}"
+    logger.warning("envelope: %s dispatch=%s; nothing is published from this worktree", error, dispatch_id)
+    result.pushed = False
+    return dataclasses.replace(result, returncode=1, status="failure", error=error)
+
+
+def _phantom_diff_or_none(dispatch_id, base_ref, wt_path, project_root) -> Optional[str]:
+    try:
+        return _resolve_phantom_diff(dispatch_id, base_ref=base_ref, wt_path=wt_path, repo=project_root)
+    except Exception:  # noqa: BLE001 — best-effort; None -> guard abstains, never false-rejects
+        return None
 
 
 def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, lane_fn, requirement):
@@ -1274,29 +1358,24 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
     _phantom_diff: Optional[str] = None
     _prior_result: "Optional[_AdapterResult]" = None  # worker output before any close-out stumble
     result: "Optional[_AdapterResult]" = None  # bound for the exit's end line, even if the block raises
-    start = datetime.now(timezone.utc)
-    end = start
+    start = end = datetime.now(timezone.utc)
     remote_url = _capture_remote_url(project_root)  # must run before the worker: it shares this config
     try:
-        result = run_worker()
-        _prior_result = result
+        commit_inputs = _capture_commit_inputs(plan, project_root, wt_path, state_dir)
+        result = _prior_result = run_worker()
         end = datetime.now(timezone.utc)
-        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir)
-        try:
-            _phantom_diff = _resolve_phantom_diff(
-                plan.dispatch_id,
-                base_ref=base_ref,
-                wt_path=wt_path,
-                repo=project_root,
-            )
-        except Exception:  # noqa: BLE001 — best-effort; None -> guard abstains, never false-rejects
-            _phantom_diff = None
+        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
+        if (nested := find_nested_repository(wt_path)) is not None:  # before the lane's first git command (OI-3819)
+            result = _refuse_nested(plan.dispatch_id, result, nested)
+            return _exit.govern(enriched_spec, result, start, end, integrity=integrity, base_ref=base_ref)
+        result = _commit_builder_work(plan, result, commit_inputs, wt_path, project_root)
+        _phantom_diff = _phantom_diff_or_none(plan.dispatch_id, base_ref, wt_path, project_root)
         # Rij-7: enforce push+PR BEFORE the teardown removes the worktree (the only
         # handle to the local branch). Only when the worker itself reported success.
-        # Reuses pr_enforcement.enforce_pr_exists and the shared
-        # tmux_worktree.classify_path — never a second copy of the per-state decision.
-        if result.status == "success":
-            result = _enforce_push_pr(
+        # A finding-verifier publishes nothing: the lane takes its test file (ADR-126).
+        result.pushed = False  # a skipped publication is no push; the publication step overwrites it
+        if result.status == "success" or is_verifier(enriched_spec.role):
+            result = (partial(take_reproduction, _exit) if is_verifier(enriched_spec.role) else _enforce_push_pr)(
                 dispatch_id=plan.dispatch_id,
                 branch=target_branch,
                 wt_path=wt_path,
@@ -1307,10 +1386,9 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 target_remote_head=target_remote_head,
                 skip_pr=skip_pr,
                 work_ref=plan.work_ref,
-                provider=enriched_spec.provider,
-                terminal=enriched_spec.terminal_id,
+                provider=enriched_spec.provider, terminal=enriched_spec.terminal_id,
                 data_dir=enriched_spec.data_dir,
-                remote_url=remote_url,
+                remote_url=remote_url, attempt_started_at=start,
             )
     except Exception as _work_exc:  # noqa: BLE001 — never let a close-out error skip GOVERN
         logger.exception(
@@ -1322,7 +1400,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         # success completion_text + tokens is still the worker's truth), but
         # mark the dispatch a failure so the governed receipt never reads as a
         # clean pass. If the worker never returned a result at all, build one.
-        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir)
+        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
         result = _AdapterResult(
             returncode=_prior_result.returncode if _prior_result is not None else 1,
             completion_text=_prior_result.completion_text if _prior_result is not None else "",
@@ -1335,8 +1413,8 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 if _prior_result is not None
                 else f"{lane_word} dispatch raised before any worker result: {_work_exc!r} (OI-1743)"
             ),
-            session_id=_prior_result.session_id if _prior_result is not None else None,
-            model=_prior_result.model if _prior_result is not None else None,
+            **{name: getattr(_prior_result, name, None) for name in (
+                "session_id", "model", "model_resolved", "pushed")},
         )
         return _exit.govern(enriched_spec, result, start, end,
                             phantom_diff=_phantom_diff, integrity=integrity, base_ref=base_ref)

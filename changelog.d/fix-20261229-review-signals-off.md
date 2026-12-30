@@ -1,0 +1,1 @@
+- A project can switch the review signals `sample` and `real_warning` off with `VNX_REVIEW_SIGNALS_OFF` (empty by default), so they no longer ask the second seat under the signal rule.

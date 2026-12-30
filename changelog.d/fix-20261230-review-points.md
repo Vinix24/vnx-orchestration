@@ -1,0 +1,1 @@
+- `ci-failure.txt` names the red runs it left out (OI-3781); the calibration report docstring and the safeguards page are right again (OI-3766, OI-3807).

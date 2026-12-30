@@ -1,0 +1,1 @@
+- A `scripts/` wrapper that shares its name with a `scripts/lib` module no longer imports itself when `scripts/` comes first on `sys.path` (OI-3097).

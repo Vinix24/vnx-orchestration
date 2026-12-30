@@ -11,7 +11,7 @@ the `terminal_leases` row for a worker, THIS worker owns it: it renews
 A set retired rollback key (ADR-106) refuses in ``main`` before the lease and the claim.
 """
 from __future__ import annotations
-import logging, os, re, sys, threading, time
+import json, logging, os, re, sys, threading, time
 from pathlib import Path
 from typing import Optional
 
@@ -158,10 +158,22 @@ class _PoolLease:
         return None
 
 
+def _staged_refs(spec_path: Path) -> dict:
+    """The refs of the first staging, for the restage (OI-3575); ``run`` also delivers without a readable spec."""
+    if not spec_path.exists():
+        return {}
+    try:
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        return {name: spec.get(name) for name in ("base_ref", "work_ref", "pr_id")}
+    except (OSError, ValueError, AttributeError) as exc:
+        logger.warning("No refs read from %s, the restage starts on origin/main: %s", spec_path, exc)
+        return {}
+
+
 def _deliver_claude(terminal_id: str, dispatch_id: str, instruction: str,
                     model: str, role: Optional[str], gate: str,
                     deadline_seconds: int = 900,
-                    skill: Optional[str] = None) -> int:
+                    skill: Optional[str] = None, refs: Optional[dict] = None) -> int:
     # PR-12: route through the single-entry door (deliver_via_door); the lambda is its legacy
     # callable, which the door no longer calls (ADR-106).
     try:
@@ -175,7 +187,7 @@ def _deliver_claude(terminal_id: str, dispatch_id: str, instruction: str,
             ),
             instruction_text=instruction, dispatch_id=dispatch_id, role=role,
             target_slot=terminal_id, provider="claude", model=model, gate=gate,
-            deadline_seconds=deadline_seconds, skill=skill,
+            deadline_seconds=deadline_seconds, skill=skill, **(refs or {}),
         )
         return EXIT_OK if ok else EXIT_DELIVERY_FAILED
     except Exception as exc:
@@ -186,7 +198,7 @@ def _deliver_claude(terminal_id: str, dispatch_id: str, instruction: str,
 def _deliver_provider(provider: str, terminal_id: str, dispatch_id: str,
                       instruction: str, model: str, role: Optional[str], gate: str,
                       deadline_seconds: int = 900,
-                      skill: Optional[str] = None) -> int:
+                      skill: Optional[str] = None, refs: Optional[dict] = None) -> int:
     try:
         import provider_dispatch as pd  # noqa: PLC0415
         import dispatch_bridge  # noqa: PLC0415
@@ -206,7 +218,7 @@ def _deliver_provider(provider: str, terminal_id: str, dispatch_id: str,
         ok = dispatch_bridge.deliver_via_door(
             _legacy, instruction_text=instruction, dispatch_id=dispatch_id, role=role,
             target_slot=terminal_id, provider=provider, model=model, gate=gate,
-            deadline_seconds=deadline_seconds, skill=skill,
+            deadline_seconds=deadline_seconds, skill=skill, **(refs or {}),
         )
         return EXIT_OK if ok else EXIT_DELIVERY_FAILED
     except Exception as exc:
@@ -326,9 +338,9 @@ def run(terminal_id: str, project_id: str, *,
 
     if provider == "claude":
         return _deliver_claude(terminal_id, dispatch_id, instruction, _model, role, gate,
-                               deadline_seconds=deadline_seconds, skill=skill)
+                               deadline_seconds=deadline_seconds, skill=skill, refs=_staged_refs(spec_path))
     return _deliver_provider(provider, terminal_id, dispatch_id, instruction, _model, role, gate,
-                             deadline_seconds=deadline_seconds, skill=skill)
+                             deadline_seconds=deadline_seconds, skill=skill, refs=_staged_refs(spec_path))
 
 
 def main(argv=None) -> int:

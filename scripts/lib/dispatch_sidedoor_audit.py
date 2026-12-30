@@ -119,6 +119,10 @@ KNOWN_RAW_CLAUDE_CALLERS = frozenset({
     # measures whether `claude -p` without --bare still authenticates on the own account. Only the
     # operator or T0 runs it; delivers no work and no receipt-obligated output (see its header).
     "scripts/probe_claude_cli.sh",
+    # read-only measurement probe (OI-3810): spawns claude -p to measure whether a real claude runs
+    # the spawn guard that the lane passes in --settings. Only the operator or T0 runs it; delivers
+    # no work and writes no receipt-obligated output (see its header).
+    "scripts/probe_lane_guard.sh",
     # read-only measurement probe: spawns claude -p to measure the mcp__ tool surface of a SCOPED
     # session. That surface is only observable from inside a session; `claude mcp list` reads the
     # stored config and demonstrably ignores the scoping flags, so it measures configuration, not

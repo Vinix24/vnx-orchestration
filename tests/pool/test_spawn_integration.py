@@ -63,7 +63,7 @@ class TestSpawnIntegrationFullFlow:
         mock_wt.return_value = wt_path
 
         mock_proc = MagicMock()
-        mock_proc.pid = 88888
+        mock_proc.pid = 4288888
         mock_popen.return_value = mock_proc
 
         result = _spawn_via_provider_dispatch(
@@ -71,7 +71,7 @@ class TestSpawnIntegrationFullFlow:
         )
 
         assert result.success is True
-        assert result.pid == 88888
+        assert result.pid == 4288888
         assert result.terminal_id == "T1"
 
         mock_wt.assert_called_once_with("T1")
@@ -96,7 +96,7 @@ class TestSpawnIntegrationFullFlow:
     ):
         mock_wt.return_value = tmp_path / "worktrees" / "pool-T1"
         mock_proc = MagicMock()
-        mock_proc.pid = 55555
+        mock_proc.pid = 4255555
         mock_popen.return_value = mock_proc
 
         db_path = _setup_db(tmp_path)
@@ -119,7 +119,7 @@ class TestSpawnIntegrationFullFlow:
         repo = PoolStateRepository(db_path, "vnx-dev")
         members = repo.list_members("default")
         assert len(members) >= 1
-        spawned_member = next(m for m in members if m.pid == 55555)
+        spawned_member = next(m for m in members if m.pid == 4255555)
         assert spawned_member.provider == "claude"
 
     @patch("pool_worktree_manager.create_worker_worktree")
@@ -130,7 +130,7 @@ class TestSpawnIntegrationFullFlow:
     ):
         mock_wt.return_value = tmp_path / "worktrees" / "pool-T1"
         mock_proc = MagicMock()
-        mock_proc.pid = 44444
+        mock_proc.pid = 4244444
         mock_popen.return_value = mock_proc
 
         db_path = _setup_db(tmp_path)
@@ -138,7 +138,7 @@ class TestSpawnIntegrationFullFlow:
         insert_lease(conn, "T1")
         conn.close()
         repo = PoolStateRepository(db_path, "vnx-dev")
-        repo.add_member("default", "T1", "claude", "backend-developer", 100.0, pid=44444)
+        repo.add_member("default", "T1", "claude", "backend-developer", 100.0, pid=4244444)
 
         mgr = PoolManager("vnx-dev", "default", db_path, spawn_fn=lambda *a: SpawnResult("x", True))
         mgr.reap_config = ReapConfig(
@@ -153,7 +153,7 @@ class TestSpawnIntegrationFullFlow:
         assert len(reaped) >= 1
         kill_call = mock_kill_sub.call_args_list[0]
         assert kill_call[0][0] == "T1"
-        assert kill_call[0][1] == 44444
+        assert kill_call[0][1] == 4244444
 
     @patch("pool_worktree_manager.reap_worker_worktree")
     @patch("pool_worktree_manager.create_worker_worktree")
@@ -164,7 +164,7 @@ class TestSpawnIntegrationFullFlow:
     ):
         mock_wt.return_value = tmp_path / "worktrees" / "pool-T1"
         mock_proc = MagicMock()
-        mock_proc.pid = 33333
+        mock_proc.pid = 4233333
         mock_popen.return_value = mock_proc
 
         db_path = _setup_db(tmp_path, min_workers=0, max_workers=4)
@@ -187,7 +187,7 @@ class TestSpawnIntegrationFullFlow:
         members = repo.list_members("default")
         assert len(members) >= 1
         member = members[0]
-        assert member.pid == 33333
+        assert member.pid == 4233333
 
         mgr.reap_config = ReapConfig(
             heartbeat_stale_threshold_s=0.001,

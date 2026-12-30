@@ -37,7 +37,7 @@ def _deliver(worktree: Path, extra_cli_args=None, sandbox: bool = True, extra_en
     def fake_popen(cmd, **kwargs):
         calls["cmd"] = list(cmd)
         proc = MagicMock()
-        proc.pid = 4242
+        proc.pid = 4204242
         proc.stdout = io.BytesIO(b"")
         return proc
 
@@ -157,13 +157,13 @@ def test_report_is_collected_before_governance_on_every_outcome(tmp_path: Path, 
     import dispatch_envelope as de
     wt = tmp_path / "wt"
     (wt / ".vnx" / "report").mkdir(parents=True)
-    (wt / ".vnx" / "report" / "d-9.md").write_text("authored report")
     store = tmp_path / "data" / "unified_reports" / "d-9.md"
     at_govern = []
     exit_ = MagicMock()
     exit_.govern.side_effect = lambda *a, **kw: at_govern.append(store.read_text() if store.exists() else None)
 
     def worker():
+        (wt / ".vnx" / "report" / "d-9.md").write_text("authored report")
         if status == "raises":
             raise RuntimeError("boom")
         return MagicMock(status=status, returncode=1)
@@ -206,7 +206,7 @@ def _seat(lane_name: str, worktree: Path):
         if Path(str(cmd[0])).name != "claude":
             return real_popen(cmd, **kwargs)
         argv.extend(cmd)
-        proc = MagicMock(pid=4242, returncode=0, stdout=io.BytesIO(b""))
+        proc = MagicMock(pid=4204242, returncode=0, stdout=io.BytesIO(b""))
         proc.poll.return_value = 0
         return proc
 

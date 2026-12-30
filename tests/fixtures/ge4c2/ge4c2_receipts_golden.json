@@ -104,6 +104,7 @@
           "builder_model": null,
           "dispatch_id": "dlv-golden-stack",
           "model": null,
+          "pr_builders": {"commits": "not_read", "dispatch_ids": ["dlv-golden-stack", "20260926-review-stack-subscription-first"], "never_reviews_itself": [], "skipped": {"dlv-golden-stack": "no dispatch-spec.json for dlv-golden-stack under <store>/project/.vnx-data/dispatches", "20260926-review-stack-subscription-first": "no dispatch-spec.json for 20260926-review-stack-subscription-first under <store>/project/.vnx-data/dispatches"}},
           "provider": null,
           "reason": "no dispatch-spec.json for dlv-golden-stack under <store>/project/.vnx-data/dispatches",
           "rule": "not_applied",
@@ -135,7 +136,7 @@
           "note": "",
           "reason": "fail-closed: the PR's base branch is not known ('' given); no base is assumed; the caller's --risk-class medium does not lower it",
           "risk_class": "high",
-          "rule_version": "04d6b5f152dbed65",
+          "rule_version": "7333965845633705",
           "source": "derived"
         },
         "review_seats": {

@@ -1,0 +1,1 @@
+- The dispatch door passes track, parent, provider, model, task class and tiers to the start line, so the start and end line of a dispatch name them (ADR-119, V-7 part 2).

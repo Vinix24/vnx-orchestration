@@ -45,12 +45,12 @@
 #      <config dir>/projects/*/<uuid>.jsonl, compares its first real user record to the first
 #      message, books a t0_context_rotation_delivery receipt (the ledger must take it, ADR-005),
 #      writes delivery.json and, in this order:
-#        `confirmed`: with an active /goal runs the follow-up (this script in --goal-followup
-#                     mode, given the transcript the delivery check read: waits until the
-#                     transcript shows the kickoff turn ended, types the /goal line, confirms it
-#                     on a /goal entry in the transcript, one retry on an idle turn, then a loud
-#                     message in the new window on an idle turn), and only then closes the old
-#                     window.
+#        `confirmed`: closes the old window first (the goal of the old session ends with its
+#                     window), then with an active /goal runs the follow-up (this script in
+#                     --goal-followup mode, given the transcript the delivery check read: waits
+#                     until the transcript shows the kickoff turn ended, types the /goal line,
+#                     confirms it on a /goal entry in the transcript, one retry on an idle turn,
+#                     then a loud message in the new window on an idle turn).
 #        `mismatch` / `timeout`: types nothing, closes nothing, display-message names the
 #                     outcome in both windows.
 #      A refused or hung receipt append leaves both windows open and names the receipt failure.
@@ -477,23 +477,23 @@ takeover_err="$("$PYTHON" "$STATE_PY" takeover --run-dir "$RUN_DIR" --role-dir "
 
 # The T0 auto-compacts above the HARD band, so a rotation always fires first. A flag, not an env var:
 # it applies to this session only and is not inherited by the `claude -p` workers the T0 starts.
-compact_window="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --compact-window 2>/dev/null)" || compact_window=""
-case "$compact_window" in
-  ''|*[!0-9]*)
-    log "compact-window: t0_context_budget.py --compact-window failed (got '${compact_window}'); launching with 700000"
-    compact_window=700000 ;;
-esac
+claude_settings="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --claude-settings --project-root "$PROJECT_ROOT" 2>/dev/null)" || claude_settings=""
+settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
+if ! [[ $claude_settings =~ $settings_re ]]; then
+  log "compact-window: t0_context_budget.py --compact-window failed (got '${claude_settings}'); launching with 700000"
+  claude_settings='{"autoCompactWindow":700000,"idleCompaction":false}'
+fi
 # The effort level Claude Code saves belongs to one model version, so it is passed explicitly: a
 # new version behind the `opus` alias would otherwise start on its own default. The value goes into
 # a typed shell line, so only an allowed word passes. The helper prints its own warning.
-effort="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --effort)" || effort=""
+effort="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --effort --project-root "$PROJECT_ROOT")" || effort=""
 case "$effort" in
   low|medium|high|xhigh|max) ;;
   *)
     log "WARNING: VNX_T0_ROTATE_EFFORT: t0_context_budget.py --effort failed; launching with xhigh"
     effort=xhigh ;;
 esac
-launch="claude --model opus --effort $effort --settings '{\"autoCompactWindow\":$compact_window}'"
+launch="claude --model opus --effort $effort --settings '$claude_settings'"
 case "$RC_MODE" in
   on) launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;
   auto) [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;
@@ -543,8 +543,8 @@ latch_args=(latch --project-root "$PROJECT_ROOT" --pane "$TMUX_PANE" --old-windo
 "$PYTHON" "$STATE_PY" "${latch_args[@]}" >/dev/null || log "latch/receipt write failed; the guard may nag this session once more"
 
 # One server-side job, started LAST (after the final stdout line, so a fast close cannot cut the
-# spawner's output off): wait for the delivery verdict; on `confirmed` hand over the /goal
-# follow-up (when there is one) and only then close the old window; on `mismatch` / `timeout`
+# spawner's output off): wait for the delivery verdict; on `confirmed` close the old window and
+# then hand over the /goal follow-up (when there is one); on `mismatch` / `timeout`
 # type nothing, close nothing, name the outcome in both windows
 # (scripts/t0_rotation_delivery_job.py). It is a script FILE in the run dir (run-shell expands
 # #{...} in an inline command), run by the tmux server so it outlives the old window. Everything
@@ -574,7 +574,7 @@ start_delivery_job() {
   } > "$job"
   chmod 755 "$job"
   if tmux run-shell -b "bash $(printf '%q' "$job") >>$(printf '%q' "$RUN_DIR/delivery_job.log") 2>&1"; then
-    log "delivery job handed to the tmux server (log: $RUN_DIR/delivery_job.log); /goal follow-up (goal_followup=$HAS_GOAL) and closing the old window follow a confirmed delivery only"
+    log "delivery job handed to the tmux server (log: $RUN_DIR/delivery_job.log); closing the old window and the /goal follow-up (goal_followup=$HAS_GOAL) follow a confirmed delivery only"
   else
     log "WARNING: tmux refused the delivery job; the old window $OLD_WIN stays open, close it yourself once $NEW_WIN shows the kickoff"
     if [ "$HAS_GOAL" -eq 1 ]; then

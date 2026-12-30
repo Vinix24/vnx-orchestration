@@ -8,6 +8,7 @@ Usage:
   python3 vnx_install.py --check          # Prereq check only (dry-run)
   python3 vnx_install.py --validate       # Validate existing installation
   python3 vnx_install.py --json           # JSON output for CI
+  python3 vnx_install.py --packages       # Only the missing Python packages
 
 Design:
   - All checks are read-only and idempotent.
@@ -19,11 +20,14 @@ Governance: G-R4 (public docs must match actual runtime behavior).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -170,6 +174,162 @@ def _version_ge(actual: str, minimum: str) -> bool:
         return True  # If we can't parse, assume OK
 
 
+# (import name, name in pyproject.toml, status when missing)
+PACKAGES: List[Tuple[str, str, str]] = [
+    ("watchdog", "watchdog", WARN),
+    ("jinja2", "jinja2", WARN),
+    ("yaml", "pyyaml", FAIL),
+    ("jsonschema", "jsonschema", WARN),
+    ("psutil", "psutil", WARN),
+]
+PACKAGE_CHECK = "python-package"
+# Exit code when missing packages are the only failures: install.sh goes on.
+PACKAGES_ONLY_EXIT = 3
+HOMEBREW_PYTHON = "/opt/homebrew/opt/python@3.12/bin/python3.12"
+# Prints [identity, missing modules, [pip refuses, resolved executable]];
+# imports none of the packages. The third part mirrors _pip_facts().
+_PROBE = (
+    "import sys; sys.path[:] = [p for p in sys.path if p]; "
+    "import importlib.util, json, os, sysconfig; "
+    "marker = os.path.join(sysconfig.get_path('stdlib'), 'EXTERNALLY-MANAGED'); "
+    "print(json.dumps([[sys.prefix, list(sys.version_info[:2])], "
+    "[m for m in sys.argv[1:] if importlib.util.find_spec(m) is None], "
+    "[os.path.isfile(marker) and sys.prefix == sys.base_prefix, os.path.realpath(sys.executable)]]))"
+)
+
+
+def _pip_facts() -> Tuple[bool, str]:
+    """(pip refuses to install, resolved executable) of the running Python.
+
+    PEP 668: the marker alone is not enough, a venv made from such a Python
+    sees it too and pip works there.
+    """
+    marker = os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")
+    refused = os.path.isfile(marker) and sys.prefix == sys.base_prefix
+    return refused, os.path.realpath(sys.executable)
+
+
+def _vnx_pythons(vnx_home: Path) -> List[str]:
+    """The Pythons VNX starts.
+
+    First the one behind VNX_PYTHON, in the order of bin/vnx ("Interpreter
+    resolution"): VNX_HOME/.venv, the pinned homebrew 3.12, python3. Then the
+    python3 on PATH, which doctor.sh, regen_settings.sh and others start.
+    """
+    path_python = shutil.which("python3")
+    pinned = [str(vnx_home / ".venv" / "bin" / "python"), HOMEBREW_PYTHON]
+    vnx_python = next((p for p in pinned if os.access(p, os.X_OK)), path_python)
+    return list(dict.fromkeys(os.path.abspath(p) for p in (vnx_python, path_python) if p))
+
+
+def _probe_python(python: str) -> Tuple[str, List[str], bool, str]:
+    """(identity, missing modules, pip refuses, resolved) of one Python.
+
+    Raises when it cannot be asked, also when it answers in another form.
+    """
+    modules = [module for module, _, _ in PACKAGES]
+    if python == os.path.abspath(sys.executable):
+        identity = json.dumps([sys.prefix, list(sys.version_info[:2])])
+        missing = [m for m in modules if importlib.util.find_spec(m) is None]
+        return (identity, missing, *_pip_facts())
+    proc = subprocess.run(
+        [python, "-c", _PROBE, *modules],
+        capture_output=True, text=True, errors="replace", timeout=30, check=True,
+    )
+    identity, missing, (refused, resolved) = json.loads(proc.stdout.strip().splitlines()[-1])
+    if not (isinstance(missing, list) and isinstance(refused, bool) and isinstance(resolved, str)):
+        raise ValueError("unexpected answer from the package probe")
+    return json.dumps(identity), missing, refused, resolved
+
+
+def _is_central(vnx_home: Path) -> bool:
+    try:
+        return (vnx_home / ".vnx-install-mode").read_text(encoding="utf-8").strip() == "central"
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError):
+        return True  # unreadable marker: keep the upgrade warning rather than drop it
+
+
+def _venv_advice(python: str, vnx_home: Path, dists: List[str]) -> str:
+    """The two lines that build VNX_HOME/.venv, which bin/vnx takes first."""
+    venv_dir = vnx_home / ".venv"
+    why = "this Python refuses pip"
+    if _is_central(vnx_home):
+        why += "; this install is one version, so do this again after an upgrade"
+    return (
+        f"run these two lines ({why}):\n"
+        f"{shlex.quote(python)} -m venv {shlex.quote(str(venv_dir))} && "
+        f"{shlex.quote(str(venv_dir / 'bin' / 'python'))} -m pip install {' '.join(dists)}\n"
+        f'export PATH={shlex.quote(str(venv_dir / "bin"))}:"$PATH"'
+    )
+
+
+def _package_results(found: List[Tuple[str, List[str], bool, str]], vnx_home: Path) -> List[CheckResult]:
+    """One result per (python, missing package); only the command differs.
+
+    The venv advice installs every package VNX needs, because the venv starts
+    empty. It is written out once, on a required package when there is one:
+    init shows only the failures.
+    """
+    rows = []  # (python, dist, status, command or None for the venv)
+    for python, missing, refused, resolved in found:
+        apt = refused and resolved.startswith("/usr/bin/") and shutil.which("apt-get")
+        for module, dist, status in PACKAGES:
+            if module not in missing:
+                continue
+            command = None
+            if not refused:
+                command = f"{shlex.quote(python)} -m pip install {dist}"
+            elif apt:
+                command = f"sudo apt install python3-{'yaml' if module == 'yaml' else dist}"
+            rows.append((python, dist, status, command))
+
+    venv_rows = [i for i, row in enumerate(rows) if row[3] is None]
+    carrier = next((i for i in venv_rows if rows[i][2] == FAIL), venv_rows[0] if venv_rows else None)
+    results = []
+    for index, (python, dist, status, command) in enumerate(rows):
+        if index == carrier:
+            dists = [d for _, d, _ in PACKAGES]
+            advice = _venv_advice(rows[venv_rows[0]][0], vnx_home, dists)
+        elif command is None:
+            advice = f"install: with the venv lines given for {rows[carrier][1]}"
+        else:
+            advice = f"install: {command}"
+        results.append(CheckResult(
+            PACKAGE_CHECK, "prereq", status,
+            f"Python package {dist} is missing for {python}; {advice}",
+        ))
+    return results
+
+
+def check_packages(vnx_home: Path = SCRIPT_DIR.parent) -> List[CheckResult]:
+    """One result per missing package per Python; empty when nothing is missing."""
+    results: List[CheckResult] = []
+    found: List[Tuple[str, List[str], bool, str]] = []
+    seen = set()
+    for python in _vnx_pythons(vnx_home):
+        try:
+            identity, missing, refused, resolved = _probe_python(python)
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, IndexError) as exc:
+            results.append(CheckResult(
+                PACKAGE_CHECK, "prereq", FAIL,
+                f"Could not check the Python packages of {python}: {exc}"[:300],
+            ))
+            continue
+        if identity not in seen:
+            seen.add(identity)
+            found.append((python, missing, refused, resolved))
+    return results + _package_results(found, vnx_home)
+
+
+def _exit_code(results: List[CheckResult]) -> int:
+    failed = [r for r in results if r.status == FAIL]
+    if not failed:
+        return 0
+    return PACKAGES_ONLY_EXIT if all(r.name == PACKAGE_CHECK for r in failed) else 1
+
+
 def check_prerequisites() -> List[CheckResult]:
     """Check required and recommended tools."""
     results: List[CheckResult] = []
@@ -240,6 +400,7 @@ def check_prerequisites() -> List[CheckResult]:
             "Install at least one: claude (Claude Code), codex (Codex CLI), or gemini (Gemini CLI)",
         ))
 
+    results.extend(check_packages())
     return results
 
 
@@ -633,7 +794,15 @@ def main() -> int:
                         help="Output results as JSON")
     parser.add_argument("--invocation-modes", action="store_true",
                         help="Print supported invocation modes and exit")
+    parser.add_argument("--packages", action="store_true",
+                        help="Print only the missing Python packages")
     args = parser.parse_args()
+
+    if args.packages:
+        missing = check_packages()
+        for r in missing:
+            _log(r)
+        return _exit_code(missing)
 
     if args.invocation_modes:
         print_invocation_modes()
@@ -679,14 +848,16 @@ def main() -> int:
         print(f"\n{'─' * 50}")
         if fails:
             print(f"{RED}FAILED{RESET} — {passes} passed, {warns} warnings, {fails} failures")
-            if not args.validate:
+            if _exit_code(results) == PACKAGES_ONLY_EXIT:
+                print("\nInstall the missing Python package(s) before `vnx init`.")
+            elif not args.validate:
                 print(f"\nFix the failures above before installing VNX.")
         elif warns:
             print(f"{YELLOW}READY with warnings{RESET} — {passes} passed, {warns} warnings")
         else:
             print(f"{GREEN}READY{RESET} — {passes} checks OK")
 
-    return 1 if any(r.status == FAIL for r in results) else 0
+    return _exit_code(results)
 
 
 if __name__ == "__main__":

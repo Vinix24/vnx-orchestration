@@ -1,1 +1,0 @@
-- fix(compact): the receipts step of `compact_state` counts the lines before it refuses a chained ledger. At or under the 10000-line limit it now reports `receipts_skip` / `within_cap` with exit 0; above the limit a chained ledger is still refused (`receipts_skip_chained_ledger`, exit 1, ADR-083). OI-2977.

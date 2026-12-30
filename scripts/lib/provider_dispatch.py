@@ -415,11 +415,15 @@ def _enrich_instruction(args: argparse.Namespace) -> str:
     return _content_checked(args, enriched)
 
 
-def _content_checked(args: argparse.Namespace, text: str) -> str:
-    """``text`` when the lane's provider may get it, else ``ContentRefused``; litellm is judged on the model it calls."""
-    model = vars(args).get("_litellm_model")
+def _content_checked(args: argparse.Namespace, text: str, *, final: bool = True) -> str:
+    """``text`` when the lane's provider may get it, else ``ContentRefused``; litellm is judged on the model it calls, and
+    the final text of a Claude start on the host that receives it. Only the final check writes the observe line."""
+    model, provider = vars(args).get("_litellm_model"), getattr(args, "provider", None)
+    if final and provider == "claude":
+        from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
+        provider = _prompt_receiver("claude-subprocess", args.model)
     review_content_check.require(
-        f"litellm:{model}" if model else getattr(args, "provider", None), text, state_dir=_resolve_state_dir(),
+        f"litellm:{model}" if model else provider, text, state_dir=_resolve_state_dir(), start_id=args.dispatch_id if final else None,
         kind=review_content_check.DIFF if getattr(args, "role", None) == "review-gate" else None)
     return text
 
@@ -1947,6 +1951,8 @@ def _finish_governance(
         )
 
     _emit_marked_report(_write_report, frontmatter, report_path)
+    # Both steps raise on failure, so this line means receipt and report are written.
+    args._receipt_and_report_written = True
 
 
 def _classify_emit_failure(
@@ -4211,7 +4217,7 @@ def main(argv: list[str] | None = None) -> int:
     if switch_refusal is not None:
         return switch_refusal
     try:
-        _content_checked(args, args.instruction)
+        _content_checked(args, args.instruction, final=False)
     except review_content_check.ContentRefused as refused:
         return _refuse_switched_off(args, provider, refused.decision)
 
@@ -4339,7 +4345,32 @@ def _gate_budget_then_dispatch(args: argparse.Namespace, provider: str, parser: 
             )
         return 1
 
-    return _route_to_provider_handler(args, provider, parser)
+    return _route_then_close_tmp(args, provider, parser)
+
+
+def _route_then_close_tmp(args: argparse.Namespace, provider: str, parser: argparse.ArgumentParser) -> int:
+    """Run the lane, then remove its dispatch TMPDIR: the one close for every direct lane."""
+    exit_code = _route_to_provider_handler(args, provider, parser)
+    _close_direct_lane_tmp(args)
+    return exit_code
+
+
+def _close_direct_lane_tmp(args: argparse.Namespace) -> None:
+    """``close_dispatch_tmp`` once this process wrote the receipt and the report; never raises.
+
+    Without both the dir stays: it is then the only evidence. A lane through the envelope
+    closes itself and never sets the mark.
+    """
+    if vars(args).get("_receipt_and_report_written") is not True:
+        return
+    try:
+        import worktree_location  # noqa: PLC0415
+        from dispatch_worktree_isolation import resolve_consumer_project_root  # noqa: PLC0415
+
+        worktree_location.close_dispatch_tmp(
+            args.dispatch_id, _resolve_state_dir(), repo_root=resolve_consumer_project_root())
+    except Exception as exc:  # vnx-silent-except: the lane's outcome is decided; the dir stays, reason logged
+        logger.warning("dispatch tmp dir of %s kept: close failed: %s", args.dispatch_id, exc)
 
 
 def _route_to_provider_handler(args: argparse.Namespace, provider: str, parser: argparse.ArgumentParser) -> int:

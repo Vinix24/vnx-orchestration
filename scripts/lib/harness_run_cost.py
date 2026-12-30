@@ -496,7 +496,7 @@ def record_builder_run(
 def record_classifier_run(
     *, provider: str, model: str, session_id: str, started: datetime, ended: datetime,
     project_id: Optional[str] = None, spawn_refused: Optional[str] = None,
-    producer: str = CLASSIFIER_PRODUCER,
+    producer: str = CLASSIFIER_PRODUCER, claude_projects_dir: Optional[Path] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Book one intelligence call on ``provider`` — a classifier call by default — fail-open.
 
@@ -520,6 +520,7 @@ def record_classifier_run(
         record = record_builder_run(
             run, project_id=project_id or ledger_project_id(None),
             producer=producer, dispatch_id=session_id, role=INTELLIGENCE_ROLE,
+            claude_projects_dir=claude_projects_dir,
         )
     except (cost_ledger.CostLedgerRefusal, cost_ledger.CostLedgerWriteError, OSError) as exc:
         reason = f"{type(exc).__name__}: {exc}"
@@ -961,6 +962,18 @@ def door_refusal_reason(text: object) -> Optional[str]:
     return refused.group(1) if refused else None
 
 
+def _attempt_segments(run: AttemptRun, tokens: Mapping[str, Optional[int]]) -> Dict[str, Any]:
+    """``segments`` for an attempt whose model has a peak/off-peak price, else nothing.
+
+    An attempt has one total and no usage per message, so it is one segment: off
+    peak only when its whole window is, else peak, the upper bound. No split is guessed.
+    """
+    if not _has_peak_split(run.provider, run.model):
+        return {}
+    peak = not provider_costs.window_is_off_peak(run.started, run.ended)
+    return {"segments": [{"tokens": dict(tokens), "peak": peak, "ts": _iso(run.started)}]}
+
+
 def _attempt_fields(run: AttemptRun) -> Tuple[Dict[str, Any], Optional[str]]:
     """The usage part of an attempt's :class:`cost_ledger.RunCost`, and its split reason when there is one.
 
@@ -982,7 +995,7 @@ def _attempt_fields(run: AttemptRun) -> Tuple[Dict[str, Any], Optional[str]]:
             run.started, run.ended, attempt_reason(run.reason, NO_USAGE_FIELDS_REASON),
         ), None
     return {"tokens": tokens, "usage_completeness": usage_completeness(tokens),
-            **_window_fields(run.started, run.ended)}, split_reason
+            **_attempt_segments(run, tokens), **_window_fields(run.started, run.ended)}, split_reason
 
 
 def record_attempt_run(

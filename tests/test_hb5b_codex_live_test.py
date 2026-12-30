@@ -272,6 +272,8 @@ def _hook_reasons(tmp_path, event_input):
     hooks_json = tmp_path / "home" / "hooks.json"
     installer.install(ROOT / ".claude" / "settings.json", hooks_json)
     repo, env = live._scratch(tmp_path / "scratch")
+    # a refusal is recorded under the data dir; without this that is the one of this checkout
+    env |= {"VNX_DATA_DIR": str(tmp_path / "data"), "VNX_DATA_DIR_EXPLICIT": "1"}
     tool, tool_input = event_input(repo)
     event = json.dumps({"session_id": "s", "cwd": str(repo), "hook_event_name": "PreToolUse",
                         "tool_name": tool, "tool_input": tool_input})

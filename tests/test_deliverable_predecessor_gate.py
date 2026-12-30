@@ -158,6 +158,59 @@ def test_the_door_runs_the_check_with_the_project_state_checks(sd, monkeypatch):
     assert v.code == "deliverable-predecessor-unmerged" and v.severity == "blocking" and not _ledger(sd)
 
 
+def _own_row(sd, state, project=PID):
+    with sqlite3.connect(sd / "runtime_coordination.db") as conn:
+        conn.execute("INSERT INTO dispatches VALUES (?, ?, ?, ?)", (project, C, state, "pr"))
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_proposed_deliverable_is_refused_in_a_dry_run_and_in_a_real_start(sd, monkeypatch, dry_run):
+    _own_row(sd, "proposed")
+    for name in ("_check_track_link_verdict", "_check_b3_cap_verdict"):
+        monkeypatch.setattr(dispatch_cli, name, lambda spec, state_dir, **kwargs: None)
+    spec = type("Spec", (), {"dispatch_id": C, "project_id": PID})()
+    codes = [(v.code, v.severity) for v in dispatch_cli._project_state_verdicts(spec, state_dir=sd, dry_run=dry_run)]
+    assert codes == [("deliverable-not-promoted", "blocking")]
+
+
+def test_the_refusal_names_the_promote_command(sd):
+    _own_row(sd, "proposed")
+    v = dispatch_cli._check_promoted_verdict(dispatch_id=C, project_id=PID, state_dir=sd)
+    assert f"vnx deliverable promote {C}" in v.message
+
+
+@pytest.mark.parametrize("state, project", [("ready", PID), ("running", PID), ("proposed", "another-project"), (None, PID)])
+def test_only_a_proposed_row_of_this_project_is_refused(sd, state, project):
+    if state:
+        _own_row(sd, state, project)
+    assert dispatch_cli._check_promoted_verdict(dispatch_id=C, project_id=PID, state_dir=sd) is None
+
+
+def test_an_old_proposed_row_of_other_work_is_not_a_deliverable(sd):
+    with sqlite3.connect(sd / "runtime_coordination.db") as conn:
+        conn.execute("INSERT INTO dispatches VALUES (?, ?, ?, ?)", (PID, "20260904-old-row", "proposed", None))
+    assert dispatch_cli._check_promoted_verdict(dispatch_id="20260904-old-row", project_id=PID, state_dir=sd) is None
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_damaged_database_warns_that_the_promotion_was_not_checked(sd, monkeypatch, dry_run):
+    (sd / "runtime_coordination.db").write_bytes(b"not a database" * 100)
+    for name in ("_check_track_link_verdict", "_check_b3_cap_verdict"):
+        monkeypatch.setattr(dispatch_cli, name, lambda spec, state_dir, **kwargs: None)
+    spec = type("Spec", (), {"dispatch_id": C, "project_id": PID})()
+    verdicts = dispatch_cli._project_state_verdicts(spec, state_dir=sd, dry_run=dry_run)
+    [v] = [v for v in verdicts if v.code == "deliverable-promotion-unchecked"]
+    assert v.severity == "warn" and "file is not a database" in v.message and str(sd) not in v.message
+    assert dispatch_cli._check_promoted_verdict(dispatch_id="20260904-old-row", project_id=PID, state_dir=sd) is None
+
+
+def test_an_absent_store_gives_no_verdict_and_is_not_created(sd):
+    db = sd / "runtime_coordination.db"
+    db.unlink()
+    assert dispatch_cli._check_promoted_verdict(dispatch_id=C, project_id=PID, state_dir=sd) is None
+    assert not db.exists()
+
+
 @pytest.mark.parametrize("output_kind", [None, "pr", "doc", "post"])
 @pytest.mark.parametrize("state, reason", [
     ("cancelled", dpg.REASON_RETIRED), ("superseded", dpg.REASON_RETIRED), ("retired", dpg.REASON_RETIRED),

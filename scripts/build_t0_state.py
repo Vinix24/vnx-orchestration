@@ -60,6 +60,8 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.8`` (RA-1d, ADR-128) adds ``pr_chains``: the pr-carry chains that no longer run.
+  - t0_index.json schema ``t0_index/1.7`` adds ``review_silence`` (OI-3660) and ``logins`` (OI-3664): status and line.
   - t0_index.json schema ``t0_index/1.6`` (permissieblokkades-leren L6) adds ``permission_proposals``: the open
     proposals and notifications of the proposal store, at most 5 plus ``more``; an unreadable store is
     ``available: false`` with a reason.
@@ -142,6 +144,7 @@ _prefer_lib_path()
 
 from config_runtime import central_db_flag as _central_db_flag  # noqa: E402
 from health_status import worst_status  # noqa: E402
+from ndjson_io import iter_text_lines, tail_text_lines  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
 from vnx_paths import ensure_env, project_id_from_state_dir  # noqa: E402
 from contract_invalid_ledger import build_contract_invalid_summary as _build_contract_invalid_summary_counts  # noqa: E402
@@ -330,7 +333,7 @@ def _receipt_dispatch_ids(receipts_path: Path) -> set:
     if not receipts_path.exists():
         return set()
     ids: set = set()
-    for line in receipts_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for line in iter_text_lines(receipts_path):
         try:
             rec = json.loads(line)
         except ValueError:
@@ -789,7 +792,7 @@ def _build_queues(dispatch_dir: Path, state_dir: Path) -> Dict[str, Any]:
     if receipts_path.exists():
         cutoff = _now_utc() - timedelta(hours=1)
         try:
-            for line in receipts_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-500:]:
+            for line in tail_text_lines(receipts_path, 500):
                 line = line.strip()
                 if not line:
                     continue
@@ -1208,6 +1211,34 @@ def _classify_live_row(
     }
 
 
+def _bucket_live_rows(
+    rows: List[tuple], claims_dir: Path, now: datetime, pr_by_dispatch: Dict[str, Any],
+) -> Dict[str, List[Dict[str, Any]]]:
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "live": [], "starting": [], "stale": [], "unmeasured": [],
+    }
+    for row in rows:
+        bucket, item = _classify_live_row(row, claims_dir, now, pr_by_dispatch)
+        buckets[bucket].append(item)
+    return buckets
+
+
+def _attach_warnings(buckets: Dict[str, List[Dict[str, Any]]], state_dir: Path, project_id: str) -> None:
+    """Give every item its builder warnings (ADR-112); the folder is listed once per build."""
+    listing = None
+    for item in (i for items in buckets.values() for i in items):
+        try:
+            import builder_warnings
+
+            listing = listing or builder_warnings.list_warnings(state_dir, project_id)
+            item["warnings"] = builder_warnings.read_warnings(
+                state_dir, project_id, item["dispatch_id"],
+                since=_parse_utc(item["started_at"]), listing=listing,
+            )
+        except Exception as exc:  # vnx-silent-except: returned as a visible unreadable entry; never breaks the state build
+            item["warnings"] = [{"kind": "unreadable", "reason": f"reader_raised:{type(exc).__name__}"}]
+
+
 def _build_live_work(
     state_dir: Path,
     project_id: str,
@@ -1264,12 +1295,8 @@ def _build_live_work(
     pr_by_dispatch, linked_prs = _link_open_prs(pr_queue)
     actual_now = now if now is not None else _now_utc()
     claims_dir = claims_dir_for_state_dir(state_dir)
-    buckets: Dict[str, List[Dict[str, Any]]] = {
-        "live": [], "starting": [], "stale": [], "unmeasured": [],
-    }
-    for row in rows:
-        bucket, item = _classify_live_row(row, claims_dir, actual_now, pr_by_dispatch)
-        buckets[bucket].append(item)
+    buckets = _bucket_live_rows(rows, claims_dir, actual_now, pr_by_dispatch)
+    _attach_warnings(buckets, state_dir, project_id)
 
     return {
         "available": True,
@@ -1338,6 +1365,11 @@ def measure_live_sections(
     }
 
 
+def _slim_warnings(warnings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The index has a size budget: the command is cut shorter there."""
+    return [{**w, "waits_on": w["waits_on"][:60]} if w.get("waits_on") else w for w in warnings]
+
+
 def _live_work_index_summary(live_work: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Compact live_work for the always-loaded t0_index.json (<=5KB budget).
 
@@ -1349,10 +1381,16 @@ def _live_work_index_summary(live_work: Optional[Dict[str, Any]]) -> Dict[str, A
         return {"available": False, "reason": live_work.get("reason") or "live_work not built"}
 
     def _slim(item: Dict[str, Any], *keys: str) -> Dict[str, Any]:
-        return {k: item.get(k) for k in keys}
+        slim = {k: item.get(k) for k in keys}
+        if item.get("warnings"):
+            slim["warnings"] = _slim_warnings(item["warnings"])
+        return slim
 
     running = (live_work.get("live") or []) + (live_work.get("starting") or [])
+    unmeasured = (live_work.get("unmeasured") or [])[:_INDEX_LIVE_WORK_STALE_CAP]
+    warned = {i.get("dispatch_id"): _slim_warnings(i["warnings"]) for i in unmeasured if i.get("warnings")}
     return {
+        **({"unmeasured_warnings": warned} if warned else {}),
         "available": True,
         "counts": live_work.get("counts") or {},
         "live": [
@@ -1363,9 +1401,7 @@ def _live_work_index_summary(live_work: Optional[Dict[str, Any]]) -> Dict[str, A
             _slim(i, "dispatch_id", "state", "age_seconds", "lock")
             for i in (live_work.get("stale") or [])[:_INDEX_LIVE_WORK_STALE_CAP]
         ],
-        "unmeasured": [
-            i.get("dispatch_id") for i in (live_work.get("unmeasured") or [])
-        ][:_INDEX_LIVE_WORK_STALE_CAP],
+        "unmeasured": [i.get("dispatch_id") for i in unmeasured],
         "open_prs": [
             p for p in (live_work.get("open_prs") or []) if p.get("dispatch_id")
         ][:_INDEX_LIVE_WORK_LIVE_CAP],
@@ -1400,6 +1436,35 @@ def _build_open_outcomes(state_dir: Path, project_id: str) -> Dict[str, Any]:
 
 
 _INDEX_OPEN_OUTCOME_REASON_MAX = 60
+_INDEX_PR_CHAINS_LIMIT = 5
+
+
+def _build_pr_chains(state_dir: Path, project_id: str, pr_queue: Dict[str, Any]) -> Dict[str, Any]:
+    """The pr-carry chains T0 has to look at (RA-1d); only a complete list of open PRs leaves one out."""
+    try:
+        import pr_carry  # type: ignore[import]
+        from pr_queue_state import OPEN_PR_LIMIT  # type: ignore[import]
+        rows = pr_queue.get("open_prs")
+        measured = (pr_queue.get("available") is True and isinstance(rows, list) and len(rows) < OPEN_PR_LIMIT
+                    and all(type(row.get("number")) is int for row in rows))
+        open_prs = {row["number"] for row in rows} if measured else None
+        found = pr_carry.waiting_chains(_central_state_dir_for(state_dir) or state_dir, project_id, open_prs)
+        return {"available": True, "prs_measured": measured, **found}
+    except Exception as exc:  # vnx-silent-except: a bad section must not break the build; it says why
+        return {"available": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def _pr_chains_index_summary(section: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Short ``pr_chains`` for t0_index.json; the full items are in t0_state.json."""
+    section = section or {}
+    if section.get("available") is not True:
+        return {"available": False, "reason": section.get("reason") or "pr_chains missing from the state"}
+    items = section["items"]
+    short = {"available": True, "counts": section["counts"],
+             "items": [{k: i[k] for k in ("pr", "code", "step") if k in i} for i in items[:_INDEX_PR_CHAINS_LIMIT]]}
+    if len(items) > _INDEX_PR_CHAINS_LIMIT:
+        short["more"] = len(items) - _INDEX_PR_CHAINS_LIMIT
+    return short
 
 
 def _permission_open_view(state_dir: Path, project_id: str) -> Dict[str, Any]:
@@ -1481,12 +1546,12 @@ def _build_recent_receipts(
         return []
 
     try:
-        lines = receipts_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        lines = tail_text_lines(receipts_path, 2000)
     except OSError:
         return []
 
     receipts: List[Dict[str, Any]] = []
-    for line in lines[-2000:]:
+    for line in lines:
         line = line.strip()
         if not line:
             continue
@@ -2764,6 +2829,24 @@ def _lifecycle_sweep_section(state_dir: Path) -> Dict[str, Any]:
     return {"abandoned": result.abandoned, "errors": len(result.errors), "budget_exhausted": result.budget_exhausted}
 
 
+def _review_silence_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
+    """OI-3660: builds since the last review verdict, and its one inbox point; an error is ``unmeasured``, never a raise."""
+    try:
+        import review_silence  # noqa: PLC0415
+        return review_silence.refresh(project_id, state_dir, now=_now_utc(), receipts=(_central_state_dir_for(state_dir) or state_dir) / "t0_receipts.ndjson")
+    except Exception as exc:  # vnx-silent-except: reported as status=unmeasured in the section itself
+        return {"status": "unmeasured", "line": f"reviews: unmeasured ({type(exc).__name__}: {exc})"[:300]}
+
+
+def _logins_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
+    """OI-3664: when each claude login ends, and the one inbox point of this machine; an error is ``unseen``, never a raise."""
+    try:
+        import login_notice  # noqa: PLC0415
+        return login_notice.refresh(project_id, state_dir, now=_now_utc())
+    except Exception as exc:  # vnx-silent-except: reported as status=unseen in the section itself
+        return {"status": "unseen", "logins": [], "renew": None, "line": f"logins: not measured ({type(exc).__name__})"}
+
+
 def _lifecycle_count_index_summary(state_dir: Path) -> Dict[str, Any]:
     """ADR-045 K-9 rule 6: the count beacon, compact, for the SessionStart briefing.
 
@@ -2834,7 +2917,7 @@ def _build_memory_ledger(state_dir: Path) -> Dict[str, Any]:
 def _build_operator_inbox(project_id: str, state_dir: Path) -> Dict[str, Any]:
     """ADR-076 besluit 10 and its 2026-11-22 amendment: the open points from the summary the ledger writer keeps.
 
-    This process runs no reader and writes nothing. A stale or missing summary is never ok and never zero;
+    This function runs no reader and writes nothing. A stale or missing summary is never ok and never zero;
     an error becomes status=error, never a raise."""
     try:
         import operator_queue as oq
@@ -2900,9 +2983,8 @@ def build_t0_state(
 
     # Fabric-freshness: resolve the tracks store ONCE (the central per-project
     # SSOT, with local fallback) and use it for BOTH the reconcile AND the
-    # canonical projection, so the snapshot is internally coherent — the
-    # freshness marker and canonical_tracks never reflect different stores.
-    # (Migration 0028 / the derived_status column is applied out-of-band by
+    # canonical projection, so the freshness marker and canonical_tracks never
+    # reflect different stores. (Migration 0028 / derived_status is applied by
     # migrate_future_system.py, NOT by _init_and_check_db; a store without it
     # degrades to a precondition_unmet marker.)
     tracks_store = _resolve_tracks_store(state_dir, project_id)
@@ -2925,6 +3007,8 @@ def build_t0_state(
     lifecycle_sweep = _lifecycle_sweep_section(state_dir)
     lifecycle_count = _lifecycle_count_index_summary(state_dir)
     memory_ledger = _build_memory_ledger(state_dir)  # geheugen-in-de-store M4
+    review_silence = _review_silence_section(project_id, state_dir)  # OI-3660: before the inbox, it can open a point
+    logins = _logins_section(project_id, state_dir)  # OI-3664: before the inbox, it can open a point
     operator_inbox = _build_operator_inbox(project_id, state_dir)  # operator-vragen-tot-antwoord Q5
     besluiten = _build_besluiten(project_id, state_dir)  # besluitenregister B4
     permission_proposals = _permission_open_view(state_dir, project_id)  # permissieblokkades-leren L6
@@ -2954,11 +3038,13 @@ def build_t0_state(
         "permission_proposals": permission_proposals,
         "git_context": git_context,
         "system_health": system_health,
-        "pr_queue": pr_queue,
+        "pr_queue": pr_queue, "pr_chains": _build_pr_chains(state_dir, project_id, pr_queue),  # RA-1d
         "strategic_state": strategic_state,
         "lifecycle_sweep": lifecycle_sweep,
         "lifecycle_count": lifecycle_count,
         "memory_ledger": memory_ledger,
+        "review_silence": review_silence,
+        "logins": logins,
         "operator_inbox": operator_inbox,
         "besluiten": besluiten,
         "_strategic_state_heavy": strategic_state_heavy,
@@ -3124,18 +3210,17 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.6",
+        "schema": "t0_index/1.8",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
-        # D5: live_work replaces terminals, queue.active and active_dispatches.
-        # The headless lane uses no terminals and never writes dispatches/active/.
         "queue": {
             "pending": queues.get("pending_count", 0),
             "open_prs": None if pr_unavailable else len(pr_queue.get("open_prs") or []),
             "blocking_open_items": open_items.get("blocker_count", 0),
         },
-        "live_work": _live_work_index_summary(state.get("live_work")),
+        "live_work": _live_work_index_summary(state.get("live_work")),  # D5: replaces terminals and queue.active
+        "pr_chains": _pr_chains_index_summary(state.get("pr_chains")),
         "stale_staged": _stale_staged_index_summary(state.get("stale_staged")),
         "recent_receipts": (state.get("recent_receipts") or [])[:3],
         # D4b: what a T0 still has to decide on; replaces the receipt pull cursor
@@ -3144,6 +3229,8 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
         "track_freshness": _track_freshness_summary(state.get("track_freshness")),
         "contract_invalid": _contract_invalid_index_summary(state.get("contract_invalid")),
         "lifecycle": state.get("lifecycle_count") or {},
+        "review_silence": {key: (state.get("review_silence") or {}).get(key, "unmeasured") for key in ("status", "line")},
+        "logins": {key: (state.get("logins") or {}).get(key, "unseen") for key in ("status", "line")},
         "last_rebuild_seconds": state.get("_build_seconds"),
         "operator_inbox": state.get("operator_inbox")
         or {"status": "error", "reason": "operator_inbox missing from the state"},

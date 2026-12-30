@@ -73,10 +73,10 @@ _g_gate_known() {
   # so registration alone let it through to a manager that refuses it as
   # retired_review_gate. A check that cannot run refuses fail-closed with exit 1.
   local gate="$1"
-  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts:${PYTHONPATH:-}"
+  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts${PYTHONPATH:+:$PYTHONPATH}"
   local names_rc=0
   local names_out
-  names_out=$(PYTHONPATH="$pythonpath" python3 -c '
+  names_out=$(PYTHONSAFEPATH=1 PYTHONPATH="$pythonpath" python3 -c '
 import sys
 
 from dispatch_spec import RETIRED_GATE_NAMES
@@ -120,8 +120,8 @@ _g_record_switch_refusal() {
   # consumer. No commit_sha: the refusal comes before the PR is looked up, so
   # nothing here calls gh.
   local gate="$1" pr="$2" check_out="$3"
-  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts:${PYTHONPATH:-}"
-  PYTHONPATH="$pythonpath" python3 -c '
+  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts${PYTHONPATH:+:$PYTHONPATH}"
+  PYTHONSAFEPATH=1 PYTHONPATH="$pythonpath" python3 -c '
 import sys
 from pathlib import Path
 
@@ -149,7 +149,7 @@ _g_switch_allows() {
   # check exit means the switch could not be consulted, and that refuses too:
   # fail-closed, with no switch decision to record.
   local gate="$1" pr="$2"
-  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts:${PYTHONPATH:-}"
+  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts${PYTHONPATH:+:$PYTHONPATH}"
   local check_rc=0
   local check_out
   check_out=$(PYTHONPATH="$pythonpath" python3 "$VNX_HOME/scripts/providers_cli.py" \
@@ -198,7 +198,7 @@ _g_show_results() {
     return 0
   fi
 
-  python3 -c "
+  PYTHONSAFEPATH=1 python3 -c "
 import json, os, glob, sys
 sys.path.insert(0, '$VNX_HOME/scripts/lib')
 from gate_status import has_complete_evidence, is_pass
@@ -404,7 +404,7 @@ HELP
     log "[gate] Resolved dispatch_id from env: $dispatch_id"
   fi
 
-  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts:${PYTHONPATH:-}"
+  local pythonpath="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts${PYTHONPATH:+:$PYTHONPATH}"
 
   if [ -n "$only_gate" ]; then
     # Run a specific gate (its name was normalized and cleared by the provider

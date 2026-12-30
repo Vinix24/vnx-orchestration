@@ -1,1 +1,0 @@
-- content boundary: on macOS a path or a boundary root behind `/System/Volumes/Data` gets the same class as its short spelling, so the restricted roots hold in both.

@@ -1,1 +1,0 @@
-- review: the DeepSeek and GLM review seats get a read deny for the restricted roots, and every outside review seat (codex too) one for the project files of the optional boundary key `review_read_deny`; a malformed key refuses the start.

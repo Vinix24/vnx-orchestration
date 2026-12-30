@@ -144,10 +144,11 @@ def test_stage_matching_explicit_parent_is_accepted(tmp_path):
     assert _payload(spec_file)["parent_dispatch"] == _PARENT_ID
 
 
-def test_stage_first_dispatch_with_pr_id_and_no_work_ref_gets_no_parent(tmp_path):
+def test_stage_first_dispatch_with_pr_id_and_no_work_ref_gets_no_parent(tmp_path, monkeypatch):
     """(c) A first dispatch that already carries a pr_id (e.g. a review-round
     followup on its OWN PR) but no work_ref is not a fix-forward — no lineage is
     enforced or invented from pr_id alone."""
+    monkeypatch.setattr("stage_origin._pr_head_branch", lambda number, root, **_: "feature/x")
     spec_file = _stage(tmp_path, pr_id="1234")
     payload = _payload(spec_file)
     assert payload["pr_id"] == "1234"
@@ -233,7 +234,7 @@ def test_receipt_path_inherits_the_derived_parent_dispatch(tmp_path, monkeypatch
         project_id="vnx-dev",
         provider="claude",
         data_dir=data_dir,
-        work_ref=f"dispatch/{_PARENT_ID}",
+        work_ref=f"dispatch/{_PARENT_ID}", base_ref="origin/main",  # the branch of _PARENT_ID does not exist
     )
     assert _payload(spec_file)["parent_dispatch"] == _PARENT_ID
 

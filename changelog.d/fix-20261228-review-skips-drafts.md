@@ -1,0 +1,1 @@
+- The gate obligation runner can leave a draft PR unreviewed until it is marked ready: `VNX_GATE_OBLIGATION_SKIP_DRAFTS` (per project, default off).

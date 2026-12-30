@@ -36,7 +36,7 @@ modes and is a named problem, never a silent pass.
 
 :func:`verify` returns ``[]`` only when the tree holds nothing else — ``git
 status --porcelain=v2 -z --untracked-files=all --ignored=matching
---ignore-submodules=none`` names no entry this salvage does not cover (a tracked
+--ignore-submodules=dirty`` names no entry this salvage does not cover (a tracked
 entry with a staged or unstaged change is carried by a patch; an untracked or
 non-throwaway ignored entry is carried by the untracked archive; an IGNORED
 entry is excused only inside a throwaway cache DIRECTORY from
@@ -87,6 +87,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from nested_repository import IGNORE_NESTED
 MANIFEST_NAME = "MANIFEST.txt"
 BUNDLE_SUFFIX = ".bundle"
 STAGED_SUFFIX = ".staged.patch"
@@ -113,7 +114,7 @@ _PRIVATE_FILE_MODE = 0o600
 _PRIVATE_DIR_MODE = 0o700
 _OLD_LIST = "list without modes: the list records no mode for its members"
 _STATUS = ["status", "--porcelain=v2", "-z", "--untracked-files=all",
-           "--ignored=matching", "--ignore-submodules=none"]
+           "--ignored=matching", IGNORE_NESTED]
 _PATH_FIELD = {"1": 8, "2": 9, "u": 10, "?": 1, "!": 1}  # spaces before the path
 _HEADER_LIMIT = 1 << 20  # a bundle header may never end; bound the read
 # Directory names whose IGNORED content is throwaway (WT-2a1b, OI-2417): caches
@@ -553,7 +554,7 @@ def _patch_bodies(worktree_path: Path, head: str, entries: list[tuple[str, str]]
     return (
         _run_git(["diff", "--cached", *flags, head, *specs], worktree_path,
                  "read staged changes"),
-        _run_git(["diff", *flags, *specs], worktree_path, "read unstaged changes"),
+        _run_git(["diff", IGNORE_NESTED, *flags, *specs], worktree_path, "read unstaged changes"),
     )
 
 
@@ -903,11 +904,11 @@ def _unstaged_apply(scratch: Path, patch: Path, tree: Path, artifact: str) -> li
     if failure:
         return [f"{artifact}: does not apply: {failure}"]
     try:
-        applied = _diff_paths(scratch, ["diff", "--name-status", "-z"],
+        applied = _diff_paths(scratch, ["diff", IGNORE_NESTED, "--name-status", "-z"],
                               "read the applied diff")
         if not applied:  # an apply that moves no file proves nothing
             return [f"{artifact}: applies but changes no file"]
-        live = _diff_paths(tree, ["diff", "--name-status", "-z"],
+        live = _diff_paths(tree, ["diff", IGNORE_NESTED, "--name-status", "-z"],
                            "read the worktree diff")
     except SalvageError as exc:  # an unreadable diff is a problem, never a pass
         return [f"{artifact}: {exc}"]

@@ -39,6 +39,8 @@ def test_no_argument_value_reaches_the_ledger(store):
     assert set(json.loads(text)) == set(ci.FIELDS)
     assert ci.build_vorm(["deliverable", "promote", "dlv-4856e810fb14"]) == "vnx deliverable promote <dlv>"
     assert ci.build_vorm(["review", "--pr=2959", "x", "5816d5d3a"]) == "vnx review <arg> <sha> --pr"
+    assert ci.build_vorm(["grant", "run", "G-" + "0" * 16, "--item", "dlv-aa"]) == "vnx grant run <arg> --item"
+    assert ci.build_vorm(["grant", "sync", "--json"]) == "vnx grant sync --json"
 
 
 @pytest.mark.parametrize("env,tty,expected", [
@@ -96,8 +98,11 @@ def _run(tmp_path, *args, recorder_body=None, **extra_env):
 
 def _wait_lines(state):
     path, deadline = state / ci.LEDGER, time.time() + 15
-    while time.time() < deadline and not path.exists():
+    held = ""
+    while time.time() < deadline and "\n" not in held:
         time.sleep(0.1)
+        held = path.read_text() if path.exists() else ""
+    assert "\n" in held, f"no complete line in {path.name}; it held {held!r}"
     time.sleep(1.5)  # a second line, if any, lands within this settle time
     return [json.loads(x) for x in path.read_text().splitlines()]
 

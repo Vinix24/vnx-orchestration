@@ -368,13 +368,15 @@ def discover_attempts(reader, project, repo, rows, first, last, workflows, issue
             elif attempt["status"] == "completed" and first <= stamp.date() <= last:
                 yield attempt, source, read_error
 
-def resolve_pr(reader, repo, row):
+def resolve_pr(reader, repo, row, known):
     """Use commit-associated PRs only with an exact head SHA; refuse ambiguous/partial reads."""
     if row.get("pull_requests") not in (None, []):
         return row
     sha = row.get("head_sha")
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise RunReadFailure("source_invalid")
+    if sha in known:
+        return dict(row, pull_requests=list(known[sha]))
     matches, page = {}, 1
     while True:
         data = reader.read(["api", f"repos/{repo}/commits/{sha}/pulls?per_page=100&page={page}",
@@ -392,7 +394,8 @@ def resolve_pr(reader, repo, row):
         if len(batch) < 100:
             if len(matches) > 1:
                 raise RunReadFailure("source_invalid")
-            return dict(row, pull_requests=list(matches.values()))
+            known[sha] = list(matches.values())  # Only a complete answer is kept, never a failed read.
+            return dict(row, pull_requests=list(known[sha]))
         page += 1
 
 def read_tests(junit, row):
@@ -436,7 +439,7 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
     attempts = discover_attempts(reader, project_id, repo, rows, from_day, to_day,
                                  {name.strip() for name in workflows.split(",") if name.strip()}, issues, skipped, existing)
     junit = JUnitReader(reader, repo, project_id, artifact, existing) if artifact else None
-    identified, junit_unknown = 0, []
+    identified, junit_unknown, known = 0, [], {}  # known: PRs per commit, this night only.
     for row, source, read_error in attempts:
         identified += 1
         if source is None:
@@ -449,7 +452,7 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
             note_failure(issues, skipped, row["id"], row["run_attempt"], error, endpoint)
         try:
             if not read_error and not error:
-                row = resolve_pr(reader, repo, row)
+                row = resolve_pr(reader, repo, row, known)
         except RunReadFailure as exc:
             error = str(exc)
             note_failure(issues, skipped, row["id"], row["run_attempt"], error, f"{source}: PR association")

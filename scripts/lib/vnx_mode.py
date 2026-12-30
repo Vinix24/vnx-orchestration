@@ -65,6 +65,10 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     # `vnx main-window` (ADR-073 besluit 8) is the read-only probe of the window on main;
     # in no tier the mode gate refuses it as an unknown name (OI-2456).
     "main-window",
+    # `vnx ci` (ADR-120): reads GitHub and keeps a machine-wide cache, no VNX state.
+    "ci",
+    # `vnx pr-carry` (ADR-127): waits for CI and reviews after an accept; merges only with VNX_PR_CARRY_MERGE=1.
+    "pr-carry",
     # `vnx impact` (ADR-074 besluit 8): collect keeps the CI shadow artifacts in a local ledger,
     # report only reads it. In no tier the mode gate refuses it as an unknown name (OI-2456).
     "impact",
@@ -72,9 +76,11 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     "pre-push-check",
     # `vnx config` (PR-10a): list/get/explain/get --raw only read, so safe in both modes.
     "config",
-    # `vnx msg` (ADR-115) is machine-wide: a service runs it outside any project, so the mode of the
+    # `vnx msg` (ADR-115) and `vnx agents` are machine-wide: both run outside any project too, so the mode of the
     # project it happens to stand in may not change its outcome.
-    "msg",
+    "msg", "agents",
+    "align",  # ADR-125: `vnx align check` compares a project with its pinned release and writes nothing
+    "action",  # ADR-118: a service calls it from any folder, and `--project` names the project
 })
 
 TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({
@@ -86,7 +92,8 @@ TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({
     "dispatch", "gate", "gate-reanchor", "review", "dream", "memory",
     "snapshot", "restore", "quiesce-check", "pause", "resume",
     "pool", "release", "learning", "rework-attribution", "slot", "inbox",
-    "morning-round",
+    "morning-round", "update-main",
+    "grant", "merge-result",
 })
 
 # Mode -> allowed command sets

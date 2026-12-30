@@ -166,7 +166,7 @@ class TestContextWindowJson:
             task_progress_event.encode() + b"\n",
             b"",  # EOF
         ]
-        mock_process.pid = 12345
+        mock_process.pid = 4212345
 
         adapter._processes[terminal_id] = mock_process
         adapter._dispatch_ids[terminal_id] = "disp-001"

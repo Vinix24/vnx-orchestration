@@ -1,1 +1,0 @@
-- review: the read deny for restricted roots exists as a codex permission profile with a check right before a start (`scripts/lib/review_read_deny.py`, `scripts/lib/codex_review_argv.py`); no review start uses it yet.

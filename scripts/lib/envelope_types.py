@@ -134,3 +134,14 @@ class _AdapterResult:
     # (OI-1179 forbids that). Remains None until GOVERN has run; a worker
     # success whose report failed the body contract reads "contract_invalid".
     governed_status: Optional[str] = None
+    cancelled: Optional[dict] = None  # ADR-112: the cancel request the lane stopped the builder on
+    stalled: Optional[dict] = None  # ADR-112: the evidence of the stall the lane stopped the builder on
+    # ADR-112: the longest silence and the warnings of a guarded run, for the receipt; None
+    # without a measurement. The lane exit sets it, so no rewrite of the result loses it.
+    guard_summary: Optional[dict] = None
+    # OI-3664: the receipt's failure_reason when GOVERN classed the run ``login_ended``; the
+    # lane exit puts the same words on the end line.
+    login_ended_reason: Optional[str] = None
+    # ADR-119 decision 5: whether the lane's own push landed; False when it failed or was skipped,
+    # None when no publication step reported. The lane exit puts it on the end line.
+    pushed: Optional[bool] = None

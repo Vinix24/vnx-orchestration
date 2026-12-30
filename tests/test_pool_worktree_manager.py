@@ -247,7 +247,7 @@ def test_spawn_passes_worktree_cwd(tmp_path):
     class FakePopen:
         def __init__(self, cmd, **kw):
             captured_kwargs.update(kw)
-            self.pid = 99999
+            self.pid = 4299999
 
     with patch("pool_worktree_manager.create_worker_worktree", return_value=wt_path):
         with patch.object(pm_mod.subprocess, "Popen", FakePopen):
@@ -403,3 +403,34 @@ def test_reap_fallback_refuses_outside_root(tmp_path):
 
     with pytest.raises((ValueError, RuntimeError)):
         reap_worker_worktree("ESC1", project_root=local)
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_reap_locked_worktree_under_a_root_outside_the_repo(tmp_path, monkeypatch, listed):
+    local = _init_git_repo_with_origin(tmp_path)
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", str(tmp_path / "scratch"))
+    if listed:
+        wt = create_worker_worktree("L1", project_root=local)
+        subprocess.run(["git", "-C", str(local), "worktree", "lock", str(wt)], check=True)
+        reap_worker_worktree("L1", project_root=local)
+        assert not wt.exists()
+        return
+    wt = tmp_path / "scratch" / "pool-L1"  # not a worktree git knows
+    wt.mkdir()
+    subprocess.run(["git", "-C", str(local), "branch", "pool/L1"], check=True)
+    with pytest.raises(RuntimeError, match="worktree_not_in_git_list"):
+        reap_worker_worktree("L1", project_root=local)
+    assert wt.is_dir()
+    assert "pool/L1" in subprocess.check_output(["git", "-C", str(local), "branch"], text=True)
+
+
+def test_reap_keeps_the_branch_when_the_cleanup_leaves_the_tree(tmp_path, monkeypatch):
+    local = _init_git_repo_with_origin(tmp_path)
+    wt = local / ".vnx-data" / "worktrees" / "pool-F1"  # not a worktree git knows
+    wt.mkdir(parents=True)
+    subprocess.run(["git", "-C", str(local), "branch", "pool/F1"], check=True)
+    monkeypatch.setattr("pool_worktree_manager.shutil.rmtree", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="is still there; branch kept"):
+        reap_worker_worktree("F1", project_root=local)
+    assert "pool/F1" in subprocess.check_output(["git", "-C", str(local), "branch"], text=True)

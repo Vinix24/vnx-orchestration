@@ -116,6 +116,7 @@ _d_single_entry_dispatch() {
 Usage: vnx dispatch [--spec-file <abs>] [--dry-run]
        vnx dispatch <pending-id> [--dry-run]
        vnx dispatch --force-release-lock [<class>]
+       vnx dispatch cancel <dispatch-id> --reason "<text>" [--attempt N]
 
 Single-entry gate (the default lane). Staged forms route through the door:
   --spec-file <abs>            Absolute path to dispatch-spec.json
@@ -126,6 +127,7 @@ Single-entry gate (the default lane). Staged forms route through the door:
   --force-release-lock [CLASS] Release stale serial lock for CLASS (default: claude-tmux).
                                Prints prior holder pid+dispatch_id; removes lock file.
                                Does NOT kill the holder — use the printed pid if needed.
+  cancel <dispatch-id>         Stop a running builder; the literal id 'cancel' needs --spec-file.
   The retired rollback keys (ADR-106, scripts/lib/retired_dispatch_keys.py) refuse with
   retired_key when set to any value.
 
@@ -244,6 +246,13 @@ cmd_dispatch() {
     fi
     PYTHONPATH="${VNX_HOME}/scripts/lib${PYTHONPATH:+:${PYTHONPATH}}" \
       "$VNX_PYTHON" "$bridge_script" stage "$@"
+    return $?
+  fi
+
+  if [ "${1:-}" = "cancel" ]; then  # ADR-112: here, so a retired key in the environment can never block a cancel
+    shift
+    PYTHONPATH="${VNX_HOME}/scripts/lib${PYTHONPATH:+:${PYTHONPATH}}" \
+      "$VNX_PYTHON" "${VNX_HOME}/scripts/lib/dispatch_cancel_cli.py" "$@"
     return $?
   fi
 

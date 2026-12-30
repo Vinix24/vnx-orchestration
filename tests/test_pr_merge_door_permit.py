@@ -155,6 +155,26 @@ def _refusal(gh: FakeGitHub) -> Dict[str, Any]:
     return refusals[0]
 
 
+# --- --head pins the accepted commit -----------------------------------------------------
+
+
+@pytest.mark.parametrize("extra", [
+    ["--head", "e" * 40], ["--head", SHA[:12]], ["--head", ""],
+    ["--head", "e" * 40, "--override-reason", "gate flaked"],
+])
+def test_another_head_than_the_accepted_one_is_refused(door: FakeGitHub, extra: List[str]) -> None:
+    merges: List[int] = []
+    door.merge = lambda: merges.append(1) or (True, "")
+    assert _run(*extra) == pr_merge.EXIT_ERROR
+    assert merges == [] and door.receipts("pr_merged") == []
+    assert "head_moved" in _refusal(door)["preflight_gates"][0]["message"]
+
+
+def test_the_accepted_head_merges(door: FakeGitHub) -> None:
+    assert _run("--head", SHA) == pr_merge.EXIT_OK
+    assert _merged(door)["door_check"]["merge_outcome"] == "merged"
+
+
 # --- the permit on a merge --------------------------------------------------------------
 
 
@@ -171,7 +191,8 @@ def test_merge_through_the_door_carries_a_permit(door: FakeGitHub) -> None:
 
 def test_door_is_the_seventh_and_last_preflight() -> None:
     assert pr_merge.PREFLIGHT_ORDER[-1] == "door"
-    assert list(pr_merge.PREFLIGHT_ORDER[:-1]) == BEFORE_DOOR == fgp.door_evidence_gates()
+    assert list(pr_merge.PREFLIGHT_ORDER[:-1]) == fgp.door_evidence_gates()
+    assert [n for n in fgp.door_evidence_gates() if n not in pr_merge.SWITCHED_GATES] == BEFORE_DOOR  # off by default
 
 
 def test_evidence_is_the_gates_before_the_door_from_the_receipts_own_list(
@@ -186,7 +207,7 @@ def test_evidence_is_the_gates_before_the_door_from_the_receipts_own_list(
     gates, check = receipt["preflight_gates"], receipt["door_check"]
     assert [g["gate"] for g in evidence["preflight_gates"]] == BEFORE_DOOR
     assert all(g["verdict"] == "GO" for g in evidence["preflight_gates"])
-    assert evidence["preflight_gates"] == gates[:-1]
+    assert evidence["preflight_gates"] == gates[:-1] and evidence["merge_result_mode"] == "off"
     assert (gates[-1]["gate"], gates[-1]["verdict"], gates[-1]["head_sha"]) == ("door", "GO", SHA)
     assert (evidence["source"], evidence["pr_number"], evidence["head_sha"]) == ("pr_merge._run_door", PR, SHA)
     assert evidence["integrity"] == {"paths": len(pr_merge._DOOR_INTEGRITY_PATHS), "sha256": check["integrity_sha256"]}

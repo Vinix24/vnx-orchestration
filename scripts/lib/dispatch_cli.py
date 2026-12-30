@@ -44,6 +44,7 @@ from dispatch_spec import (  # noqa: E402
     write_paths,
 )
 from dispatch_plan import (  # noqa: E402
+    CODEX_BUILDER_SWITCH,
     HEADLESS_LANE_TERMINAL,
     ConstraintVerdict,
     ExecutionPlan,
@@ -439,6 +440,7 @@ class ReachabilityVerdict:
 
     block: bool
     reason: str = ""
+    code: str = "lane-known-rejected"
 
 
 # Quota/auth-shaped failure classes. These do NOT self-heal on a timer (a 403
@@ -680,13 +682,6 @@ def _not_checkable_note(
     holds no recent rejection for it — it does not, or the ledger branch above
     would already have returned block=True.
     """
-    if lane == "claude_headless":
-        return (
-            f"[dispatch_cli] [reachability] lane={lane} — no cheap endpoint "
-            f"check available (claude runs on the operator's subscription "
-            f"headless; it has no network endpoint the door can probe, and "
-            f"its auth state is the operator's keychain, not an env key)."
-        )
     return (
         f"[dispatch_cli] [reachability] lane={lane} provider={provider_val} — "
         f"NOT CHECKABLE via a live probe: this lane has no cheap /v1/models "
@@ -696,6 +691,42 @@ def _not_checkable_note(
         f"its deterministic signal, and it shows no recent auth/quota rejection "
         f"for {provider_val}."
     )
+
+
+def _claude_login_verdict() -> "ReachabilityVerdict":
+    """Refuse a claude start on a login that is over (OI-3664); every doubt lets it start.
+
+    Asked with the env the builder gets (the door's without the names the lane scrubs), so a
+    key the builder never sees cannot make an ended login look good. The check is made anew at
+    every start; a refused fire is booked by ``_record_login_refusal``.
+    """
+    import claude_login  # noqa: PLC0415
+
+    env = claude_login.builder_env(os.environ)
+    login = claude_login.read(env, now=datetime.now(timezone.utc))
+    which = claude_login.login_name(env)
+    renew = claude_login.renew_command(env)
+    ends = login.ends_at.strftime("%Y-%m-%d %H:%M UTC") if login.ends_at else None
+    if login.state in ("ended", "signed_out"):
+        if login.state == "ended":
+            what = f"{which} ended on {ends}"
+        else:
+            what = (f"no login is visible for {which} from here: it is signed out, or USER, PATH "
+                    "or the keychain is missing in this environment" + (f" (end date {ends})" if ends else ""))
+        return ReachabilityVerdict(
+            block=True, code="claude-login-ended",
+            reason=f"{what}. No builder is started. Renew it with: {renew}",
+        )
+    if login.state == "ending":
+        note = f"[dispatch_cli] [WARN] {which} ends on {ends}. Renew it with: {renew}"
+    elif login.state == "good":
+        note = (f"[dispatch_cli] [reachability] lane=claude_headless — {which} is good, "
+                + (f"end date {ends}." if ends else "the CLI gives no end date."))
+    else:
+        note = (f"[dispatch_cli] [reachability] lane=claude_headless — {which} not checkable: "
+                f"{login.why}. The start goes on.")
+    print(note, file=sys.stderr)
+    return ReachabilityVerdict(block=False)
 
 
 def _provider_switch_verdict(plan: "ExecutionPlan", *, project_id: Optional[str]) -> Optional[Reject]:
@@ -785,18 +816,22 @@ def _record_switch_refusal(
     )
 
 
-def _record_content_observed(plan: "ExecutionPlan", project_id: Optional[str], state_dir: Path, cls: str, source: str) -> None:
-    """One locked line in ``content_class_observed.ndjson``. A failed append warns and never stops the dispatch."""
-    try:
-        import provider_switch
-        from deliverable_predecessor_gate import append_lines
-        from secret_patterns import mask
-        line = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "dispatch_id": plan.dispatch_id,
-                "project_id": project_id or "unresolved", "class": cls, "source": source,
-                "provider_family": provider_switch.family_of(plan.provider.value)}
-        append_lines(state_dir / "content_class_observed.ndjson", [{key: mask(value) for key, value in line.items()}])
-    except Exception as exc:
-        logger.warning("[dispatch_cli] content_class_observed line not written (%s)", type(exc).__name__)
+def _record_login_refusal(
+    plan: "ExecutionPlan", spec: "DispatchSpec", verdict: "ReachabilityVerdict", *, state_dir: Path,
+) -> None:
+    """Book a fire refused on an ended claude login (OI-3664); any other block is not booked here.
+
+    Class ``login_ended``: the refire guard passes over this receipt, so the same dispatch_id
+    fires once the login is renewed.
+    """
+    if verdict.code != "claude-login-ended":
+        return
+    from failure_classification import LOGIN_ENDED_PREFIX
+
+    _record_door_refusal_receipt(
+        plan, spec, state_dir=state_dir, error=f"{LOGIN_ENDED_PREFIX} {verdict.reason}",
+        booked_as="claude_login_refusal_receipt",
+    )
 
 
 def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str], observed: Any = None) -> Optional[Reject]:
@@ -828,9 +863,11 @@ def _lane_verdict(
     ``provider-disabled`` and never reaches ``_check_reachability``, so it is never probed and
     never becomes a reachability fact; on a fire that refusal is booked as a receipt
     (``_record_switch_refusal``), the dry-run writes nothing. A known-rejected lane is refused
-    ``lane-known-rejected``.
+    ``lane-known-rejected``; a claude login that is over is refused ``claude-login-ended``.
     """
-    observed = None if dry_run else lambda *found: _record_content_observed(plan, project_id, state_dir, *found)
+    from content_observed import record_content_observed
+    observed = None if dry_run else lambda cls, source: record_content_observed(
+        state_dir, dispatch_id=plan.dispatch_id, project_id=project_id, provider=plan.provider.value, cls=cls, source=source)
     content_reject = _content_class_verdict(plan, project_id=project_id, observed=observed)
     if content_reject is not None:
         if not dry_run:
@@ -847,7 +884,9 @@ def _lane_verdict(
         return switch_reject
     reachability = _check_reachability(plan, spec, state_dir=state_dir)
     if reachability.block:
-        return Reject("lane-known-rejected", reachability.reason)
+        if not dry_run:
+            _record_login_refusal(plan, spec, reachability, state_dir=state_dir)
+        return Reject(reachability.code, reachability.reason)
     return None
 
 
@@ -869,9 +908,9 @@ def _check_reachability(
     2. A live endpoint probe (litellm:* / deepseek-harness): unchanged and still
        advisory — a connection hiccup is a WARN, never a refusal.
 
-    Lanes with neither signal (kimi/codex/gemini/glm-harness/local-gemma and the
-    claude lanes) print an explicit "NOT CHECKABLE" note naming WHY no cheap
-    pre-check exists, never a silent skip. Never raises: an absent/corrupt
+    The claude lane asks the CLI for its login (``_claude_login_verdict``). The other
+    lanes (kimi/codex/gemini/glm-harness/local-gemma) print a "NOT CHECKABLE" note
+    naming WHY no cheap pre-check exists, never a silent skip. Never raises: an absent/corrupt
     ledger or a probe failure degrades to the advisory WARN path, never a crash.
     """
     provider_val = plan.provider.value
@@ -909,6 +948,9 @@ def _check_reachability(
     ):
         _probe_deepseek_api()
         return ReachabilityVerdict(block=False)
+
+    if lane == "claude_headless":
+        return _claude_login_verdict()
 
     # ── Every other lane — explicit "not checkable", never silence ─────────
     print(_not_checkable_note(lane, provider_val, state_dir), file=sys.stderr)
@@ -2773,9 +2815,10 @@ def _project_state_verdicts(
     spec: DispatchSpec, *, state_dir: Path, predecessor_override_reason: Optional[str] = None, dry_run: bool = False, waived_guarantees=None,
     instruction_text: Optional[str] = None,
 ) -> "tuple[ConstraintVerdict, ...]":
-    """The door's checks against this project's own state: the track link (TL-D1), the B3 cap (R1) and the
-    hard predecessors of the fire's deliverable (ADR-096 B2, per candidate: not a stop condition)."""
+    """The door's checks against this project's own state: the promotion of the deliverable (OI-3783), the track
+    link (TL-D1), the B3 cap (R1) and the hard predecessors (ADR-096 B2, per candidate: not a stop condition)."""
     verdicts = (
+        _check_promoted_verdict(dispatch_id=spec.dispatch_id, project_id=spec.project_id, state_dir=state_dir),
         _check_track_link_verdict(spec, state_dir=state_dir, waived_guarantees=waived_guarantees,
                                   instruction_text=instruction_text),
         _check_b3_cap_verdict(spec, state_dir=state_dir),
@@ -2884,6 +2927,26 @@ def _check_predecessor_verdict(
                              override_applied=not refused and bool(reason), message=(
                                  f"hard predecessor(s) of {dispatch_id} not satisfied: {', '.join(hard)} "
                                  f"(mode {mode}, stored {raw!r}){tail}"))
+
+
+def _check_promoted_verdict(*, dispatch_id: str, project_id: str, state_dir: Path) -> Optional[ConstraintVerdict]:
+    """A deliverable that is still ``proposed`` is refused here, in a dry run too (OI-3783). The start would refuse it
+    later with ``start_attempt_unreadable``, and a queue that asked for a dry run first would call it started.
+    A database that cannot be read gives a ``warn``: the check was not made, and that is said (OI-3806)."""
+    import sqlite3
+    import deliverable_predecessor_gate as dpg
+
+    if not dispatch_id.startswith("dlv-"):  # an old door row of other work can stand at proposed; it may still fire
+        return None
+    try:
+        state = dpg.read_state(state_dir / "runtime_coordination.db", project_id, dispatch_id)
+    except sqlite3.Error as exc:
+        return ConstraintVerdict(code="deliverable-promotion-unchecked", severity="warn", message=(
+            f"could not check whether {dispatch_id} is promoted: the database cannot be read ({exc})."))
+    if state != "proposed":
+        return None
+    return ConstraintVerdict(code="deliverable-not-promoted", severity="blocking", message=(
+        f"{dispatch_id} is still proposed, so it cannot start. Refusing to fire: `vnx deliverable promote {dispatch_id}`."))
 
 
 def _blast_radius_candidate(
@@ -3386,8 +3449,25 @@ def build_runtime_snapshot(
         worker_claude_override_reason=worker_claude_override_reason,
         # RS-2: the same root the role registry above came from, so a declared
         # skill is resolved against the checkout the dispatch will run in.
-        claude_api_metered=claude_api_metered, repo_root=_resolve_repo_root(),
+        claude_api_metered=claude_api_metered, repo_root=_resolve_repo_root(), codex_builder_enabled=_codex_builder_enabled(spec, data_dir),
     )
+
+
+def _codex_builder_enabled(spec: DispatchSpec, data_dir: Path) -> bool:
+    """Whether codex may build in the project of ``spec``: only a ``1`` in its project row with an approval id. The
+    environment and the global file count for nothing. A doubt is off, with a line that names the key, never the value."""
+    if spec.provider != Provider.CODEX:
+        return False
+    import config_store_db
+
+    try:
+        value, reason = config_store_db.read_approved(data_dir / "state", spec.project_id, CODEX_BUILDER_SWITCH), "no switch"
+    except Exception as exc:  # reported below, and off
+        value, reason = "", type(exc).__name__
+    if value not in (None, "0", "1"):
+        print(f"[dispatch_cli] [WARN] {CODEX_BUILDER_SWITCH} cannot be read, has no approval id or is no switch ({reason}); "
+              "it counts as off", file=sys.stderr)
+    return value == "1"
 
 
 def _override_gate_and_effective_model(
@@ -3962,8 +4042,11 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
     dispatch never ran, so it is no evidence that it already did, and the same dispatch_id
     fires once the operator switches the family back on. The door's refused-start receipt
     (``_is_start_refusal``, K-4c) is passed over for the same reason: ``blocked`` is a hard
-    failure status, but the refire never reached a worker.
+    failure status, but the refire never reached a worker. So is the refused start on an ended
+    claude login; a builder that ran and stopped on its login stays evidence of a run.
     """
+    from failure_classification import is_login_refusal
+
     receipts_path = state_dir / _RECEIPTS_FILENAME_REFIRE
     if not receipts_path.exists():
         return None
@@ -3983,7 +4066,7 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
                 status = rec.get("status")
                 if (status in _TERMINAL_RECEIPT_STATUSES
                         and rec.get("failure_class") not in (_SWITCHED_OFF_CLASS, "content_class_provider")  # neither ever ran
-                        and not _is_start_refusal(rec)):
+                        and not _is_start_refusal(rec) and not is_login_refusal(rec)):
                     last_status = status
     except OSError:
         return None
@@ -4331,7 +4414,10 @@ def _owner_hand_over(
         handover = dispatch_start.begin(
             project_id=project_id, dispatch_id=spec.dispatch_id, role=spec.role,
             base_sha=base_sha, spec_file=spec_file, target_slot=plan.target_id,
-            state_dir=state_dir)
+            state_dir=state_dir,
+            identity={"track_id": spec.track_id, "parent_dispatch": plan.parent_dispatch,
+                      "provider": getattr(plan.provider, "value", plan.provider), "model": plan.model,
+                      "task_class": plan.task_class, "tier_from": plan.tier_from, "tier_to": plan.tier_to})
     except dispatch_start.StartRefused as exc:
         print(f"[dispatch_cli] REJECT [{dispatch_start.REFUSAL_CODE}]: {exc.code}: {exc.detail}",
               file=sys.stderr)
@@ -4447,6 +4533,14 @@ def _owner_finish(
         )
 
 
+# Programme decision 309: VNX_CODEX_BUILDER admits a spec that names codex, never a choice of the router.
+_ROUTER_CODEX_REJECT = Reject(
+    "lane_unsandboxed",
+    "provider=codex is refused as a builder: the router chose it for a provider=auto spec, and the router "
+    "may not start a codex build. A spec has to name provider=codex itself (ADR-100 decision 4)",
+)
+
+
 def _route_provider_pre_validate(
     spec: DispatchSpec,
 ) -> "tuple[Optional[Reject], DispatchSpec, Optional[str]]":
@@ -4475,6 +4569,8 @@ def _route_provider_pre_validate(
         return Reject("router-registry-drift", str(exc)), spec, door_route_reason
     if result is not None and result.route is not None:
         new_provider, new_model, route_reason = result.route
+        if new_provider == Provider.CODEX:
+            return _ROUTER_CODEX_REJECT, spec, route_reason
         spec = dataclasses.replace(spec, provider=new_provider, model=new_model)
         return None, spec, route_reason
     # Router declined or could not resolve (T0, VNX_SMART_ROUTER_DISABLE, or a

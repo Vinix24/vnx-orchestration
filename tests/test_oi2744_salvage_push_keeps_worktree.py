@@ -34,12 +34,9 @@ class _Repo:
         self.main = root / "main-checkout"
 
     def hook(self, body: str) -> None:
-        hooks = self.root / "hooks"
-        hooks.mkdir(exist_ok=True)
-        path = hooks / "pre-push"
+        path = self.root / "origin.git" / "hooks" / "pre-receive"  # OI-3817: client hooks are off
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        _git(self.main, "config", "core.hooksPath", str(hooks))
 
     def worktree(self, dispatch_id: str, dirty: bool = False) -> Path:
         wt = self.main / ".vnx-data" / "worktrees" / f"dispatch-{dispatch_id}"
@@ -104,7 +101,7 @@ def test_slow_hook_within_timeout_still_pushes(repo, monkeypatch):
 
 def test_default_timeout_is_900(repo):
     proc = subprocess.CompletedProcess([], 0, "", "")
-    with patch.object(pe.subprocess, "run", return_value=proc) as run:
+    with patch.object(pe.subprocess, "run", return_value=proc) as run, patch.object(pe, "push_refusal", return_value=(None, "", ["u", "HEAD:refs/heads/b"])), patch.object(pe, "record_push"):
         assert pe._push_branch(branch="dispatch/t3", cwd=repo.main).ok is True
     assert run.call_args.kwargs["timeout"] == 900
 

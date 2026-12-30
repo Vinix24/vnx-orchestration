@@ -1,0 +1,5 @@
+governance_profile: standard
+description: "Finding verifier (one independent test per finding, no code changes)"
+isolation:
+  scope_type: coding_worktree
+  allowed_paths: ["tests/test_independent_reproduction.py", ".vnx/report/"]

@@ -27,11 +27,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 LIB_DIR = SCRIPT_DIR / "lib"
 sys.path.insert(0, str(LIB_DIR))
 
-from regression_attribution import (  # noqa: E402
-    AttributionResult,
-    RegressionAttributionError,
-    attribute_regression,
-)
+# Not a plain import: imported under its own name, this wrapper would find itself (OI-3097).
+from lib_module import load_lib_module  # noqa: E402
+
+_lib = load_lib_module("regression_attribution")
+AttributionResult = _lib.AttributionResult
+RegressionAttributionError = _lib.RegressionAttributionError
+attribute_regression = _lib.attribute_regression
 
 EXIT_ATTRIBUTED = 0
 EXIT_INCONCLUSIVE = 1

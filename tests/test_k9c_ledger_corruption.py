@@ -6,7 +6,7 @@ Dispatch-ID: dlv-d991c477ca49
 One block per acceptance rule of the dispatch:
 
 2. the door (``dispatch_start._lifecycle_lines``),
-3. the finalizer (``dispatch_lifecycle._end_lines_from_offset``),
+3. the finalizer (``dispatch_lifecycle._end_lines_for_key``),
 4. the append layer (``find_prior_end_line``'s tail window),
 5. the sweep scan (``v3_in_flight``),
 6. the report decision (``report_lifecycle_mode._read_ledger``),

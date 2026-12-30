@@ -40,6 +40,7 @@ PROVIDER_ORDER = ("claude", "codex", "kimi", "deepseek", "openrouter")
 
 _TAIL_CHUNK = 64 * 1024
 _TAIL_SCAN_LIMIT = 32 * 1024 * 1024
+_CODEX_ROLLOUT_LIMIT = 10  # each rollout can be megabytes, so the walk back is bounded
 _RESPONSE_LIMIT = 1024 * 1024
 _KIMI_LIMIT_RE = re.compile(r"\b429\b|weekly|7-day|usage limit", re.IGNORECASE)
 _KIMI_WEEKLY_RE = re.compile(r"weekly|7-day", re.IGNORECASE)
@@ -58,7 +59,7 @@ def _unavailable(reason: str) -> Row:
 
 
 # ---------------------------------------------------------------------------
-# codex: the last rate_limits line of the newest rollout
+# codex: the last rate_limits line of the newest rollout that has a reading
 # ---------------------------------------------------------------------------
 
 def _codex_sessions_dir(env: Dict[str, str], home: Path) -> Path:
@@ -66,16 +67,14 @@ def _codex_sessions_dir(env: Dict[str, str], home: Path) -> Path:
     return (Path(base).expanduser() if base else home / ".codex") / "sessions"
 
 
-def _newest_rollout(sessions: Path) -> Optional[Path]:
-    newest: Optional[Tuple[float, Path]] = None
+def _rollouts_newest_first(sessions: Path) -> List[Path]:
+    found: List[Tuple[float, Path]] = []
     for path in sessions.glob("**/rollout-*.jsonl"):
         try:
-            mtime = path.stat().st_mtime
+            found.append((path.stat().st_mtime, path))
         except OSError:
             continue  # vnx-silent-except: a rollout that vanished between glob and stat is not a candidate
-        if newest is None or mtime > newest[0]:
-            newest = (mtime, path)
-    return newest[1] if newest else None
+    return [path for _, path in sorted(found, reverse=True)]
 
 
 def _lines_from_end(path: Path):
@@ -139,18 +138,35 @@ def _codex_row(line: dict, limits: dict, rollout: Path, now: float) -> Row:
     return row
 
 
+def _rollout_reading(rollout: Path, now: float) -> Tuple[Row, Any]:
+    """``(row, raw resets_at)`` of one rollout; a file that cannot be read is an unavailable row."""
+    try:
+        for raw in _lines_from_end(rollout):
+            found = _rate_limits_of(raw)
+            if found:
+                row = _codex_row(found[0], found[1], rollout, now)
+                return row, found[1]["primary"].get("resets_at") if row["available"] else None
+    except (OSError, ValueError, OverflowError) as exc:  # vnx-silent-except: the class is the row's reason
+        return _unavailable(f"onverwachte fout in de codex-meting: {type(exc).__name__}"), None
+    return _unavailable("geen rate_limits-regel in " + rollout.name), None
+
+
 def probe_codex(env: Dict[str, str], home: Path, now: float) -> Row:
     sessions = _codex_sessions_dir(env, home)
     if not sessions.is_dir():
         return _unavailable("geen codex-sessiemap: " + str(sessions))
-    rollout = _newest_rollout(sessions)
-    if rollout is None:
+    rollouts = _rollouts_newest_first(sessions)
+    if not rollouts:
         return _unavailable("geen rollout-bestand in " + str(sessions))
-    for raw in _lines_from_end(rollout):
-        found = _rate_limits_of(raw)
-        if found:
-            return _codex_row(found[0], found[1], rollout, now)
-    return _unavailable("geen rate_limits-regel in " + rollout.name)
+    newest, resets_at = _rollout_reading(rollouts[0], now)
+    if newest["available"]:
+        return newest
+    for skipped, rollout in enumerate(rollouts[1:_CODEX_ROLLOUT_LIMIT], start=1):
+        row, resets_at = _rollout_reading(rollout, now)
+        # An older reading says something about this week only while its reset is still ahead.
+        if row["available"] and isinstance(resets_at, (int, float)) and resets_at > now:
+            return {**row, "skipped_rollouts": skipped}
+    return newest
 
 
 # ---------------------------------------------------------------------------
@@ -234,7 +250,8 @@ def _kimi_receipt_events(state: Path) -> Tuple[Optional[float], List[float]]:
                 receipt = json.loads(raw)
             except ValueError:
                 continue  # vnx-silent-except: a malformed receipt line is skipped by contract
-            if not isinstance(receipt, dict) or receipt.get("provider") != "kimi":
+            if (not isinstance(receipt, dict) or receipt.get("provider") != "kimi"
+                    or receipt.get("event_type") == "review_gate_request"):  # asked, not answered
                 continue
             moment = _epoch(receipt.get("timestamp"))
             if moment is None:
@@ -415,6 +432,7 @@ def build_usage(*, env: Optional[Dict[str, str]] = None, home: Optional[Path] = 
 
     - codex: ``used_percent``, ``window_minutes``, ``resets_at`` (ISO), ``plan_type``,
       ``age_seconds``, ``source``, and ``secondary`` when the rollout carries one.
+      ``skipped_rollouts`` (only on a row from an older rollout): how many newer ones gave nothing.
     - kimi: ``status`` (``bereikbaar``, ``vol tot reset`` or ``onbereikbaar: <reason>``), ``reason``,
       ``measured_at``, ``age_seconds``, ``store``, ``resets_at`` (always ``onbekend``),
       ``resets_at_latest`` (ISO upper bound of the reset, only when ``vol tot reset`` and the receipts
@@ -441,8 +459,10 @@ def build_usage(*, env: Optional[Dict[str, str]] = None, home: Optional[Path] = 
 
 def _detail(name: str, row: Row) -> str:
     if name == "codex":
+        skipped = row.get("skipped_rollouts")
+        older = f", {skipped} nieuwere sessie(s) zonder meting" if skipped else ""
         return (f"{row['used_percent']}% van {row['window_minutes']} min, reset {row['resets_at']}, "
-                f"plan {row['plan_type']}, {row['age_seconds']}s oud")
+                f"plan {row['plan_type']}, {row['age_seconds']}s oud{older}")
     if name == "kimi":
         warning = f"; {row['warning']}" if row.get("warning") else ""
         latest = row.get("resets_at_latest", UNKNOWN)

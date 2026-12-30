@@ -91,7 +91,7 @@ def _pipe_backed_proc(stdout_text="", stderr_text="", returncode=0):
     mock_proc.stdout, mock_proc.stderr = pipes
     mock_proc.poll.return_value = returncode
     mock_proc.returncode = returncode
-    mock_proc.pid = 99999
+    mock_proc.pid = 4299999
     return mock_proc
 
 
@@ -284,7 +284,7 @@ class TestTimeoutStallStructuredFailure:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None
-        mock_proc.pid = 12345
+        mock_proc.pid = 4212345
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 
@@ -346,7 +346,7 @@ class TestTimeoutStallStructuredFailure:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None
-        mock_proc.pid = 54321
+        mock_proc.pid = 4254321
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 
@@ -380,7 +380,7 @@ class TestTimeoutStallStructuredFailure:
         payload, _ = _make_request(report_path=report_path, pr_number=3)
 
         mock_proc = _pipe_backed_proc("partial output", "error: auth failed", returncode=1)
-        mock_proc.pid = 77777
+        mock_proc.pid = 4277777
 
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])):
@@ -549,7 +549,7 @@ class TestArtifactStability:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None
-        mock_proc.pid = 88888
+        mock_proc.pid = 4288888
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 

@@ -1,1 +1,0 @@
-- review: the read deny for restricted roots, credential paths and project files names every path in both macOS spellings (`/<path>` and `/System/Volumes/Data/<path>`), for a harness seat and for a builder; the seat probe has three steps for it and an older proof no longer counts.

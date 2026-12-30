@@ -9,7 +9,7 @@ OI-2459 replaces that with one PR snapshot and one ``dispatch/*`` branch
 listing per tick (the :func:`_list_open_prs` pattern, extended):
 
   - the snapshot is ``gh pr list --state all --json
-    number,state,headRefName,headRefOid --limit <L>``, fetched at most once
+    number,state,headRefName,headRefOid,isDraft --limit <L>``, fetched at most once
     per ``run()`` and read first by every PR lookup;
   - the branch listing is ``gh api --paginate
     repos/<o>/git/matching-refs/heads/dispatch/``, fetched at most once per

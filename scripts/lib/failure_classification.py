@@ -59,6 +59,11 @@ paid_lane_budget_exceeded — a paid lane (deepseek/glm harness) was refused by 
                     known next step: another lane, or a refire after 00:00Z UTC.
                     OI-2783.
 content_class_provider — content refused for an outside provider before any call (AO-P, AO-1a).
+cancelled        — the lane stopped the builder on a cancel request (ADR-112).
+stalled          — the lane stopped a builder that proved to hang (ADR-112).
+login_ended      — the claude login ended: the builder stopped on it, or the door
+                    started none (OI-3664). Says nothing about the work. Only for
+                    provider ``claude``.
 unknown          — everything else; should be rare after OI-866
 
 Vocabulary note (P3, dispatch 20260821-q3-failure-class-split): this module's
@@ -93,8 +98,9 @@ a bounded snippet of the completion itself instead of just its length.
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional
 
 
 FAILURE_CLASSES = frozenset({
@@ -111,8 +117,73 @@ FAILURE_CLASSES = frozenset({
     "api_blocked",
     "paid_lane_budget_exceeded",
     "content_class_provider",
+    "cancelled",
+    "stalled",
+    "login_ended",
     "unknown",
 })
+CANCELLED_PREFIX = "cancelled_by_request:"  # how the lane's own error of a cancelled run starts
+STALLED_PREFIX = "stalled_builder:"  # and that of a run it stopped on a proven stall
+
+LOGIN_ENDED = "login_ended"
+LOGIN_ENDED_PREFIX = f"{LOGIN_ENDED}:"  # how the door's refusal and the receipt's reason start
+
+# The messages of the claude CLI 2.1.357 for a login that is over, each with its own request
+# to log in. Only at the END of a text: a builder that quotes one and goes on is not stopped
+# on it. ``Not logged in`` is left out: it can also be an environment without USER, PATH or
+# keychain.
+_LOGIN_ENDED_AT_END_RE = re.compile(
+    r"(?:"
+    r"this login reached its time limit and cannot be renewed\. Run `claude auth login` to sign in "
+    r"again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+    r"|(?:this login reached its time limit|Login reached its time limit|Login expired|OAuth token revoked)"
+    r"(?:\s*\u00b7\s*(?:Please run /login|Sign in again to continue"
+    r"|Run /login to sign in again(?:, or re-authenticate your Anthropic profile)?)"
+    r"|\. Log in again"
+    r"|\. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from `claude setup-token`, or unset it and run "
+    r"`claude auth login`)"
+    r")\.?\Z"
+)
+# What the lane appends behind the builder's own text after a publication.
+_LANE_NOTES_RE = re.compile(r"(?:\n\[lane-publication\][^\n]*)+\Z")
+
+
+def _is_login_ended_failure(provider: str, error: Optional[str], completion: str) -> bool:
+    """True for a claude failure that is the end of its login, never on a word like "auth"."""
+    if provider != "claude":  # the harness lanes run the same CLI on a key of their own
+        return False
+    if error and error.startswith(LOGIN_ENDED_PREFIX):
+        return True
+    texts = (_LANE_NOTES_RE.sub("", completion).rstrip(), (error or "").rstrip())
+    return any(_LOGIN_ENDED_AT_END_RE.search(text) for text in texts)
+
+
+def is_login_ended(record: Mapping[str, Any]) -> bool:
+    """True when a ledger line says it ended on the claude login (receipt or end line)."""
+    return record.get("failure_class") == LOGIN_ENDED or record.get("reason") == LOGIN_ENDED
+
+
+def is_login_refusal(record: Mapping[str, Any]) -> bool:
+    """True for the door's refused start on an ended login: no builder ran."""
+    return is_login_ended(record) and record.get("delivery_state") == "delivery_refused"
+
+
+def stopped_on_login(records: Iterable[Mapping[str, Any]]) -> bool:
+    """True when the lines of ONE dispatch say nothing about its work.
+
+    A builder that ran and stopped on its login, or a refused start with no run behind it.
+    A refused start followed by a run under the same id is that run's story.
+    """
+    refused = ran = False
+    for record in records:
+        if is_login_refusal(record):
+            refused = True
+        elif is_login_ended(record):
+            return True
+        elif record.get("status") or record.get("end_state"):
+            ran = True
+    return refused and not ran
+
 
 # A provider_switch refusal: ``SwitchDecision.detail()`` of a refused call starts with this
 # token (``provider_switch.REASON_SWITCHED_OFF``), and every refusal the fabric records passes
@@ -139,6 +210,12 @@ PROVIDER_SWITCHED_OFF = "provider_switched_off"
 # fails open the first time a reader knows one word and the writer uses the
 # other.
 GATE_QUOTA_REFUSAL_REASON = "lane_exhausted"
+# GitHub's rate limit refused a review's diff; here for the same reason as above.
+GATE_GITHUB_RATE_LIMITED_REASON = "github_rate_limited"
+# The PR has no change of its own; no reviewer was started (OI-3801).
+GATE_EMPTY_PR_DIFF_REASON = "empty_pr_diff"
+# The provider had no room for the codex model (OI-3736).
+GATE_MODEL_AT_CAPACITY_REASON = "model_at_capacity"
 
 # Prefix of the one synthetic blocking entry gate_artifacts adds to a rejection
 # that has no blocking finding (OI-1938). Lives here, stdlib-only, so both the
@@ -276,6 +353,51 @@ def find_codex_model_refusal(*texts: Optional[str]) -> Optional[str]:
     return None
 
 
+_CODEX_CAPACITY_RE = re.compile(r"Selected model is at capacity\.")
+
+
+class CodexCapacityWatch:
+    """What codex itself last reported about a full model, read line by line (OI-3736).
+
+    Only an ``error`` record on stdout and a stderr line that is no JSON can set
+    ``sentence``; an answer, a tool result or a diff that quotes it cannot. A
+    later record of another type clears it. ``turn.failed`` does not: it is how
+    codex ends the very turn that reported the error.
+    """
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self.sentence: Optional[str] = None
+        self._partial = {"stdout": b"", "stderr": b""}
+
+    def feed(self, stream: str, chunk: bytes) -> None:
+        if not self.enabled:
+            return
+        *lines, self._partial[stream] = (self._partial[stream] + chunk).split(b"\n")
+        for line in lines:
+            self._read(stream, line.decode("utf-8", errors="replace").strip())
+
+    def close(self) -> None:
+        """Read the last line of each stream, which may lack its newline."""
+        for stream in self._partial:
+            self.feed(stream, b"\n")
+
+    def _read(self, stream: str, line: str) -> None:
+        if not line:
+            return
+        try:
+            record = json.loads(line)
+        except ValueError:
+            if stream == "stderr" and _CODEX_CAPACITY_RE.search(line):
+                self.sentence = line[:CODEX_MODEL_REFUSAL_SENTENCE_CHARS]
+            return
+        if stream != "stdout" or not isinstance(record, dict) or record.get("type") == "turn.failed":
+            return
+        message = record.get("message")
+        full = record.get("type") == "error" and isinstance(message, str) and _CODEX_CAPACITY_RE.search(message)
+        self.sentence = message[:CODEX_MODEL_REFUSAL_SENTENCE_CHARS] if full else None
+
+
 def _extract_detail(text: Optional[str], max_len: int = _MAX_DETAIL_LEN) -> str:
     """Pull a bounded, human-readable detail out of raw error/completion text.
 
@@ -369,6 +491,30 @@ def _classify_credit_exhausted(
     }
 
 
+def _classify_named_ends(
+    signal_text: str, error: Optional[str], completion: str, provider: str,
+) -> Optional[Dict[str, Optional[str]]]:
+    """A cancel, a stall, a switched-off provider and an ended login: matched before every keyword bag.
+
+    Only the caller-supplied error carries a cancel or a switch refusal; a model's own
+    completion text never makes one. Matched first so a reason like "auth rotation" in the
+    decision detail can never turn it into auth_rejected.
+    """
+    if error and error.startswith(STALLED_PREFIX):
+        return {"failure_class": "stalled", "failure_reason": error}
+    if error and (error.startswith(CANCELLED_PREFIX) or PROVIDER_SWITCHED_OFF in signal_text):
+        return {"failure_class": "cancelled" if error.startswith(CANCELLED_PREFIX) else "provider_switched_off", "failure_reason": error}
+    # A failed pull request step is no failure of the model, and a commit id in it can hold "403".
+    if error and error.startswith(("rate_limited:", "lane_pr_failed", "dispatch_branch_no_pr")):
+        return {"failure_class": "unknown", "failure_reason": error}
+    # The builder's text never goes into the reason; ``envelope_govern`` adds which login.
+    if _is_login_ended_failure(provider, error, completion):
+        reason = (error if error and error.startswith(LOGIN_ENDED_PREFIX)
+                  else f"{LOGIN_ENDED_PREFIX} the claude login ended while the builder ran")
+        return {"failure_class": LOGIN_ENDED, "failure_reason": reason}
+    return None
+
+
 def classify_failure(
     *,
     status: str,
@@ -421,12 +567,8 @@ def classify_failure(
     # scan that instead so it is never silently discarded.
     signal_text = error.lower() if error else completion.lower()
 
-    # ── provider switched off (before every keyword bag) ─────────────────
-    # Only the caller-supplied error carries a switch refusal; a model's own
-    # completion text never makes one. Matched first so a reason like "auth
-    # rotation" in the decision detail can never turn it into auth_rejected.
-    if error and PROVIDER_SWITCHED_OFF in signal_text:
-        return {"failure_class": "provider_switched_off", "failure_reason": error}
+    if (named := _classify_named_ends(signal_text, error, completion, provider)) is not None:
+        return named
 
     # ── credit / balance exhaustion ────────────────────────────────────────
     # Checked before model_keywords so glm-harness's outer "500" wrapper never

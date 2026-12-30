@@ -106,7 +106,10 @@ if [ "$DO_CHECK" = true ]; then
 fi
 
 # Run prereq check before install (non-blocking for backward compat)
-if ! _check_prereqs; then
+# Exit 3 = only Python packages are missing: the user can install those afterwards.
+prereq_rc=0
+_check_prereqs || prereq_rc=$?
+if [ "$prereq_rc" -ne 0 ] && [ "$prereq_rc" -ne 3 ]; then
   echo ""
   echo "WARNING: Prerequisites not fully met. Install may produce a broken setup."
   echo "Run 'install.sh --check' for details, or press Enter to continue anyway."
@@ -136,6 +139,7 @@ SHIP_PATHS=(
   "schemas"
   "configs"
   "hooks"
+  "vnx_cli"
   "README.md"
   "LICENSE"
   "CONTRIBUTING.md"
@@ -321,9 +325,16 @@ bootstrap_provider_skills() {
 
   [ -n "$skills_src" ] || return 0
 
-  # Codex — project-local .agents/skills/
-  if command -v codex >/dev/null 2>&1; then
-    local agents_skills_dir="$TARGET_PROJECT_DIR/.agents/skills"
+  local declared provider agents_skills_dir
+  declared="$(python3 "$SRC_ROOT/scripts/lib/project_harnesses.py" "$TARGET_PROJECT_DIR" | tr '\n' ,)" || {
+    echo "ERROR: no codex or gemini skill mirror written: the declared harnesses cannot be read" >&2; MIRRORS_RC=1; return 0; }
+  for provider in codex gemini; do
+    agents_skills_dir="$TARGET_PROJECT_DIR/.agents/skills"
+    [ "$provider" = codex ] || agents_skills_dir="$TARGET_PROJECT_DIR/.gemini/skills"
+    if [[ ",$declared" != *",$provider,"* ]]; then
+      [ ! -e "$agents_skills_dir" ] || log "[install] Left $agents_skills_dir as it is: $provider is not declared. To declare it: vnx config set VNX_PROJECT_HARNESSES $declared$provider --reason \"<why>\""
+      continue
+    fi
     mkdir -p "$agents_skills_dir"
     local copied_count=0
     local skill
@@ -335,25 +346,8 @@ bootstrap_provider_skills() {
     done
     copy_if_missing "$skills_src/README.md" "$agents_skills_dir/README.md"
     copy_if_missing "$skills_src/skills.yaml" "$agents_skills_dir/skills.yaml"
-    log "[install] Codex skills (project-local): $copied_count skills in $agents_skills_dir"
-  fi
-
-  # Gemini — project-local .gemini/skills/
-  if command -v gemini >/dev/null 2>&1; then
-    local gemini_skills_dir="$TARGET_PROJECT_DIR/.gemini/skills"
-    mkdir -p "$gemini_skills_dir"
-    local copied_count=0
-    local skill
-    for skill in "${BASIC_SKILLS[@]}"; do
-      if [ -d "$skills_src/$skill" ]; then
-        copy_if_missing "$skills_src/$skill" "$gemini_skills_dir/$skill"
-        copied_count=$((copied_count + 1))
-      fi
-    done
-    copy_if_missing "$skills_src/README.md" "$gemini_skills_dir/README.md"
-    copy_if_missing "$skills_src/skills.yaml" "$gemini_skills_dir/skills.yaml"
-    log "[install] Gemini skills (project-local): $copied_count skills in $gemini_skills_dir"
-  fi
+    log "[install] $provider skills (project-local): $copied_count skills in $agents_skills_dir"
+  done
 }
 
 # ── Main ─────────────────────────────────────────────────────────────
@@ -411,3 +405,10 @@ log "    $TARGET_VNX_DIR/bin/vnx init"
 log "    $TARGET_VNX_DIR/bin/vnx doctor"
 log "    $TARGET_VNX_DIR/bin/vnx register"
 log "    $TARGET_VNX_DIR/bin/vnx install-shell-helper"
+
+# Repeat the missing packages last, judged from the installed tree. Prints nothing
+# when all are there; its exit code must not fail a finished install.
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$TARGET_VNX_DIR/scripts/vnx_install.py" --packages || true
+fi
+exit "${MIRRORS_RC:-0}"  # 1: the declared harnesses could not be read; the rest is installed

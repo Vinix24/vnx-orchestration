@@ -1,0 +1,1 @@
+- test(ci): the profile comparison starts from the merge base with origin/main, so it holds on a release branch.

@@ -32,6 +32,7 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 from vnx_paths import ensure_env, _git_toplevel
 from qi_db_health import MIN_HEALTHY_TABLE_COUNT, count_tables as _qi_count_tables
+from vnx_install import PACKAGES, check_packages
 
 # ---------------------------------------------------------------------------
 # Result model
@@ -1204,6 +1205,18 @@ def check_runtime(paths: Dict[str, str], verbose: bool = False,
 # Main orchestrator
 # ---------------------------------------------------------------------------
 
+def _run_check(check, paths: Dict[str, str]) -> List[CheckResult]:
+    """Run one check; a missing VNX package is one FAIL line, not a traceback."""
+    try:
+        found = check(paths)
+    except ModuleNotFoundError as exc:
+        if exc.name not in {module for module, _, _ in PACKAGES}:
+            raise
+        name = check.__name__.removeprefix("check_")
+        return [CheckResult(name, FAIL, f"Not checked: Python package for `{exc.name}` is missing")]
+    return found if isinstance(found, list) else [found]
+
+
 def run_doctor(paths: Dict[str, str], *,
                package_check: bool = False,
                runtime: bool = False,
@@ -1211,30 +1224,21 @@ def run_doctor(paths: Dict[str, str], *,
                runtime_json: bool = False,
                runtime_preflight: bool = False) -> List[CheckResult]:
     """Run all doctor checks and return structured results."""
-    results: List[CheckResult] = []
-
+    results: List[CheckResult] = [
+        CheckResult(c.name, c.status, c.message)
+        for c in check_packages(Path(paths["VNX_HOME"]))
+    ]
     results.extend(check_tools())
-    results.extend(check_path_resolution(paths))
-    results.extend(check_directories(paths))
-    results.extend(check_templates(paths))
-    results.extend(check_hooks(paths))
-    results.extend(check_settings(paths))
-    results.extend(check_hook_pins(paths))
-    results.extend(check_database(paths))
-    results.append(check_write_access(paths))
-    results.extend(check_worktree(paths))
-    results.extend(check_version(paths))
-    results.extend(check_path_hygiene(paths))
-    results.extend(check_contamination(paths))
-    results.extend(check_state_root_location(paths))
-    results.extend(check_dream_cycle(paths))
-    results.extend(check_steering_report(paths))
-    results.extend(check_learning_loop_beacon(paths))
-    results.extend(check_cost_ledger_files(paths))
-    results.extend(check_project_id_refusals(paths))
-    results.extend(check_unusable_claims(paths))
-    results.extend(check_t0_state_freshness(paths))
-    results.extend(check_branch_protection_drift(paths))
+    for check in (
+        check_path_resolution, check_directories, check_templates, check_hooks,
+        check_settings, check_hook_pins, check_database, check_write_access,
+        check_worktree, check_version, check_path_hygiene, check_contamination,
+        check_state_root_location, check_dream_cycle, check_steering_report,
+        check_learning_loop_beacon, check_cost_ledger_files,
+        check_project_id_refusals, check_unusable_claims, check_t0_state_freshness,
+        check_branch_protection_drift,
+    ):
+        results.extend(_run_check(check, paths))
 
     if package_check:
         vnx_home = Path(paths["VNX_HOME"])

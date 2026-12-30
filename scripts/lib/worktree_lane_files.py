@@ -18,6 +18,7 @@ from pre_push_check import RECORD_IGNORED  # noqa: E402
 
 import vnx_paths  # noqa: E402
 from worktree_inventory import is_internal_symlink  # noqa: E402
+from nested_repository import IGNORE_NESTED, find_nested_repository
 
 
 def _read(path: Path) -> bytes:
@@ -72,8 +73,10 @@ def measure(wt: Path, repo_root: Path) -> dict[str, str] | None:
     """``{path: sha256}`` of the untracked and ignored lane files, plus ``{path: link text}`` of
     the untracked internal symlinks outside the lane directories, when nothing else is changed;
     ``None`` for any other change. Raises ``LaneUnmeasurable`` when git or a read fails."""
+    if find_nested_repository(wt) is not None:  # its changes are not listed: "other change"
+        return None
     files: dict[str, str] = {}
-    for record in _git_names(wt, ["status", "--porcelain", "-z", "--untracked-files=all"]):
+    for record in _git_names(wt, ["status", "--porcelain", "-z", "--untracked-files=all", IGNORE_NESTED]):
         name = os.fsdecode(record[3:])
         if not record.startswith(b"?? "):
             return None
@@ -243,7 +246,8 @@ def _unsaved(wt: Path, entries: list[str], data_root: Path) -> dict[str, str]:
     if len(saved) == len(entries):
         return {}
     unsaved: dict[str, str] = {}
-    args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored", "--", *RECORD_IGNORED]
+    args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored",
+            IGNORE_NESTED, "--", *RECORD_IGNORED]
     for name in (os.fsdecode(record[3:]) for record in _git_names(wt, args)):
         if name in saved or not os.path.lexists(wt / name):
             continue

@@ -47,6 +47,7 @@ try:
 except Exception as exc:
     raise SystemExit(f"backfill_dispatch_metadata: failed to load vnx_paths: {exc}")
 
+from identity_block import horizon_track
 from ledger_dispatch_ends import (
     OUTCOME_EVENT_TYPES,
     dispatch_outcome_line,
@@ -246,7 +247,7 @@ def apply_backfill(
         report_path = rec.get("report_path") or None
         timestamp = rec.get("timestamp") or None
         terminal = str(rec.get("terminal") or "unknown")
-        track = str(rec.get("track") or "unknown")
+        track = horizon_track(rec) or "unknown"
 
         if did not in existing:
             # INSERT new row — use INSERT OR IGNORE for idempotency under

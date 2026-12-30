@@ -14,9 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
 import gate_runner
 import gate_worktree
+import harness_run_cost
 import review_rounds
 from gate_runner import GateRunner
-from test_k2b_b_gate_cost_lines import CODEX_STREAM, _codex_result, store  # noqa: F401
+from test_k2b_b_gate_cost_lines import CODEX_MODEL, CODEX_STREAM, _codex_result, _lines, store  # noqa: F401
 from test_oi2066_harness_lane_timeout_booking import _payload, _recording_factory, gate_dirs, isolated_config  # noqa: F401
 
 F1 = {"severity": "warning", "message": "promote lacks a permission check", "file_path": "p.py", "line": 3}
@@ -65,8 +66,8 @@ class Seat:
         self.request.monkeypatch.setattr(GateRunner, "_run_with_stall_detection", fake)
         s = self.request.store
         payload = {"gate": "codex_gate", "status": "requested", "provider": "codex", "branch": "dispatch/t", "pr_number": 7,
-                   "pr_id": "PR-7", "commit_sha": "abc1234", "report_path": str(s.reports / "pr-7-codex_gate.md"),
-                   "prompt": "Review", "codex_launch": {"model": "m", "reasoning_effort": "medium"}}
+                   "pr_id": "PR-7", "commit_sha": "abc1234", "execution_id": "a" * 32, "report_path": str(s.reports / "pr-7-codex_gate.md"),
+                   "prompt": "Review", "codex_launch": {"model": CODEX_MODEL, "reasoning_effort": "medium"}}
         return GateRunner(state_dir=s.state, reports_dir=s.reports)._run_subprocess_path(
             gate="codex_gate", binary="codex", prompt="Review", pr_number=7, pr_id="PR-7", request_payload=payload)
 
@@ -80,7 +81,7 @@ class Seat:
         self.request.monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
         self.request.monkeypatch.setattr(GateRunner, "_fetch_gh_pr_diff", staticmethod(lambda _pr: "diff --git a/x b/x\n+ok\n"))
         g = self.request.gate_dirs
-        return GateRunner(state_dir=g["state"], reports_dir=g["reports"]).run(
+        return GateRunner(state_dir=g["state"], reports_dir=g["reports"], project_root=getattr(self.request, "checkout", None)).run(
             gate="glm_gate", request_payload=_payload("glm_gate", 7, g["reports"]), pr_number=7)
 
 
@@ -238,3 +239,116 @@ def test_two_concurrent_calibrations_for_one_execution_ask_once(tmp_path):
     for t in threads:
         t.join()
     assert len(asked) == 1 and [r.outcome for r in results] == ["pass", "pass"]
+
+
+def without_severity(finding):
+    return {k: v for k, v in finding.items() if k != "severity"}
+
+
+@pytest.mark.parametrize("answer,reason", [
+    (without_severity(F1), "unknown_severity"),
+    ({**F1, "severity": None}, "unknown_severity"),
+    ({**F1, "severity": 5}, "unknown_severity"),
+    ({**F1, "severity": ["warning"]}, "unknown_severity"),
+    (F1["message"], "malformed_answer"),
+], ids=["omitted", "null", "number", "list", "plain-text"])
+def test_an_answer_without_a_readable_severity_is_refused_not_read_as_a_warning(seat, answer, reason):
+    rec = seat.run([verdict([F1]), verdict([answer])])
+    assert (rec["status"], rec["reason_detail"]) == ("unavailable", f"calibration_refused:{reason}")
+    assert rec["calibration"] == {"original_verdict": "fail", "reask_attempted": True, "reask_result": f"refused:{reason}"}
+
+
+def test_one_omitted_severity_among_complete_findings_refuses_the_whole_answer(seat):
+    rec = seat.run([verdict([F1, F2]), verdict([F1, without_severity(F2)])])
+    assert (rec["status"], rec["reason_detail"]) == ("unavailable", "calibration_refused:unknown_severity")
+
+
+def test_a_plain_text_finding_of_the_first_review_is_no_valid_answer(seat):
+    """The first review reads the text as a warning; the same text as an answer rates nothing."""
+    rec = seat.run([verdict(["naming"]), verdict(["naming"])])
+    assert len(seat.calls) == 2 and '"severity": "warning"' in seat.calls[1]
+    assert (rec["status"], rec["reason_detail"]) == ("unavailable", "calibration_refused:malformed_answer")
+
+
+@pytest.mark.parametrize("seat", ["codex"], indirect=True)
+def test_a_codex_answer_in_prose_without_a_verdict_block_is_refused(seat):
+    """The prose fallback of a first codex review fills in ``warning`` too."""
+    rec = seat.run([verdict([{"message": "naming"}]), "## Findings\n- naming\n"])
+    assert (rec["status"], rec["reason_detail"]) == ("unavailable", "calibration_refused:empty_answer")
+
+
+@pytest.mark.parametrize("severity,status", [("warning", "pass"), ("error", "fail")])
+def test_first_review_without_severity_reads_as_a_warning_and_file_matches_file_path(seat, severity, status):
+    """Guards old behaviour: only the severity of the answer is read differently."""
+    answer = {"severity": severity, "file": F1["file_path"], "line": str(F1["line"]), "title": F1["message"]}
+    rec = seat.run([verdict([without_severity(F1)]), verdict([answer])])
+    assert '"severity": "warning"' in seat.calls[1]
+    assert (rec["status"], _line(rec).verdict) == ("completed", status)
+    assert [f["severity"] for f in rec["findings"]] == [severity]
+
+
+@pytest.fixture
+def guarded(seat, monkeypatch, tmp_path):
+    """A harness seat over a real main checkout; ``looks`` holds what each look of the guard found."""
+    seat.request.checkout = tmp_path / "main-checkout"
+    subprocess.run(["git", "init", "-q", str(seat.request.checkout)], check=True)
+    seat.looks, real = [], gate_runner._main_checkout_drift_since
+
+    def look(*args):
+        seat.looks.append(real(*args))
+        return seat.looks[-1]
+    monkeypatch.setattr(gate_runner, "_main_checkout_drift_since", look)
+    return seat
+
+
+@pytest.mark.parametrize("seat", ["glm"], indirect=True)
+@pytest.mark.parametrize("reply", [verdict([F1]), "exit1", BOOM], ids=["answered", "failed", "raised"])
+def test_a_reask_that_touches_the_main_checkout_books_that_failure(guarded, reply):
+    run_provider = guarded._glm
+
+    def touching(provider):
+        def second_call_writes_the_checkout(prompt):
+            if guarded.calls:
+                (guarded.request.checkout / "touched.txt").write_text("x")
+            return provider(prompt)
+        return run_provider(second_call_writes_the_checkout)
+
+    guarded._glm = touching
+    rec = guarded.run([verdict([F1]), reply])
+    assert (rec["status"], rec["reason"]) == ("unavailable", "harness_lane_touched_main_checkout")
+    assert "touched.txt" in rec["reason_detail"] and len(guarded.looks) == 2
+    (attempt,) = (guarded.request.gate_dirs["state"] / "review_gates" / "calibration").glob("*.json")
+    assert json.loads(attempt.read_text())["booking"]["outcome"] == "unavailable"  # no stored pass to reuse
+
+
+@pytest.mark.parametrize("seat", ["glm"], indirect=True)
+@pytest.mark.parametrize("replies,booked", [([verdict([F1]), verdict([F1])], "pass"), ([verdict([F1], "pass")], "pass")])
+def test_a_clean_checkout_is_looked_at_once_per_dispatch(guarded, replies, booked):
+    rec = guarded.run(replies)
+    assert guarded.looks == [None] * len(replies)
+    assert _line(rec).verdict == booked
+
+
+@pytest.mark.parametrize("seat", ["codex"], indirect=True)
+@pytest.mark.parametrize("replies", [[verdict([F1]), verdict([F1])], [verdict([F1]), "exit1"], [verdict([F1], "pass")]],
+                         ids=["reask", "failed-reask", "no-reask"])
+def test_every_codex_call_of_a_round_leaves_its_own_cost_line(seat, replies):
+    seat.run(replies)
+    lines = _lines(seat.request.store)
+    assert [line["run_id"].rsplit(":", 1)[1] for line in lines] == ["1", "2"][:len(replies)]
+    assert {line["execution_id"] for line in lines} == {"a" * 32}
+    assert lines[0]["tokens"]["output"] == 991
+    assert lines[-1]["tokens"]["output"] == (None if replies[-1] == "exit1" else 991)
+
+
+@pytest.mark.parametrize("seat", ["codex"], indirect=True)
+def test_a_reask_cost_line_that_cannot_be_written_does_not_change_the_verdict(seat, monkeypatch):
+    booked = []
+
+    def second_line_breaks(*args, **kwargs):
+        booked.append(1)
+        if len(booked) == 2:
+            raise RuntimeError("ledger broken")
+    monkeypatch.setattr(harness_run_cost, "record_codex_run", second_line_breaks)
+    rec = seat.run([verdict([F1]), verdict([F1])])
+    assert len(booked) == 2 and _line(rec).verdict == "pass"

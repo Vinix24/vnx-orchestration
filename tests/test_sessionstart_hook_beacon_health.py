@@ -85,6 +85,7 @@ import pytest
 
 import wheel_build_lock as wbl
 from conftest import RepoPythonCensus, repo_python_census
+from wheel_source_copy import copy_checkout
 
 REPO = Path(__file__).resolve().parent.parent
 HOOK = REPO / "hooks" / "sessionstart.sh"
@@ -143,6 +144,46 @@ def _write_beacon(data_dir: Path, component: str, status: str, age_seconds: floa
         "expected_interval_seconds": expected_interval_seconds,
     }
     (health_dir / f"{component}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _context_with_index(tmp_path: Path, monkeypatch, index_text: str) -> str:
+    """Run the hook from a T0 terminal whose t0_index.json holds `index_text`."""
+    _clean_env(monkeypatch)
+    t0_dir = _make_terminal_project(tmp_path)
+    data = tmp_path / "vnx-data"
+    (data / "state").mkdir(parents=True)
+    (data / "state" / "t0_index.json").write_text(index_text, encoding="utf-8")
+    env = {**os.environ, "PROJECT_ROOT": str(tmp_path / "project"), "VNX_HOME": str(REPO),
+           "VNX_DATA_DIR": str(data), "VNX_DATA_DIR_EXPLICIT": "1", "VNX_SKIP_PROJECT_HOOK": "0",
+           "VNX_SILENT_DEGRADED": "1", "VNX_PROJECT_ID": "proj", "HOME": str(tmp_path / "home")}
+    return _run_hook(t0_dir, env)["hookSpecificOutput"]["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "status, shown", [("silent", True), ("off", True), ("unmeasured", True), ("ok", False), (None, False)]
+)
+def test_the_session_start_shows_the_review_silence_line(tmp_path, monkeypatch, status, shown):
+    index = {"review_silence": {"status": status, "line": "reviews: invented line"}} if status else {}
+    ctx = _context_with_index(tmp_path, monkeypatch, json.dumps(index))
+    assert ("reviews: invented line" in ctx) is shown, ctx
+
+
+@pytest.mark.parametrize("status, shown", [("ending", True), ("ended", True), ("good", False), ("unseen", False), (None, False)])
+def test_the_session_start_shows_the_login_line(tmp_path, monkeypatch, status, shown):
+    index = {"logins": {"status": status, "line": "logins: invented line"}} if status else {}
+    ctx = _context_with_index(tmp_path, monkeypatch, json.dumps(index))
+    assert ("logins: invented line" in ctx) is shown, ctx
+
+
+def test_an_index_that_is_no_json_gives_no_review_line(tmp_path, monkeypatch):
+    text = '{"review_silence": {"status": "silent", "line": "reviews: invented line"'
+    assert "reviews: invented line" not in _context_with_index(tmp_path, monkeypatch, text)
+
+
+def test_the_review_line_arrives_unchanged(tmp_path, monkeypatch):
+    line = 'reviews: a "quoted" part, a back\\slash and $HOME'
+    index = {"review_silence": {"status": "silent", "line": line}}
+    assert line in _context_with_index(tmp_path, monkeypatch, json.dumps(index))
 
 
 class TestBeaconHealthDigest:
@@ -509,7 +550,16 @@ class TestCallSiteCountDoesNotGrow:
             f"removed={self._BASELINE - matched}"
         )
 
-    def test_call_site_count_is_unchanged_with_a_build_artifact_present(self, repo_python_census):
+    def test_call_site_count_is_unchanged_with_a_build_artifact_present(self, tmp_path, monkeypatch):
+        """The artifact goes into a copy of the tracked files, never into this checkout."""
+        root = copy_checkout(tmp_path / "copy", "*.py")
+        _git_init(root)
+        _git_add(root, ".")
+        monkeypatch.setattr(sys.modules[__name__], "REPO", root)
+        monkeypatch.setattr(wbl, "DEFAULT_LOCK_PATH", root / "build" / ".wheel-build.lock")
+        self._assert_build_artifact_ignored(repo_python_census(root))
+
+    def _assert_build_artifact_ignored(self, census):
         """OI-1597: `build/` is a local `pip install -e`/`setup.py build`
         artifact — gitignored (`.gitignore:75`), absent on CI and on a
         fresh clone, but present on any machine that ever built the
@@ -526,7 +576,7 @@ class TestCallSiteCountDoesNotGrow:
                 marker.write_text(
                     "from health_beacon import all_beacons\nall_beacons(x)\n", encoding="utf-8",
                 )
-                matched = _find_call_sites(REPO, census=repo_python_census)
+                matched = _find_call_sites(REPO, census=census)
                 assert matched == self._BASELINE, (
                     f"a build/ artifact changed the caller set: "
                     f"added={matched - self._BASELINE}, removed={self._BASELINE - matched}"
@@ -595,10 +645,10 @@ class TestBuildArtifactWheelLock:
         guard = TestCallSiteCountDoesNotGrow()
         monkeypatch.setattr(guard, "_BASELINE", {"./caller.py"} if count_matches else set())
         if count_matches:
-            guard.test_call_site_count_is_unchanged_with_a_build_artifact_present(census)
+            guard._assert_build_artifact_ignored(census)
         else:
             with pytest.raises(AssertionError, match="a build/ artifact changed the caller set"):
-                guard.test_call_site_count_is_unchanged_with_a_build_artifact_present(census)
+                guard._assert_build_artifact_ignored(census)
 
         assert lock_inodes == [lock_path.stat().st_ino]
         assert len(probes) == 1

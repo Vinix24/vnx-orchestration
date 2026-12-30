@@ -72,6 +72,32 @@ BOUND_LIB="$ROOT/scripts/lib/vnx_run_bounded.sh"
 [ -f "$CLI" ] || exit 0
 [ -f "$LOCK_LIB" ] || exit 0
 [ -f "$BOUND_LIB" ] || exit 0
+# ── Interpreter resolution (OI-852, measured 2026-07-30) ─────────────────────
+# /opt/homebrew/bin/python3 was relinked to a dependency-less 3.14 at 09:32
+# today. An interactive shell alias masks this; this detached background
+# context has no alias, so bare `python3` here resolves via PATH straight
+# to the broken interpreter. Resolve once, use it at every call site below
+# (including the flock helper, which needs a working fcntl module).
+if [ -x "$ROOT/.venv/bin/python" ]; then
+    PY="$ROOT/.venv/bin/python"
+elif [ -x "/opt/homebrew/opt/python@3.12/bin/python3.12" ]; then
+    PY="/opt/homebrew/opt/python@3.12/bin/python3.12"
+else
+    PY="python3"
+fi
+
+# A builder never reconciles (OI-3697): it would run on every builder start and
+# write tracks from the code of its own branch. Only the exact class `worker`
+# of actor_class.derive skips, before anything is created or logged. When the
+# class cannot be read the hook runs as before.
+ACTOR_CLASS="$(PYTHONPATH="$ROOT/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" \
+    PYTHONSAFEPATH=1 "$PY" -c 'from actor_class import derive; print(derive())' 2>/dev/null)" || ACTOR_CLASS=""
+if [ "$ACTOR_CLASS" = "worker" ]; then
+    printf '[vnx] session_reconcile_autoclose: skipped: worker session %s\n' \
+        "${VNX_CURRENT_DISPATCH_ID:-${VNX_DISPATCH_ID:-}}" >&2
+    exit 0
+fi
+
 mkdir -p "$LOG_DIR" 2>/dev/null || true
 mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 
@@ -100,20 +126,6 @@ mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
     source "$LOCK_LIB"
     source "$BOUND_LIB"
 
-    # ── Interpreter resolution (OI-852, measured 2026-07-30) ─────────────────
-    # /opt/homebrew/bin/python3 was relinked to a dependency-less 3.14 at 09:32
-    # today. An interactive shell alias masks this; this detached background
-    # context has no alias, so bare `python3` here resolves via PATH straight
-    # to the broken interpreter. Resolve once, use it at every call site below
-    # (including the flock helper, which needs a working fcntl module).
-    if [ -x "$ROOT/.venv/bin/python" ]; then
-        PY="$ROOT/.venv/bin/python"
-    elif [ -x "/opt/homebrew/opt/python@3.12/bin/python3.12" ]; then
-        PY="/opt/homebrew/opt/python@3.12/bin/python3.12"
-    else
-        PY="python3"
-    fi
-
     # ── Bound the runtime (OI-851/852, measured 2026-07-30): the 2h12 hang
     # held the lock the whole time because nothing bounded the reconcile call.
     # `timeout`/`gtimeout` are both ABSENT on this machine (verified) — use
@@ -128,6 +140,13 @@ mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
         TIMEOUT_BIN="gtimeout"
     fi
 
+    # Low priority for the reconcile calls (the same setting as the state rebuild)
+    # and the least time between two good runs. No answer means 0 for both.
+    SETTINGS="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import state_rebuild_trigger as t
+print(t.setting("VNX_STATE_REBUILD_NICE") or 0, t.setting("VNX_SESSION_RECONCILE_INTERVAL_S") or 0)' "$ROOT/scripts/lib" 2>/dev/null)"
+    NICE_N="${SETTINGS%% *}"
+    INTERVAL_S="${SETTINGS##* }"
+    [[ "$INTERVAL_S" =~ ^[0-9]{1,12}$ ]] || INTERVAL_S=0
     # ── Session lifetime binding (OI-873/OI-877, second defense line) ────────
     # Record this worker's own pid in a per-session marker so the SessionEnd
     # hook can kill EXACTLY this worker's process tree when the session that
@@ -197,6 +216,23 @@ except Exception:
         MODE="apply"
     fi
 
+    # A session starts every 20 to 60 minutes and one reconcile takes minutes of a
+    # full core (OI-3447): skip when the last good apply is younger than the interval.
+    # Only a whole number that is not in the future counts; anything else runs.
+    LAST_OK_FILE="$LOCK_FILE.last_ok"
+    if [ "$MODE" = "apply" ]; then
+        LAST_OK="$(cat "$LAST_OK_FILE" 2>/dev/null)" || LAST_OK=""
+        NOW="$(date +%s)"
+        if [[ "$LAST_OK" =~ ^[0-9]{1,12}$ && "$NOW" =~ ^[0-9]+$ ]]; then
+            AGE=$((NOW - 10#$LAST_OK))
+            if [ "$AGE" -ge 0 ] && [ "$AGE" -lt "$((10#$INTERVAL_S))" ]; then
+                echo "[$STAMP] session-reconcile: skipped, last good run ${AGE}s ago" >>"$LOG" 2>&1
+                vnx_flock_release
+                exit 0
+            fi
+        fi
+    fi
+
     # Streak is still computed + logged for observability (no longer gates the flip).
     # PR #1247 fix-forward finding (codex gate, reproduced against this exact
     # helper: streak_met=no captured_PIPESTATUS0=0 expected_deadline=124): bash
@@ -217,7 +253,7 @@ except Exception:
     # actually keyed streak_met on.
     STREAK_MET="?"
     vnx_run_bounded "$TIMEOUT_BIN" "$DEADLINE_SECS" "$SELF_PID" \
-        "$PY" "$CLI" objective reconcile-streak "${PID_ARGS[@]}" --json 2>/dev/null \
+        nice -n "${NICE_N:-0}" "$PY" "$CLI" objective reconcile-streak "${PID_ARGS[@]}" --json 2>/dev/null \
         | "$PY" -c 'import sys,json;
 d=json.load(sys.stdin);
 sys.exit(0 if d.get("flip_criterion_met") else 1)' 2>/dev/null
@@ -237,10 +273,10 @@ sys.exit(0 if d.get("flip_criterion_met") else 1)' 2>/dev/null
 
     if [ "$MODE" = "apply" ]; then
         vnx_run_bounded "$TIMEOUT_BIN" "$DEADLINE_SECS" "$SELF_PID" \
-            "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --apply --repo-root "$ROOT" >>"$LOG" 2>&1
+            nice -n "${NICE_N:-0}" "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --apply --repo-root "$ROOT" >>"$LOG" 2>&1
     else
         vnx_run_bounded "$TIMEOUT_BIN" "$DEADLINE_SECS" "$SELF_PID" \
-            "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --repo-root "$ROOT" >>"$LOG" 2>&1
+            nice -n "${NICE_N:-0}" "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --repo-root "$ROOT" >>"$LOG" 2>&1
     fi
     RECONCILE_RC=$?
 
@@ -252,6 +288,13 @@ sys.exit(0 if d.get("flip_criterion_met") else 1)' 2>/dev/null
         echo "[$STAMP] session-reconcile: reconcile KILLED at ${DEADLINE_SECS}s deadline (mode=$MODE) — was still running, not a normal failure" >>"$LOG" 2>&1
     elif [ "$RECONCILE_RC" -ne 0 ]; then
         echo "[$STAMP] session-reconcile: reconcile FAILED (mode=$MODE) exit=$RECONCILE_RC" >>"$LOG" 2>&1
+    elif [ "$MODE" = "apply" ]; then
+        # Temporary name and rename: a reader never sees half a number.
+        LAST_OK_TMP="$LAST_OK_FILE.tmp.$SELF_PID"
+        if ! { date +%s >"$LAST_OK_TMP" && mv -f "$LAST_OK_TMP" "$LAST_OK_FILE"; } 2>>"$LOG"; then
+            rm -f "$LAST_OK_TMP"
+            echo "[$STAMP] session-reconcile: last good run not recorded, the next start runs again" >>"$LOG" 2>&1
+        fi
     fi
 
     vnx_flock_release

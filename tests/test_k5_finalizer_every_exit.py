@@ -357,7 +357,7 @@ def _run_headless(tmp_path, state_dir, dispatch_id, handover, case, govern=None)
 
 def _run_provider(tmp_path, state_dir, dispatch_id, handover, case, govern=None) -> int:
     sha = "0" * 64 if case["trigger"] == "toctou" else None
-    plan = _make_plan(tmp_path, dispatch_id, lane="provider", provider=Provider.CODEX, sha256=sha)
+    plan = _make_plan(tmp_path, dispatch_id, lane="provider", provider=Provider.KIMI, sha256=sha)
     repo, _head = _git_repo(tmp_path)
     wt_error = RuntimeError("no worktree for you") if case["trigger"] == "worktree_failed" else None
     adapter = {

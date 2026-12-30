@@ -30,7 +30,10 @@ import config_registry
 logger = logging.getLogger(__name__)
 
 LEDGER, LOCK, SCHEMA = "messages.ndjson", "messages.ndjson.lock", "agent_message/1"
+REFUSALS, REFUSAL_SCHEMA = "sendmessage-refusals.ndjson", "sendmessage_refusal/1"
 LOCK_WAIT_S, LINE_MAX, BODY_MAX = 10.0, 32768, 4096
+REF_MAX, NOTE_MAX, KEY_MAX, RUNNER_MAX = 512, 1024, 128, 64  # bytes
+REFUSAL_WAIT_S = 1.0  # a hook in front of a tool call waits no longer
 STATES = ("new", "taken", "waiting", "done", "declined", "unknown")
 OUTCOMES = frozenset({"waiting", "done", "declined", "unknown"})
 RINGING, ENABLED_CLASSES = frozenset({"request", "blocker"}), frozenset({"public", "own"})
@@ -78,9 +81,14 @@ class LedgerUnreadable(MessageError):
     """The ledger could not be read; nothing may be assumed about its messages."""
 
 
-def _rx(pattern: str) -> Callable[[Any], bool]:
+def _rx(pattern: str, limit: Optional[int] = None) -> Callable[[Any], bool]:
+    """``limit`` is the length the pattern itself allows; it only names a value that is too long."""
     compiled = re.compile(pattern)
-    return lambda v: isinstance(v, str) and compiled.fullmatch(v) is not None
+
+    def ok(value: Any) -> bool:
+        return isinstance(value, str) and compiled.fullmatch(value) is not None
+    ok.limit = limit
+    return ok
 
 
 def _one(*allowed: str) -> Callable[[Any], bool]:
@@ -93,11 +101,24 @@ def _text(limit: int, low: int = 1) -> Callable[[Any], bool]:
             return isinstance(value, str) and low <= len(value.encode("utf-8")) <= limit
         except UnicodeEncodeError:  # vnx-silent-except: a lone surrogate is no UTF-8 text, so the field is invalid
             return False
+    ok.limit = limit
     return ok
 
 
 def _opt(check: Callable[[Any], bool]) -> Callable[[Any], bool]:
-    return lambda v: v is None or check(v)
+    def ok(value: Any) -> bool:
+        return value is None or check(value)
+    ok.limit = getattr(check, "limit", None)
+    return ok
+
+
+def _invalid(name: str, check: Optional[Callable[[Any], bool]], value: Any) -> str:
+    """Why a field is refused; it never holds the value."""
+    limit = getattr(check, "limit", None)
+    size = len(value.encode("utf-8", "surrogatepass")) if isinstance(value, str) else 0
+    if limit is not None and size > limit:
+        return f"{name} is too long: {size} bytes, the limit is {limit}"
+    return f"{name} is invalid"
 
 
 def _int(low: int, high: Optional[int] = None) -> Callable[[Any], bool]:
@@ -124,11 +145,11 @@ _null, _session = (lambda v: v is None), _text(200)
 FIELDS: Dict[str, Dict[str, Callable[[Any], bool]]] = {
     "sent": {"project_id": _is_project, "from_role": _is_role, "to_role": _is_role, "from_session": _session,
              "from_account": _is_account, "from_harness": _is_harness, "generation": _int(1),
-             "idempotency_key": _rx(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"), "kind": _one("request", "blocker", "info"),
+             "idempotency_key": _rx(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,%d}" % (KEY_MAX - 1), KEY_MAX), "kind": _one("request", "blocker", "info"),
              "data_class": _one("public", "own", "client", "private"), "body": _text(BODY_MAX, 0),
-             "ref": _opt(_text(512)), "reply_to": _opt(_is_mid)},
+             "ref": _opt(_text(REF_MAX)), "reply_to": _opt(_is_mid)},
     "transition": {"project_id": _is_project, "from": _one(*STATES), "to": _one(*STATES), "by_role": _is_role,
-                   "session": _session, "generation": _int(1), "note": _opt(_text(1024)),
+                   "session": _session, "generation": _int(1), "note": _opt(_text(NOTE_MAX)),
                    "cause": _one("ack", "update", "takeover", "release", "decision"), "decision": _opt(_is_decision)},
     "outcome_seen": {"project_id": _is_project, "about": _is_about, "by_role": _is_role, "session": _session,
                      "generation": _int(1)},
@@ -144,7 +165,7 @@ FIELDS: Dict[str, Dict[str, Callable[[Any], bool]]] = {
     "refused": {"project_id": _opt(_is_project), "command": _one("send", "ack", "update", "listen", "release"),
                 "reason": _one(*(CORE_CODES | ROLE_CODES | SEND_CODES | READ_CODES)),
                 "from_role": _opt(_is_role), "to_role": _opt(_is_role)},
-    "sweep": {"project_id": _null, "runner": _opt(_text(64)), "rung": _int(0), "reported": _int(0)},
+    "sweep": {"project_id": _null, "runner": _opt(_text(RUNNER_MAX)), "rung": _int(0), "reported": _int(0)},
     "switch": {"project_id": _null, "state": _one("on", "off")},
 }
 _HEADER = {"schema": _one(SCHEMA), "event_id": _rx(_EID), "ts": _is_ts}
@@ -179,6 +200,7 @@ class Message:
     state_about: str = ""  # event_id of the line that made the state, or line:<number> of a damaged one
     occurrences: Mapping[str, int] = field(default_factory=dict)  # state -> how often the message got there
     outcomes_unseen: Tuple[str, ...] = ()  # the abouts the sender did not confirm yet
+    state_since: Optional[str] = None  # ts of the line that made the state; a damaged one has none
 
 
 @dataclass(frozen=True)
@@ -241,7 +263,7 @@ def _check_shape(line: Any) -> None:
     if not bad and event == "report" and line["point_ref"] != f"msg:{mid}:{line['reason']}":
         bad.append("point_ref")
     if bad:
-        raise Refused("field_invalid", f"{event}: {bad[0]} is invalid")
+        raise Refused("field_invalid", f"{event}: {_invalid(bad[0], checks.get(bad[0]), line.get(bad[0]))}")
 
 
 def _check_transition(message: Optional[Message], line: Mapping[str, Any]) -> None:
@@ -293,16 +315,17 @@ class _Folder:
         for one in hit:
             message = self.messages.setdefault(one, Message(one, state=""))
             if message.state != "unknown":
-                self._arrive(message, "unknown", about)
+                self._arrive(message, "unknown", about, None)
         if event is None or event not in FIELDS or event == "listener":
             self.listeners.clear()
 
-    def _arrive(self, message: Message, state: str, about: str) -> None:
+    def _arrive(self, message: Message, state: str, about: str, since: Optional[str]) -> None:
         unseen = message.outcomes_unseen
         if message.kind in RINGING and state in OUTCOMES:
             unseen += (about,)
         seen = {**message.occurrences, state: message.occurrences.get(state, 0) + 1}
         self.messages[message.message_id] = replace(message, state=state, state_about=about, outcomes_unseen=unseen,
+                                                    state_since=since,
                                                     occurrences=MappingProxyType(seen))
 
     def apply(self, line: Any) -> None:
@@ -312,12 +335,12 @@ class _Folder:
         if event == "sent":
             if message is not None:
                 raise Refused("transition_refused", "the message exists")
-            self._arrive(Message(**line), "new", line["event_id"])
+            self._arrive(Message(**line), "new", line["event_id"], line["ts"])
         elif event == "transition":
             _check_transition(message, line)
             if line["cause"] == "ack":
                 self.confirmed.add((mid, message.state_about))
-            self._arrive(message, line["to"], line["event_id"])
+            self._arrive(message, line["to"], line["event_id"], line["ts"])
             self.history.setdefault(mid, []).append(line)
         elif event == "outcome_seen":
             if message is None or message.from_role not in (None, line["by_role"]):
@@ -416,15 +439,15 @@ def _own_file(fd: int, name: str) -> None:
 
 
 @contextmanager
-def _locked(directory: Path, mode: int) -> Iterator[None]:
-    """Hold the lock file; raises OSError when it cannot be taken within LOCK_WAIT_S."""
+def _locked(directory: Path, mode: int, wait_s: Optional[float] = None) -> Iterator[None]:
+    """Hold the lock file; raises OSError when it cannot be taken within ``wait_s``, by default LOCK_WAIT_S."""
     info = os.lstat(directory)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
         raise OSError("the message directory is not a directory of this user")
     fd = os.open(directory / LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         _own_file(fd, LOCK)
-        deadline = time.monotonic() + LOCK_WAIT_S
+        deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
         while True:
             try:
                 fcntl.flock(fd, mode | fcntl.LOCK_NB)
@@ -474,11 +497,11 @@ def read_fold(directory: Path) -> Fold:
     return _read(directory).snapshot()
 
 
-def _append(directory: Path, payload: bytes) -> None:
+def _append(directory: Path, payload: bytes, name: str = LEDGER) -> None:
     """One O_APPEND write, continued after a short one, then fsync. What stays behind on an error is a torn line."""
-    fd = os.open(directory / LEDGER, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = os.open(directory / name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
-        _own_file(fd, LEDGER)
+        _own_file(fd, name)
         os.fchmod(fd, 0o600)
         view = memoryview(payload)
         while view:
@@ -494,6 +517,57 @@ def _append(directory: Path, payload: bytes) -> None:
         os.fsync(parent)
     finally:
         os.close(parent)
+
+
+def _torn_end(path: Path) -> bool:
+    """Whether the file ends in a piece without a newline. No file has none; a refused read raises."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, "rb") as handle:
+        _own_file(handle.fileno(), path.name)
+        size = os.fstat(handle.fileno()).st_size
+        return size > 0 and os.pread(handle.fileno(), 1, size - 1) != b"\n"
+
+
+def record_refusal(directory: Path, from_role: str, to_role: str, *, now: datetime) -> None:
+    """One line per refused ``SendMessage``, in its own file: older releases count an unknown line in the ledger as
+    damaged. Under the lock of the directory, so a torn piece gets a line of its own. Raises when the line is not on disk."""
+    line = {"schema": REFUSAL_SCHEMA, "event_id": "E-" + secrets.token_hex(8),
+            "ts": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "project_id": from_role.split("/")[0], "from_role": from_role, "to_role": to_role}
+    directory, payload = Path(directory), json.dumps(line, separators=(",", ":")).encode("utf-8") + b"\n"
+    with _locked(directory, fcntl.LOCK_EX, REFUSAL_WAIT_S):
+        if _torn_end(directory / REFUSALS):
+            payload = b"\n" + payload
+        _append(directory, payload, REFUSALS)
+
+
+def refused_last_24h(directory: Path, now: datetime) -> Optional[int]:
+    """The refusals of the last 24 hours, read from the end up to the first older line. No file is 0; a file, or a
+    line met on the way, that cannot be read is None, never a count."""
+    try:
+        fd = os.open(Path(directory) / REFUSALS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            _own_file(handle.fileno(), REFUSALS)
+            data = handle.read()
+        *lines, torn = data.split(b"\n")
+        if torn:
+            return None
+        count = 0
+        for raw in reversed(lines):
+            line = json.loads(raw.decode("utf-8"))
+            if line["schema"] != REFUSAL_SCHEMA:
+                return None
+            if _parse_ts(line["ts"]) <= now - timedelta(hours=24):
+                break
+            count += 1
+        return count
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):  # vnx-silent-except: None is "unknown"
+        return None
 
 
 def _complete(line: Mapping[str, Any], stamp: str) -> Dict[str, Any]:
@@ -569,13 +643,46 @@ def _scan(fields: Mapping[str, Optional[str]]) -> None:
     _verdict(frozenset({"secret_detected"}), "agent_message_read_policy", "scan_secret", fields)
 
 
+def _unknown_words(declared: str, cwd: Path, texts: Sequence[str]) -> List[str]:
+    """For the sender's terminal only: at most 5 words that ``effective_class`` calls ``class_unknown`` alone.
+    None when the directory or the declared class is the cause, or a word holds client or private content."""
+    def policy(name: str, *args: Any) -> Any:
+        return _call("policy_unavailable", SEND_CODES, "agent_message_policy", name, *args)
+
+    def ask(words: List[str]) -> Any:
+        return policy("effective_class", declared, Path(cwd), words)
+
+    def clear(words: Sequence[str]) -> bool:
+        return policy("names_restricted", Path(cwd), list(words)) is False
+    try:
+        if ask([]) not in ("public", "own") or any("\0" in text for text in texts) or not clear(texts):
+            return []
+        found = []
+        for word in dict.fromkeys(word for text in texts for word in text.split()):
+            answer = ask([word])
+            if answer == "class_unknown":
+                found.append(word)
+            elif answer not in ("public", "own"):
+                return []
+        return [word[:60] for word in found[:5]] if all(clear([word]) for word in found[:5]) else []
+    except Exception:  # vnx-silent-except: the refusal stands, it only names no word
+        return []
+
+
+def _unknown_detail(words: List[str]) -> str:
+    if not words:
+        return "no single word of the text can be named as the cause"
+    return (f"unknown to the content boundary: {', '.join(map(repr, words))}. Write the word without the slash, "
+            "or put the text in a file of your own project and pass it with --ref")
+
+
 def _settle_class(declared: str, cwd: Path, texts: Sequence[Optional[str]]) -> str:
     answer = _call("policy_unavailable", SEND_CODES, "agent_message_policy", "effective_class", declared, Path(cwd),
                    [t for t in texts if t])
     if answer == "boundary_unreadable":
         raise Refused(answer, "the content boundary file is missing, unreadable or has a malformed key")
     if answer == "class_unknown":
-        raise Refused(answer)
+        raise Refused(answer, _unknown_detail(_unknown_words(declared, cwd, [t for t in texts if t])))
     if not FIELDS["sent"]["data_class"](answer):
         raise Refused("policy_unavailable", "effective_class gave no data class")
     return answer
@@ -625,12 +732,73 @@ def _readable(fold: Fold, message_id: str, reader: Listener, book: Any) -> Messa
     return message
 
 
+def _runner_fresh(fold: Fold, now: datetime) -> bool:
+    return _call("sweep_stale", frozenset(), "agent_message_sweep", "runner_is_fresh", fold, now=now,
+                 fresh_s=_number("VNX_MSG_SWEEP_FRESH_S")) is True
+
+
+def sent_last_hour(fold: Fold, from_role: str, to_role: str, now: datetime) -> int:
+    """The messages of this route in the last hour: what ``VNX_MSG_RATE_PER_HOUR`` limits."""
+    return sum((m.from_role, m.to_role) == (from_role, to_role) and _parse_ts(m.ts) > now - timedelta(hours=1)
+               for m in fold.messages.values())
+
+
+def _check_receiver(fold: Fold, message: Mapping[str, Any], book: Any) -> None:
+    """Refuse when the holder of ``to_role`` may not read ``message`` now; without a holder it waits."""
+    holder = fold.listeners.get(message["to_role"])
+    if holder is not None:
+        _verdict(READ_CODES, "agent_message_read_policy", "check_read", Message(**message), reader=holder, book=book,
+                 cross_account=_flag("VNX_MSG_CROSS_ACCOUNT"))
+
+
+def _receiver_reads(fold: Fold, book: Any, from_role: str, to_role: str) -> bool:
+    """``_check_receiver`` for a message that is not written yet, with the class the hint asks for: that of a
+    public message from the folder of the sender. Raises when it cannot be judged."""
+    sender = fold.listeners[from_role]
+    data_class = _call("policy_unavailable", SEND_CODES, "agent_message_policy", "effective_class", "public",
+                       book.roles[from_role].dir, ())
+    try:
+        _check_receiver(fold, {"message_id": None, "project_id": sender.project_id, "from_role": from_role,
+                               "from_account": sender.account, "to_role": to_role, "data_class": data_class}, book)
+    except Refused as exc:
+        if exc.code not in READ_CODES:
+            raise
+        return False
+    return True
+
+
+def _ledger_writable(directory: Path) -> bool:
+    """Whether ``_locked`` and ``_append`` can open what they write; an absent file is made in the directory."""
+    if not os.access(directory, os.W_OK | os.X_OK):
+        return False
+    for name, need in ((LOCK, os.R_OK | os.W_OK), (LEDGER, os.W_OK)):
+        path = Path(directory) / name
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or not os.access(path, need):
+            return False
+    return True
+
+
+def refuses_sendmessage(directory: Path, fold: Fold, book: Any, from_role: str, to_role: str, *,
+                        now: datetime) -> bool:
+    """True only when the switch is on and ``vnx msg send`` can take this route now. No writes; raises when
+    a setting or a check cannot be read."""
+    if not (_flag("VNX_MSG_REFUSE_SENDMESSAGE") and _flag("VNX_MSG_ENABLED")):
+        return False
+    states = _call("roles_unavailable", frozenset(), "agent_message_roles", "listener_states", fold, book)
+    return (states.get(to_role) == "listening" and _runner_fresh(fold, now)
+            and _ledger_writable(directory) and _receiver_reads(fold, book, from_role, to_role)
+            and sent_last_hour(fold, from_role, to_role, now) < _number("VNX_MSG_RATE_PER_HOUR"))
+
+
 def _switch_line(fold: Fold, now: datetime) -> List[dict]:
     """Decision 13: the first write that sees the switch on needs a fresh fixed runner and records it."""
     if fold.switched_on:
         return []
-    if _call("sweep_stale", frozenset(), "agent_message_sweep", "runner_is_fresh", fold, now=now,
-             fresh_s=_number("VNX_MSG_SWEEP_FRESH_S")) is not True:
+    if not _runner_fresh(fold, now):
         raise Refused("sweep_stale", "no fixed runner swept recently: VNX_MSG_SWEEP_FRESH_S")
     return [{"message_id": None, "event": "switch", "project_id": None, "state": "on"}]
 
@@ -671,7 +839,7 @@ def _refusals(directory: Path, command: str, cwd: Path, now: datetime, to_role: 
 def _check_fields(event: str, **values: Any) -> None:
     for name, value in values.items():
         if not FIELDS[event][name](value):
-            raise Refused("field_invalid", f"{name} is invalid")
+            raise Refused("field_invalid", _invalid(name, FIELDS[event][name], value))
 
 
 def send(directory: Path, *, cwd: Path, to_role: str, kind: str, data_class: str, body: str, ref: Optional[str],
@@ -698,12 +866,14 @@ def send(directory: Path, *, cwd: Path, to_role: str, kind: str, data_class: str
             line = {"message_id": made[0], "event": "sent", "project_id": me.project_id, "from_role": me.role,
                     "from_session": me.session, "from_account": me.account, "from_harness": me.harness,
                     "generation": me.generation, "idempotency_key": idempotency_key, **content}
-            recent = [m for m in fold.messages.values() if (m.from_role, m.to_role) == (me.role, to_role)
-                      and _parse_ts(m.ts) > now - timedelta(hours=1)]
             _verdict(SEND_CODES, "agent_message_policy", "check_send", line, sender=me, book=book,
-                     sent_last_hour=len(recent), rate_limit=_number("VNX_MSG_RATE_PER_HOUR"),
+                     sent_last_hour=sent_last_hour(fold, me.role, to_role, now), rate_limit=_number("VNX_MSG_RATE_PER_HOUR"),
                      cross_account=_flag("VNX_MSG_CROSS_ACCOUNT"))
             _require_class(content["data_class"])
+            try:
+                _check_receiver(fold, line, book)
+            except Refused as exc:  # ``_ReadRefused``: nothing is written, also no ``refused`` line
+                raise _ReadRefused(exc.code, "the receiver cannot read this message now") from exc
             return switch + [line]
         fold, lines = transact(directory, build, now=now)
     if lines:
@@ -878,6 +1048,28 @@ def _listeners(fold: Fold) -> Tuple[Dict[str, str], Optional[str]]:
     return states, None
 
 
+def open_requests(fold: Fold) -> List[Message]:
+    """The requests and blockers that a session took or lost and nobody closed, the oldest state first. One
+    without a time of its state comes first: it can be the oldest."""
+    found = [m for m in fold.messages.values() if m.kind in RINGING and m.state in ("taken", "waiting", "unknown")]
+    ordered = sorted((m.state_since or "", m.message_id, m) for m in found)  # the id is unique
+    return [m for *_, m in ordered]
+
+
+def age_s(stamp: Optional[str], now: datetime) -> Optional[int]:
+    """Seconds since ``stamp``; None without one."""
+    return int((now - _parse_ts(stamp)).total_seconds()) if stamp else None
+
+
+def _open_by_role(fold: Fold, now: datetime) -> Dict[str, dict]:
+    """Per receiving role the count per state and the age of the oldest; None when one age is not known."""
+    out: Dict[str, dict] = {}
+    for m in open_requests(fold):  # the oldest first, so the first of a role gives its age
+        entry = out.setdefault(m.to_role, {"counts": {}, "oldest_age_s": age_s(m.state_since, now)})
+        entry["counts"][m.state] = entry["counts"].get(m.state, 0) + 1
+    return out
+
+
 def status(directory: Path, *, now: datetime) -> dict:
     """Counts, errors, unfinished messages, listeners and the switch; never text, a session or a process."""
     fold = read_fold(directory)
@@ -895,6 +1087,6 @@ def status(directory: Path, *, now: datetime) -> dict:
         counts[m.state] += 1
         if m.state not in ("done", "declined") and not (m.kind == "info" and m.state == "taken"):
             rows.append({"message_id": m.message_id, "from_role": m.from_role, "to_role": m.to_role, "kind": m.kind,
-                         "state": m.state, "age_s": int((now - _parse_ts(m.ts)).total_seconds()) if m.ts else None})
+                         "state": m.state, "age_s": age_s(m.ts, now)})
     return {"errors": errors, "counts": counts, "messages": rows, "listeners": listeners,
-            "enabled": enabled_setting()}
+            "open_by_role": _open_by_role(fold, now), "enabled": enabled_setting(), "sendmessage_refused_24h": refused_last_24h(directory, now)}

@@ -28,14 +28,16 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 from mcp_server_config import write_terminal_mcp_configs
+import project_harnesses
 from project_id_derivation import PROJECT_FILE_NAME, derive_project_id
 from project_id_migration import resolve_init_project_id, run_quality_intelligence_migration
+from vnx_install import check_packages
 from vnx_paths import ensure_env
 from vnx_skills import is_opted_out, iter_skill_dirs
 
@@ -362,12 +364,20 @@ def bootstrap_skills(paths: Dict[str, str]) -> StepResult:
         f"{reg_copied} registry file(s) seeded, {reg_preserved} preserved (already present)"
     ]
 
-    # Multi-provider sync
+    return _sync_declared_mirrors(paths, project_root, shipped, canon_dirs, target, refreshed, details)
+
+
+def _sync_declared_mirrors(paths, project_root, shipped, canon_dirs, target, refreshed, details) -> StepResult:
+    """The mirror of each declared harness (ADR-125), then the result of the whole skills step."""
+    try:
+        names = project_harnesses.declared_in(project_root, paths["VNX_STATE_DIR"])
+    except project_harnesses.HarnessesUnreadable as e:
+        return StepResult("skills", FAIL, f"No codex or gemini skill mirror written: {e}", details)
     for cli, skill_dir in [
         ("codex", project_root / ".agents" / "skills"),
         ("gemini", project_root / ".gemini" / "skills"),
     ]:
-        if shutil.which(cli):
+        if cli in names:
             r, p = _refresh_canon_skills(canon_dirs, skill_dir)
             try:
                 reg_c, reg_p = _refresh_registry_files(shipped, skill_dir)
@@ -378,6 +388,9 @@ def bootstrap_skills(paths: Dict[str, str]) -> StepResult:
                 f"preserved {p} project skill(s), "
                 f"{reg_c} registry file(s) seeded, {reg_p} preserved (already present)"
             )
+        elif skill_dir.exists():
+            details.append(f"Left {skill_dir} as it is: {cli} is not declared. To declare it: vnx config set "
+                           f'{project_harnesses.KEY} {",".join((*names, cli))} --reason "<why>"')
 
     return StepResult("skills", PASS,
                       f"Refreshed {refreshed} canon skill(s) in {target}", details)
@@ -483,6 +496,11 @@ def _pretrust_gemini(project_root: Path) -> None:
 # Step: bootstrap hooks
 # ---------------------------------------------------------------------------
 
+REGEN_TIMEOUT_SECONDS = 15
+PATCH_TIMEOUT_SECONDS = 15
+# A first migration took 0.6s; the rest is room for a loaded machine.
+MIGRATE_TIMEOUT_SECONDS = 120
+
 def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     """Deploy SessionStart hook and trigger settings merge."""
     project_root = Path(paths["PROJECT_ROOT"])
@@ -499,20 +517,59 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     shutil.copy2(str(shipped_hook), str(target_hook))
     os.chmod(str(target_hook), 0o755)
 
-    # Trigger settings merge via shell (regen-settings uses bash libs)
-    vnx_bin = Path(paths["VNX_HOME"]) / "bin" / "vnx"
-    if vnx_bin.exists():
-        try:
-            subprocess.run(
-                [str(vnx_bin), "regen-settings", "--merge", "--no-backup"],
-                capture_output=True, timeout=15,
-                env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
-                     "VNX_HOME": paths["VNX_HOME"]},
-            )
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            pass
-
+    merge_failure = _merge_settings(paths)  # writes what it can without the packages
+    failure = _missing_required(vnx_home) or merge_failure
+    if failure:
+        return StepResult("hooks", FAIL, _with_repair(failure, "vnx regen-settings --merge"))
     return StepResult("hooks", PASS, f"Deployed: {target_hook}")
+
+
+def _missing_required(vnx_home: Path) -> Optional[str]:
+    """Name the required packages the merge cannot run without, or None.
+
+    Judged apart from the merge: regen-settings exits 0 without them (OI-3643).
+    """
+    missing = [c.message for c in check_packages(vnx_home) if c.status == "fail"]
+    return ("\n" if any("\n" in m for m in missing) else "; ").join(missing) or None
+
+
+def _with_repair(failure: str, command: str) -> str:
+    """Append the repair command without gluing it onto a command line in `failure`."""
+    separator = "\n" if "\n" in failure else "; "
+    return f"{failure}{separator}repair with: {command}"
+
+
+def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float,
+             extra_env: Optional[Dict[str, str]] = None) -> Tuple[Optional[str], str]:
+    """Run `vnx <argv>`; return (why it failed or None, last line of stderr)."""
+    name = argv[0]
+    try:
+        proc = subprocess.run(
+            [str(Path(paths["VNX_HOME"]) / "bin" / "vnx"), *argv],
+            capture_output=True, text=True, errors="replace", timeout=timeout,
+            env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
+                 "VNX_HOME": paths["VNX_HOME"], **(extra_env or {})},
+        )
+    except subprocess.TimeoutExpired:
+        return f"{name} timed out after {timeout}s", ""
+    except OSError as exc:
+        return f"{name} could not start: {exc}"[:200], ""
+    lines = proc.stderr.strip().splitlines()
+    last = lines[-1].strip()[:200] if lines else "no stderr output"
+    if proc.returncode != 0:
+        return f"{name} exit {proc.returncode}: {last}", last
+    return None, last
+
+
+def _merge_settings(paths: Dict[str, str]) -> Optional[str]:
+    """Run the settings merge (bash libs); return why it failed, or None."""
+    failure, last = _run_vnx(paths, ["regen-settings", "--merge", "--no-backup"],
+                             REGEN_TIMEOUT_SECONDS)
+    if failure:
+        return failure
+    if not (Path(paths["PROJECT_ROOT"]) / ".claude" / "settings.json").is_file():
+        return f"regen-settings wrote no .claude/settings.json: {last}"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -592,6 +649,58 @@ def init_db(paths: Dict[str, str]) -> StepResult:
 
 
 # ---------------------------------------------------------------------------
+# Step: runtime-db
+# ---------------------------------------------------------------------------
+
+def _dispatches_fault(db_path: Path) -> Optional[str]:
+    """Why this store cannot take a dispatch, or None. Reads only."""
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(dispatches)")}
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as exc:
+        return f"cannot read {db_path}: {exc}"
+    return None if "project_id" in columns else f"{db_path}: dispatches has no project_id"
+
+
+def _runtime_db_result(db_path: Path, status: str, message: str) -> StepResult:
+    """`status` when the store can take a dispatch, otherwise FAIL with the repair."""
+    fault = _dispatches_fault(db_path)
+    if fault:
+        return StepResult("runtime-db", FAIL, _with_repair(fault, "vnx migrate"))
+    return StepResult("runtime-db", status, message)
+
+
+def init_runtime_db(paths: Dict[str, str]) -> StepResult:
+    """Make runtime_coordination.db through `vnx migrate`; never touch an existing one."""
+    db_path = Path(paths["VNX_STATE_DIR"]) / "runtime_coordination.db"
+    try:
+        db_path.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return StepResult("runtime-db", FAIL,
+                          _with_repair(f"cannot inspect {db_path}: {exc}", "vnx migrate"))
+    else:
+        return _runtime_db_result(db_path, SKIP, "Runtime database already present")
+
+    if not (Path(paths["VNX_HOME"]) / "bin" / "vnx").exists():
+        return StepResult("runtime-db", SKIP, "vnx binary not found")
+
+    # The child must use this init's store and identity, not resolve its own.
+    store = {"VNX_DATA_DIR": paths["VNX_DATA_DIR"], "VNX_DATA_DIR_EXPLICIT": "1"}
+    if paths.get("VNX_PROJECT_ID"):
+        store["VNX_PROJECT_ID"] = paths["VNX_PROJECT_ID"]
+    failure, _ = _run_vnx(paths, ["migrate", "--project-dir", paths["PROJECT_ROOT"]],
+                          MIGRATE_TIMEOUT_SECONDS, store)
+    if failure:
+        return StepResult("runtime-db", FAIL, _with_repair(failure, "vnx migrate"))
+    return _runtime_db_result(db_path, PASS, "Runtime database ready")
+
+
+# ---------------------------------------------------------------------------
 # Step: generate tri-files (AGENTS.md + GEMINI.md mirror of CLAUDE.md)
 # ---------------------------------------------------------------------------
 
@@ -612,7 +721,10 @@ def generate_tri_files(paths: Dict[str, str]) -> StepResult:
     if not claude_md.exists():
         return StepResult("tri-files", SKIP, "CLAUDE.md not found; skipping tri-file generation")
 
-    content = claude_md.read_text(encoding="utf-8")
+    try:
+        content = claude_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return StepResult("tri-files", FAIL, f"Cannot read CLAUDE.md: {exc}")
     start_idx = content.find(_BOOTSTRAP_START)
     end_idx = content.find(_BOOTSTRAP_END)
     if start_idx == -1 or end_idx == -1:
@@ -656,16 +768,10 @@ def patch_agent_files(paths: Dict[str, str]) -> StepResult:
     if not vnx_bin.exists():
         return StepResult("agent-files", SKIP, "vnx binary not found")
 
-    try:
-        subprocess.run(
-            [str(vnx_bin), "patch-agent-files"],
-            capture_output=True, timeout=15,
-            env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
-                 "VNX_HOME": paths["VNX_HOME"]},
-        )
-        return StepResult("agent-files", PASS, "Agent files patched")
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        return StepResult("agent-files", SKIP, "Could not run patch-agent-files")
+    failure, _ = _run_vnx(paths, ["patch-agent-files"], PATCH_TIMEOUT_SECONDS)
+    if failure:
+        return StepResult("agent-files", FAIL, _with_repair(failure, "vnx patch-agent-files"))
+    return StepResult("agent-files", PASS, "Agent files patched")
 
 
 # ---------------------------------------------------------------------------
@@ -729,6 +835,9 @@ def run_init(paths: Dict[str, str], skip_hooks: bool = False,
     results.append(generate_tri_files(paths))
     results.append(patch_agent_files(paths))
     results.append(init_db(paths))
+    if results[-1].status == FAIL:
+        return results
+    results.append(init_runtime_db(paths))
     if results[-1].status == FAIL:
         return results
     results.append(intelligence_import(paths))

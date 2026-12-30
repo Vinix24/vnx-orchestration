@@ -1,1 +1,0 @@
-- The gate obligation runner no longer asks GitHub for the head of every merged PR in its contradiction report; it reads the tick snapshot and counts what it could not check (OI-2459).

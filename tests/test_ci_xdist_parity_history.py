@@ -1877,3 +1877,60 @@ def test_git_ancestry_does_not_read_exit_1_of_a_shallow_clone_as_not_an_ancestor
     assert hist.git_is_ancestor(shallow, base, heads[0]) is True
     with pytest.raises(hist.ToolError, match="shallow clone.*git fetch --unshallow"):
         hist.git_is_ancestor(shallow, base, failed)
+
+
+# --- OI-3792: the job log is read with a new and with an old gh ---
+
+ESCAPED_LOG = "\x1b[31m##[error]The runner has received a shutdown signal\x1b[0m\n"
+
+
+def _fake_log_run(monkeypatch, answer) -> list:
+    """Replace the process start of the script; *answer(cmd)* gives ``(code, stdout, stderr)``."""
+    calls = []
+
+    def fake(cmd, cwd=None):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, *answer(cmd))
+    monkeypatch.setattr(hist, "_run", fake)
+    return calls
+
+
+def _job_shutdown(cache: Path) -> tuple:
+    run = hist.Run("1", 1, "a" * 40, "dispatch/x", "pull_request", "2099-01-01T00:00:00Z", "completed", "success")
+    return hist._cached_shutdown("o/r", run, {"id": 12}, cache)
+
+
+LOG_CALL = ["gh", "api", "repos/o/r/actions/jobs/12/logs"]
+FLAGGED_LOG_CALL = [*LOG_CALL, "--allow-escape-sequences"]
+
+
+def test_the_job_log_is_asked_of_a_new_gh_with_the_flag(monkeypatch):
+    calls = _fake_log_run(monkeypatch, lambda cmd: (0, ESCAPED_LOG, ""))
+    assert hist._gh_text(LOG_CALL[1:]) == ESCAPED_LOG
+    assert calls == [FLAGGED_LOG_CALL]
+
+
+def test_the_job_log_of_an_old_gh_is_asked_again_without_the_flag(monkeypatch):
+    calls = _fake_log_run(monkeypatch, lambda cmd: (1, "", "unknown flag: --allow-escape-sequences")
+                          if "--allow-escape-sequences" in cmd else (0, ESCAPED_LOG, ""))
+    assert hist._gh_text(LOG_CALL[1:]) == ESCAPED_LOG
+    assert calls == [FLAGGED_LOG_CALL, LOG_CALL]
+
+
+@pytest.mark.parametrize("refusal", ["gh: Not Found (HTTP 404)", "gh: API rate limit exceeded (HTTP 403)",
+                                     "refusing to print escape sequences; use --allow-escape-sequences"])
+def test_a_failed_job_log_gets_no_second_try_and_no_cache_entry(tmp_path, monkeypatch, refusal):
+    calls = _fake_log_run(monkeypatch, lambda cmd: (1, "", refusal))
+    shutdown, problem = _job_shutdown(tmp_path)
+    assert shutdown is False and refusal in problem
+    assert calls == [FLAGGED_LOG_CALL]
+    assert not (tmp_path / "1" / "shutdown-12.json").exists()
+
+
+def test_a_job_log_that_also_fails_without_the_flag_writes_no_cache_entry(tmp_path, monkeypatch):
+    calls = _fake_log_run(monkeypatch, lambda cmd: (1, "", "unknown flag: --allow-escape-sequences"
+                                                    if "--allow-escape-sequences" in cmd else "gh: HTTP 502"))
+    shutdown, problem = _job_shutdown(tmp_path)
+    assert shutdown is False and "HTTP 502" in problem
+    assert calls == [FLAGGED_LOG_CALL, LOG_CALL]
+    assert not (tmp_path / "1" / "shutdown-12.json").exists()

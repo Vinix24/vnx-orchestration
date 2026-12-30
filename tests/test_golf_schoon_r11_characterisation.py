@@ -6,6 +6,7 @@ stores; only the date and, per case, a failing collaborator are patched.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,6 +28,7 @@ class _Day:
 
 @pytest.fixture
 def sd(tmp_path, monkeypatch):
+    monkeypatch.setattr(planning_cli, "_closeout_gate", lambda *a, **k: SimpleNamespace(record={}))  # test_track_close_gate.py
     monkeypatch.setattr(planning_cli, "date", _Day)
     store = _build_db(tmp_path)
     tracks_lib.create_track(store, "ops", PROJECT_ID, title="t", goal_state="g", phase="queued")
@@ -124,7 +126,7 @@ def test_attest_closes_in_order_and_renders_text(sd, capsys, monkeypatch):
     (event,) = _track_events(sd, "ops", "track_ops_attest")
     assert event["details"] == {"reason": "why", "approval_id": "APR",
                                 "pr_ref": "ops-attest:2026-11-14", "pr_ref_before": "",
-                                "pr_arg_raw": [], "pr_arg_resolved": None}
+                                "pr_arg_raw": [], "pr_arg_resolved": None, "closeout": {}}
     assert _phase(sd, "ops") == "done"
 
 

@@ -52,8 +52,7 @@ def test_start_sh_starts_no_supervisor_fallback_daemons():
 
 def test_start_sh_keeps_t0_start_and_compact_window():
     text = START_SH.read_text(encoding="utf-8")
-    assert 't0_compact_window="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --compact-window' in text
-    assert "t0_compact_window=700000" in text
-    assert "--settings '{\\\"autoCompactWindow\\\":$t0_compact_window}'" in text
+    assert 't0_settings="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --claude-settings' in text
+    assert "--settings '$t0_settings'" in text
     assert 'tmux new-session -d -s "$session_name" -n main -c "$terms_dir/T0"' in text
     assert text.count('_vnx_maybe_start_receipt_processor "$scripts_dir" "$log_dir"') == 2

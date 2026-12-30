@@ -126,7 +126,7 @@ def _expected_success(dirs, payload, stdout, *, blocking, advisory, findings, re
     depth = gate_artifacts.gate_depth.measure_execution_depth(stdout).to_dict()
     return {
         "gate": "codex_gate", "pr_id": "4242", "pr_number": 4242, "status": "completed",
-        "summary": "codex_gate execution completed successfully",
+        "summary": "codex_gate execution completed successfully; reviewer tests: none run",
         "contract_hash": "0123456789abcdef", "report_path": payload["report_path"],
         "findings": findings, "blocking_findings": blocking, "advisory_findings": advisory,
         "required_reruns": [], "residual_risk": residual, "duration_seconds": 12.5,
@@ -321,7 +321,7 @@ def test_partial_review_payload(dirs, calls):
     gap = gate_artifacts.gate_depth.coverage_gap(depth)
     assert gap
     assert result["status"] == "partial_review"
-    assert result["summary"] == f"codex_gate PARTIAL_REVIEW ({gap}) — NOT a pass"
+    assert result["summary"] == f"codex_gate PARTIAL_REVIEW ({gap}) — NOT a pass; reviewer tests: none run"
     assert result["reason"] == "diff_truncated"
     assert result["reason_detail"] == gap
     assert result["execution_depth"] == depth.to_dict()

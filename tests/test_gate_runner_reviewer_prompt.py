@@ -229,7 +229,7 @@ class TestFetchGhPrDiff:
                 GateRunner._fetch_gh_pr_diff(99)
 
     def test_calls_correct_gh_command(self):
-        with mock.patch("gate_runner.subprocess.run", return_value=mock.Mock(returncode=0, stdout="", stderr="")) as m:
+        with mock.patch("gate_runner.subprocess.run", return_value=_mock_gh_success()) as m:
             GateRunner._fetch_gh_pr_diff(42)
         m.assert_called_once_with(
             ["gh", "pr", "diff", "42"],

@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from nested_repository import IGNORE_NESTED
 _LOG = logging.getLogger(__name__)
 
 # SSOT for review roles — kept in sync with the kimi-routing predicate (item C). A reviewer's
@@ -80,6 +81,7 @@ _LOG = logging.getLogger(__name__)
 REVIEW_ROLES = frozenset({
     "plan-reviewer", "code-reviewer", "security-reviewer", "reviewer",
     "deliberation-panelist", "review-gate", "research-analyst",
+    "finding-verifier",  # ADR-126: the lane takes a test file, never a diff
 })
 
 # SSOT for review/analysis task_class values — a second key onto the same exemption for callers
@@ -368,7 +370,7 @@ def compute_worktree_diff(worktree_path: Path, *, base_ref: str = "origin/main")
         cwd=wt, capture_output=True, text=True, check=True,
     ).stdout.strip()
     committed = subprocess.run(
-        ["git", "diff", merge_base],  # base..working-tree (includes tracked uncommitted)
+        ["git", "diff", IGNORE_NESTED, merge_base],  # base..working-tree (includes tracked uncommitted)
         cwd=wt, capture_output=True, text=True, check=True,
     ).stdout
     # F5 (codex): `git diff` IGNORES untracked files — a worker that creates a NEW file without

@@ -295,7 +295,7 @@ def emit_dispatch_receipt(
     tier_from: Optional[str] = None,
     tier_to: Optional[str] = None, permission_posture: Optional[str] = None, token_usage_normalized: Optional[Dict[str, Any]] = None,
     permission_profile: Optional[str] = None,
-    permission_allow_pattern_count: Optional[int] = None, lifecycle_v3: bool = False,
+    permission_allow_pattern_count: Optional[int] = None, lifecycle_v3: bool = False, longest_silence_seconds: Optional[float] = None, builder_warnings: Optional[Dict[str, int]] = None,
     model_resolved: Optional[str] = None, cost_ledger_run_ids: Optional[List[str]] = None, start_context_tokens: Optional[int] = None,
 ) -> Path:
     """Atomic-append to t0_receipts.ndjson via the shared append primitive
@@ -417,6 +417,10 @@ def emit_dispatch_receipt(
     (``receipt_token_fields``), beside the raw ``token_usage``. Stamped only
     when not ``None``.
 
+    ``longest_silence_seconds`` / ``builder_warnings``: ADR-112 — the longest gap in the
+    stream of a guarded builder and the number of warnings written per kind. Stamped only
+    when measured, so an absent field is "not measured" and never 0.
+
     ``lifecycle_v3``: ADR-054 — True when the lane holds a v3 ``Handover``, so the
     same 17-field record is written as ``dispatch_governed`` instead of
     ``task_complete``; a v3 dispatch then has no second end line.
@@ -482,7 +486,7 @@ def emit_dispatch_receipt(
         parent_dispatch=parent_dispatch,
         task_class=task_class,
         tier_from=tier_from,
-        tier_to=tier_to,
+        tier_to=tier_to, longest_silence_seconds=longest_silence_seconds, builder_warnings=builder_warnings,
         permission_posture=permission_posture,
         permission_profile=permission_profile,
         permission_allow_pattern_count=permission_allow_pattern_count,
@@ -883,7 +887,7 @@ def _lift_lane_log_for_report(
         return None
 
 
-def _report_predates_attempt(
+def report_predates_attempt(
     report_path: Path, attempt_started_at: Union[datetime, int, float],
 ) -> bool:
     """True only when the report's mtime is positively before the attempt start.
@@ -891,6 +895,22 @@ def _report_predates_attempt(
     A bad *attempt_started_at* type raises; an unreadable mtime is "not stale"
     (the report is then handled by the pre-OI-3064 rules, never rotated blind).
     """
+    try:
+        mtime = report_path.stat().st_mtime
+    except FileNotFoundError:
+        mtime = None
+    except OSError as exc:
+        logger.warning("governance_emit: cannot read the time of %s (%s); treated as not older", report_path, exc)
+        mtime = None
+    return time_predates_attempt(mtime, attempt_started_at)
+
+
+# Linux stamps files with the coarse kernel clock, up to one tick behind datetime.now() (OI-3567).
+ATTEMPT_CLOCK_SLACK_S = 0.05
+
+
+def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[datetime, int, float]) -> bool:
+    """The one rule for "older than the attempt"; ``None`` (no time read) is not older."""
     if isinstance(attempt_started_at, datetime):
         started = attempt_started_at.timestamp()
     elif isinstance(attempt_started_at, (int, float)) and not isinstance(attempt_started_at, bool):
@@ -899,14 +919,16 @@ def _report_predates_attempt(
         raise TypeError(
             f"attempt_started_at must be a datetime or epoch seconds, got {attempt_started_at!r}"
         )
-    try:
-        return report_path.stat().st_mtime < started
-    except OSError:
-        return False
+    return mtime is not None and mtime < started - ATTEMPT_CLOCK_SLACK_S
 
 
-def _rotate_stale_report(report_path: Path, reports_dir: Path, dispatch_id: str) -> Optional[Path]:
-    """Move an earlier attempt's report to ``<id>.attempt-<n>.md`` (first free n).
+def is_attempt_sidecar(path: Union[str, Path]) -> bool:
+    """True for ``<id>.attempt-<n>.md``, a rotated report that no reader books again."""
+    return re.search(r"\.attempt-[1-9][0-9]*\.md$", Path(path).name) is not None
+
+
+def rotate_stale_report(report_path: Path, reports_dir: Path, dispatch_id: str, suffix: str = ".md") -> Optional[Path]:
+    """Move an earlier attempt's file to ``<id>.attempt-<n><suffix>`` (first free n).
 
     ``os.link`` fails on an existing target, so an earlier sidecar is never
     overwritten. Returns the sidecar, or None when the move failed (the caller
@@ -914,7 +936,7 @@ def _rotate_stale_report(report_path: Path, reports_dir: Path, dispatch_id: str)
     """
     n = 1
     while True:
-        sidecar = reports_dir / f"{dispatch_id}.attempt-{n}.md"
+        sidecar = reports_dir / f"{dispatch_id}.attempt-{n}{suffix}"
         try:
             os.link(report_path, sidecar)
         except FileExistsError:
@@ -946,24 +968,21 @@ def _rotation_blocks_emit(
     report_path: Path, reports_dir: Path, dispatch_id: str,
     overwrite: bool, attempt_started_at: Optional[Union[datetime, int, float]],
 ) -> bool:
-    """OI-3064: rotate a report that is stale AND contract-invalid; True = keep it, stop.
+    """OI-3064/OI-3323: rotate a report older than the attempt, valid or not; True = keep it, stop.
 
-    Returns True only when a rotation was needed but failed (the caller then
-    returns the existing report). A stale report that passes the contract, one
-    that cannot be read (validity unknown), and every case without
-    *attempt_started_at* are left untouched: the pre-OI-3064 rules apply.
+    An older JUnit moves too, first and also without a report, so a fresh report is
+    never verified with it (OI-3566). True only when a needed move failed (the caller
+    then writes nothing). Without *attempt_started_at* nothing moves.
     """
-    if overwrite or attempt_started_at is None or not report_path.exists():
+    if overwrite or attempt_started_at is None:
         return False
-    if not _report_predates_attempt(report_path, attempt_started_at):
+    if report_path.exists() and not report_predates_attempt(report_path, attempt_started_at):
         return False
-    try:
-        existing = report_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False  # validity unknown: never rotate blind
-    if validate_body(existing).valid:
-        return False
-    return _rotate_stale_report(report_path, reports_dir, dispatch_id) is None
+    junit = reports_dir / f"{dispatch_id}.junit.xml"
+    if report_predates_attempt(junit, attempt_started_at):
+        if rotate_stale_report(junit, reports_dir, dispatch_id, ".junit.xml") is None:
+            return True
+    return report_path.exists() and rotate_stale_report(report_path, reports_dir, dispatch_id) is None
 
 
 def _warn_report_store_split_brain(report_path: Path, dispatch_id: str, data_dir: Path) -> None:
@@ -1020,8 +1039,8 @@ def emit_unified_report(
     already exists (worker may have written a richer report).
 
     *attempt_started_at* (OI-3064): when THIS attempt began, a ``datetime`` or
-    epoch seconds. A stale and contract-invalid report (mtime before it) is
-    rotated to ``<id>.attempt-<n>.md`` and the fresh one takes its place; any
+    epoch seconds. A stale report (mtime before it), valid or not, is
+    rotated to ``<id>.attempt-<n>.md`` (an older JUnit to ``.junit.xml``) and the fresh one takes its place; any
     other existing report follows the rules here. Without it, nothing rotates.
 
     When *body_override* is provided, that exact markdown string is written as

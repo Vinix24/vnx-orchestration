@@ -36,6 +36,7 @@ REPO_PERMISSIONS_YAML = REPO_ROOT / ".vnx" / "worker_permissions.yaml"
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
+import deliberation_panel as dp
 from worker_permissions import (
     UnknownRoleError,
     match_file_write_scope,
@@ -109,6 +110,31 @@ class TestDeliberationPanelistWriteScope:
             "VERSION",
         ):
             assert match_file_write_scope(path, profile, None) is False, path
+
+
+class TestRoleTextMatchesThePanelPrompts:
+    """OI-3689: the role text may not demand a report path the panel never sends."""
+
+    def test_no_mandatory_path_when_no_prompt_names_one(self, tmp_path) -> None:
+        prompts: list[str] = []
+
+        def recorder(provider, model, prompt, dispatch_id):
+            prompts.append(prompt)
+            return "analysis"
+
+        dp.run_deliberation(
+            "sweep", "q", dispatcher=recorder, roster=[("codex", "m")],
+            receipts_path=tmp_path / "none.ndjson", ledger_path=tmp_path / "cost.ndjson",
+            project_id="vnx-test",
+        )
+        assert len(prompts) == 4
+        assert not any("REPORT FILE" in p for p in prompts)
+
+        text = (REPO_ROOT / "agents" / "deliberation-panelist" / "CLAUDE.md").read_text(encoding="utf-8")
+        assert "MANDATORY" not in text
+        assert "mandated report" not in text
+        assert "reads only that file" not in text
+        assert "your final message is the whole report" in text
 
 
 class TestFailClosedGuaranteeIntact:

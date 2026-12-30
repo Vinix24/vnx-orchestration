@@ -255,7 +255,7 @@ class TestAdapterArgvInjection:
         captured = {}
 
         class _FakeProc:
-            pid = 4321
+            pid = 4204321
             stdout = MagicMock()
             stderr = MagicMock()
 

@@ -46,9 +46,11 @@ A missing receipt file or no matching merge leaves proposals pending without err
 
 `daily` runs `calibration-report` after `verdict`. It writes the table of `scripts/review_calibration_report.py` to `<state dir>/review_calibration/<YYYY>-W<ww>.md` and `.json`: the last full ISO week with status `final` and the running week with status `running` (rewritten each run). A week whose `.json` says `final` is never rewritten, also when a run with an earlier `--now` treats it as the running week; it is printed as `null`. It prints `{"calibration_report": {"final": <path or null>, "running": <path or null>}}`. When no report is written:
 
-- Exit 0: `review_gates/rounds.ndjson` is absent (a project without review rounds). It prints `{"calibration_report": "ledger_absent", "ledger": <path>}` and `daily` does not fail on it.
+- Exit 0: `review_gates/rounds.ndjson` and `review_gates/calibration_unavailable.ndjson` are absent (a project without review rounds). It prints `{"calibration_report": "ledger_absent", "ledger": <path>}` and `daily` does not fail on it.
 - Exit 1: the ledger exists but is not a regular file or cannot be read. It prints `{"calibration_report": "ledger_unreadable", "reason": ...}`.
 - Exit 1: the `.json` of either week exists but does not parse or has no known status (or is a dangling symlink). Neither week is written and the message names the path.
+
+The report also counts the re-asks in `calibration_unavailable.ndjson` (ADR-102); when that file cannot be read, nothing is written and it exits 1. A re-anchored round is not counted again. A result record with `calibration_line: failed` is shown as missing from the count. `scripts/review_calibration_report.py` itself prints the report and exits 2 when the file cannot be read.
 
 A malformed line in a readable ledger does not stop the report: it is written, and names the line under `UNREADABLE lines (not counted)`.
 
@@ -57,6 +59,28 @@ On exit 1, `daily` reports `command_failed` and exits 1 after writing its beacon
 ```bash
 bash scripts/launchd/vnx_pinned_launcher.sh <id> scripts/daily_metrics.py calibration-report
 ```
+
+## Lead time: where the hours went
+
+`vnx daily-metrics lead-time --project-id <id> [--since ISO] [--until ISO] [--json] [--state-dir DIR]` is read-only and not part of `daily`. It reads `t0_receipts.ndjson` and `operator_queue.ndjson`, and splits the window so each moment counts once:
+
+- `builder`: at least one dispatch between its `dispatch_started` and `dispatch_finished`.
+- `review`: no builder, and a `review_gate_request` waits for the `review_gate_result` of the same PR and gate.
+- `silent_over_1h`: gaps of more than one hour with neither; the three longest are listed.
+- `short_gaps`: the other gaps. A gap cut by the window counts with its part inside.
+- `not_measured`: what could not be measured, with a number. A start without a finish counts for nothing, also while it runs.
+
+It does not measure why a gap happened, or whether the work waited for an inbox answer: the questions stand beside the hours, never in them. Lines that name none of the four events are not parsed, so damage in them is not counted. Exit 0 with the hours, 1 with the reason there are none, 2 for a refused call.
+
+`vnx daily-metrics red-main [--project-id ID] [--since YYYY-MM-DD] [--state-dir DIR] [--dry-run] [--json]` runs by hand, and in `daily` for a project that asks for it (below). A finding is a test that a failed attempt of a push run on the default branch names in its pytest summary, while the last attempt of that run succeeded. Each gets an open item (one per test function; an open item that already names it gets the run as evidence) and a brief that is staged, never fired. The ledger is `<state>/red_main_followups.ndjson` (`claimed`, then `done`). Run it from the checkout of the project. Exit 0 after a complete read, 1 when incomplete or refused, 2 for a wrong call. A secret pattern in a test parameter, job name, place or message is withheld from the ledger, item, brief and output; one in the test name itself makes the job `unknown`.
+
+`red-main --rerun` also starts a red first attempt of a named workflow again (the whole run, `gh run rerun`) when a newer run of the same workflow in the read days was green, at most 5 per call, oldest first; the rest is named as left over for the next call. A `rerun_claimed` line is written before GitHub is asked and a `rerun` line when it accepted, so a run is not started twice: a claim without one is first checked against the run's attempt; with `--dry-run` the runs are only named. The next read gives a finding when the rerun ended green and counts it as `still_red` when it ended red.
+
+**Only a finding that still holds.** For each finding without a `done` line, and for each open claim in the ledger whose run left the read days, the newest commit that touched the test file is asked twice, as seen from the red commit and from the default branch. When they differ, or the file is gone, it is listed as `changed_since` (test, red commit, newer commit) and gets no item and no brief. An answer that cannot be read, a spent call budget included, puts it under `incomplete`: exit 1, and the next call looks again.
+
+**Which workflows may run again.** `--workflow NAME` (repeatable) or else `VNX_RED_MAIN_RERUN_WORKFLOWS`; with neither, `--rerun` exits 2 before any call. A run without a readable name is not started and is named under `incomplete`. Never name a workflow that deploys: starting an old run of it again puts old code live.
+
+**In `daily`** (both settings are per project, empty by default): `VNX_RED_MAIN_FOLLOW_SINCE` (`YYYY-MM-DD`) empty, the step does nothing and prints nothing; set, it reads the last three days and today, never a day before this one, and text that is no day, or a day after today, fails the step before any read. With `VNX_RED_MAIN_RERUN_WORKFLOWS` (comma separated) filled it also reruns those. A refusal or an incomplete read makes the step exit nonzero.
 
 ## What `report --check` checks
 

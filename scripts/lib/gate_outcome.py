@@ -414,7 +414,7 @@ def commit_gate_outcome(
     # its obligation landed, so a slow or broken ledger can neither delay nor
     # undo a verdict; keyed on the record's own execution id, so a repeat and a
     # refused write are the same run's one line and a separate attempt is its own.
-    _book_gate_attempt(gate=gate, record=record, result_path=path, pr_ref=pr_ref)
+    _book_gate_attempt(gate=gate, record=record, result_path=path, pr_ref=pr_ref, request=request)
     if request_failure is not None:
         raise request_failure
     if refusal is not None:
@@ -444,6 +444,12 @@ _NEVER_STARTED_REASONS = frozenset({
     # a launch prerequisite failed, so no process (and no model call) ever started
     "worktree_checkout_failed", "gate_dispatch_identity_invalid", "harness_lane_branch_unavailable",
     "harness_lane_no_model_response",
+    # GitHub's rate limit refused the diff: no reviewer was started
+    gate_recorder.GITHUB_RATE_LIMITED_REASON,
+    # the PR diff was empty: no reviewer was started
+    gate_recorder.EMPTY_PR_DIFF_REASON,
+    # the codex model was full; the run's own cost line (K2b) is booked where it ended
+    gate_recorder.MODEL_AT_CAPACITY_REASON,
     # not a run at all: ``cleanup_orphan_gates`` ends a stale request it found
     # in a scan (GE-8), so nothing was spawned and nothing was spent
     "abandoned_orphan_request",
@@ -527,14 +533,61 @@ def _attempt_ref(record: Mapping[str, Any], pr_ref: str) -> str:
     return pr_ref or "pr-unknown"
 
 
-def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Path, pr_ref: str) -> None:
+# A run under one of these reasons started: refusal words in its text are quoted, not the door's.
+_STARTED_REASONS = frozenset({
+    "timeout", "stall", "stalled", "exit_nonzero", "harness_lane_exit_nonzero", "validation_failed",
+    "gate_execution_degenerate",
+})
+
+
+def _with_run_dispatch_id(record: Mapping[str, Any], gate: str,
+                          request: Optional[GateRequest]) -> Mapping[str, Any]:
+    """*record* with the run's own dispatch id: a failure record carries none, its request does.
+
+    Only a harness-lane gate's OWN id is taken, never the builder's one a request can hold.
+    """
+    if record.get("dispatch_id") or request is None:
+        return record
+    dispatch_id = request.payload.get("dispatch_id")
+    if not isinstance(dispatch_id, str) or not gate_recorder.is_gate_eigen_dispatch_id(gate, dispatch_id):
+        return record
+    return {**record, "dispatch_id": dispatch_id}
+
+
+def _attempt_usage(record: Mapping[str, Any], *, state_dir: Path, provider: str) -> Dict[str, Any]:
+    """The usage fields of this run's :class:`harness_run_cost.AttemptRun`.
+
+    Usage wins: the run's report, else its receipt. Without usage, a refusal the
+    door names in ``reason_detail`` is ``refused`` (a measured zero); anything
+    else, conflicting receipts included, stays a run with unknown usage.
+    """
+    import harness_run_cost  # noqa: PLC0415 — sibling module
+    import panel_leg_cost  # noqa: PLC0415 — sibling module
+
+    dispatch_id = record.get("dispatch_id")
+    usage = panel_leg_cost.stored_report_token_usage(
+        state_dir.parent, provider=provider, dispatch_id=dispatch_id,
+    ) or panel_leg_cost.stored_receipt_token_usage(
+        state_dir, provider=provider, dispatch_id=dispatch_id,
+        project_id=harness_run_cost.ledger_project_id(state_dir),
+    )
+    if usage is None and str(record.get("reason") or "") not in _STARTED_REASONS:
+        # Not ``failure_reason``: a takeover puts an earlier gate's refusal there.
+        refusal = harness_run_cost.door_refusal_reason(record.get("reason_detail"))
+        if refusal:
+            return {"outcome": harness_run_cost.ATTEMPT_REFUSED, "reason": refusal}
+    return {"token_usage": usage}
+
+
+def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Path, pr_ref: str,
+                       request: Optional[GateRequest] = None) -> None:
     """Book the one ledger line of the execution this gate outcome ends (K3-2b), or none.
 
-    The identity is the record's own ``execution_id``, minted once before the
-    run's first model call (K3-2a): the SAME execution committed again finds its
-    line and writes nothing (:func:`cost_ledger.record_once`), and a separate
+    The identity is the record's ``execution_id`` (K3-2a): the same execution
+    committed again writes nothing (:func:`cost_ledger.record_once`), a separate
     run whose record the guard refused books its own. ``attempt_seq`` is never
-    read — it numbers slot writes, and the ledger numbers executions.
+    read. A run the door refused books a measured zero; a run that started books
+    the usage its report or receipt holds (:func:`_attempt_usage`).
 
     Four records book nothing, each for its own reason: ``--reprocess`` evidence
     (it rebuilt a report an earlier run wrote and called no model); a run that
@@ -552,6 +605,7 @@ def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Pat
     returns them, so a broken ledger leaves the verdict, its receipt, the
     request end and this caller exactly as they were.
     """
+    record = _with_run_dispatch_id(record, gate, request)
     if record.get(EVIDENCE_SOURCE_FIELD) == EVIDENCE_SOURCE_REPROCESSED:
         logger.debug("gate_outcome: %s at %s is reprocessed evidence; no cost line", gate, result_path)
         return
@@ -574,7 +628,6 @@ def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Pat
         return
     import provider_costs  # noqa: PLC0415 — sibling module
     import harness_run_cost  # noqa: PLC0415 — sibling module
-    import panel_leg_cost  # noqa: PLC0415 — sibling module
 
     provider, model = identity
     started, ended = _attempt_window(record)
@@ -582,9 +635,7 @@ def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Pat
         harness_run_cost.AttemptRun(
             provider=provider, model=model, execution_id=execution_id,
             started=started, ended=ended,
-            **{"token_usage": panel_leg_cost.stored_report_token_usage(
-                state_dir.parent, provider=provider, dispatch_id=record.get("dispatch_id"),
-            )},
+            **_attempt_usage(record, state_dir=state_dir, provider=provider),
         ),
         project_id=harness_run_cost.ledger_project_id(state_dir),
         producer=gate, ref=_attempt_ref(record, pr_ref), role=harness_run_cost.GATE_ROLE,

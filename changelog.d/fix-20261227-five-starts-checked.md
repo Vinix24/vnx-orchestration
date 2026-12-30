@@ -1,0 +1,1 @@
+- Content check (ADR-117) now stands before the scout, receipt classifier, tagger, headless daemon and T1-T3 starts (OI-3703).

@@ -157,6 +157,7 @@ def _plan_attest_args(
         reason=reason,
         approval_id=approval_id,
         json=json,
+        repo_root=str(state_dir.parent),  # the pass record lands under tmp_path
     )
 
 
@@ -309,6 +310,10 @@ def _show_args(
         state_dir=str(state_dir), project_id=project_id, track_id=track_id, json=json,
     )
 
+
+@pytest.fixture(autouse=True)
+def _closeout_gate_off(monkeypatch):  # the closeout asks GitHub; its tests are in test_track_close_gate.py
+    monkeypatch.setenv("VNX_TRACK_CLOSEOUT_GATE", "off")
 
 def _close_args(
     state_dir: Path,

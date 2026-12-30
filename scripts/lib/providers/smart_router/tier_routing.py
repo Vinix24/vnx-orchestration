@@ -113,6 +113,7 @@ _ESCALATION_ORDER = load_escalation_order()
 #   credit_exhausted -> climb one tier AND notify the operator
 #   auth_rejected    -> no climb (a higher tier has the same auth problem)
 #   timeout          -> retry the same tier first, then climb
+#   stalled          -> retry the same tier first, then climb (as a timeout)
 #   empty_completion -> retry the same tier first, then climb
 #   completion_without_execution -> climb one tier (a higher-tier model can
 #                       actually execute the tool calls it fabricated instead
@@ -131,6 +132,8 @@ _ESCALATION_ORDER = load_escalation_order()
 #   paid_lane_budget_exceeded -> no climb (the daily cap of the paid lane is spent;
 #                       another model on that lane is refused the same way — the
 #                       next step is another lane or a refire after 00:00Z). OI-2783
+#   login_ended      -> no climb AND notify the operator (every tier runs on the
+#                       same claude login, and only the operator can renew it)
 #   unknown          -> no climb, report the unknown class loudly (the
 #                       vangnetklasse — kept as the catch-all; do not remove)
 _ESCALATION_TABLE = {
@@ -148,6 +151,9 @@ _ESCALATION_TABLE = {
     "api_blocked": "retry_same_tier",
     "paid_lane_budget_exceeded": "no_climb",
     "content_class_provider": "no_climb",
+    "cancelled": "no_climb",  # ADR-112: only an explicit refire starts it again
+    "stalled": "retry_same_tier",  # ADR-112: a hang says nothing about the tier
+    "login_ended": "no_climb",  # OI-3664: every tier runs on the same claude login
     "unknown": "no_climb",
 }
 
@@ -156,7 +162,7 @@ _ESCALATION_TABLE = {
 # api_blocked is the signal for the T0 to lower the builder ceiling; a spent
 # paid-lane budget is an operator fact.
 _NOTIFY_OPERATOR_CLASSES = frozenset(
-    {"credit_exhausted", "api_blocked", "paid_lane_budget_exceeded"}
+    {"credit_exhausted", "api_blocked", "paid_lane_budget_exceeded", "login_ended"}
 )
 
 
@@ -173,7 +179,7 @@ class TierEscalation:
         the rung above ``tier_from``). ``tier_to`` is None only when the ladder
         is already topped; a caller must then stop climbing, not wrap.
       * ``"retry_same_tier"`` — fire a followup on the SAME tier
-        (``tier_to`` == ``tier_from``); timeout/empty_completion retry once
+        (``tier_to`` == ``tier_from``); timeout/stalled/empty_completion retry once
         before climbing.
       * ``"no_climb"`` — do not fire any followup (auth_rejected, unknown).
 

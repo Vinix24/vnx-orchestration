@@ -23,6 +23,45 @@ a fresh balance measurement at failure time. A refused preflight records its
 `key_missing`, `balance_low`, or `balance_unavailable` reason in the cause counters.
 Unavailable, malformed, and non-finite balances refuse the spawn.
 
+## Claude account per client group
+
+Restricted sessions run on the login of their client group (`session_accounts`): the rows of every client path
+in the text and, for a client session, of its folder; groups on one login share it. Without a usable one nothing
+starts: `no_account_row`, `mixed_accounts`, `account_dir_missing` or `transcript_unreadable`. A failed login
+defers only its own sessions. `--dry-run`, summary, digest and beacon (`account_counts`) count per row.
+
+**Clients that said no to AI.** `client_refusal_list` in the boundary file names the operator's list of them. It is read for every session, on every lane. A session that waits stays queued; `account_counts` counts it under its reason.
+
+| Reason | Which sessions wait | What to do |
+|---|---|---|
+| `client_refused` | the folder, summary, prompts or tool input name a client with a no | Nothing. It is analysed after the operator changes the no into a yes. It does not degrade the beacon. |
+| `refusal_list_incomplete` | every session that has to do with a client, because a refused client has no folder under a client root | Make that folder (same letters and digits as the name) or correct the name. The WARNING gives the position of the rule. |
+| `refusal_list_unusable` | every session | Repair the list, the `client_refusal_list` key or the boundary file. The WARNING gives the kind of error. |
+
+The last two make the beacon `degraded` with that reason and add a line to the digest.
+
+## Sessions that keep waiting
+
+`VNX_ANALYZER_WAIT_ALERT_NIGHTS` (default 3, at least 1, global; an unusable value counts as 3) sets how many
+nights a deferred session may wait. Older ones are counted per reason, or as `transcript_gone` when the file no
+longer exists (such a session can never be analysed). The digest, the mail and the `conversation_analyzer` beacon
+(`waiting_too_long`) carry the numbers. A `client_refused` session keeps that reason, with or without a
+transcript. The beacon becomes `degraded` with `sessions_waiting_too_long`, except when only `client_refused` and
+`transcript_gone` wait (nobody can end those) or another reason already stands.
+
+## Digest mail
+
+`health/digest_email.json` is `ok` after a mail that went out, otherwise `fail` with the step and the kind of
+error. A dry run writes nothing. The last line of the nightly log names every failed step.
+
+| Step | What to do |
+|---|---|
+| `settings` | Set `VNX_DIGEST_EMAIL` and the password (`VNX_SMTP_PASS` or the keychain item `vnx-smtp-pass`). |
+| `connect` | Check `VNX_SMTP_HOST`, the network and port 587. |
+| `login` | Make a new app password and store it. |
+| `send` | The server refused the message: check the recipient and the sending limits of the account. |
+| `build` | The digest could not be composed: see the traceback in the nightly log. |
+
 ## Configuration
 
 Analyzer, digest, receipt-classifier and Ollama settings resolve through `config_runtime`:

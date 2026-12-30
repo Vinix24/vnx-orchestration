@@ -74,17 +74,45 @@ def _gate_reports(data_dir: Path, state_dir: Path, branch: str, head: str) -> "d
     return found
 
 
+def _ci_part(run_id: str, workflow: str, sha: str, log: str) -> "list[str]":
+    """One run in ``ci-failure.txt``: the lines that say what is wrong, then the end of its log."""
+    head = f"CI run {run_id} ({workflow}) on {sha}"
+    if not log.strip():
+        return [head, f"CI run {run_id} shows no failing lines", ""]
+    named, errors, lines = [], [], []
+    for raw in secret_patterns.mask(log).splitlines():  # mask BEFORE any cut: half a key would not match
+        parts = raw.split("\t", 2)  # job, step, time stamp and text
+        text = re.sub(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", parts[-1])
+        line = (f"{parts[0]}\t{text}" if len(parts) == 3 else text)[:400]
+        lines.append(line)
+        if re.match(r"(?:FAILED|ERROR) \S", text):
+            named.append(line)
+        elif re.match(r"E {2,}|##\[error\]|\S+\.py:\d+: ", text):
+            errors.append(line)
+    found = named + errors
+    left_out = [f"{len(found) - 120} more such lines are left out"] if len(found) > 120 else []
+    unnamed = [] if named else ["no test is named in this log"]
+    return [head, *unnamed, *found[:120], *left_out, "the last 80 lines of the log:", *lines[-80:], ""]
+
+
 def _ci_failure(project_root: Path, branch: str) -> "dict[str, str]":
     runs = json.loads(_run(["gh", "run", "list", "--branch", branch, "--status", "failure",
-                            "--limit", "1", "--json", "databaseId,headSha"], project_root))
+                            "--limit", "10", "--json", "databaseId,headSha,workflowName"], project_root))
     if runs == []:
         return {}
-    run_id = str(int(runs[0]["databaseId"]))
-    log = _run(["gh", "run", "view", run_id, "--log-failed"], project_root)
-    if not log.strip():
-        raise LaneInputsRefused(f"CI run {run_id} is red but shows no failing lines")
-    tail = secret_patterns.mask(log).splitlines()[-200:]  # mask BEFORE the cut: half a key block would not match
-    return {"ci-failure.txt": "\n".join([f"CI run {run_id} on {runs[0]['headSha']}", *tail, ""])}
+    sha, out, shown = runs[0]["headSha"], [], False
+    red = [r for r in runs if r["headSha"] == sha]
+    for run in red[:4]:
+        run_id = str(int(run["databaseId"]))
+        log = _run(["gh", "run", "view", run_id, "--log-failed"], project_root)
+        shown = shown or bool(log.strip())
+        out += _ci_part(run_id, run["workflowName"], sha, log)
+    if not shown:
+        raise LaneInputsRefused(f"CI run {int(runs[0]['databaseId'])} is red but shows no failing lines")
+    if left_out := [str(int(r["databaseId"])) for r in red[4:]]:
+        floor = "at least " if len(red) == 10 else ""  # --limit 10: more red runs of this commit may exist
+        out += [f"{floor}{len(left_out)} more red runs of {sha} are left out: {', '.join(left_out)}", ""]
+    return {"ci-failure.txt": "\n".join(out)}
 
 
 def select_inputs(*, dispatch_id: str, project_id: str, data_dir: Path, state_dir: Path,

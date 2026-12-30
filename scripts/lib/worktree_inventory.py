@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
+from nested_repository import IGNORE_NESTED, find_nested_repository
 from worktree_discovery import WorktreeLocationError, discovery_roots
 
 KIND_DISPATCH = "dispatch"
@@ -123,9 +124,11 @@ def git_status_bytes(wt_path: Path) -> bytes | None:
     """Raw ``git status --porcelain -z`` output. No text mode: universal
     newlines would rewrite a ``\\r`` in a filename and the record would no
     longer name the file on disk. ``None`` when git could not run or failed."""
+    if find_nested_repository(wt_path) is not None:  # its changes are not listed: unmeasurable
+        return None
     try:
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-z"],
+            ["git", "status", "--porcelain", "-z", IGNORE_NESTED],
             cwd=str(wt_path), capture_output=True, check=False,
         )
     except OSError:
@@ -224,10 +227,12 @@ def _is_within(path: Path, root: Path) -> bool:
 
 
 def _classify(path: Path, roots: tuple[Path, ...], bench_root: Path | None) -> tuple[str, bool]:
-    """``(kind, owned)`` by location, then by the name the owner gave it.
+    """``(kind, owned)`` by location and by the name the owner gave it.
 
     *roots* are the discovery roots (create root plus every old root that still holds
-    worktrees): a tree in any of them is VNX-owned."""
+    worktrees). A tree in one of them is owned only when its name starts with a prefix of
+    ``_NAME_KINDS``: the create root also holds the ``wt-<name>`` feature worktrees of
+    ``vnx_worktree_setup.sh``, which no cleanup may release. Any other name is listed, not owned."""
     if bench_root is not None and _is_within(path, bench_root):
         return KIND_BENCH, True
     if not any(_is_within(path, root) for root in roots):
@@ -235,7 +240,7 @@ def _classify(path: Path, roots: tuple[Path, ...], bench_root: Path | None) -> t
     for prefix, kind in _NAME_KINDS:
         if path.name.startswith(prefix):
             return kind, True
-    return KIND_OTHER, True
+    return KIND_OTHER, False
 
 
 @dataclass(frozen=True)

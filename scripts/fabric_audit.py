@@ -24,7 +24,7 @@ Checks (each GREEN / RED / SKIP):
      somewhere else. RED when a registered project's central state is absent.
 
   C. Receipt hash-chain integrity (ADR-023).
-     verify_chain() on each project's `state/t0_receipts.ndjson`. "unchained"
+     verify_ledger() on each project's `state/t0_receipts.ndjson` and its archives. "unchained"
      (chaining not yet enabled) is reported OK — ADR-023 is PARTIAL by design.
      "verified" is GREEN; "broken" (tamper / partial chain) is RED.
 
@@ -57,9 +57,9 @@ from typing import Optional
 # Reuse the canonical chain verifier rather than reimplementing it.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 try:
-    from ndjson_hash_chain import verify_chain  # type: ignore
+    from ndjson_hash_chain import verify_ledger  # type: ignore
 except Exception:  # pragma: no cover - import guard
-    verify_chain = None  # type: ignore
+    verify_ledger = None  # type: ignore
 try:
     from chain_origin_anchor import verify_chain as anchor_verify_chain  # type: ignore
 except Exception:  # pragma: no cover - import guard
@@ -276,12 +276,12 @@ def check_per_project_stores(
 
 
 def check_hash_chains(data_home: Path, projects: list[tuple[str, str]]) -> CheckResult:
-    if verify_chain is None:
+    if verify_ledger is None:
         # The integrity verifier failing to import is itself a problem — the
         # audit cannot vouch for chain integrity, so surface it (not a silent SKIP).
         return CheckResult(
             "C", "Receipt hash-chain integrity", "WARN",
-            "integrity verifier (ndjson_hash_chain.verify_chain) could not be imported — chains NOT checked",
+            "integrity verifier (ndjson_hash_chain.verify_ledger) could not be imported — chains NOT checked",
         )
     if not projects:
         return CheckResult("C", "Receipt hash-chain integrity", "SKIP", "no registered projects")
@@ -296,7 +296,7 @@ def check_hash_chains(data_home: Path, projects: list[tuple[str, str]]) -> Check
             continue
         checked += 1
         try:
-            is_valid, violations, status = verify_chain(ledger)
+            is_valid, violations, status = verify_ledger(ledger)
         except Exception as exc:
             broken.append({"project": pid, "error": f"{type(exc).__name__}: {exc}"})
             continue

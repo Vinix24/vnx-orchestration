@@ -46,6 +46,7 @@ Wat de deur vóór de overdracht weigert, is een geweigerde aanvraag en blijft g
 - **Volgorde, en die is bindend:** eerst `dispatch_started` in het grootboek (ADR-005), dan `lifecycle_mode` in `dispatches.metadata_json`, dan de spawn. Mislukt de startregel, dan volgt geen DB-schrijfactie en geen spawn.
 - **Herstel na een crash tussen startregel en DB:** de startregel is de bron. Finalizer, sweep en lezers lezen `lifecycle_mode` van de startregel; de sweep zet de DB-waarde alsnog, idempotent.
 - **Elke uitgang vóór de spawn wordt een eindregel:** `end_state: failed` met `reason` `slot_timeout` (het bezettingslot kwam niet vrij) of `pre_spawn_error` (elke andere uitgang).
+- **A builder that stopped on an ended claude login (OI-3664):** `end_state: failed` with `reason: login_ended` in place of `lane_failed`, and the `failure_reason` of the governed receipt. A round that is needed only because the login ended is declared with `round_cause` `operator`, which does not count against the first pass.
 - **Fail-closed:** staat de instelling aan en mislukt het schrijven van de startregel, dan start de worker niet. Dat is bewust: een volle schijf of een kapot grootboek stopt het dispatchen liever dan een run zonder spoor te laten lopen.
 
 ### 2. Drie regeltypen, uit een gesloten lijst

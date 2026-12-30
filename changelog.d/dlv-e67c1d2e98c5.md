@@ -1,1 +1,0 @@
-- test(door): a refused second start of a live dispatch id is now covered by a regression test: no failure line, the report, row and attempt stay as they are (OI-1329).

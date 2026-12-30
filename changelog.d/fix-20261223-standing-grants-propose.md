@@ -1,1 +1,0 @@
-- feat(grants): `standing_grants.propose` writes the proposal of a standing grant, with the switch, the caller and the path check it needs (ADR-116); no command calls it yet, and the three `VNX_STANDING_GRANTS_*` keys leave everything off.

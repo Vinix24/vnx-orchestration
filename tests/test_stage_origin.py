@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -171,3 +173,23 @@ def test_cli_stage_passes_origin_flags(store, tmp_path, capsys):
     assert rc == 0
     spec = json.loads(Path(capsys.readouterr().out.strip()).read_text())
     assert spec["parent_dispatch"] == "dlv-y"
+
+
+@pytest.mark.parametrize(
+    "module", ["stage_origin", "dispatch_bridge", "headless_dispatch_daemon", "pool_worker_runner"]
+)
+def test_import_keeps_the_daily_metrics_package_ahead_of_the_script(tmp_path, module):
+    """A fresh interpreter: scripts/daily_metrics.py must not shadow scripts/lib/daily_metrics/."""
+    lib = REPO_ROOT / "scripts" / "lib"
+    code = (
+        f"import sys; sys.path.insert(0, {str(lib)!r})\n"
+        f"import {module}\n"
+        "import pr_queue_state, daily_metrics\n"
+        "print(daily_metrics.__file__)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH" and not k.startswith("VNX_")}
+    run = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert run.returncode == 0, run.stderr
+    assert Path(run.stdout.strip()) == lib / "daily_metrics" / "__init__.py"

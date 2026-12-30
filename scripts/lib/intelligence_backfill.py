@@ -44,6 +44,8 @@ except Exception:  # pragma: no cover - sibling module available in-tree
         role = str(role).strip()
         return None if (not role or role == _FAKE_DEFAULT_ROLE) else role
 
+from ghost_receipt_filter import is_review_gate_line
+from identity_block import UNKNOWN
 try:
     from project_root import resolve_project_root
     _PROJECT_ROOT = resolve_project_root(__file__)
@@ -127,8 +129,8 @@ def _load_receipt_roles(receipts_file: Path) -> Dict[str, str]:
     """Latest genuine role per dispatch_id from t0_receipts.ndjson.
 
     Receipt-quality PR-4: post-PR-1 receipts carry the resolved dispatch role.
-    Only genuine roles are collected (``identity_unresolved`` / fake / empty
-    excluded). Later lines win (append order). Fail-open: unreadable or
+    Only genuine roles are collected (``identity_unresolved`` / ``unknown`` / fake /
+    empty excluded). Later lines win (append order). Fail-open: unreadable or
     malformed lines are skipped.
     """
     roles: Dict[str, str] = {}
@@ -145,11 +147,11 @@ def _load_receipt_roles(receipts_file: Path) -> Dict[str, str]:
             rec = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if not isinstance(rec, dict):
+        if not isinstance(rec, dict) or is_review_gate_line(rec):
             continue
         dispatch_id = rec.get("dispatch_id")
         role = normalize_role(rec.get("role"))
-        if role == _IDENTITY_UNRESOLVED:
+        if role in (_IDENTITY_UNRESOLVED, UNKNOWN):  # a merge line can say ``unknown`` (ADR-119)
             role = None
         if dispatch_id and role:
             roles[str(dispatch_id)] = role

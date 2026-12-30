@@ -40,7 +40,7 @@ def _fake_popen(captured):
         captured["kwargs"] = kwargs
         proc = MagicMock()
         proc.poll.return_value = None
-        proc.pid = 12345
+        proc.pid = 4212345
         return proc
     return _ctor
 

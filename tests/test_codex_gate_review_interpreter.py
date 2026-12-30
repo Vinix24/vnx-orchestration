@@ -208,7 +208,7 @@ class TestCodexSpawnEnvironment:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 424242
+        mock_proc.pid = 4624242
 
         with mock.patch("gate_runner.subprocess.Popen", return_value=mock_proc) as popen, \
              mock.patch("gate_runner.select.select", return_value=([], [], [])), \

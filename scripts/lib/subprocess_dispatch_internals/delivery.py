@@ -317,7 +317,6 @@ def deliver_via_subprocess(
     prompt seam; None leaves the assembled prompt unchanged.
     """
     import subprocess_dispatch as _sd
-    from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
     from provider_spawns.claude_spawn import spawn_claude
 
     chunk_timeout, total_deadline = apply_runtime_overrides(chunk_timeout, total_deadline)
@@ -327,7 +326,6 @@ def deliver_via_subprocess(
         dispatch_paths=dispatch_paths, pr_id=pr_id, skill=skill,
     )
 
-    resume_session = None  # a prior session is never resumed
     extra_env = _build_spawn_env(terminal_id, role, dispatch_paths)
 
     # Mutable cell so the silence heartbeat thread can access the adapter
@@ -364,7 +362,8 @@ def deliver_via_subprocess(
         return True
 
     try:
-        spawn_result = spawn_claude(
+        refused = _content_refused_spawn(instruction, model, dispatch_id, dispatch_paths)
+        spawn_result = refused or spawn_claude(
             prompt=instruction,
             model=model,
             dispatch_id=dispatch_id,
@@ -373,12 +372,12 @@ def deliver_via_subprocess(
             on_event=_governance_on_event,
             extra_env=extra_env,
             cwd=agent_cwd,
-            resume_session=resume_session,
+            resume_session=None,  # a prior session is never resumed
             chunk_timeout=chunk_timeout,
             total_deadline=total_deadline,
             role=role,
             requires_mcp=requires_mcp,
-            scrub_env_keys=DEFAULT_SCRUB_KEY_PATTERNS,
+            scrub_env_keys=_scrub_keys(terminal_id),
         )
         # Give the silence heartbeat thread access to the adapter so it can
         # kill the worker process on silence timeout (OI-944 / OI-1007).
@@ -397,6 +396,31 @@ def deliver_via_subprocess(
         # Stop the silence heartbeat thread.
         _stop_silence_heartbeat(silence_stop, silence_thread)
         _archive_events_and_trigger_report(spawn_result, terminal_id, dispatch_id, agent_cwd)
+
+
+def _content_refused_spawn(instruction: str, model: str, dispatch_id: str, dispatch_paths: "list[str] | None"):
+    """The content check (ADR-117) before the T1-T3 start: a refused spawn result, or None."""
+    import subprocess_dispatch as _sd
+    from content_class import start_refusal
+    from dispatch_envelope import _prompt_receiver
+    from provider_spawns.claude_spawn import ClaudeSpawnResult
+    from vnx_paths import project_id_from_state_dir
+
+    receiver = _prompt_receiver("claude-subprocess", model)
+    refusal = start_refusal(receiver, instruction, paths=dispatch_paths or (),
+                            project_id=project_id_from_state_dir(_sd._default_state_dir()))
+    if refusal is None:
+        return None
+    logger.warning("deliver_via_subprocess: dispatch %s not started: %s", dispatch_id, refusal)
+    return ClaudeSpawnResult(returncode=1, completion={}, events_written=0, session_id=None,
+                             timed_out=False, error=refusal, spawn_refused="content_class_provider")
+
+
+def _scrub_keys(terminal_id: str) -> frozenset:
+    """The names spawn_claude strips; a T0 started here keeps the ones that say it is one (OI-3815)."""
+    from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, SESSION_IDENTITY_NAMES
+
+    return DEFAULT_SCRUB_KEY_PATTERNS - SESSION_IDENTITY_NAMES if terminal_id == "T0" else DEFAULT_SCRUB_KEY_PATTERNS
 
 
 def _build_spawn_env(

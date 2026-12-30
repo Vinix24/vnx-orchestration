@@ -1,0 +1,26 @@
+name: Upgrade from PyPI
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - VERSION
+      - pyproject.toml
+      - .github/workflows/upgrade-from-pypi.yml
+      - scripts/ci/upgrade_from_pypi.py
+permissions: {contents: read}
+jobs:
+  upgrade:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          python -m pip install build
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist" .
+      - run: python scripts/ci/upgrade_from_pypi.py --candidate "$RUNNER_TEMP"/dist/*.whl --workdir "$RUNNER_TEMP/worlds"

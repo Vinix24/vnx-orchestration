@@ -1,1 +1,0 @@
-- The pre-push check selects a test on the module it imports (dotted origin), not on a function name or string that equals the file stem.

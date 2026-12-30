@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from worktree_lane_files import LaneFiles
 
 from gate_worktree import _release_lifetime_lock, _worktree_lock, gate_lifetime_lock_path
+from nested_repository import IGNORE_NESTED, find_nested_repository
 
 log = logging.getLogger(__name__)
 
@@ -82,13 +83,15 @@ def _evidence(
     ok, head = _git(wt, ["rev-parse", "HEAD"])
     if not ok or not head.strip():
         return None, REASON_GIT_UNMEASURABLE, f"HEAD: {head}"
-    ok, status = _git(wt, ["status", "--porcelain"])
+    ok, status = _git(wt, ["status", "--porcelain", IGNORE_NESTED])
     if not ok:
         return None, REASON_GIT_UNMEASURABLE, f"status: {status}"
     if dirty_proof is not None:
         problem = dirty_proof()
         if problem:
             return None, proof_reason, problem
+    elif (nested := find_nested_repository(wt)) is not None:
+        return None, REASON_DIRTY, f"nested_repository: {nested}"
     elif status.strip():
         return None, REASON_DIRTY, "uncommitted or untracked changes"
     return head.strip(), "", ""

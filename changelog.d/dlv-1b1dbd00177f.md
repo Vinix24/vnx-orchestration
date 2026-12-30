@@ -1,1 +1,0 @@
-- `vnx objective closeout` asks one review seat over the whole diff of an architecture track or a track that touched a security path; `--stage-review` stages it, never fires it (CG-3).

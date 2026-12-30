@@ -136,8 +136,7 @@ def second_start(tmp_path, monkeypatch):
     state = tmp_path / "state"
 
     def begin():
-        handover = dispatch_start.begin(project_id=PROJECT, dispatch_id=A, role="r", base_sha="b",
-                                        spec_file=tmp_path / "spec", target_slot="T1", state_dir=state)
+        handover = dispatch_start.begin(project_id=PROJECT, dispatch_id=A, role="r", base_sha="b", spec_file=tmp_path / "spec", target_slot="T1", state_dir=state)
         assert handover.attempt == 2
         return dispatch_start.previous_attempt_open_path(state, PROJECT, A, 2)
     return begin
@@ -276,8 +275,7 @@ def test_a_writer_without_a_teardown_archives_its_own_stream(store, tmp_path, mo
     if terminal == "T0":
         monkeypatch.setattr(decision_executor, "_cycle_dispatch_count", 0)  # earlier tests in this process count too
         monkeypatch.setattr(decision_executor, "_get_dispatch_writer", lambda: (Mock(), lambda **_: A))
-        assert "dispatched" == decision_executor._handle_dispatch(
-            {"dispatch_target": "T1", "dispatch_task": "a task"}, "test", state_dir=tmp_path / "state", dry_run=False)
+        assert "dispatched" == decision_executor._handle_dispatch({"dispatch_target": "T1", "dispatch_task": "a task"}, "test", state_dir=tmp_path / "state", dry_run=False)
     else:
         reaped = Mock(preserved_path=None, branch_kept_local=False, branch_kept_remote=False)
         monkeypatch.setattr(dwi, "resolve_consumer_project_root", lambda: tmp_path)

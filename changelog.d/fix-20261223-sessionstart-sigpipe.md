@@ -1,1 +1,0 @@
-- The SessionStart hook no longer dies with exit 141 (SIGPIPE) when many health components are unhealthy.

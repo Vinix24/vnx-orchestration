@@ -1,14 +1,14 @@
 """Replay merged pull requests in two versions of the code and name every looser verdict (AB-R2, part 1).
 
-Compares risk class, seats and size verdict. It judges no refusal, so its result alone is no proof for the merge door:
-the refusals, the constructed cases and the nine preflight gates are part 2. Exit 0: every case is equal or stricter.
-1: a looser or not replayable case, or an unreadable ledger line (it may hide a merge). 2: no ledger, no case, an
-unknown commit, a bad sum, or a ``--loosen`` control that made nothing looser.
+Compares risk class, seats and size verdict. That judges no refusal, so without ``--refusals`` the result is no proof for
+the merge door: that flag adds the saved refusals and the constructed cases for each preflight gate (part 2,
+``merge_replay_door.py``). Exit 0: every case is equal or stricter. 1: a looser, changed, not proven or not replayable
+case, or an unreadable ledger line (it may hide a merge). 2: no ledger, no case, an unknown commit, a bad sum, or a
+``--loosen`` control that made nothing looser.
 """
 from __future__ import annotations
 
 import argparse
-import inspect
 import io
 import json
 import os
@@ -25,6 +25,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import config_registry
+import merge_replay_door
 import pr_size_policy
 from atomic_io import atomic_write_text
 from config_store_db import make_db_resolver
@@ -37,7 +38,7 @@ CLASSES, OUTCOMES = ("low", "medium", "high", "critical"), ("GO", "WARN", "NO-GO
 LOOSEN = {  # rule: (file under scripts/lib, its text, the looser text)
     "class": ("review_risk_class.py", "return HIGH, _deciding_text(", "return MEDIUM, _deciding_text("),
     "seats": ("review_seat_evaluation.py", "stack if fail_closed or signals else stack[:1]", "stack[:1]"),
-    "size": ("pr_size_policy.py", "return int(v) if", "return 1000 * int(v) if")}
+    "size": ("pr_size_policy.py", "return int(v) if", "return 1000 * int(v) if"), **merge_replay_door.LOOSEN}
 
 
 def _git(root: Path, *args: str, stdin: str = "") -> bytes:
@@ -83,10 +84,7 @@ def _answers(root: Path, commit: str, folder: Path, loosen: str | None, told: di
         atomic_write_text(folder / "scripts" / "lib" / name, source.replace(text, looser))
     env = {**{k: v for k, v in os.environ.items() if k[:4] != "VNX_"}, "HOME": str(folder)}  # no setting but the given ones
     try:
-        proc = subprocess.run([sys.executable, "-I", "-c", inspect.getsource(_child) + "\n_child()"], cwd=folder, env=env, text=True,
-                              errors="replace", input=json.dumps(told), capture_output=True, timeout=600)
-        _need(proc.returncode == 0, f"the child process ended with {proc.returncode}: {proc.stderr.strip()[-200:]}")
-        answers = json.loads(proc.stdout)
+        answers = merge_replay_door.run_child(_child, folder, env, told)
         _need(len(answers) == len(told["cases"]), "the child process did not answer every case")
         return answers
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -174,6 +172,7 @@ def replay(root: Path, state: Path, args: argparse.Namespace) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="merge-replay-") as tmp, ThreadPoolExecutor(2) as pool:
         both = ((base, Path(tmp) / "baseline", None), (candidate, Path(tmp) / "candidate", args.loosen))
         answers = list(pool.map(lambda version: _answers(root, *version, told), both))
+        door = merge_replay_door.replay_door(both[0][1], both[1][1], Path(tmp), args.refusals) if args.refusals else {}
     for row, old, new in zip(asked, *answers):
         row.update(baseline=old, candidate=new)
         try:
@@ -181,10 +180,12 @@ def replay(root: Path, state: Path, args: argparse.Namespace) -> dict[str, Any]:
             row["verdict"] = "looser" if row["looser"] else "stricter" if row["stricter"] else "equal"
         except ValueError as exc:
             row["reason"] = str(exc)
-    _need(not args.loosen or any(text.startswith(args.loosen) for row in rows for text in row["looser"]),
+    _need(not args.loosen or any(text.startswith(args.loosen) for row in rows for text in row["looser"])
+          or any((row["gate"], row["verdict"]) == (args.loosen, "looser") for row in door.get("cases", ())),
           f"--loosen {args.loosen}: no case became looser, so this run proves nothing")
     return {"baseline": base, "candidate": candidate, "days": args.days, "loosened": args.loosen, "settings": settings, "read": len(receipts),
-            **{v: sum(row["verdict"] == v for row in rows) for v in VERDICTS}, "unreadable_lines": unreadable, "cases": rows}
+            **{v: sum(row["verdict"] == v for row in rows) for v in VERDICTS}, "unreadable_lines": unreadable, "cases": rows,
+            **({"door": door} if door else {})}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -193,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate", default="HEAD", help="commit of the new version (default: HEAD)")
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--loosen", choices=sorted(LOOSEN), help="control run: loosen one rule of the candidate; must report looser")
+    parser.add_argument("--refusals", type=Path, help="folder with the saved inputs of merge_replay_inputs.py: also replay the merge door")
     parser.add_argument("--out", type=Path, help="also write the JSON report to this file")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -206,9 +208,12 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as exc:
         print(f"merge_replay: {exc}", file=sys.stderr)
         return 2
+    door, open_door = report.get("door", {}), merge_replay_door.open_rows(report["door"]) if args.refusals else []
     rows = [f"{r['verdict']}: #{r['pr']} {r['looser']} {r['stricter']} {r['reason']}" for r in report["cases"] if r["verdict"] != "equal"]
-    print(json.dumps(report, indent=2) if args.json else "\n".join(rows + [f"{k}: {v}" for k, v in report.items() if k != "cases"]))
-    return 1 if report["looser"] or report["not_replayable"] or report["unreadable_lines"] else 0
+    print(json.dumps(report, indent=2) if args.json else "\n".join(rows + open_door + [
+        f"{r['how']}: {r['key']} #{r['pr']} {r['gate']} {r['cause']} {r['case']} {r['verdict']}" for r in door.get("refusals", ())] + [
+        f"{k}: {v}" for part in (report, door) for k, v in part.items() if k not in ("cases", "door", "refusals")]))
+    return 1 if report["looser"] or report["not_replayable"] or report["unreadable_lines"] or open_door else 0
 
 
 if __name__ == "__main__":

@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the plugin follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-27
+
+### Changed
+
+- The status line names what could not be read: `onleesbaar: <name>`, or `onleesbaar: <first> +<n>`. The headless summary adds `onleesbaar: <name>, <reason>` per source (OI-3682).
+
 ## [0.4.0] - 2026-10-21
 
 A track row showed `6 van 8 klaar` next to `11 dicht, #2155 open`: deliverables next to PRs, two units that do not move together, and nothing said which was which. And `Wacht op een besluit` counted the whole backlog (110 proposed deliverables, 6 of them on a track with horizon `now`). The deliverable is now the unit, a colour means something, and the pane shows what is to be done.

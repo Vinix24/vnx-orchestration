@@ -1,0 +1,1 @@
+- The nightly CI reader asks for the PR of a commit once per night instead of once per attempt (OI-3771).

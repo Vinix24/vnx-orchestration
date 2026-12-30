@@ -90,6 +90,7 @@ _STAMPED_WHEN_SET = (
     "permission_posture", "permission_profile", "permission_allow_pattern_count",
     "model_resolved", "cost_ledger_run_ids", "context_manifest",
     "token_usage_normalized", "start_context_tokens",
+    "longest_silence_seconds", "builder_warnings",
 )
 
 
@@ -235,6 +236,9 @@ class ReceiptV2:
     # claude harness builder started with. None omits either field.
     token_usage_normalized: Optional[Dict[str, Any]] = None
     start_context_tokens: Optional[int] = None
+    # ADR-112: what the guard of a claude builder measured. None omits both: not measured is never 0.
+    longest_silence_seconds: Optional[float] = None
+    builder_warnings: Optional[Dict[str, int]] = None
 
     def __post_init__(self) -> None:
         # Receipt-quality PR-3: the closed-set lint lives in the contract now
@@ -443,6 +447,17 @@ LIFECYCLE_REQUIRED_FIELDS: Dict[str, Tuple[str, ...]] = {
 }
 
 
+# ADR-119 decisions 1 to 5 (V-7, V-8): what the writers add on top. Optional for a reader: a line from before
+# the block has none of them, and a start line has the identity fields only when the door passed them.
+_IDENTITY_FIELDS = ("track_id", "parent_dispatch", "role", "provider", "model", "model_raw",
+                    "model_unresolved", "task_class", "tier_from", "tier_to")
+LIFECYCLE_OPTIONAL_FIELDS: Dict[str, Tuple[str, ...]] = {
+    DISPATCH_STARTED_EVENT_TYPE: _IDENTITY_FIELDS + ("requested_by_account", "requested_target"),
+    DISPATCH_FINISHED_EVENT_TYPE: _IDENTITY_FIELDS + ("model_source", "pushed"),
+    REPORT_INGESTED_EVENT_TYPE: _IDENTITY_FIELDS,
+}
+
+
 class LifecycleReceiptError(ValueError):
     """A lifecycle line that the write side must refuse, with a named reason.
 
@@ -551,6 +566,6 @@ __all__ = [
     "ReceiptV2", "SynthesizedLaneReceipt",
     "DISPATCH_STARTED_EVENT_TYPE", "DISPATCH_FINISHED_EVENT_TYPE", "REPORT_INGESTED_EVENT_TYPE",
     "LIFECYCLE_EVENT_TYPES", "LIFECYCLE_END_STATES", "LIFECYCLE_MODES",
-    "LIFECYCLE_REQUIRED_FIELDS", "NO_PUSH_PREFIX", "LifecycleReceiptError",
+    "LIFECYCLE_REQUIRED_FIELDS", "LIFECYCLE_OPTIONAL_FIELDS", "NO_PUSH_PREFIX", "LifecycleReceiptError",
     "is_lifecycle_event_type", "validate_lifecycle_receipt", "lifecycle_end_key",
 ]

@@ -103,7 +103,10 @@ Receipt written to t0_receipts.ndjson:
     merge_method: "squash" | "merge" | "rebase"
     pr_title    : <from gh api>
     branch      : <from gh api>
-    preflight_gates: <list of 9 dicts — every preflight's own verdict; see
+    merge_result: <dict — the last look of that preflight (ADR-109): run_id, head_sha,
+                                 base_sha, result_tree, mode, state; absent when it did not look.
+                                 After a pass also landed, parent, tree, blocker, test_command_changed>
+    preflight_gates: <list of 11 dicts, one less for ``merge_result`` and for ``test_stability`` when off; see
                                  "Preflight ledger" below>
     pr_size     : <dict — ADR-088, on both receipts and on the pr_size record:
                                  verdict, lines, limit, limit_kind,
@@ -164,7 +167,7 @@ preflight's strictness for the project (``enforce``, ``warn`` or ``off``) and
 The door SHORT-CIRCUITS on the first NO-GO (each preflight returns
 EXIT_ERROR on its own, before the next one runs) and that stays exactly as
 it was — it is the fail-closed property golf A and B built. So a refusal can
-never carry all nine real verdicts: the gates after the deciding one never ran.
+never carry all eleven real verdicts: the gates after the deciding one never ran.
 They are recorded as ``verdict: "not_evaluated"`` naming the gate that
 stopped the door, which is the point of the field — without it a gate that
 never ran is simply absent from the record, and absence reads as silent
@@ -178,7 +181,7 @@ Refusal receipt written to t0_receipts.ndjson (a refused merge):
     conclusion  : "refused"
     refused_by  : <str — the gate whose NO-GO stopped the merge>
     head_sha    : <str — the head the gates judged, "" when unresolvable>
-    preflight_gates: <list of 9 dicts, as above>
+    preflight_gates, merge_result: <as above>
     main_admission: <dict, as above — ``{"verdict": "not_evaluated"}`` when a gate
                                  before the ``main`` preflight refused>
     door_check  : <dict, as above — not_evaluated when a gate before the door refused>
@@ -277,12 +280,15 @@ ENGINE_ROOT = SCRIPT_DIR.parent
 
 from vnx_paths import ensure_env, project_id_from_state_dir
 from main_window import active_store, read_admission_config, read_window, admit as admit_main
-from governance_receipts import dispatch_identity_fields, emit_governance_receipt, utc_now_iso
+from gate_identity import merge_identity
+from governance_receipts import emit_governance_receipt, utc_now_iso
 import forge_gate_publisher
 import optional_features
 from forge_gate_publisher import CONCLUSION_FAILURE, DOOR_CHECK_NAME, REVOKE_FAILED, REVOKED, ForgeCheckRunError
 from merge_preflight_ci_check import check_ci_run_for_head, _resolve_override_reason
 from merge_preflight_adr_check import check_adr_numbers_for_pr
+from merge_preflight_merge_result import Unread, check_merge_result, read_landed, read_own_test, read_mode as read_merge_result_mode
+from merge_preflight_stability import STABILITY_MODE, check_stability
 from review_vendor import dispatch_spec_paths
 from contract_invalid_ledger import (
     CODE_CONTRACT_INVALID,
@@ -333,7 +339,7 @@ _PR_LABEL_RE = re.compile(r"\bPR-([A-Z0-9]+(?:-[A-Z0-9]+)*)\b", re.IGNORECASE)
 # that is not recognized. Both must make the CLI exit non-zero.
 _RECEIPT_OK_STATUSES = frozenset({"appended", "duplicate"})
 
-#: The nine preflights, in the exact order ``main()`` runs them. This order is
+#: The eleven preflights, in the exact order ``main()`` runs them. This order is
 #: what makes a refusal record readable: the door short-circuits on the first
 #: NO-GO, so everything at a later position never ran. ``door`` is last (deur D4,
 #: ADR-061 §3): its permit is evidenced by the six before it and lies closest to
@@ -342,6 +348,8 @@ PREFLIGHT_ORDER: tuple[str, ...] = (
     "ci",
     "pr_size",
     "review",
+    "merge_result",
+    "test_stability",
     "adr",
     "contract_invalid",
     "branch_protection",
@@ -352,6 +360,9 @@ PREFLIGHT_ORDER: tuple[str, ...] = (
 DOOR_GATE = "door"
 MAIN_GATE = "main"
 PAUSE_GATE = "morning_pause"
+MERGE_RESULT_GATE = "merge_result"  # ADR-109: in mode off it has no record, also not ``not_evaluated``
+STABILITY_GATE = "test_stability"  # ADR-129: the same in mode off
+SWITCHED_GATES = (MERGE_RESULT_GATE, STABILITY_GATE)
 #: ADR-088: after ``ci`` and before ``review``, so an oversized PR costs no review round.
 PR_SIZE_GATE = "pr_size"
 PR_SIZE_FIELDS = ("lines", "limit", "limit_kind", "security_paths_hit", "mode", "source")
@@ -450,6 +461,7 @@ def _preflight_record(name: str, gate: Dict[str, Any], head_sha: str = "") -> Di
         "mode": str(gate.get("mode") or ""),
         "pr_size": _pr_size_block(gate.get("pr_size")) if name == PR_SIZE_GATE else None,
         **{key: gate[key] for key in ("status", "optional_features", "waived_guarantees") if key in gate},
+        **{key: gate[key] for key in ("evidence", "mode_note", "override_reason") if name in SWITCHED_GATES and key in gate},
     }
 
 
@@ -504,6 +516,9 @@ def _preflight_ledger(
     ledger: list[Dict[str, Any]] = []
     for name in PREFLIGHT_ORDER:
         record = by_name.get(name)
+        if name in SWITCHED_GATES and (record is None or record["verdict"] == VERDICT_NOT_EVALUATED):
+            ledger.extend([dict(record, message=unevaluated_message or default_message)] if record else [])
+            continue
         if record is not None:
             ledger.append(record)
             continue
@@ -692,7 +707,8 @@ def _run_optional_ci_gate(pr_number: int, *, override_reason=None):
 def _optional_evidence(records):
     """Copy recorded evidence only: direct/backfill callers did not take a snapshot."""
     ci = next((record for record in records or [] if record["gate"] == "ci"), {})
-    return {key: ci[key] for key in ("optional_features", "waived_guarantees") if key in ci}
+    look = {r["gate"]: r["evidence"] for r in records or [] if r["gate"] == MERGE_RESULT_GATE and "evidence" in r}
+    return {**{key: ci[key] for key in ("optional_features", "waived_guarantees") if key in ci}, **look}
 
 
 def _protection_record(gate, head_sha, evaluated):
@@ -769,8 +785,38 @@ def _plain_base_ref(value: Any) -> str:
     return branch
 
 
+def _is_round_on_head(spec: Any, pr_number: int, pr_head: Any) -> bool:
+    """A round of this PR on its own head branch; every identity it carries must name this PR, and one must."""
+    from pr_enforcement import _normalize_work_ref
+    if not isinstance(spec, dict) or type(spec.get("schema_version", 1)) is not int or spec.get("schema_version", 1) != 1:
+        return False
+    work_ref, pr_id = spec.get("work_ref"), spec.get("pr_id")
+    named = [] if work_ref is None else [isinstance(work_ref, str) and _normalize_work_ref(work_ref) == pr_head]
+    if isinstance(pr_id, str) and pr_id.strip().isdecimal():
+        named.append(int(pr_id) == pr_number)
+    return bool(named) and all(named) and "base_ref" in spec and _plain_base_ref(spec["base_ref"]) == pr_head
+
+
+def _target_dispatch(dispatch_id: str, pr_number: int, pr_head: Any, data_dir: Path) -> Optional[str]:
+    """The id whose specs name the target: *dispatch_id*, else its first parent that is no clean round (ten steps, no id twice), else None."""
+    seen: List[str] = []
+    while dispatch_id and dispatch_id not in seen and len(seen) <= 10:
+        seen.append(dispatch_id)
+        paths, _ = dispatch_spec_paths(dispatch_id, data_dir=data_dir.resolve())
+        if not paths or any(path.resolve() != path for path in paths):
+            return dispatch_id
+        specs = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+        if not all(_is_round_on_head(spec, pr_number, pr_head) for spec in specs):
+            return dispatch_id
+        parents = [spec.get("parent_dispatch") for spec in specs]
+        if any(p != parents[0] or not (p is None or isinstance(p, str)) for p in parents):
+            raise ValueError(f"unusable parent_dispatch in the specs of {dispatch_id}: {parents}")
+        dispatch_id = parents[0]
+    return None
+
+
 def _check_dispatch_base_ref(
-    pr_number: int, pr_base: Any, dispatch_id: str, *, data_dir: Path,
+    pr_number: int, pr_base: Any, dispatch_id: str, *, data_dir: Path, pr_head: Any = None,
 ) -> Dict[str, Any]:
     """Compare PR baseRefName with every staged spec's base_ref for this dispatch.
 
@@ -781,8 +827,11 @@ def _check_dispatch_base_ref(
     """
     missing, bases = [], {}
     try:
-        paths, why = (dispatch_spec_paths(dispatch_id, data_dir=data_dir.resolve())
-                      if dispatch_id else ([], "no dispatch id supplied"))
+        asked_id = _target_dispatch(dispatch_id, pr_number, pr_head, data_dir)
+        if asked_id != dispatch_id and dispatch_id:
+            _plain_base_ref(pr_base)  # an unreadable target stays refused, also when no parent answers
+        paths, why = (dispatch_spec_paths(asked_id, data_dir=data_dir.resolve()) if asked_id else
+                      ([], "no parent of this round names a target" if dispatch_id else "no dispatch id supplied"))
         if paths is None:
             raise ValueError(why)
         for path in paths:
@@ -803,7 +852,7 @@ def _check_dispatch_base_ref(
             if len(expected) > 1 or actual not in expected:
                 asked = repr(next(iter(expected))) if len(expected) == 1 else str(bases)
                 return dict(_door_gate("NO-GO", f"base_ref_mismatch: PR #{pr_number} targets {actual!r}, "
-                                       f"dispatch {dispatch_id} asked for {asked}"), reason_code="base_ref_mismatch")
+                                       f"dispatch {asked_id} asked for {asked}"), reason_code="base_ref_mismatch")
     except (OSError, UnicodeError, ValueError) as exc:
         return dict(_door_gate("NO-GO", f"base_ref_unverifiable: dispatch {dispatch_id}: {exc}"),
                     reason_code="base_ref_unverifiable")
@@ -821,13 +870,20 @@ def _apply_dispatch_base_ref(
     if gate["verdict"] == "GO":
         base_gate = _check_dispatch_base_ref(
             args.pr, (pr_data or {}).get("baseRefName"), args.dispatch_id,
-            data_dir=Path(ensure_env()["VNX_DATA_DIR"]),
+            data_dir=Path(ensure_env()["VNX_DATA_DIR"]), pr_head=(pr_data or {}).get("headRefName"),
         )
         if base_gate["verdict"] != "GO":
             return dict(gate, **base_gate)
         if base_gate.get("reason_code") == "base_ref_not_applied":
             print(base_gate["message"], file=sys.stderr)
     return gate
+
+
+def _apply_pinned_head(args: argparse.Namespace, gate: Dict[str, Any], head_sha: Any) -> Dict[str, Any]:
+    """``--head``: a NO-GO unless the head this door judges is exactly the commit that was accepted."""
+    asked = getattr(args, "head", None)
+    moved = _door_gate("NO-GO", f"head_moved: the door judged {head_sha or 'no head'}, --head asked for {asked!r}")
+    return gate if asked is None or (asked and asked == head_sha) else dict(moved, reason_code="head_moved")
 
 
 def _norm_pr_id(pr_id: str) -> str:
@@ -1613,6 +1669,10 @@ _DOOR_INTEGRITY_PATHS = (
     "scripts/lib/forge_protection_drift.py",
     "scripts/lib/merge_preflight_adr_check.py",
     "scripts/lib/merge_preflight_ci_check.py",
+    "scripts/lib/merge_preflight_merge_result.py",
+    "scripts/lib/merge_preflight_stability.py",
+    "scripts/lib/merge_result_gate.py",
+    "scripts/lib/merge_result_store.py",
     "scripts/lib/contract_invalid_ledger.py",
     "scripts/lib/merge_target.py",
     "scripts/lib/vnx_paths.py",
@@ -2283,6 +2343,7 @@ def _merge_tree_record(
     *,
     gh: Optional[Callable[..., subprocess.CompletedProcess[str]]] = None,
     git: Optional[Callable[..., subprocess.CompletedProcess[str]]] = None,
+    budget: Optional[_MergeTreeBudget] = None,
 ) -> Dict[str, Any]:
     """What landed on main versus what the gates tested (DR-7, requirement 9).
 
@@ -2308,7 +2369,7 @@ def _merge_tree_record(
         return {MERGE_TREE_UNAVAILABLE: "no_tested_head"}
     record: Dict[str, Any] = {"tested_head": tested_head}
     reasons: List[str] = []
-    budget = _MergeTreeBudget()
+    budget = budget or _MergeTreeBudget()  # the caller's, when it reads more after this record
     fetched = [False]  # shared by both lookups: at most one fetch per record
     try:
         merge_sha, error = _read_merge_commit(pr_number, gh_runner, budget)
@@ -2333,6 +2394,46 @@ def _merge_tree_record(
     if reasons:
         record[MERGE_TREE_UNAVAILABLE] = "; ".join(reasons)
     return record
+
+
+def _merge_result_after_merge(
+    pr_number: int, merge_method: str, gates: Optional[list[Dict[str, Any]]], merged: Dict[str, Any], budget: _MergeTreeBudget,
+) -> Dict[str, Any]:
+    """The ``merge_result`` receipt field with what landed (ADR-109 decision 4); empty without a real pass. Refuses nothing."""
+    record = _merge_result_record(gates or []) or {}
+    seen = record.get("evidence")
+    if not isinstance(seen, dict) or (record.get("verdict"), seen.get("state")) != ("GO", "pass") or record.get("reason_code"):
+        return {}
+
+    def git(*args: str) -> str:
+        done, error = budget.run(_git_in_target, list(args), f"git {args[0]}")
+        if error or done is None or done.returncode != 0:
+            raise Unread(error or f"git {args[0]} failed")
+        return done.stdout
+
+    field = {**seen, **read_landed(seen, merged, merge_method, git), **read_own_test(seen, pr_number, active_store, git)}
+    if field.get("tree") == "other":
+        field["blocker"] = _file_untested_tree_blocker(pr_number, merged["merge_sha"])
+    if field["test_command_changed"] is True:
+        with contextlib.suppress(OSError, ValueError):
+            print(f"NOTE: PR #{pr_number} changes what decides its own test (merge_result)")
+    return field
+
+
+def _file_untested_tree_blocker(pr: int, merge_sha: str) -> str:
+    """One blocker per merge commit for a tree that nobody tested; its id, or why it was not written."""
+    details = (f"Merge commit {merge_sha} of PR #{pr} has another tree than the tested merge result. Test it: "
+               f"git worktree add --detach <dir> {merge_sha}, then in <dir>: vnx pre-push-check --base {merge_sha}^1")
+    try:
+        from open_items_manager import add_item_programmatic
+        item_id, _created = add_item_programmatic(
+            title=f"PR #{pr}: main holds a tree that nobody tested", severity="blocker", dispatch_id="merge-result",
+            details=details, source="pr_merge_door", **{"dedup_key": f"merge-result-tree:{pr}:{merge_sha}"})
+    except Exception as exc:  # vnx-silent-except: the merge is done; the line below and the receipt name it
+        item_id = f"not_written: {type(exc).__name__}"
+    with contextlib.suppress(OSError, ValueError):
+        print(f"BLOCKER ({item_id}): {details}", file=sys.stderr)
+    return item_id
 
 
 def _emit_receipt(
@@ -2414,7 +2515,7 @@ def _emit_receipt(
         kwargs["pr_id"] = pr_id
     elif pr_id_resolution:
         kwargs["pr_id_resolution"] = pr_id_resolution
-    kwargs.update(dispatch_identity_fields(dispatch_id, receipts_file))
+    kwargs.update(merge_identity(dispatch_id, receipts_file))
     if contract_invalid_override:
         kwargs["contract_invalid_override"] = contract_invalid_override
     kwargs["preflight_gates"] = preflight_gates or _preflight_ledger(
@@ -2720,7 +2821,9 @@ def _book_confirmed_merge(
     # DR-7 (requirement 9): which commit and which tree landed on main, next to
     # the head the gates tested. Evidence only — it can never refuse a merge
     # that already happened, and every unreadable part is named on the record.
-    result["merge_tree"] = _merge_tree_record(pr_number, head_sha)
+    budget = _MergeTreeBudget()  # one for all reads: the main lock is held
+    result["merge_tree"] = _merge_tree_record(pr_number, head_sha, budget=budget)
+    landed = _merge_result_after_merge(pr_number, merge_method, preflight_gates, result["merge_tree"], budget)
 
     # Derive internal PR-N label from title for dual-scheme receipt
     pr_id = _extract_pr_id(result["pr_title"] or result["branch"])
@@ -2739,7 +2842,7 @@ def _book_confirmed_merge(
         preflight_gates=preflight_gates,
         review_seats=review_seats or _unjudged_seats_record(pr_number, head_sha, "not_evaluated"),
         shadow_seat_rule=shadow_seat_rule, door_check=door_check,
-        merge_tree=result["merge_tree"], main_admission=main_admission,
+        merge_tree=dict(result["merge_tree"], **({"merge_result": landed} if landed else {})), main_admission=main_admission,
     )
 
     # Emit event to dispatch_register.ndjson (best-effort)
@@ -2880,14 +2983,15 @@ def merge_pr(
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Merge a PR and emit pr_merged receipt + register event",
-    )
+    parser = argparse.ArgumentParser(description="Merge a PR and emit pr_merged receipt + register event")
+    parser.add_argument("--override-stability", default=None, help="Escape hatch (ADR-129): merge past a NO-GO of test_stability, "
+                        "with this required reason (empty is refused). Covers ONLY that preflight; no other flag opens it.")
     parser.add_argument("--pr", type=int, required=True, help="GitHub PR number")
     parser.add_argument(
         "--dispatch-id", default="",
         help="Dispatch-ID to link this merge to a receipt chain",
     )
+    parser.add_argument("--head", default=None, help="The full commit that was accepted: refuse when the head is another one")
     merge_group = parser.add_mutually_exclusive_group()
     merge_group.add_argument("--squash", dest="merge_method", action="store_const", const="squash", default=None)
     merge_group.add_argument("--rebase", dest="merge_method", action="store_const", const="rebase")
@@ -2895,7 +2999,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Skip merge and receipt write")
     parser.add_argument(
         "--override-reason", default=None,
-        help="Escape hatch: skip the CI gate with this required reason (empty is refused).",
+        help="Escape hatch: skip the CI gate with this required reason (empty is refused). Never opens merge_result.",
     )
     parser.add_argument(
         "--override-contract-invalid", default=None,
@@ -3125,6 +3229,8 @@ def _door_permit(
         "pr_number": args.pr, "head_sha": head_sha,
         # The records of the gates before the door, out of the ledger the receipt is built from (R7).
         "preflight_gates": [record for record in _preflight_ledger(evaluated) if record["gate"] != DOOR_GATE],
+        # What the door read at its start, never the absence of a record: a lost record is refused as missing.
+        **{f"{name}_mode": "off" for name in SWITCHED_GATES if getattr(args, f"{name}_mode", None) == "off"},
         "door_version": identity["door_version"],
         "integrity": {"paths": len(_DOOR_INTEGRITY_PATHS), "sha256": identity["integrity_sha256"]},
     }
@@ -3462,6 +3568,55 @@ def _run_pause_gate(args: argparse.Namespace, override_recorded: bool = False) -
     return gate
 
 
+def _merge_result_record(evaluated: list[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    return next((r for r in evaluated if r.get("gate") == MERGE_RESULT_GATE), None)
+
+
+def _start_ledger(args: argparse.Namespace) -> list[Dict[str, Any]]:
+    """Per switched gate nothing in mode off; else the record of a gate that did not look yet, with the mode of this run."""
+    ledger = []
+    for name, *setting in ((MERGE_RESULT_GATE,), (STABILITY_GATE, *STABILITY_MODE)):
+        mode, note = read_merge_result_mode(active_store, *setting)
+        setattr(args, f"{name}_mode", mode)
+        ledger += [] if mode == "off" else [_preflight_record(name, {"verdict": VERDICT_NOT_EVALUATED, "mode": mode, "mode_note": note})]
+    return ledger
+
+
+def _run_test_preflights(args, evaluated, head_sha, refuse, pr_data) -> Optional[int]:
+    """``merge_result``, then ``test_stability`` (ADR-129), which looks once: its evidence is bound to the pinned head."""
+    refused = _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data)
+    before = next((r for r in evaluated if r["gate"] == STABILITY_GATE), None)
+    if refused is not None or before is None:
+        return refused
+    gate = dict(check_stability(_target_root(), head_sha, before["mode"], getattr(args, "override_stability", None)), mode_note=before["mode_note"])
+    evaluated[:] = [r for r in evaluated if r is not before] + [_preflight_record(STABILITY_GATE, gate, head_sha)]
+    if gate["verdict"] != "GO":
+        return refuse(STABILITY_GATE, gate, "test_stability_gate")
+    print(("OVERRIDE: " if gate["overridden"] else "Test-stability gate: ") + gate["message"], file=sys.stderr if gate["reason_code"] else sys.stdout)
+    return None
+
+
+def _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data) -> Optional[int]:
+    """The ``merge_result`` gate (ADR-109), in its place and again under the lock: the last look is the record.
+
+    Nothing in mode off. No flag opens it; the refusal's exit code on a NO-GO.
+    """
+    before = _merge_result_record(evaluated)
+    if before is None:
+        return None
+    from merge_result_gate import PullRequest, _read_pair, read_merged_tree
+    state_dir, project_id = active_store()
+    gate = check_merge_result(
+        _target_root(), state_dir, project_id or "", args.pr, head_sha, (pr_data or {}).get("baseRefName"), before["mode"],
+        lambda root, base: _read_pair(root, lambda: PullRequest(head_sha, base, True))[1], read_merged_tree)
+    gate["mode_note"] = before["mode_note"]
+    evaluated[:] = [r for r in evaluated if r is not before] + [_preflight_record(MERGE_RESULT_GATE, gate, head_sha)]
+    if gate["verdict"] != "GO":
+        return refuse(MERGE_RESULT_GATE, gate, "merge_result_gate")
+    print(f"Merge-result gate: {gate['message']}")
+    return None
+
+
 def _run_main_preflight(
     args: argparse.Namespace, evaluated: list[Dict[str, Any]], head_sha: str,
     refuse: Callable[..., int], main_admission: Dict[str, Any],
@@ -3567,19 +3722,21 @@ def _locked_door_merge(
     args: argparse.Namespace, evaluated: list[Dict[str, Any]], head_sha: str,
     refuse: Callable[..., int], main_admission: Dict[str, Any], finish: Callable[[], int],
 ) -> int:
-    """Run ``finish`` (door permit, merge, receipt) under the main lock when the window is on.
+    """Run ``finish`` (door permit, merge, receipt) under the main lock when the window or ``merge_result`` is on.
 
-    Mode off (``main_admission['mode'] == 'off'``) takes no lock and reads nothing again. Any
+    Both off takes no lock and reads nothing again; ``merge_result`` alone takes none for a dry run. Any
     other mode, an unknown one included, locks: the window is re-read under the lock and a
     NO-GO there refuses before the permit is published. The morning pause is rechecked in
     every mode, right before the permit.
     """
-    locked = main_admission.get("mode") != MAIN_ADMISSION_OFF["mode"]
+    window = main_admission.get("mode") != MAIN_ADMISSION_OFF["mode"]
+    locked = window or (_merge_result_record(evaluated) is not None and not args.dry_run)
     main_admission["lock_wait_s"] = 0
     try:
         with _main_admission_lock(args, locked) as waited:
             if locked:
                 main_admission["lock_wait_s"] = round(waited, 3)
+            if window:
                 refused = _reread_main_gate(args, evaluated, head_sha, refuse, main_admission)
                 if refused is not None:
                     return refused
@@ -3588,7 +3745,7 @@ def _locked_door_merge(
                 return refused
             return finish()
     except MainLockTimeout as exc:
-        main_admission.update(mode="on", verdict="NO-GO", reason=str(exc), overridden=False, override_reason=None)
+        main_admission.update(mode="on" if window else "off", verdict="NO-GO", reason=str(exc), overridden=False, override_reason=None)
         gate = {"verdict": "NO-GO", "message": str(exc)}
         evaluated[:] = [r for r in evaluated if r.get("gate") != MAIN_GATE]
         evaluated.append(_preflight_record(MAIN_GATE, gate, head_sha))
@@ -3596,18 +3753,18 @@ def _locked_door_merge(
 
 
 def _run_door(args: argparse.Namespace) -> int:
-    """The nine preflights, then the merge, against the active target."""
+    """The eleven preflights, then the merge, against the active target."""
     method = args.merge_method or "squash"
 
     # Golf Bx, D3: every preflight's own verdict, appended as it is decided.
     # The door still returns on the FIRST NO-GO — this list is what the gates
     # after that one are recorded as `not_evaluated` from, never a reason to
     # keep running them.
-    evaluated: list[Dict[str, Any]] = []
+    evaluated = _start_ledger(args)
 
     # ── Merge gate: VNX CI conclusion=success for the exact PR head ──────
     gate, pr_data = _run_optional_ci_gate(args.pr, override_reason=args.override_reason)
-    gate = _apply_dispatch_base_ref(args, gate, pr_data)
+    gate = _apply_pinned_head(args, _apply_dispatch_base_ref(args, gate, pr_data), (pr_data or {}).get("headRefOid"))
     # The head SHA the gates approve is established once, here: the merge is
     # pinned to it (--match-head-commit) and every preflight record names it.
     head_sha = (pr_data or {}).get("headRefOid") or ""
@@ -3633,10 +3790,11 @@ def _run_door(args: argparse.Namespace) -> int:
     evaluated.append(_preflight_record("review", review_gate, head_sha))
     if review_gate["verdict"] != "GO":
         return refuse("review", review_gate, "review_gate")
-    if review_gate.get("overridden"):
-        print(f"OVERRIDE: {review_gate['message']}")
-    else:
-        print(f"Review gate: {review_gate['message']}")
+    print(("OVERRIDE: " if review_gate.get("overridden") else "Review gate: ") + review_gate["message"])
+
+    untested = _run_test_preflights(args, evaluated, head_sha, refuse, pr_data)
+    if untested is not None:
+        return untested
 
     # ── ADR-number preflight: an added ADR file must not collide with a ────
     # number already on main (Golf B, B6). No override — always a refusal.
@@ -3716,14 +3874,17 @@ def _door_permit_and_merge(
 ) -> int:
     """The door preflight (the last one), the merge under its permit, and the CLI report."""
     review_gate, pr_data, method = ctx["review_gate"], ctx["pr_data"], ctx["method"]
-    # ── Door preflight (deur D4, ADR-061 §3-§5): the seventh and last ──────
+    untested = _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data)  # main can move during the wait
+    if untested is not None:
+        return untested
+    # ── Door preflight (deur D4, ADR-061 §3-§5): the last one ──────────────
     # Published right before the merge, and only when main requires it. From
     # here on only a confirmed merge leaves the permit standing.
     door_gate, door_check = _run_door_permit(args, evaluated, head_sha)
     if door_gate["verdict"] != "GO":
         return refuse("door", door_gate, "door_gate", door_check)
 
-    # All seven ran and approved: the ledger pads nothing here.
+    # All of them ran and approved: the ledger pads nothing here.
     result = _merge_under_permit(args, door_gate, door_check, evaluated, head_sha, main_admission=main_admission, merge=lambda on_merged: merge_pr(
         pr_number=args.pr, dispatch_id=args.dispatch_id or "", merge_method=method,
         dry_run=args.dry_run, head_sha=head_sha, pr_data=pr_data,

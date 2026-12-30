@@ -294,6 +294,8 @@ Commands:
                      (exit 0 green, 1 red, 2 usage)
   skills sync        Refresh ./\.claude/skills from the installed VNX (canonical),
                      with a timestamped backup. Default --dry-run; --apply to update.
+  align check [--json] [--project-dir DIR]  Compare the skills with the release the project pins
+                     (read-only; exit 0 aligned, 1 a deviation, 2 something unmeasured)
   bootstrap-terminals  Create ./\.claude/terminals (default: T0..T3)
   bootstrap-hooks    Deploy SessionStart hooks to .claude/hooks/ + settings.json
   regen-settings     Patch-manage settings.json (--merge|--full|--validate)
@@ -386,6 +388,12 @@ Config (config-een-oppervlak):
 
 Main window (read-only probe, ADR-073):
   main-window status [--json]        The merges since the last green heavy main run and GO/NO-GO for one more (exit 0 GO, 1 NO-GO, 2 could not run)
+  ci wait --pr N --head SHA [--timeout MIN] [--json]  Wait for the CI of this head through the shared snapshot (exit 0 success, 3 not, 6 moved or closed, 7 not known)
+  ci status [--refresh] [--json]     The shared CI snapshot with its age (ADR-120)
+  pr-carry start <pr> --dispatch-id ID --head SHA [--wait-only]  After the accept, carry this PR by itself in the background: CI, then the review seats, which it asks itself (--wait-only: it asks nobody), then the merge when VNX_PR_CARRY_MERGE is 1 (ADR-127, ADR-128; exit 0 started, 3 refused)
+  pr-carry wait <pr> [--timeout MIN]  Until the chain ended (exit 0 ready or merged, 3 needs T0, 7 not known, 8 died)
+  pr-carry status <pr>               Step, age of the last progress and end of one chain
+  update-main [--check] [--timeout SECONDS]  Fast-forward the main checkout after the review seats that read it (--check: exit 1 when a seat reads)
 
 Memory ledger (ADR-078):
   memory bind --dir <path>           Bind one memory folder under ~/.claude/projects/ (operator only)
@@ -458,8 +466,21 @@ Process commands (visibility and control):
                      (slot exit codes: 0 done, 75 capacity refusal after the wait, 78 invalid)
   inbox [--json] [--present]  Operator queue: open points to answer; also ask, answer, push-due
                      (exit 0 done, 2 refused, 78 ledger unreadable)
+  agents [--json]|show <agent>|seen <agent>
+                     Which agents wait for you and which answers are unread (docs/core/AGENT_OVERVIEW.md)
   msg send|inbox|ack|update|show|status|listen|release|sweep [--json]
                      Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
+  action classes  Show the register of action classes and actions, as JSON
+  action offer --project <id>  Offer the action on stdin to the approval box; the answer is JSON (ADR-118)
+  action claim <proposal_id> --project <id> [--observed-account <ref>]  Claim an approved proposal once, content on stdin; act only on exit 0
+  action result <proposal_id> --project <id> --claim <n> --outcome executed|not_started|unknown|observed  Say what became of a claim, on stdin; exit 0 means written, so read the state
+  action list --project <id>|--all [--closed]  Show what stands in the approval box now, as JSON
+  action resolve <proposal_id> --project <id> --outcome done_by_hand|dead_letter --reason <text> [--final-sha256 <hash>|not_readable]  Say how a proposal ended (operator terminal)
+  action sweep --project <id>  Close what has passed its time, for a timer; the answer is JSON
+  action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
+  action probe --project <id> --trigger timer|hand [--observed]  Test the approval box with made-up content, for a timer; with --observed the accounts on stdin; exit 0 passed, 3 partial, 4 failed
+  grant propose|show|list|accept|revoke|run|sync|report [--json]  Standing grants: ask, read, record the answer, take back, run one plan task or measurement, settle a broken run, report the uses (ADR-116)
+  merge-result run|status|cancel  Test the merge result of a PR with its base, read or end runs (ADR-109)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
   morning-round tick [--project-id <id>] [--dry-run]  Start the morning round per project (idempotent per day)
   morning-round stop [--project-id <id>] --reason decided|deadline  End the round once per project and day
@@ -873,7 +894,7 @@ cmd_init() {
     case "$arg" in
       -h|--help)
         if command -v "$VNX_PYTHON" >/dev/null 2>&1 && [ -f "$init_script" ]; then
-          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" "$init_script" --help
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$init_script" --help
         else
           usage
         fi
@@ -888,7 +909,7 @@ cmd_init() {
   # PR-1: Python-led init orchestrator (unified bootstrap).
   # Falls back to inline bash if Python entrypoint is unavailable.
   if command -v "$VNX_PYTHON" >/dev/null 2>&1 && [ -f "$init_script" ]; then
-    PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" "$init_script" "${init_args[@]+"${init_args[@]}"}"
+    PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$init_script" "${init_args[@]+"${init_args[@]}"}"
     local rc=$?
     [ $rc -ne 0 ] && return $rc
   else
@@ -916,7 +937,7 @@ cmd_init() {
     mode_flag="operator"
   fi
   if command -v "$VNX_PYTHON" >/dev/null 2>&1; then
-    PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" -c "
+    PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c "
 from vnx_mode import VNXMode, write_mode
 write_mode(VNXMode('$mode_flag'))
 print(f'[init] Mode set: $mode_flag')
@@ -942,7 +963,7 @@ _check_mode_gate() {
   [ -f "$mode_file" ] || return 0
 
   if command -v "$VNX_PYTHON" >/dev/null 2>&1; then
-    PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" -c "
+    PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c "
 import sys
 from vnx_mode import check_command_allowed, ModeGateError
 try:
@@ -963,7 +984,7 @@ except ModeGateError as e:
 _suggest_working_form() {
   local cmd="$1"
   if command -v "$VNX_PYTHON" >/dev/null 2>&1; then
-    VNX_SUGGEST_CMD="$cmd" PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" -c "
+    VNX_SUGGEST_CMD="$cmd" PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c "
 import os
 from vnx_mode import _suggest_working_form
 print(_suggest_working_form(os.environ.get('VNX_SUGGEST_CMD', '')), end='')
@@ -1022,9 +1043,9 @@ vnx_kill_all_orchestration() {
   if declare -F vnx_stop_by_fingerprints >/dev/null 2>&1; then
     # Only what `vnx start` and `vnx resume` start; a one-shot job is not a session
     # stop's to kill. The wrapper goes first, so it cannot restart the processor, but
-    # only when launchd does not hold it: it exits 0 on TERM, launchd restarts it only
-    # after a non-zero exit, and `vnx start` skips its own start while the label is
-    # loaded. No usable guard reads as "launchd may hold it": leave the wrapper alone.
+    # only when launchd does not hold it: it exits 143 on TERM, so launchd starts it
+    # again, and `vnx start` skips its own start while the label is loaded (only
+    # `launchctl bootout` takes the job out). No usable guard reads as "launchd may hold it": leave the wrapper alone.
     local fp guard="$scripts_dir/lib/launchd_receipt_processor_guard.sh"
     local fingerprints=("receipt_processor.sh")
     # shellcheck disable=SC1090
@@ -1141,17 +1162,22 @@ select_snippet_for_target() {
 
   cmd_patch_agent_files() {
     _guard_not_vnx_home "$PROJECT_ROOT" || return 1
-    local target
+    local target base snippet
+    local failed=""
+  # One file that fails must not leave the others with their old text.
   for target in "$PROJECT_ROOT/CLAUDE.md" "$PROJECT_ROOT/AGENTS.md" "$PROJECT_ROOT/GEMINI.md"; do
-    local base
     base="$(basename "$target")"
 
-    local snippet
-    snippet="$(select_snippet_for_target "$base")"
-
-    upsert_marked_block "$target" "$snippet"
+    if ! snippet="$(select_snippet_for_target "$base")" || ! upsert_marked_block "$target" "$snippet"; then
+      failed="$failed $base"
+    fi
   done
 
+  # Last line of stderr on purpose: `vnx init` shows that one.
+  if [ -n "$failed" ]; then
+    err "[patch-agent-files] Failed for:$failed"
+    return 1
+  fi
   log "[patch-agent-files] Done"
 }
 
@@ -1397,29 +1423,33 @@ cmd_bootstrap_skills() {
   # Codex CLI: reads project skills from .agents/skills/ (project-scoped).
   # We no longer sync to ~/.codex/skills/ (global) to avoid polluting user's
   # global config. Project-local skills are sufficient for VNX dispatches.
-  if command -v codex >/dev/null 2>&1; then
-    local codex_skills_dir="$PROJECT_ROOT/.agents/skills"
+  local declared provider codex_skills_dir
+  declared="$(_declared_harnesses "${1:-}")" || return 1
+  for provider in codex gemini; do
+    codex_skills_dir="$PROJECT_ROOT/.agents/skills"
+    [ "$provider" = codex ] || codex_skills_dir="$PROJECT_ROOT/.gemini/skills"
+    _harness_declared "$declared" "$provider" "$codex_skills_dir" || continue
     mkdir -p "$codex_skills_dir"
     if command -v rsync >/dev/null 2>&1; then
       rsync -a "$shipped_skills_dir/" "$codex_skills_dir/"
     else
       cp -R "$shipped_skills_dir/." "$codex_skills_dir/"
     fi
-    log "[bootstrap-skills] Synced skills to Codex: $codex_skills_dir"
-  fi
+    log "[bootstrap-skills] Synced skills to $provider: $codex_skills_dir"
+  done
+}
 
-  # Gemini CLI: reads skills from <project>/.gemini/skills/ (workspace).
-  # Uses same SKILL.md format, just different discovery directory.
-  if command -v gemini >/dev/null 2>&1; then
-    local gemini_skills_dir="$PROJECT_ROOT/.gemini/skills"
-    mkdir -p "$gemini_skills_dir"
-    if command -v rsync >/dev/null 2>&1; then
-      rsync -a "$shipped_skills_dir/" "$gemini_skills_dir/"
-    else
-      cp -R "$shipped_skills_dir/." "$gemini_skills_dir/"
-    fi
-    log "[bootstrap-skills] Synced skills to Gemini: $gemini_skills_dir"
-  fi
+# The declared harnesses, each with a comma behind it (ADR-125). $1: a state dir other than the current one.
+_declared_harnesses() {
+  "$VNX_PYTHON" "$VNX_HOME/scripts/lib/project_harnesses.py" "$PROJECT_ROOT" "${1:-$VNX_STATE_DIR}" | tr '\n' , ||
+    { err "no codex or gemini skill mirror is written: the declared harnesses cannot be read"; return 1; }
+}
+
+# Is harness $2 one of the names $1? If not, and folder $3 exists, say that $3 stays as it is and why.
+_harness_declared() {
+  [[ ",$1" != *",$2,"* ]] || return 0
+  [ ! -e "$3" ] || log "left $3 as it is: $2 is not declared. To declare it: vnx config set VNX_PROJECT_HARNESSES $1$2 --reason \"<why>\"" >&2
+  return 1
 }
 
 # cmd_skills_sync — idempotent refresh of an EXISTING project's skills from the
@@ -1443,12 +1473,14 @@ cmd_skills_sync() {
   done
 
   _skills_sync_preflight || return 1
+  local declared; declared="$(_declared_harnesses)" || [ -z "$target" ] || return 1  # before the first write
+  [ -z "$target" ] || _harness_declared "$declared" "$target" "$PROJECT_ROOT/.claude/skills" || return 1
   local shipped_skills_dir="$VNX_HOME/skills"
   local project_skills_dir="$PROJECT_ROOT/.claude/skills"
   _skills_sync_excludes "$shipped_skills_dir"
 
   # Itemized dry-run: lines NOT starting with '.' are real changes (transfers/creates).
-  local changes do_mirror=0 refreshed=0
+  local changes refreshed=0
   changes="$(rsync -ai --dry-run "${SKILLS_SYNC_EXCLUDES[@]}" "$shipped_skills_dir/" "$project_skills_dir/" 2>/dev/null \
     | grep -vE '^(\.| *$|sending|sent |total )' || true)"
 
@@ -1461,14 +1493,10 @@ cmd_skills_sync() {
       log "[skills-sync] dry-run (default). Re-run with --apply to update (a backup is made first)."
     else
       _skills_sync_refresh "$shipped_skills_dir" "$project_skills_dir" || return 1
-      do_mirror=1; refreshed=1
+      refreshed=1
     fi
   fi
-  # An explicit --for is the operator's intent: mirror whether or not .claude/skills changed.
-  [ -n "$target" ] && do_mirror=1
-  if [ "$do_mirror" -eq 1 ]; then
-    _skills_sync_mirrors "$apply" "$target" "$shipped_skills_dir" || return 1
-  fi
+  [ -n "$declared" ] && _skills_sync_mirrors "$apply" "$target" "$shipped_skills_dir" "$declared" || return 1
   [ "$refreshed" -eq 1 ] && log "[skills-sync] done. Had local skill edits? Diff against $PROJECT_ROOT/.claude/skills.bak.* and re-apply them."
   return 0
 }
@@ -1511,18 +1539,13 @@ _skills_sync_refresh() {
   log "[skills-sync] refreshed .claude/skills/ from $VNX_HOME (project-only skills preserved)"
 }
 
-# Mirror to the provider skill paths. With an explicit --for only that provider is
-# mirrored, installed CLI or not; without it the CLI probe and an existing dir gate
-# each mirror, exactly as bootstrap-skills does.
+# Mirror to the skill path of each declared harness ($4), new folder or not; with --for only to that one.
 _skills_sync_mirrors() {
   local apply="$1" target="$2" provider dir
   for provider in codex gemini; do
     if [ "$provider" = "codex" ]; then dir=".agents/skills"; else dir=".gemini/skills"; fi
-    if [ -n "$target" ]; then
-      [ "$target" = "$provider" ] || continue
-    else
-      command -v "$provider" >/dev/null 2>&1 && [ -d "$PROJECT_ROOT/$dir" ] || continue
-    fi
+    [ "${target:-$provider}" = "$provider" ] || continue
+    _harness_declared "$4" "$provider" "$PROJECT_ROOT/$dir" || continue
     _skills_sync_mirror_one "$provider" "$PROJECT_ROOT/$dir" "$apply" "$3" || return 1
   done
 }
@@ -1551,7 +1574,7 @@ _skills_sync_mirror_one() {
 # A detector that cannot run is reported too: no result is never read as "all portable".
 _skills_sync_lint() {
   local provider="$1" names rc=0 name
-  names="$(PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" -c '
+  names="$(PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c '
 import sys
 from pathlib import Path
 import skill_portability
@@ -1582,8 +1605,8 @@ Usage: vnx skills <command>
 Commands:
   sync [--for codex|gemini] [--apply|--dry-run]
                              Refresh .claude/skills/ from the installed VNX (canonical),
-                             with a timestamped backup. --for also mirrors to that provider's
-                             skill dir, installed CLI or not. Default is --dry-run (preview).
+                             with a timestamped backup, and the mirror of each harness in
+                             VNX_PROJECT_HARNESSES (--for: only that one). Default is --dry-run (preview).
 HELP
   else
     err "[skills] unknown subcommand: $sub (try 'vnx skills --help')"
@@ -2182,7 +2205,7 @@ _detect_worktree_context() {
   # Sets: _WT_ROOT (worktree toplevel), _MAIN_ROOT (main repo root)
   # PR-3: Delegates to Python module (vnx_worktree.py) when available.
   local _wt_json
-  _wt_json="$(PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" -c "
+  _wt_json="$(PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c "
 import json
 from vnx_worktree import detect_worktree_context
 ctx = detect_worktree_context('$PROJECT_ROOT')
@@ -2191,9 +2214,9 @@ print(json.dumps({'is_worktree': ctx.is_worktree, 'wt': ctx.worktree_root, 'main
 
   if [ -n "$_wt_json" ]; then
     local _is_wt
-    _is_wt="$(echo "$_wt_json" | "$VNX_PYTHON" -c "import json,sys; print(json.load(sys.stdin)['is_worktree'])" 2>/dev/null)"
-    _WT_ROOT="$(echo "$_wt_json" | "$VNX_PYTHON" -c "import json,sys; print(json.load(sys.stdin)['wt'])" 2>/dev/null)"
-    _MAIN_ROOT="$(echo "$_wt_json" | "$VNX_PYTHON" -c "import json,sys; print(json.load(sys.stdin)['main'])" 2>/dev/null)"
+    _is_wt="$(echo "$_wt_json" | PYTHONSAFEPATH=1 "$VNX_PYTHON" -c "import json,sys; print(json.load(sys.stdin)['is_worktree'])" 2>/dev/null)"
+    _WT_ROOT="$(echo "$_wt_json" | PYTHONSAFEPATH=1 "$VNX_PYTHON" -c "import json,sys; print(json.load(sys.stdin)['wt'])" 2>/dev/null)"
+    _MAIN_ROOT="$(echo "$_wt_json" | PYTHONSAFEPATH=1 "$VNX_PYTHON" -c "import json,sys; print(json.load(sys.stdin)['main'])" 2>/dev/null)"
     [ "$_is_wt" = "True" ] && return 0 || return 1
   fi
 
@@ -2687,7 +2710,7 @@ main() {
   # A help request goes past it: what is left here prints its own usage. The door keeps its own order.
   if [ "$cmd" != dispatch ] && [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
     export PYTHONDONTWRITEBYTECODE=1
-  else
+  elif [ "$cmd" != grant ] || [ "${1:-}" != revoke ]; then  # ADR-116 decision 5: anyone may revoke, in any mode
     _check_mode_gate "$cmd" || exit 1
   fi
 
@@ -2761,14 +2784,14 @@ main() {
       # The release verbs live in the pip CLI (vnx_cli/commands/release.py);
       # $VNX_HOME comes first so the tree's own code runs, not a pip-installed
       # vnx_cli of another version.
-      PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.main release "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main release "$@"
       ;;
     preflight)
       # `vnx preflight` lives in the pip CLI too (vnx_cli/commands/preflight.py,
       # delegating to scripts/rollout_preflight.py). Same delegation as release:
       # $VNX_HOME first, so the release tree measures itself, not a pip-installed
       # vnx_cli of another version. Read-only — it installs and writes nothing.
-      PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.main preflight "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main preflight "$@"
       ;;
     intelligence-export)
       cmd_intelligence_export
@@ -2864,31 +2887,55 @@ main() {
       "$VNX_PYTHON" "$VNX_HOME/scripts/pr_ready.py" "$@"
       ;;
     slot)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/slot_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/slot_cli.py" "$@"
       ;;
     inbox)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/inbox_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/inbox_cli.py" "$@"
+      ;;
+    agents)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/agents_cli.py" "$@"
       ;;
     msg)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/msg_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/msg_cli.py" "$@"
+      ;;
+    action)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/action_cli.py" "$@"
+      ;;
+    merge-result)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/merge_result_cli.py" "$@"
+      ;;
+    grant)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/grant_cli.py" "$@"
       ;;
     providers)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/providers_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/providers_cli.py" "$@"
       ;;
     gate-profile)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/gate_profile_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/gate_profile_cli.py" "$@"
+      ;;
+    align)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/align_cli.py" --project-root "$PROJECT_ROOT" --state-dir "$VNX_STATE_DIR" "$@"
       ;;
     config)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/config_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/config_cli.py" "$@"
       ;;
     morning-round)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/morning_round_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/morning_round_cli.py" "$@"
       ;;
     main-window)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/main_window_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/main_window_cli.py" "$@"
+      ;;
+    ci)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/ci_cli.py" --project-root "$PROJECT_ROOT" "$@"
+      ;;
+    pr-carry)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/pr_carry_cli.py" --project-root "$PROJECT_ROOT" "$@"
+      ;;
+    update-main)
+      exec "$VNX_PYTHON" "$VNX_HOME/scripts/update_main_cli.py" --repo "$PROJECT_ROOT" "$@"
       ;;
     memory)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/memory_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/memory_cli.py" "$@"
       ;;
     gate-reanchor)
       "$VNX_PYTHON" "$VNX_HOME/scripts/gate_reanchor_cli.py" "$@"
@@ -2945,34 +2992,34 @@ main() {
       bash "$VNX_HOME/scripts/vnx_shell_helper.sh" "$@"
       ;;
     setup)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_setup.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_setup.py" "$@"
       ;;
     install-check)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_install.py" --check "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_install.py" --check "$@"
       ;;
     install-validate)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_install.py" --validate "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_install.py" --validate "$@"
       ;;
     migrate)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.main migrate "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main migrate "$@"
       ;;
     pool)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.commands.pool "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.commands.pool "$@"
       ;;
     dream)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.main dream "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main dream "$@"
       ;;
     daily-metrics)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.main daily-metrics "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main daily-metrics "$@"
       ;;
     rework-attribution)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.commands.rework_attribution "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.commands.rework_attribution "$@"
       ;;
     learning)
-      PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" -m vnx_cli.main learning "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main learning "$@"
       ;;
     context-manifest)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/context_manifest_report.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/context_manifest_report.py" "$@"
       ;;
     help|-h|--help)
       usage
@@ -2995,6 +3042,7 @@ main() {
 # then writes one line, detached, into the store this call resolved (VNX_STATE_DIR), exit code and output unchanged.
 # The door (`dispatch`) stays out, its process tree unchanged; VNX_CLI_RECORDED=$$ stops vnx_cli.main recording twice.
 if [ "${1:-help}" = dispatch ]; then main "$@"; exit $?; fi
+[ "${1:-}" != align ] || export PYTHONDONTWRITEBYTECODE=1  # it may not change the engine tree, nor may the recorder below
 _vnx_t0="${EPOCHREALTIME:-}" _vnx_ms=- _vnx_tty=0; [ -t 0 ] && _vnx_tty=1; export VNX_CLI_RECORDED="$$"
 set +e; (set -e; main "$@"); _vnx_rc=$?; set -e
 [ -n "$_vnx_t0" ] && _vnx_ms=$(( (${EPOCHREALTIME//[!0-9]/} - ${_vnx_t0//[!0-9]/}) / 1000 ))

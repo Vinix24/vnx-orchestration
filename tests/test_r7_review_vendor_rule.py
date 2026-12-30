@@ -56,7 +56,8 @@ def _isolate_model_normalizer_caches(monkeypatch):
         monkeypatch.setattr(model_normalizer, name, None)
 
 
-_FRESH = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 _GLM_WEEKLY_LIMIT = (
     "governed glm dispatch failed: Error code: 403 - You've reached your weekly (7-day) usage "
     "limit. Your quota will reset when the current 7-day window ends"
@@ -197,7 +198,7 @@ def store(tmp_path, monkeypatch):
 def _exhausted(results: Path, pr: int, gate: str, text: str) -> None:
     (results / f"pr-{pr}-{gate}.json").write_text(json.dumps({
         "gate": gate, "pr_number": pr, "pr_id": str(pr), "status": "unavailable",
-        "reason": "dispatch_error", "residual_risk": text, "recorded_at": _FRESH,
+        "reason": "dispatch_error", "residual_risk": text, "recorded_at": _fresh_recorded_at(),
         "contract_hash": "", "report_path": "", "branch": "fix/r7", "commit_sha": "a" * 40,
     }), encoding="utf-8")
 
@@ -276,9 +277,8 @@ class TestVendorRuleInTheWalk:
         assert seat["builder_vendor"]["rule"] == RULE_NOT_APPLIED
         assert "contradicts" in seat["builder_vendor"]["reason"]
 
-    def test_first_choice_of_the_builders_vendor_is_passed_over(self, store, monkeypatch):
+    def test_first_choice_of_the_builders_vendor_is_passed_over(self, store):
         """A codex-built head: the codex seat's own gate is codex, so glm reads it."""
-        monkeypatch.setenv("VNX_REVIEW_SAME_MODEL_GATES", "")
         pr = 2204
         _write_spec(store["data_dir"], "dlv-codex-built", {"provider": "codex", "model": gate_lane_contract.gate_model("codex_gate")})
 
@@ -287,7 +287,7 @@ class TestVendorRuleInTheWalk:
         assert seat["gate"] == "glm_gate"
         assert seat["seat"] == "codex_gate"
         assert seat["takeover_from"] == "codex_gate"
-        assert seat["takeover_reason"] == MODEL_MATCH_REASON
+        assert seat["takeover_reason"] == review_vendor.NEVER_REVIEWS_ITSELF_REASON
         assert not (store["requests"] / f"pr-{pr}-codex_gate.json").exists()
 
     def test_only_same_vendor_reviewers_left_ends_unfilled_never_on_deepseek(self, store):

@@ -597,7 +597,7 @@ class GateExecutorMixin:
         from dispatch_spec import REGISTERED_GATE_NAMES
         from gate_status import decided_verdict
         # At call time: gate_request_handler imports this module at its top.
-        from gate_request_handler import _held_reviewers
+        from gate_request_handler import _held_on_head, _held_reviewers
 
         pending = list(range(len(requested)))
         for _pass in range(len(REGISTERED_GATE_NAMES)):
@@ -608,8 +608,10 @@ class GateExecutorMixin:
                 if decided_verdict(rows[index][0]["detail"]):
                     continue  # a decided verdict, PASS or FAIL, keeps its seat
                 live = [req for req, (entry, _b) in zip(requested, rows) if not entry.get("superseded_by")]
+                asked = [req["seat"] for req in requested if req.get("seat")]
+                held = {**_held_on_head(self.requests_dir, pr_number, head_sha, asked), **_held_reviewers(live)}
                 successor = self._advance_seat(
-                    requested[index], _held_reviewers(live), pr_number=pr_number, branch=branch,
+                    requested[index], held, pr_number=pr_number, branch=branch,
                     risk_class=risk_class, changed_files=changed_files, mode=mode,
                     dispatch_id=dispatch_id, head_sha=head_sha,
                 )

@@ -1,1 +1,0 @@
-- fix(lifecycle): the sweep ends a dispatch row that hangs in `delivering`, `accepted` or `running` from before the start line, as `timed_out` with reason `legacy_no_start_line`; counted as `legacy_ended`, previewed by `dispatch_lifecycle_count.py` (DS-1).

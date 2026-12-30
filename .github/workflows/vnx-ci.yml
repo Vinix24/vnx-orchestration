@@ -18,14 +18,15 @@ on:
         default: false
 
 jobs:
-  # Profile A since C3 (track pr-ci-onder-zes-minuten): four shards and a guards
+  # Profile A since C3 (track pr-ci-onder-zes-minuten): eight shards and a guards
   # job, and this aggregator, which keeps the required check name and is green
   # only on positive evidence (scripts/ci/profile_a_aggregate.py decide, then
-  # the completeness over the four shards). ADR C3a (#2987) allows a blocking
+  # the completeness over the eight shards). ADR C3a (#2987) allows a blocking
   # check in a job the required check needs and requires `success` of.
   profile-a:
     name: Profile A (doctor + core tests)
-    needs: [profile-a-shard-1, profile-a-shard-2, profile-a-shard-3, profile-a-shard-4, profile-a-guards]
+    needs: [profile-a-shard-1, profile-a-shard-2, profile-a-shard-3, profile-a-shard-4,
+            profile-a-shard-5, profile-a-shard-6, profile-a-shard-7, profile-a-shard-8, profile-a-guards]
     if: ${{ always() }}
     # Pinned to the 24.04 image deliberately (2026-10-30): the moving
     # `latest` runner label was bumped to the 26.04 image, which turned main
@@ -82,7 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$PROFILE_A_EVIDENCE"
-          for k in 1 2 3 4; do
+          for k in 1 2 3 4 5 6 7 8; do
             if [ -d "$RUNNER_TEMP/profile-a-shards/profile-a-shard-$k" ]; then
               mv "$RUNNER_TEMP/profile-a-shards/profile-a-shard-$k" "$PROFILE_A_EVIDENCE/shard-$k"
             fi
@@ -108,7 +109,7 @@ jobs:
           esac
           python3 "$GITHUB_WORKSPACE/scripts/ci/profile_a_aggregate.py" decide \
             --needs "$RUNNER_TEMP/needs.json" \
-            --shard-jobs profile-a-shard-1,profile-a-shard-2,profile-a-shard-3,profile-a-shard-4 \
+            --shard-jobs profile-a-shard-1,profile-a-shard-2,profile-a-shard-3,profile-a-shard-4,profile-a-shard-5,profile-a-shard-6,profile-a-shard-7,profile-a-shard-8 \
             --guards-job profile-a-guards \
             --profile "$CI_PROFILE" \
             --evidence-root "$PROFILE_A_EVIDENCE" \
@@ -151,6 +152,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/scripts/ci/check_xdist_parity.py" completeness \
             --shard-dir "$PROFILE_A_EVIDENCE/shard-1" --shard-dir "$PROFILE_A_EVIDENCE/shard-2" \
             --shard-dir "$PROFILE_A_EVIDENCE/shard-3" --shard-dir "$PROFILE_A_EVIDENCE/shard-4" \
+            --shard-dir "$PROFILE_A_EVIDENCE/shard-5" --shard-dir "$PROFILE_A_EVIDENCE/shard-6" \
+            --shard-dir "$PROFILE_A_EVIDENCE/shard-7" --shard-dir "$PROFILE_A_EVIDENCE/shard-8" \
             --constraints "$GITHUB_WORKSPACE/scripts/ci/profile_a_constraints.txt" \
             --expected-skips "$GITHUB_WORKSPACE/scripts/ci/xdist_expected_skips.txt" \
             --output "$PROFILE_A_EVIDENCE/xdist-completeness-verdict.json" \
@@ -387,14 +390,53 @@ jobs:
             -p no:cacheprovider \
             --basetemp=/tmp/vnx_pytest_safe
 
-  # Shard k of 4: its share of the parallel phase under 4 xdist workers, shard
+  # Asks GitHub once which green main run gives the durations: eight shards that
+  # ask for themselves can get different lists (OI-3788). No source is a valid
+  # answer: an empty run_id with a reason. Not a required check.
+  profile-a-source:
+    name: Profile A source
+    if: ${{ !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {contents: read, actions: read}
+    outputs:
+      run_id: ${{ steps.choose.outputs.run_id }}
+      reason: ${{ steps.choose.outputs.reason }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The newest green main run created before this run. Three tries, 10 s apart.
+      - name: Choose the duration source
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/source.out"
+          for attempt in 1 2 3; do
+            if created="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" && [ -n "$created" ]; then
+              python3 "$GITHUB_WORKSPACE/scripts/ci/test_shard_plan.py" choose-source --repo "$GITHUB_REPOSITORY" \
+                --workflow vnx-ci.yml --branch main --before "$created" --artifact profile-a-evidence > "$out" \
+                || printf 'run_id=\nreason=choose-source exit %s\n' "$?" > "$out"
+            else
+              printf 'run_id=\nreason=created_at of run %s unreadable\n' "$GITHUB_RUN_ID" > "$out"
+            fi
+            grep -qx 'run_id=' "$out" || break
+            if [ "$attempt" -lt 3 ]; then sleep 10; fi
+          done
+          tee -a "$GITHUB_OUTPUT" < "$out"
+
+  # Shard k of 8: its share of the parallel phase under 4 xdist workers, shard
   # 1 also the serial list. One anchored step list; k is the job id's suffix.
   # Light: only the prelude, `success` with outputs.profile == light. Timeout:
   # C5: 2 x the longest shard (763.6 s, 12.7 min) over the last 30 heavy runs
   # since the shard form landed (to run 44713236371), rounded up: 26 min.
+  # That was with four shards; eight (decision 409) are shorter, the bound stays.
   profile-a-shard-1:
-    name: Profile A shard (1/4)
-    if: ${{ !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    name: Profile A shard (1/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 26
     permissions: {contents: read, actions: read}
@@ -412,27 +454,34 @@ jobs:
         id: prelude
         uses: ./.github/actions/profile-a-prelude
 
-      # The newest green main run created before this run: one source for all
-      # shards. Three tries, 10 s apart; none is the hash split, with a reason.
+      # The run that profile-a-source chose, the same one for all shards. No
+      # run_id is the hash split, with a reason. A chosen run that will not
+      # download ends the shard: a hash split here would not fit the others.
       - name: Select the duration source
         if: ${{ steps.prelude.outputs.profile == 'heavy' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ needs.profile-a-source.outputs.run_id }}
+          SOURCE_REASON: ${{ needs.profile-a-source.outputs.reason }}
         run: |
           set -uo pipefail
           src="$RUNNER_TEMP/shard-source.json"
-          for attempt in 1 2 3; do
-            if created="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" && [ -n "$created" ]; then
-              python3 "$GITHUB_WORKSPACE/scripts/ci/test_shard_plan.py" select-source --repo "$GITHUB_REPOSITORY" \
-                --workflow vnx-ci.yml --branch main --before "$created" --artifact profile-a-evidence \
-                --dest "$RUNNER_TEMP/shard-source-$attempt" > "$src" \
-                || printf '{"run_id": null, "junit": [], "reason": "select-source exit %s"}\n' "$?" > "$src"
-            else
-              printf '{"run_id": null, "junit": [], "reason": "created_at of run %s unreadable"}\n' "$GITHUB_RUN_ID" > "$src"
+          rm -f "$src"
+          if [ -z "$SOURCE_RUN_ID" ]; then
+            python3 -c 'import json, sys; print(json.dumps({"run_id": None, "junit": [], "reason": sys.argv[1]}))' \
+              "${SOURCE_REASON:-the source job gave no answer}" > "$src"
+          else
+            for attempt in 1 2 3; do
+              python3 "$GITHUB_WORKSPACE/scripts/ci/test_shard_plan.py" fetch-source --repo "$GITHUB_REPOSITORY" \
+                --run-id "$SOURCE_RUN_ID" --artifact profile-a-evidence --dest "$RUNNER_TEMP/shard-source-$attempt" \
+                > "$src.part" && mv "$src.part" "$src" && break
+              if [ "$attempt" -lt 3 ]; then sleep 10; fi
+            done
+            if [ ! -f "$src" ]; then
+              echo "::error::the durations of run $SOURCE_RUN_ID did not download in three tries; a rerun repairs this"
+              exit 1
             fi
-            grep -q '"run_id": null' "$src" || break
-            if [ "$attempt" -lt 3 ]; then sleep 10; fi
-          done
+          fi
           cat "$src"
 
       - name: Profile A shard selection
@@ -446,7 +495,7 @@ jobs:
         run: |
           set -euo pipefail
           k="${GITHUB_JOB##*-}"
-          VNX_CI_SHARD="$k/4" VNX_CI_SHARD_SOURCE="$RUNNER_TEMP/shard-source.json" \
+          VNX_CI_SHARD="$k/8" VNX_CI_SHARD_SOURCE="$RUNNER_TEMP/shard-source.json" \
             bash "$GITHUB_WORKSPACE/scripts/ci/profile_a_pytest_args.sh" "$PROFILE_A_EVIDENCE/args"
           if [ -f "$PROFILE_A_EVIDENCE/args/serial.args" ]; then
             echo "serial_active=true" >> "$GITHUB_OUTPUT"
@@ -486,8 +535,9 @@ jobs:
           overwrite: true
 
   profile-a-shard-2:
-    name: Profile A shard (2/4)
-    if: ${{ !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    name: Profile A shard (2/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 26
     permissions: {contents: read, actions: read}
@@ -496,8 +546,9 @@ jobs:
     steps: *profile-a-shard-steps
 
   profile-a-shard-3:
-    name: Profile A shard (3/4)
-    if: ${{ !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    name: Profile A shard (3/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 26
     permissions: {contents: read, actions: read}
@@ -506,8 +557,53 @@ jobs:
     steps: *profile-a-shard-steps
 
   profile-a-shard-4:
-    name: Profile A shard (4/4)
-    if: ${{ !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    name: Profile A shard (4/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions: {contents: read, actions: read}
+    outputs:
+      profile: ${{ steps.prelude.outputs.profile }}
+    steps: *profile-a-shard-steps
+
+  profile-a-shard-5:
+    name: Profile A shard (5/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions: {contents: read, actions: read}
+    outputs:
+      profile: ${{ steps.prelude.outputs.profile }}
+    steps: *profile-a-shard-steps
+
+  profile-a-shard-6:
+    name: Profile A shard (6/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions: {contents: read, actions: read}
+    outputs:
+      profile: ${{ steps.prelude.outputs.profile }}
+    steps: *profile-a-shard-steps
+
+  profile-a-shard-7:
+    name: Profile A shard (7/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions: {contents: read, actions: read}
+    outputs:
+      profile: ${{ steps.prelude.outputs.profile }}
+    steps: *profile-a-shard-steps
+
+  profile-a-shard-8:
+    name: Profile A shard (8/8)
+    needs: [profile-a-source]
+    if: ${{ !cancelled() && !((vars.VNX_CI_XDIST || '1') == '0' || inputs.xdist_off) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 26
     permissions: {contents: read, actions: read}

@@ -259,7 +259,7 @@ WRITE_COMMAND_LINES: Dict[str, tuple] = {
             "action": "close", "apply": True, "approval_id": "AP-1", "attest": "why",
             "domain": "objective", "func": "cmd_objective_close", "include_parked": True,
             "json": True, "max_gh_calls": 7, "pr": ["#1", "2"], "project_id": "proj",
-            "repo_root": "/repo", "state_dir": "/state", "track_id": "t-1",
+            "repo_root": "/repo", "run_commands": False, "state_dir": "/state", "track_id": "t-1",
         },
     ),
     "link-pr": (

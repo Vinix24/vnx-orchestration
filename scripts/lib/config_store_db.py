@@ -27,12 +27,14 @@ with ``ALTER TABLE ... ADD COLUMN`` when missing, so a new and an existing datab
 """
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import config_registry
+import project_harnesses
 import review_scope
 
 _SCHEMA = """
@@ -123,11 +125,32 @@ def read_config(
     return row[0] if row else None
 
 
+class ApprovalMissing(Exception):
+    """The row exists, but no approval id stands behind it."""
+
+
+def read_approved(state_dir: Path, project_id: str, key: str) -> Optional[str]:
+    """The value of ``key`` from the ``project_config`` row alone, no other layer. No database, table or row: None.
+    A row with an absent or blank approval id raises ApprovalMissing; a database error raises."""
+    db = Path(state_dir) / "runtime_coordination.db"
+    if not db.exists():
+        return None
+    with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        row = conn.execute(
+            "SELECT config_value, approval_id FROM project_config WHERE project_id = ? AND config_key = ?",
+            (project_id, key)).fetchone() if has_config_tables(conn) else None
+    if row and not (isinstance(row[1], str) and row[1].strip()):
+        raise ApprovalMissing(f"{key}: the stored row has no approval id")
+    return row[0] if row else None
+
+
 def _coerce(type_: str, value: Any, key: str = "", allowed_values: Optional[tuple] = None) -> str:
     """Validate + normalise a value; with ``allowed_values`` it must match one exactly (no case folding)."""
     coerced = _coerce_type(type_, value)
     if allowed_values is not None and coerced not in allowed_values:
         raise ValueError(f"{key}: value {coerced!r} is not one of {list(allowed_values)}")
+    if key == project_harnesses.KEY:
+        project_harnesses.parse(coerced)
     return coerced
 
 
@@ -308,7 +331,7 @@ def unset_config(
 
 def make_db_resolver(
     state_dir_for_project: Callable[[str], "Optional[Path | str]"],
-    *, raise_on_error: bool = False,
+    *, raise_on_error: bool = False, wait_s: float = 5.0,  # on a locked store; the default is that of sqlite3
 ) -> config_registry.DbResolver:
     """Build a config_registry DB-resolver (step 2 of the precedence chain) backed by read_config.
 
@@ -329,7 +352,7 @@ def make_db_resolver(
         if not db.exists():
             return None
         try:
-            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=wait_s)
         except sqlite3.Error:
             if raise_on_error:
                 raise

@@ -18,6 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import agent_messages as am
 
+_HELP = {"--ref": f"path, PR or decision id, at most {am.REF_MAX} bytes",
+         "--note": f"text for the sender, at most {am.NOTE_MAX} bytes",
+         "--runner": f"name of the scheduled runner, at most {am.RUNNER_MAX} bytes"}
+
 
 class ModuleAbsent(Exception):
     pass
@@ -34,17 +38,17 @@ def _parser() -> argparse.ArgumentParser:
         if message:
             cmd.add_argument("message_id")
         for flag in flags:
-            cmd.add_argument(flag)
+            cmd.add_argument(flag, help=_HELP.get(flag))
         return cmd
 
     send = command("send", _send, "write one message, then ring", "--ref", "--reply-to")
     send.add_argument("--to", required=True, help="<project>/<role>")
     send.add_argument("--kind", required=True, choices=("request", "blocker", "info"))
     send.add_argument("--class", dest="data_class", required=True, choices=("public", "own", "client", "private"))
-    send.add_argument("--key", required=True, help="idempotency key; the same key and content is the same message")
+    send.add_argument("--key", required=True, help=f"idempotency key, at most {am.KEY_MAX} bytes; the same key and content is the same message")
     body = send.add_mutually_exclusive_group(required=True)
-    body.add_argument("--body")
-    body.add_argument("--body-file", help="a file, or - for stdin")
+    body.add_argument("--body", help=f"the text, at most {am.BODY_MAX} bytes")
+    body.add_argument("--body-file", help=f"a file, or - for stdin; at most {am.BODY_MAX} bytes")
     command("inbox", _inbox, "everything of this role that still waits")
     command("ack", _ack, "take a message, or confirm the outcome of your own", message=True)
     update = command("update", _update, "set waiting, done or declined; new only out of unknown", "--note", "--decision",
@@ -142,13 +146,16 @@ def _status(args, now) -> int:
     except am.LedgerUnreadable:
         if args.json:  # ``null``, so nobody takes an unreadable ledger for an empty box
             error = {"line": None, "message_id": None, "reason": "ledger_unreadable"}
-            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, enabled=am.enabled_setting()), "")
+            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, open_by_role=None, enabled=am.enabled_setting(),
+                            sendmessage_refused_24h=am.refused_last_24h(directory, now)), "")
         raise  # exit 5 with the cause on stderr
     lines = [" ".join(f"{state}={n}" for state, n in data["counts"].items())]
     lines += [f"{m['message_id']} {m['state']} {m['kind']} {m['from_role']} -> {m['to_role']} age={m['age_s']}s"
               for m in data["messages"]]
     lines.append("messages are " + {True: "on", False: "off", None: "unknown"}[data["enabled"]])
     lines += [f"{role} {value}" for role, value in data["listeners"].items()]
+    refused = data["sendmessage_refused_24h"]
+    lines.append(f"sendmessage_refused_24h={'unknown' if refused is None else refused}")
     _out(args, data, "\n".join(lines))
     for error in data["errors"]:
         where = f"line {error['line']}: " if error["line"] else ""
@@ -175,7 +182,32 @@ def _release(args, now) -> int:
     return _out(args, {"unknown": list(unknown)}, "released" + "".join(f"\nunknown now: {i}" for i in unknown))
 
 
+def _agent_turns(now) -> int:
+    """The round over the agent sessions (ADR-121). A failure is one masked line, after the text of the messages."""
+    try:
+        turns = _module("agent_turn_sweep")
+        if turns.enabled():
+            turns.run(_module("agent_turns").turns_dir(), now=now)
+        return 0
+    except Exception as exc:
+        try:
+            shown = " ".join(_module("secret_patterns").mask(f"{type(exc).__name__}: {exc}").split())
+        except Exception:  # vnx-silent-except: the text is not shown; the line and the exit code stay
+            shown = "not shown"
+        logging.getLogger(__name__).error("agent turns not read: %s", shown)
+        return 1
+
+
 def _sweep(args, now) -> int:
+    try:
+        code = _sweep_messages(args, now)
+    except Exception:
+        _agent_turns(now)
+        raise  # the exit code and the text of the messages stay as they are
+    return _agent_turns(now) or code
+
+
+def _sweep_messages(args, now) -> int:
     result = _module("agent_message_sweep").sweep(am.msg_dir(), runner=args.runner, now=now)
     _out(args, result, f"rung={result['rung']} reported={result['reported']} errors={len(result['errors'])}")
     for error in result["errors"]:

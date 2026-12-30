@@ -1,0 +1,1 @@
+- agent messages: `send` refuses at once when the holder of the receiving role cannot read, a SendMessage is no longer refused when the ledger cannot be written or the receiver may not read, and an unreadable ledger is reported by the bell in a role folder (OI-3709, OI-3823, OI-3824)

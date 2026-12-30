@@ -188,11 +188,25 @@ ${_top_items}"
       # writes — absent, not zeroed, when that beacon was never written.
       T0_LIFECYCLE=$(jq -r '.lifecycle.line // empty' "$_ci_file" 2>/dev/null || true)
 
+      # OI-3660: builds without a review verdict. Nothing on `ok` or in an index without the field.
+      T0_REVIEW_SILENCE=$(jq -r 'select((.review_silence.status // "ok") != "ok") | .review_silence.line // empty' "$_ci_file" 2>/dev/null || true)
+
+      # OI-3664: a claude login that ends within days or has ended. Nothing on `good`, `unseen` or without the field.
+      T0_LOGINS=$(jq -r 'select(.logins.status == "ending" or .logins.status == "ended") | .logins.line // empty' "$_ci_file" 2>/dev/null || true)
+
       T0_STATE_SECTION="${T0_OPEN_ITEMS:-No open items data}
 ${T0_CONTRACT_INVALID}"
       if [ -n "$T0_LIFECYCLE" ]; then
         T0_STATE_SECTION="${T0_STATE_SECTION}
 ${T0_LIFECYCLE}"
+      fi
+      if [ -n "$T0_REVIEW_SILENCE" ]; then
+        T0_STATE_SECTION="${T0_STATE_SECTION}
+${T0_REVIEW_SILENCE}"
+      fi
+      if [ -n "$T0_LOGINS" ]; then
+        T0_STATE_SECTION="${T0_STATE_SECTION}
+${T0_LOGINS}"
       fi
 
       # operator-vragen-tot-antwoord Q5 (ADR-076 besluit 10): the open points come from the
@@ -343,7 +357,10 @@ $_PF_LINES"
     FRESHNESS_SECTION=""
     _FRESHNESS_PY="$_VNX_SCRIPTS_ROOT/lib/session_state_freshness.py"
     if [ -n "$_VNX_STATE_DIR" ] && [ -n "$_VNX_PY" ] && [ -f "$_FRESHNESS_PY" ]; then
-      _FRESHNESS_JSON="$("$_VNX_PY" "$_FRESHNESS_PY" --state-dir "$_VNX_STATE_DIR" --json 2>/dev/null || true)"
+      _EXCL_ROOT="${PROJECT_ROOT:-${PWD%/.claude/terminals/T0}}"
+      _FRESHNESS_JSON="$("$_VNX_PY" "$_FRESHNESS_PY" --state-dir "$_VNX_STATE_DIR" --project-root "$_EXCL_ROOT" --json 2>/dev/null || true)"
+      # An older fabric than this copied hook does not know --project-root.
+      [ -n "$_FRESHNESS_JSON" ] || _FRESHNESS_JSON="$("$_VNX_PY" "$_FRESHNESS_PY" --state-dir "$_VNX_STATE_DIR" --json 2>/dev/null || true)"
       if [ -n "$_FRESHNESS_JSON" ] && command -v jq &>/dev/null; then
         _FRESHNESS_PARSE_OK=$(echo "$_FRESHNESS_JSON" | jq -e '.artifacts | type == "object"' >/dev/null 2>&1 && echo yes || echo no)
         if [ "$_FRESHNESS_PARSE_OK" = "yes" ]; then
@@ -362,6 +379,19 @@ $_PF_LINES"
             else "  - [fresh] \(.key): age \(.value.age_human), limit \(.value.threshold_hours | tostring | sub("\\.0$"; ""))h"
             end
           ')
+          # Expired test exclusions: shown, never BLOCKED; silent without a list.
+          _EXCL_LIST=no; [ -e "$_EXCL_ROOT/scripts/ci/test_exclusions.txt" ] && _EXCL_LIST=yes
+          _EXCL_UNKNOWN="  - [unknown] test exclusions: the list could not be read"
+          _EXCL_LINES=$(echo "$_FRESHNESS_JSON" | jq -r --arg list "$_EXCL_LIST" --arg unknown "$_EXCL_UNKNOWN" '
+            .expired_exclusions as $e |
+            if ($e | type) == "array" then
+              ($e[:5][] | "  - [EXPIRED EXCLUSION] \(.row): ended \(.until), \(.days) days ago (\(.oi)): repair it, remove the test in a PR, or ask the operator"),
+              (if ($e | length) > 5 then "  - (+\(($e | length) - 5) more expired exclusions)" else empty end)
+            elif has("expired_exclusions") or $list == "yes" then $unknown
+            else empty end
+          ' 2>/dev/null || echo "$_EXCL_UNKNOWN")
+          [ -z "$_EXCL_LINES" ] || _FRESHNESS_LINES="$_FRESHNESS_LINES
+$_EXCL_LINES"
           if [ "$_FRESHNESS_ANY_STALE" = "true" ]; then
             FRESHNESS_SECTION="STATE FRESHNESS: BLOCKED — one or more session-start artifacts are older than their own limit (listed per artifact below; see scripts/lib/session_state_freshness.py for the measurements the limits are based on). DO NOT dispatch, merge, or close deliverables on the strength of this state — refresh it, or independently re-verify the specific facts it claims, before acting on it.
 $_FRESHNESS_LINES"

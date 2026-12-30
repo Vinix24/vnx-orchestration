@@ -1296,7 +1296,7 @@ class TestTrackClosureFromTracksDb:
 # --- skipped Profile A shards next to a green aggregator (OI-2993)
 
 _AGG = "Profile A (doctor + core tests)"
-_SHARDS = [f"Profile A shard ({k}/4)" for k in range(1, 5)]
+_SHARDS = [f"Profile A shard ({k}/8)" for k in range(1, 9)]
 
 
 def _cr(name, conclusion="SUCCESS", status="COMPLETED"):
@@ -1323,7 +1323,7 @@ def test_skipped_shard_without_a_green_aggregator_is_not_green():
 
 
 def test_a_skipped_check_with_another_name_is_not_green():
-    for name in ("VNX CI", "Profile A shard (5/4)", "Profile A", None):
+    for name in ("VNX CI", "Profile A shard (9/8)", "Profile A shard (1/4)", "Profile A", None):
         rollup = _serial() + [_cr(name, "SKIPPED")]
         assert cv._rollup_all_green(rollup) is False, name
 
@@ -1340,6 +1340,13 @@ def test_other_conclusions_of_a_shard_stay_not_green_next_to_a_green_aggregator(
     assert cv._rollup_all_green([_cr(_AGG), _cr(_SHARDS[0], None, "PENDING")]) is False
 
 
+def test_the_skipped_source_job_counts_only_next_to_a_green_aggregator():
+    assert cv._rollup_all_green(_serial(skipped=_SHARDS + ["Profile A source"])) is True
+    assert cv._rollup_all_green(_serial("FAILURE", skipped=["Profile A source"])) is False
+    for conclusion in ("CANCELLED", "FAILURE", "", None, "SOMETHING_NEW"):
+        assert cv._rollup_all_green([_cr(_AGG), _cr("Profile A source", conclusion)]) is False, conclusion
+
+
 def test_an_empty_rollup_stays_not_green():
     assert cv._rollup_all_green([]) is False
 
@@ -1351,6 +1358,7 @@ def test_the_profile_a_names_match_the_workflow():
     aggregator = next(j for j in jobs.values() if j.get("name") == cv._PROFILE_A_AGGREGATOR)
     needed = {jobs[job_id]["name"] for job_id in aggregator["needs"]}
     assert needed == set(cv._PROFILE_A_NEEDED_JOBS)
+    assert jobs["profile-a-source"]["name"] in cv._PROFILE_A_SKIPPABLE_JOBS
     sys.path.insert(0, str(VNX_ROOT / "tests"))
     try:
         import ci_workflow_shape as shape

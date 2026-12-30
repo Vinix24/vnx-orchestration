@@ -122,7 +122,7 @@ This amendment is written before the rule is active. The key `VNX_REVIEW_SEAT_RU
 - **The measurement.** On 165 heads with a codex PASS and a second-seat verdict, 16 were real faults. With a real codex warning the second seat returned FAIL on 12 of 72 heads; without one on 4 of 93. Per seat: kimi via its own CLI 4 of 26 against 0 of 37, deepseek 8 of 45 against 4 of 54. Twelve of the sixteen came from the DeepSeek seat, which is no longer the default seat; on kimi the sample is 4 FAIL in 63.
 - **The rule.** After a codex PASS on a head the door asks the second seat only when at least one signal holds:
   1. **Real warning.** The first seat reports at least one warning that is not a pre-scan notice.
-  2. **Security path.** `smart_router.security_path_kind`, or the category `security`.
+  2. **Security path.** `smart_router.security_path_kind`, or the category `security`. Since 2026-12-25 (decision 197) that table also lists the code that decides about reviews, merges and dispatches, as the kinds `merge-door`, `review-gate` and `dispatch-door`.
   3. **Schema.** The category `schema`.
   4. **Irreversible.** `irreversible` in the spec is true.
   5. **Sample.** `int(sha256(head_sha), 16) % 5 == 0`. Deterministic, so a dry run and the merge see the same head the same way; it keeps the miss ratio measurable.
@@ -253,3 +253,11 @@ Het activeert `light` niet (dat is P5), het zet `VNX_REVIEW_SEAT_RULE` niet (de 
 - **What it gives up.** Seat 2 runs on API credit. A `deepseek-flash` build is reviewed by the same vendor on a different model (R7b, `deepseek-v4-pro`). A `deepseek-v4-pro` build passes `deepseek_gate` over, and seat 2 goes to `claude_gate`, which failed its calibration run and is therefore the last link of the chain.
 - **What stays.** `kimi_gate` is a registered gate and the kimi lane stays: an explicit stack, chain or build choice can still name them. A `project_config` row beats the new default, so a project that pinned `kimi_gate` keeps it until an operator changes the row. The `contract_hash` binding, the three evidence surfaces per gate and the signal rule of 2026-10-30 are unchanged.
 - **Reading older amendments.** The defaults in the 2026-10-23 and 2026-10-30 amendments and in the profile table of amendment 4 (2026-11-08) are the defaults of their date. Read them with this amendment.
+
+## Amendment (2026-12-29): a project can switch the signals `sample` and `real_warning` off
+
+**Decided by:** Operator (Vincent van Deth), 2026-12-29: the paid second review is wanted only where the risk is high.
+
+- **What the key does.** `VNX_REVIEW_SIGNALS_OFF` (project scope, approval required, empty by default) names signals of the 2026-10-30 rule that no longer ask the second seat. Only `sample` and `real_warning` can be named; `security_path`, `schema`, `irreversible` and `caller_escalation` cannot. The fail-closed cases are unchanged and a FAIL of the second seat still blocks. A switched-off signal that fired is recorded as `signals_switched_off`.
+- **What it costs.** In 30 days the second seat rejected 13 heads that seat 1 had passed, and five of those PRs had no other signal at the merge. Of those five, one (#3540) was a real error, two were partly right, one was wrong and one was not read.
+- **A project's own high-risk paths.** `VNX_REVIEW_HIGH_RISK_PATHS` (project scope, approval required, empty by default) adds paths, such as money or customer data, that make the class `high` and fire `security_path`. It only adds: the fabric's tables go first. An unreadable or impossible value fails closed to `high`.

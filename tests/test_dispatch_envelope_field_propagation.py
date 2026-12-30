@@ -423,7 +423,7 @@ class TestRequiresMcpPropagation:
         from subprocess_adapter import SubprocessAdapter
 
         proc = MagicMock(spec=subprocess.Popen)
-        proc.pid = 4321
+        proc.pid = 4204321
         proc.poll.return_value = None
         proc.returncode = None
         with patch("subprocess.Popen", return_value=proc) as mock_popen:

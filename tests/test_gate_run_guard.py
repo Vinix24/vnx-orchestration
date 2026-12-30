@@ -119,6 +119,24 @@ class TestTheLock:
         outer.release()
         assert not proc_path.exists(), "the last release unlinks the lock file"
 
+    def test_a8_looking_at_a_run_lock_refuses_no_launch(self, tmp_path):
+        """A8 of ADR-128: 300 launches next to a reader, and the three answers of the reader."""
+        assert hasattr(guard, "holder_alive"), "there is no read-only look at a run lock"
+        key = {"pr_ref": PR, "gate": "codex_gate", "head_sha": HEAD}
+        assert guard.holder_alive(tmp_path, **key) is False
+        launcher = subprocess.Popen([sys.executable, "-c", (
+            f"import sys; sys.path.insert(0, {str(ROOT / 'scripts' / 'lib')!r}); import gate_run_guard as g\n"
+            f"for _ in range(300):\n lock = g.acquire({str(tmp_path)!r}, **{key!r}); assert lock.acquired; lock.release()")])
+        while launcher.poll() is None:
+            guard.holder_alive(tmp_path, **key)
+        assert launcher.returncode == 0
+        path = guard.run_lock_path(tmp_path, **key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for body, answer in ((json.dumps({"pid": launcher.pid}), False), (json.dumps({"pid": os.getpid()}), True),
+                             ("", None), ("{half", None)):
+            path.write_text(body)
+            assert guard.holder_alive(tmp_path, **key) is answer
+
     def test_another_thread_of_this_process_is_refused(self, tmp_path):
         state_dir = _state(tmp_path)
         held = _acquire(state_dir)

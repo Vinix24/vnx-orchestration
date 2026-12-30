@@ -43,11 +43,11 @@ def _make_receipt(dispatch_id: str = "d-001", project_id: str = "test-proj") -> 
     }
 
 
-def _load_append_receipt():
+def _load_append_receipt(data_dir: Path):
     env_patch = {
         "PROJECT_ROOT": str(REPO_ROOT),
-        "VNX_DATA_DIR": str(REPO_ROOT / ".vnx-data"),
-        "VNX_STATE_DIR": str(REPO_ROOT / ".vnx-data" / "state"),
+        "VNX_DATA_DIR": str(data_dir),
+        "VNX_STATE_DIR": str(data_dir / "state"),
         "VNX_HOME": str(REPO_ROOT),
     }
     mod_name = "append_receipt_dual_write_testmodule"
@@ -66,8 +66,8 @@ def _load_append_receipt():
 
 
 @pytest.fixture(scope="module")
-def ar():
-    return _load_append_receipt()
+def ar(tmp_path_factory):
+    return _load_append_receipt(tmp_path_factory.mktemp("vnx-data"))
 
 
 # ---------------------------------------------------------------------------

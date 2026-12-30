@@ -19,6 +19,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import logging
+import math
 import os
 import select
 import signal
@@ -28,7 +29,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Protocol
 
 from adapter_types import (
     CAPABILITY_DELIVER,
@@ -285,6 +286,90 @@ def _refused_delivery(terminal_id: str, dispatch_id: str, failure_reason: str) -
 _EOF_REAP_TIMEOUT_SECONDS = 5.0
 
 
+CANCEL_POLL_SECONDS = 10.0  # ADR-112 decision 5: a cancel request is asked for at most this often
+
+
+class ReadGuard(Protocol):
+    """Judges a builder in place of the two clocks (ADR-112 decision 1). A method that raises never stops the builder."""
+
+    def started(self, pid: int) -> None: """Once, before the first read."""
+    def heard(self, event_type: str, data: Dict[str, Any]) -> None: """Each normalised event, before it is yielded."""
+    def unparsed_line(self) -> None: """Each line that was no JSON."""
+    def check(self) -> Optional[Dict[str, Any]]: """Once per CANCEL_POLL_SECONDS at most: None, or the evidence of a stall."""
+
+
+class _CancelPoll:
+    """The waits of one read, cut into intervals to ask for a cancel and the guard; ``ended`` once one ended the read."""
+
+    def __init__(self, adapter: "SubprocessAdapter", terminal_id: str, ask: Callable,
+                 guard: Optional[ReadGuard] = None) -> None:
+        self._adapter, self._terminal_id, self._ask, self._guard = adapter, terminal_id, ask, guard
+        self._due, self._warned, self.ended = 0.0, False, False
+        self._exit_seen, self._failed = False, set()
+        adapter.cancelled.pop(terminal_id, None)
+
+    def tell(self, method: str, *args: Any) -> Optional[Dict[str, Any]]:
+        """Call the guard, if there is one; a failure is logged once per method and is no evidence of a stall."""
+        if self._guard is None: return None
+        try:
+            answer = getattr(self._guard, method)(*args)
+            if method != "check" or answer is None: return None
+            if isinstance(answer, dict) and answer: return answer
+            raise TypeError("the answer is neither None nor evidence")
+        except Exception as exc:
+            if method not in self._failed:
+                logger.warning("read_events_with_timeout: guard %s() failed, the builder keeps running: %s", method, exc)
+            self._failed.add(method)
+
+    def _guard_ends(self, process: Any, evidence: Optional[Dict[str, Any]]) -> bool:
+        """True when the guarded read is over: a proven stall in silence, or a builder that exited one poll ago."""
+        silent = not select.select([process.stdout], [], [], 0)[0]
+        if process.poll() is not None:  # only a child can still hold the pipe: what the builder wrote was read since
+            self.ended, self._exit_seen = self._exit_seen, True
+        elif evidence and silent:
+            self._adapter.stalled[self._terminal_id], self.ended = evidence, True
+        if self.ended: self._adapter.stop(self._terminal_id)  # caches the returncode; signals only a running builder
+        return self.ended
+
+    def _asked(self) -> Optional[Dict[str, Any]]:
+        self._due = time.monotonic() + CANCEL_POLL_SECONDS
+        try:
+            return self._ask()
+        except Exception as exc:  # a request that cannot be trusted is no cancel: the builder keeps running
+            if not self._warned:
+                logger.warning("read_events_with_timeout: cancel request ignored: %s", exc)
+            self._warned = True
+
+    def wait(self, process: Any, seconds: float) -> bool:
+        """True with output to read; False when *seconds* passed since the call, or at once after a cancel."""
+        end = time.monotonic() + seconds
+        if not self._due: self.tell("started", process.pid)
+        while True:
+            due = time.monotonic() >= self._due
+            evidence = self.tell("check") if due and process.poll() is None else None
+            request = self._asked() if due else None  # after the check: a cancel that came during it wins
+            if request:
+                running = process.poll() is None  # exited: it keeps its outcome, output first, a held pipe just closes
+                if running or not select.select([process.stdout], [], [], 0)[0]:
+                    if running: self._adapter.cancelled[self._terminal_id] = request
+                    self._adapter.stop(self._terminal_id)  # its own flag, never the timeout flag
+                    self.ended = True
+                    return False
+            if due and self._guard is not None and self._guard_ends(process, evidence): return False
+            left = max(0.0, end - time.monotonic())
+            step = min(left, max(0.0, self._due - time.monotonic()))
+            if select.select([process.stdout], [], [], step)[0]: return True
+            if step >= left: return False
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """``float(os.environ[name])``, or ``default`` when it is unset or not a number."""
+    try:
+        return float(os.environ[name])
+    except (KeyError, ValueError):
+        return default
+
+
 def _reap_at_eof(process: "subprocess.Popen") -> Optional[int]:
     """The worker's returncode once its stdout reached EOF, None if it keeps running."""
     rc = process.poll()
@@ -347,10 +432,14 @@ def _child_env(
     inside the worker, and the project the worker's switch decisions are for: the one the env
     already carries (the outer launchers stamp the door's), else the one its ``VNX_STATE_DIR``
     names. This innermost launcher starts no resolver process of its own (``resolve=False``).
+
+    An inherited ``CLAUDE_ENV_FILE`` is dropped first: it is a script of the session that fired the
+    dispatch and would run before every command of the worker. Only the lane's own passes (OI-3506).
     """
     import provider_switch
 
     merged_env = os.environ.copy()
+    merged_env.pop("CLAUDE_ENV_FILE", None)
     if extra_env:
         merged_env.update({k: v for k, v in extra_env.items() if v is not None})
     if dispatch_id:
@@ -393,6 +482,8 @@ class SubprocessAdapter:
         # OI-2066: terminal_id -> total deadline (seconds) for a read that the
         # TOTAL deadline stopped; a chunk (stall) timeout alone never lands here
         self._deadline_exceeded: Dict[str, float] = {}
+        self.cancelled: Dict[str, Dict[str, Any]] = {}  # ADR-112: the request that stopped the read
+        self.stalled: Dict[str, Dict[str, Any]] = {}  # ADR-112: the evidence of the stall that stopped a guarded read
         # terminal_id -> final returncode captured by stop() or EOF (OI-1120)
         self._returncode_cache: Dict[str, int] = {}
         # terminal_id -> Path of the stderr logfile for the current dispatch
@@ -890,10 +981,8 @@ class SubprocessAdapter:
             self._returncode_cache[terminal_id] = rc
 
     def read_events_with_timeout(
-        self,
-        terminal_id: str,
-        chunk_timeout: float = 300.0,
-        total_deadline: float = 900.0,
+        self, terminal_id: str, chunk_timeout: float = 300.0, total_deadline: float = 900.0,
+        cancel_request: Optional[Callable[[], Optional[Dict[str, Any]]]] = None, guard: Optional[ReadGuard] = None,
     ) -> Iterator[StreamEvent]:
         """Like read_events() but with timeout protection.
 
@@ -902,30 +991,30 @@ class SubprocessAdapter:
         total_deadline: max total seconds for the entire read.
             Default 900s. Override with VNX_TOTAL_DEADLINE env var.
 
-        On timeout, the subprocess is killed via stop() and iteration ends.
+        On timeout, or once *cancel_request* answers a request (ADR-112), the subprocess is killed via stop() and iteration ends.
+        With a *guard* neither limit applies, only a cancel or a stall (``self.stalled``); without *cancel_request* it is a ValueError.
         """
-        try:
-            chunk_timeout = float(os.environ["VNX_CHUNK_TIMEOUT"])
-        except (KeyError, ValueError):
-            pass
-        try:
-            total_deadline = float(os.environ["VNX_TOTAL_DEADLINE"])
-        except (KeyError, ValueError):
-            pass
+        if guard is not None and not cancel_request:
+            raise ValueError("a guarded read has no time limit, so it needs a cancel_request (ADR-112 decision 10)")
+        chunk_timeout = _env_seconds("VNX_CHUNK_TIMEOUT", chunk_timeout)
+        total_deadline = _env_seconds("VNX_TOTAL_DEADLINE", total_deadline)
         # OI-903: the chunk (stall) timeout must scale with the total deadline so a
         # long deadline stays the binding constraint. Skipped when VNX_CHUNK_TIMEOUT
         # is set explicitly — env overrides retain top precedence.
-        if "VNX_CHUNK_TIMEOUT" not in os.environ:
+        if guard is not None:
+            chunk_timeout = total_deadline = math.inf
+        elif "VNX_CHUNK_TIMEOUT" not in os.environ:
             chunk_timeout = coerce_chunk_stall(chunk_timeout, total_deadline)
         # Clear any prior timeout flags for this terminal
         self._timed_out.discard(terminal_id)
-        self._deadline_exceeded.pop(terminal_id, None)
+        for ended_by in (self._deadline_exceeded, self.stalled): ended_by.pop(terminal_id, None)
         process = self._processes.get(terminal_id)
         if process is None or process.stdout is None:
             return
 
         start_time = time.time()
         fd = process.stdout.fileno()
+        poll = _CancelPoll(self, terminal_id, cancel_request, guard) if cancel_request else None
         line_buffer = b""  # accumulate bytes until a full line is available (OI-1123)
 
         while True:
@@ -937,7 +1026,8 @@ class SubprocessAdapter:
                 break
 
             remaining = min(chunk_timeout, total_deadline - elapsed)
-            ready, _, _ = select.select([fd], [], [], remaining)
+            ready = poll.wait(process, remaining) if poll else select.select([fd], [], [], remaining)[0]
+            if poll and poll.ended: break
 
             if not ready:
                 # OI-2066: a wait the deadline cut short ended AT the deadline.
@@ -978,6 +1068,7 @@ class SubprocessAdapter:
                         "subprocess_adapter: malformed NDJSON line for %s (skipped): %r",
                         terminal_id, line[:200],
                     )
+                    if poll: poll.tell("unparsed_line")
                     continue
 
                 # Extract session_id before normalization
@@ -1000,6 +1091,7 @@ class SubprocessAdapter:
                 for norm in normalized_events:
                     if es is not None:
                         es.append(terminal_id, norm, dispatch_id=dispatch_id)
+                    if poll: poll.tell("heard", norm["type"], norm.get("data", {}))
                     yield StreamEvent(
                         type=norm["type"],
                         data=norm.get("data", {}),

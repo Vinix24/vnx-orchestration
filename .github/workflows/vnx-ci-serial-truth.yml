@@ -21,7 +21,7 @@ name: VNX CI serial truth
 # (OI-2521, OI-2543). Dispatch it on main.
 #
 # It always runs the full sweep: no light/heavy classifier here. C4b: shard-shape
-# and shard-parity compare the four Profile A shards too; shared steps are anchors.
+# and shard-parity compare the eight Profile A shards too; shared steps are anchors.
 
 on:
   schedule:
@@ -41,10 +41,12 @@ jobs:
     name: Serial truth (full serial sweep)
     runs-on: ubuntu-24.04
     if: ${{ github.ref == 'refs/heads/main' }}
-    # On main the serial Profile A now runs 52, 52 and 54.8 minutes (03-11,
-    # runs 41635101067, 41644670004, 41676693958); the 55-minute timeout cut
-    # every stacked run at exactly 55 (OI-2523). 80 leaves room for that spread.
-    timeout-minutes: 80
+    # Measured on run 52290207168 (28-12, OI-3534): cut off at 80 minutes with 58%
+    # done at 10% per 15 minutes, so about 140 minutes for the whole suite; the
+    # JUnit test times of the parallel job add up to 124 minutes over 59027 tests.
+    # One process over the whole tree: a split would hide order-dependent failures.
+    # GitHub's own bound for a job is 360. The limit (OI-2523) stands here once.
+    timeout-minutes: &serial-limit 300
 
     steps:
       - name: Checkout
@@ -71,6 +73,40 @@ jobs:
           SERIAL_TRUTH_EVIDENCE: ${{ runner.temp }}/serial-truth-evidence
         run: bash "$GITHUB_WORKSPACE/scripts/ci/profile_a_run_phase.sh" full "$SERIAL_TRUTH_EVIDENCE"
 
+      # A round that comes near its limit says so before it is cut off. Never fails the job.
+      - name: Warn when the round is near its limit
+        id: limit_warning
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          LIMIT_MINUTES: *serial-limit
+          PHASES: full
+          EVIDENCE: ${{ runner.temp }}/serial-truth-evidence
+        run: &limit-warning |
+          set -uo pipefail
+          total=0
+          missing=""
+          for phase in $PHASES; do
+            # Only the plan's own "false" says that there is no serial phase to measure.
+            if [ "$phase" = serial ] && [ "${SERIAL_ACTIVE-}" = false ]; then continue; fi
+            v=""
+            if [ -f "$EVIDENCE/duration-$phase-s" ]; then v="$(cat "$EVIDENCE/duration-$phase-s")"; fi
+            if [[ "$v" =~ ^[0-9]{1,7}$ ]]; then total=$((total + 10#$v)); else missing="$missing $phase"; fi
+          done
+          file=.github/workflows/vnx-ci-serial-truth.yml
+          line=""
+          if [ "$total" -gt $((LIMIT_MINUTES * 45)) ]; then
+            line="$GITHUB_JOB: $((total / 60)) min of test time is above 75% of the limit of $LIMIT_MINUTES min; raise timeout-minutes in $file."
+          fi
+          if [ -n "$missing" ]; then
+            line="${line:+$line }$GITHUB_JOB: the duration is not there for:$missing (cut off or not run); limit $LIMIT_MINUTES min in $file."
+          fi
+          if [ -n "$line" ]; then
+            echo "::warning file=$file::$line"
+            echo "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+
       - name: Upload the serial truth evidence
         if: ${{ always() }}
         continue-on-error: true
@@ -87,7 +123,7 @@ jobs:
     name: Xdist shape (the two phases)
     runs-on: ubuntu-24.04
     if: ${{ github.ref == 'refs/heads/main' }}
-    timeout-minutes: 35
+    timeout-minutes: &shape-limit 70  # two times the longest measured round (33 min 39 s, 28-12)
 
     steps:
       - &xdist-checkout
@@ -137,6 +173,18 @@ jobs:
           VNX_DATA_DIR: ${{ steps.prelude.outputs.vnx-data-dir }}
           XDIST_TRUTH_EVIDENCE: ${{ runner.temp }}/xdist-truth-evidence
         run: bash "$GITHUB_WORKSPACE/scripts/ci/profile_a_run_phase.sh" parallel "$XDIST_TRUTH_EVIDENCE"
+
+      - name: Warn when the round is near its limit
+        id: limit_warning
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          LIMIT_MINUTES: *shape-limit
+          PHASES: serial parallel
+          SERIAL_ACTIVE: ${{ steps.plan.outputs.serial_active }}
+          EVIDENCE: ${{ runner.temp }}/xdist-truth-evidence
+        run: *limit-warning
 
       # The record check_xdist_parity.py reads for the profile and the suite
       # wall time, in the shape the removed shadow job wrote. Written with
@@ -204,13 +252,14 @@ jobs:
           overwrite: true
 
   # The shard jobs of vnx-ci.yml (&profile-a-shard-steps), same scripts; no light gate.
+  # Eight shards since decision 409; the check name keeps its first wording.
   shard-shape:
     name: Shard shape (the four Profile A shards)
     runs-on: ubuntu-24.04
     if: ${{ github.ref == 'refs/heads/main' }}
     timeout-minutes: 26
     permissions: {contents: read, actions: read}
-    strategy: {fail-fast: false, matrix: {k: [1, 2, 3, 4]}}
+    strategy: {fail-fast: false, matrix: {k: [1, 2, 3, 4, 5, 6, 7, 8]}}
     env:
       XDIST_PHASE: shard
 
@@ -248,7 +297,7 @@ jobs:
           XDIST_TRUTH_EVIDENCE: ${{ runner.temp }}/xdist-truth-evidence
         run: |
           set -euo pipefail
-          VNX_CI_SHARD="$SHARD_K/4" VNX_CI_SHARD_SOURCE="$RUNNER_TEMP/shard-source.json" \
+          VNX_CI_SHARD="$SHARD_K/8" VNX_CI_SHARD_SOURCE="$RUNNER_TEMP/shard-source.json" \
             bash "$GITHUB_WORKSPACE/scripts/ci/profile_a_pytest_args.sh" "$XDIST_TRUTH_EVIDENCE/args"
           if [ -f "$XDIST_TRUTH_EVIDENCE/args/serial.args" ]; then
             echo "serial_active=true" >> "$GITHUB_OUTPUT"
@@ -281,6 +330,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           overwrite: true
+
+  excluded-tests:
+    name: Excluded tests (nightly)
+    runs-on: ubuntu-24.04
+    if: ${{ github.ref == 'refs/heads/main' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - *xdist-checkout
+      - *xdist-prelude
+      - name: Check the ends of the exclusion list
+        run: python3 scripts/ci/check_test_exclusions.py .
+      - name: Run the excluded tests
+        if: ${{ !cancelled() }}
+        env:
+          VNX_HOME: ${{ steps.prelude.outputs.vnx-home }}
+          VNX_DATA_DIR: ${{ steps.prelude.outputs.vnx-data-dir }}
+        run: python3 scripts/ci/run_excluded_tests.py . --summary "$GITHUB_STEP_SUMMARY"
 
   parity:
     name: Serial truth vs xdist shape
@@ -359,7 +428,8 @@ jobs:
           case "${PARITY_SHAPE-two_phase}" in  # the job's shape; unset is the two-phase shape
             two_phase) candidate=(--candidate "$PARITY_WORK/candidate" --args-dir "$PARITY_WORK/args"
                                   --workspace-root "$GITHUB_WORKSPACE") ;;
-            shards) candidate=(--shard-dir "$S-1" --shard-dir "$S-2" --shard-dir "$S-3" --shard-dir "$S-4") ;;
+            shards) candidate=(--shard-dir "$S-1" --shard-dir "$S-2" --shard-dir "$S-3" --shard-dir "$S-4"
+                               --shard-dir "$S-5" --shard-dir "$S-6" --shard-dir "$S-7" --shard-dir "$S-8") ;;
             *) echo "PARITY_SHAPE=$PARITY_SHAPE is not two_phase or shards" >&2; exit 2 ;;
           esac
           python3 "$GITHUB_WORKSPACE/scripts/ci/check_xdist_parity.py" compare \
@@ -517,13 +587,33 @@ jobs:
           lines += ["", "The T0 turns this into an OI (plan ci-profile-a-xdist, D4)."]
           print("\n".join(lines))
           PY
-          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --label xdist-parity --state open \
-            --limit 1 --json number --jq '.[0].number // empty')"
+          title="xdist parity: the nightly serial truth found a difference"
+          label=(--label xdist-parity)
+          if ! gh label create xdist-parity --repo "$GITHUB_REPOSITORY" --force --color d93f0b \
+              --description "The nightly serial truth found a difference"; then
+            echo "::warning::could not create the label xdist-parity; a new issue goes without it"
+            label=()
+          fi
+          # By label, then by the fixed title: an issue made without the label is found too.
+          # A lookup that fails opens a new issue: a double one is better than a silent night.
+          if ! number="$(gh issue list --repo "$GITHUB_REPOSITORY" --label xdist-parity --state open \
+              --limit 1 --json number --jq '.[0].number // empty')"; then
+            echo "::warning::could not search the open issues by label"
+            number=""
+          fi
+          if [ -z "$number" ]; then
+            if ! number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
+                --limit 30 --json number,title | python3 -c 'import json, sys
+          print(next((i["number"] for i in json.load(sys.stdin) if i["title"] == sys.argv[1]), ""))' "$title")"; then
+              echo "::warning::could not search the open issues by title"
+              number=""
+            fi
+          fi
           if [ -n "$number" ]; then
             gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file "$BODY"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --label xdist-parity \
-              --title "xdist parity: the nightly serial truth found a difference" --body-file "$BODY"
+            gh issue create --repo "$GITHUB_REPOSITORY" ${label[@]+"${label[@]}"} \
+              --title "$title" --body-file "$BODY"
           fi
           exit 1
 
@@ -558,7 +648,7 @@ jobs:
       - *parity-selection
       - *parity-download-reference
 
-      - name: Download the four shards (candidate)  # a missing shard is invalid evidence
+      - name: Download the eight shards (candidate)  # a missing shard is invalid evidence
         id: download_candidate
         continue-on-error: true
         uses: actions/download-artifact@v4

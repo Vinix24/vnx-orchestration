@@ -41,7 +41,8 @@ The split between **declared** `phase` and **derived** `derived_status` is the
 core of drift control: the reconciler computes "this is done" independently of
 whether declared phase has caught up. Declared phase advances to `done` via two
 paths: the automated reconcile loop (`vnx objective reconcile --apply`, gh-verified,
-system actor) or an explicit human close (`vnx objective close --apply --approval-id`).
+system actor) or an explicit close command (`vnx objective close --apply --approval-id`;
+its actor `operator` is a fixed text, not proof of a person).
 
 ### Current — `live_work`, what is running right now
 
@@ -88,7 +89,7 @@ CI is measured for at most 8 rows (`PR_ROW_MEASURE_CAP`): PRs on a `dispatch/<id
 
 The section itself carries `available` and `reason`. When `gh pr list` for the open PRs fails, `available` is `false`, `reason` holds the return code and the first 120 characters of stderr, and `open_prs` stays an empty list so every reader keeps its type. A failed read of the merged PRs adds `merged_today_error` and leaves `available` alone. A builder that is missing or raises gives `available: false` with `reason: builder_failed: <exception type>`. One unmeasured row does not make the section unavailable. The section also carries `register_error`: null when the dispatch register was read (or the caller passed the events in), else `<ExceptionType>: <message>`, meaning `gates_passed` and `blocked_on` on the rows are unmeasured and not empty.
 
-`t0_index.json` (schema `t0_index/1.4`) shows `queue.open_prs` as `null`, not `0`, when the section is unavailable, plus a top-level `pr_queue_unavailable` holding the reason. The key is absent when the read succeeded. `PROJECT_STATUS.md` prints `Open PRs: unknown (<reason>)` for the `null`.
+`t0_index.json` (schema `t0_index/1.8`) shows `queue.open_prs` as `null`, not `0`, when the section is unavailable, plus a top-level `pr_queue_unavailable` holding the reason. The key is absent when the read succeeded. `PROJECT_STATUS.md` prints `Open PRs: unknown (<reason>)` for the `null`. The section `pr_chains` shows each `vnx pr-carry` chain that no longer runs; it leaves out a PR that is not open only when this list is available and holds fewer than 50 rows.
 
 ### Future — authored intent
 The roadmap is the tracks database: `vnx horizon` (alias `vnx objective`) adds,
@@ -182,7 +183,7 @@ automatically when wired into a cron or post-merge hook.
   tracks DB).
 - **Closure authority.** Declared phase advances to `done` via two paths: the
   automated reconcile loop (system actor, gh-verified evidence, `approval_id`
-  stamped `auto-reconcile-<run-id>`) or a human `objective close` (explicit
+  stamped `auto-reconcile-<run-id>`) or the command `objective close` (explicit
   `approval_id`). Both write to `track_phase_history`; neither can bypass the
   blocker-OI and dependency gates.
 
@@ -197,7 +198,7 @@ automatically when wired into a cron or post-merge hook.
 | PR merged | Auto (git) | — |
 | Merge detected / derived_status | Auto (reconciler) | advisory only |
 | Track closed — reconcile loop | Auto (`--apply`) | gh evidence + system `approval_id` |
-| Track closed — human gate | Manual | explicit operator `approval_id` |
+| Track closed — `objective close` | Manual | non-empty `approval_id`, not checked |
 
 ## Known gaps / roadmap
 

@@ -11,7 +11,7 @@ SHIPPED = ROOT / ".vnx" / "worker_permissions.yaml"
 RO = {"allowed_tools": ["Read"], "denied_tools": ["Edit", "Write", "MultiEdit"], "file_write_scope": ["reports/**"]}
 KINDS = [("allowed_tools", ["Read", "Edit", "Bash"], "Bash"), ("bash_allow_patterns", ["git*", "gh*"], "gh*"), ("mcp_servers", ["db"], "db"),
          ("denied_tools", [], "WebFetch"), ("bash_deny_patterns", ["x"], "rm -rf*"), ("file_write_scope", ["docs/**", "/etc/**"], "/etc/**"), ("file_write_scope", [], "")]
-MAIN = {"backend-developer": "5508e2aa6831", "code-reviewer": "806928c8d7c3", "deliberation-panelist": "50b056d63914", "frontend-developer": "0c8b31c37939",
+MAIN = {"backend-developer": "5508e2aa6831", "code-reviewer": "806928c8d7c3", "deliberation-panelist": "50b056d63914", "finding-verifier": "d70f2b8ff8a0", "frontend-developer": "0c8b31c37939",
         "plan-reviewer": "50b056d63914", "quality-engineer": "c39347a4c3b8", "research-analyst": "08efa6d6d32e", "security-engineer": "d5ffbfa1cb61", "system-architect": "97d9eb050000"}
 ROW = {**dict.fromkeys(pp.Widening._fields, "x"), "decision": "B-1"}
 BROKEN = ["", "[]", "\udcff", "[" * 99999, "chmod", "dir", "fifo", "link", '{"version": 1}'] + [json.dumps(d) for d in ({"version": 2, "exceptions": []}, {"version": True, "exceptions": []}, {"version": 1, "exceptions": {}},

@@ -178,6 +178,10 @@ the staging flow are authoritative in `docs/core/DISPATCH_RULES.md` §5 (lane se
 (provider strings), and §12 (autonomous staging flow). Dispatches go through the single-entry
 door (`vnx dispatch`); do not hand-roll lane scripts.
 
+### 4.3 Update the main checkout
+
+Use `vnx update-main`, not `git pull`. A review run reads code from the main checkout, and the drift guard in `scripts/gate_runner.py` discards a finished review when that checkout moved in between (`harness_lane_touched_main_checkout`). The command refuses off the default branch or with tracked changes, fetches, waits for the running reviews (`--timeout`, in seconds, default 1200) while new ones queue behind it, and then only fast-forwards. Exit 0 is updated or up to date, 1 refused, 3 the limit passed; on 1 and 3 nothing changed. `vnx update-main --check` exits 1 when a seat reads now. The lock is two files in the common git dir (`scripts/lib/main_checkout_lock.py`). A review that cannot take it logs a warning and runs with only the drift guard. Nothing stops a plain `git pull`.
+
 ## 5. Manager Block Quality Standard
 
 > Enforced summary: `docs/core/DISPATCH_RULES.md` §9. The full header list below is the
@@ -358,3 +362,5 @@ If a codex regate finds new blocking findings after the round-1 fix:
 3. Watch for recurring categories: when several PRs hit the same theme, dispatch one thematic refactor PR (CFX pattern).
 
 The 2026-04-28 → 04-30 chain showed codex iteration does not converge for many PR types. The fix was severity tightening (#324) plus accepting a round-2 OI defer.
+
+Repair a mistake as a class. When a review or an incident finds a fault, search the same pattern in the rest of the change and of the module before the round goes out, name the places in the assignment, and ask for one test that fails for each of them.

@@ -26,7 +26,8 @@ from atomic_io import atomic_write_text
 
 RECORD, LOCK = "sandbox_proof.ndjson", "sandbox_proof.lock"
 PROBE_TIMEOUT_S = 600  # the probe's wall-clock limit: it holds the lock at most this long
-REVOKE_LOCK_WAIT_S = PROBE_TIMEOUT_S + 60
+START_TIMEOUT_S = 30  # the free start before it, also under the lock
+REVOKE_LOCK_WAIT_S = START_TIMEOUT_S + PROBE_TIMEOUT_S + 60
 VERDICTS = ("pass", "fail", "unknown")
 CHANGED = {"claude_cli_version": "cli_version_changed", "platform": "platform_changed",
            "os_version": "os_version_changed", "boundary_digest": "boundary_digest_changed",
@@ -255,11 +256,12 @@ class _Writer:
         self._open[run_id] = recorded
         release()
 
-    def result(self, run_id: str, verdict: str, *, steps: dict, cost_usd: Optional[float]) -> None:
+    def result(self, run_id: str, verdict: str, *, steps: dict, cost_usd: Optional[float],
+               child_end: Optional[str] = None) -> None:
         if run_id not in self._open or verdict not in VERDICTS:
             raise ProofRefused(f"invalid_result: run_id={run_id!r} verdict={verdict!r}")
         self.append("result", verdict=verdict, run_id=run_id, steps=steps, cost_usd=cost_usd,
-                    **self._open.pop(run_id))
+                    **({} if child_end is None else {"child_end": child_end}), **self._open.pop(run_id))
 
 
 @contextmanager

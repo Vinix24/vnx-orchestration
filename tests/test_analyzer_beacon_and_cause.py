@@ -39,6 +39,12 @@ from provider_spawns.deepseek_harness_spawn import build_harness_argv, build_har
 NOTICE = "[claude-code:unrecognized_model] {\"model\":\"deepseek-flash\",\"query_source\":\"sdk\"}"
 
 
+@pytest.fixture(autouse=True)
+def _no_content_rule(monkeypatch):
+    """These tests are about the lanes; their sessions name no project, which the content rules refuse (test_analyzer_inhoudsgrens.py)."""
+    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a, **k: None)
+
+
 def _load_cli():
     spec = importlib.util.spec_from_file_location("analyzer_cli_r2", SCRIPTS / "conversation_analyzer.py")
     with patch.dict(os.environ, _import_env):
@@ -343,7 +349,7 @@ def test_restricted_deferral_with_claude_down_records_no_failure_cause(monkeypat
     stdout = json.dumps({"is_error": True, "result": "API Error: 402 Insufficient Balance"})
     monkeypatch.setattr(da_module.subprocess, "run", MagicMock(return_value=_fail_run(stdout)))
     analyzer = DeepAnalyzer()
-    assert analyzer._analyze_restricted("prompt") is None
+    assert analyzer._analyze_restricted("prompt", None, da_module.AccountChoice("no group")) is None
     assert analyzer.deep_failures == 0
     assert analyzer.deep_failure_causes == {}
     assert analyzer.deep_restricted_deferred == 1

@@ -1,6 +1,7 @@
 """What an item of a standing grant may be (ADR-116, decisions 2 and 8). Every folder and root is invented."""
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -56,6 +57,16 @@ def test_the_table_the_limits_the_list_and_the_action():
                           (MEASURE, [{"id": "a"}]), (PLAN, []), (PLAN, None), (PLAN, {"id": "a"}), (PLAN, ["id"]),
                           (PLAN, [None]), (None, [{"id": "a"}]), ("merge", [{"id": "a"}]), ([], [{"id": "a"}])):
         assert sgs.items_refusal(action, items) == "input_invalid", (action, items)
+
+
+def test_a_plan_task_is_never_a_word_that_the_door_takes_for_another_branch():
+    text = (Path(__file__).resolve().parents[1] / "scripts/commands/dispatch.sh").read_text()
+    body = text.split("\ncmd_dispatch() {", 1)[1].split("\n}", 1)[0]
+    assert set(re.findall(r'\$\{?1(?::-)?\}?"?\s*={1,2}\s*"?([\w-]+)', body)) == sgs.DOOR_WORDS
+    assert not re.search(r'\bcase\s+"?\$\{?1\b', body)  # a word in this form would not be read by the line above
+    for word in sgs.DOOR_WORDS:
+        assert sgs.items_refusal(PLAN, [{"id": "dlv-1"}, {"id": word}]) == "input_invalid"
+        assert sgs.items_refusal(PLAN, [{"id": word + "-1"}]) is None and sgs.items_refusal(MEASURE, [item("df", id=word)]) is None
 
 
 @pytest.fixture

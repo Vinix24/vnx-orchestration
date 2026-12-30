@@ -21,12 +21,12 @@ VNX_ROOT = TESTS_DIR.parent
 SCRIPTS_DIR = VNX_ROOT / "scripts"
 
 
-def _load_append_receipt():
+def _load_append_receipt(data_dir: Path):
     """Import append_receipt with a minimal stub environment."""
     env_patch = {
         "PROJECT_ROOT": str(VNX_ROOT),
-        "VNX_DATA_DIR": str(VNX_ROOT / ".vnx-data"),
-        "VNX_STATE_DIR": str(VNX_ROOT / ".vnx-data" / "state"),
+        "VNX_DATA_DIR": str(data_dir),
+        "VNX_STATE_DIR": str(data_dir / "state"),
         "VNX_HOME": str(VNX_ROOT),
     }
     mod_name = "append_receipt_testmodule"
@@ -46,8 +46,8 @@ def _load_append_receipt():
 
 
 @pytest.fixture(scope="module")
-def ar():
-    return _load_append_receipt()
+def ar(tmp_path_factory):
+    return _load_append_receipt(tmp_path_factory.mktemp("vnx-data"))
 
 
 def _make_receipt(event_type: str, status: str = "", gate: str = "", **extra) -> dict:

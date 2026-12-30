@@ -69,9 +69,9 @@ worker already delivered there), and at most one PR is ensured for
 
 Where git and gh run (OI-1846): a step that can run hooks or that resolves a
 repository from its cwd runs from the dispatch worktree when ``wt_path`` is
-known, never from the main checkout. That is ``git push`` (the main checkout
-brings the operator's pre-push hooks and venv, which timed the push out at 120 s
-in sales-copilot) and every ``gh`` call. The read-only lookups stay on
+known, never from the main checkout. That is ``git push`` and every ``gh`` call.
+The salvage commit and the push run no client hook (OI-3817, ``rescue_git``): the
+shared ``.git/hooks`` applies in every worktree. The read-only lookups stay on
 ``repo_root``: ``git ls-remote origin`` asks the remote, and ``git merge-base
 --is-ancestor`` reads the object store that every worktree of the repo shares,
 so both give the same answer from either directory and neither runs a hook.
@@ -105,6 +105,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from lane_publication import failed_push_state
+from publication_guard import push_read, push_refusal, record_push
+from rescue_git import rescue_argv
+
 logger = logging.getLogger(__name__)
 
 # append_receipt.py lives in scripts/, not scripts/lib — mirrors
@@ -127,6 +131,9 @@ class PrEnforcementResult:
         PR, but a cleanup step (the salvage push) stumbled. The outcome follows
         the work; ``warning`` says what stumbled and a ``pr_enforcement_warning``
         receipt has already been appended (OI-1846).
+    landed: what the push of THIS call did to the remote (ADR-119 decision 5): True it
+        landed, False it did not or none ran, None it broke off. ``pushed`` is also True
+        for work the worker had pushed itself.
     """
     applicable: bool
     ok: bool
@@ -135,6 +142,7 @@ class PrEnforcementResult:
     pushed: bool = False
     reason: Optional[str] = None
     warning: Optional[str] = None
+    landed: Optional[bool] = False
 
 
 def is_dispatch_branch_ref(base_ref: "Optional[str]") -> bool:
@@ -603,7 +611,7 @@ def _enforce_pr_exists_committed_or_pushed(
 ) -> PrEnforcementResult:
     """``enforce_pr_exists`` for a committed/pushed tree: push, containment, PR."""
     # committed or pushed are the two states with work that must reach a PR.
-    pushed = worktree_state == "pushed"
+    pushed, landed = worktree_state == "pushed", False
     if worktree_state == "committed":
         push_outcome = _push_branch(branch=branch, cwd=run_dir)
         if not push_outcome.ok:
@@ -617,8 +625,8 @@ def _enforce_pr_exists_committed_or_pushed(
                 receipts_file=receipts_file, kind="push_failed",
                 provider=provider, terminal=terminal,
             )
-            return PrEnforcementResult(applicable=True, ok=False, pushed=False, reason=reason)
-        pushed = True
+            return PrEnforcementResult(applicable=True, ok=False, reason=reason, landed=push_outcome.landed)
+        pushed = landed = True
 
     # ── OI-1113: containment check ──────────────────────────────────────────
     # After the branch is on origin (our push or the worker's own), verify the
@@ -640,7 +648,7 @@ def _enforce_pr_exists_committed_or_pushed(
                 provider=provider, terminal=terminal,
             )
             return PrEnforcementResult(
-                applicable=True, ok=False, pushed=pushed, reason=containment_reason,
+                applicable=True, ok=False, pushed=pushed, reason=containment_reason, landed=landed,
             )
 
     # ── OI-1115: skip auto-PR when the dispatch works on an existing branch ──
@@ -651,12 +659,12 @@ def _enforce_pr_exists_committed_or_pushed(
             dispatch_id, branch,
         )
         return PrEnforcementResult(
-            applicable=True, ok=True, pushed=pushed, pr_number=None, created=False,
+            applicable=True, ok=True, pushed=pushed, pr_number=None, created=False, landed=landed,
             reason="skip_pr=True — branch pushed, auto-PR suppressed (existing dispatch branch)",
         )
     return _enforce_pr_exists_open_pr(
         dispatch_id=dispatch_id, branch=branch, run_dir=run_dir, receipts_file=receipts_file,
-        pr_title=pr_title, pr_body=pr_body, pushed=pushed, provider=provider, terminal=terminal,
+        pr_title=pr_title, pr_body=pr_body, pushed=pushed, landed=landed, provider=provider, terminal=terminal,
     )
 
 
@@ -669,6 +677,7 @@ def _enforce_pr_exists_open_pr(
     pr_title: str,
     pr_body: str,
     pushed: bool,
+    landed: "Optional[bool]",
     provider: "Optional[str]",
     terminal: "Optional[str]",
 ) -> PrEnforcementResult:
@@ -683,11 +692,13 @@ def _enforce_pr_exists_open_pr(
     pr_number = result.get("pr_number")
     if pr_number is not None:
         return PrEnforcementResult(
-            applicable=True, ok=True, pushed=pushed,
+            applicable=True, ok=True, pushed=pushed, landed=landed,
             pr_number=pr_number, created=bool(result.get("created")),
         )
 
     reason = result.get("reason") or f"gh pr create failed for branch {branch!r}"
+    if reason.startswith("rate_limited"):
+        reason += f"; the push stands at commit {_get_remote_head(branch=branch, repo_root=run_dir) or 'unknown'}"
     logger.warning(
         "pr_enforcement: REJECTED dispatch=%s branch=%s — %s", dispatch_id, branch, reason,
     )
@@ -696,7 +707,7 @@ def _enforce_pr_exists_open_pr(
         kind="pr_failed",
         provider=provider, terminal=terminal,
     )
-    return PrEnforcementResult(applicable=True, ok=False, pushed=pushed, reason=reason)
+    return PrEnforcementResult(applicable=True, ok=False, pushed=pushed, reason=reason, landed=landed)
 
 
 def _enforce_pr_exists_for_work_ref(
@@ -804,8 +815,8 @@ def _handle_dirty_substantive(
     a **draft** PR with a title/body banner saying the same thing, so it can
     never be mistaken for a normal, ready-for-review delivery.
 
-    Push and PR run from *wt_path* (OI-1846), so the operator's pre-push hooks
-    in the main checkout do not run; *repo_root* only serves the read-only remote
+    Push and PR run from *wt_path* (OI-1846); the commit and the push run no
+    client hook (OI-3817). *repo_root* only serves the read-only remote
     lookups. When the SALVAGE push fails, that is a stumbling cleanup step and
     not automatically a lost delivery: if the worker's own commits are already
     on origin with a PR (``_verify_delivered_work``), the outcome follows that
@@ -819,14 +830,14 @@ def _handle_dirty_substantive(
     """
     reason = evidence
     committed = False
-    pushed = False
+    pushed = landed = False
     # The worker's own HEAD, taken BEFORE the salvage commit changes it: the
     # yardstick for "the worker's commits are already on origin".
     pre_salvage_head = _head_sha(wt_path)
 
     try:
         add_proc = subprocess.run(
-            ["git", "-C", str(wt_path), "add", "--", *tracked_paths, *untracked_paths],
+            rescue_argv(wt_path, "add", "--", *tracked_paths, *untracked_paths),
             capture_output=True, text=True, timeout=30,
         )
     except Exception as exc:  # noqa: BLE001 — degrade to unsalvaged, still loud
@@ -848,7 +859,7 @@ def _handle_dirty_substantive(
         )
         try:
             commit_proc = subprocess.run(
-                ["git", "-C", str(wt_path), "commit", "-m", commit_message],
+                rescue_argv(wt_path, "commit", "-m", commit_message),
                 capture_output=True, text=True, timeout=30,
             )
             committed = commit_proc.returncode == 0
@@ -859,7 +870,7 @@ def _handle_dirty_substantive(
 
     if committed:
         push_outcome = _push_branch(branch=branch, cwd=wt_path)
-        pushed = push_outcome.ok
+        pushed, landed = push_outcome.ok, push_outcome.landed
         if not pushed:
             reason = f"{evidence}; salvage committed locally but push failed: {push_outcome.reason}"
             delivery = _verify_delivered_work(
@@ -870,7 +881,7 @@ def _handle_dirty_substantive(
             if delivery.ok:
                 return _delivered_despite_failed_salvage(
                     dispatch_id=dispatch_id, branch=branch, receipts_file=receipts_file,
-                    salvage_reason=reason, delivery=delivery,
+                    salvage_reason=reason, delivery=delivery, landed=landed,
                     tracked_paths=tracked_paths, untracked_paths=untracked_paths,
                     provider=provider, terminal=terminal, wt_path=wt_path,
                 )
@@ -879,7 +890,7 @@ def _handle_dirty_substantive(
         dispatch_id=dispatch_id, branch=branch, wt_path=wt_path, receipts_file=receipts_file,
         tracked_paths=tracked_paths, untracked_paths=untracked_paths, evidence=evidence,
         pr_title=pr_title, pr_body=pr_body, skip_pr=skip_pr, pushed=pushed, reason=reason,
-        provider=provider, terminal=terminal,
+        provider=provider, terminal=terminal, landed=landed,
     )
 
 
@@ -896,6 +907,7 @@ def _handle_dirty_substantive_outcome(
     pr_body: str,
     skip_pr: bool,
     pushed: bool,
+    landed: "Optional[bool]",
     reason: str,
     provider: "Optional[str]",
     terminal: "Optional[str]",
@@ -948,7 +960,7 @@ def _handle_dirty_substantive_outcome(
         },
     )
     return PrEnforcementResult(
-        applicable=True, ok=False, pushed=pushed, pr_number=pr_number, reason=reason,
+        applicable=True, ok=False, pushed=pushed, pr_number=pr_number, reason=reason, landed=landed,
     )
 
 
@@ -1056,6 +1068,7 @@ def _delivered_despite_failed_salvage(
     receipts_file: "str | Path",
     salvage_reason: str,
     delivery: _Delivery,
+    landed: "Optional[bool]",
     tracked_paths: "tuple[str, ...]",
     untracked_paths: "tuple[str, ...]",
     provider: "Optional[str]" = None,
@@ -1092,7 +1105,7 @@ def _delivered_despite_failed_salvage(
         },
     )
     return PrEnforcementResult(
-        applicable=True, ok=True, pushed=True,
+        applicable=True, ok=True, pushed=True, landed=landed,
         pr_number=delivery.pr_number, created=delivery.created,
         reason="worker's work already on origin with a PR; salvage push failed (warning)",
         warning=warning,
@@ -1117,6 +1130,7 @@ def _worktree_kept_fields(wt_path: "Path | str", pushed: bool) -> dict:
 class _PushOutcome:
     ok: bool
     reason: "Optional[str]" = None
+    landed: "Optional[bool]" = None  # True landed, False proven that it did not, None unknown
 
 
 SALVAGE_PUSH_TIMEOUT_KEY = "VNX_SALVAGE_PUSH_TIMEOUT_S"
@@ -1202,43 +1216,43 @@ def _is_detached_head(cwd: Path) -> bool:
 def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     """Push *branch* (``dispatch/<id>``) to origin. Never raises.
 
-    Runs ``git push -u origin <branch>`` from *cwd*: the dispatch worktree when
-    the caller knows it (OI-1846, so the operator's pre-push hooks in the main
-    checkout do not run), the main checkout otherwise. The branch already
+    Pushes the commit that was read, to the address that was read, with no client hook (OI-3817) from
+    *cwd*: the dispatch worktree when the caller knows it (OI-1846), the main
+    checkout otherwise. The branch already
     exists locally (the worker committed to it); this is the step the worker
     skipped. A failed push returns ok=False with the git stderr as the reason —
     the caller records a corrective receipt, so a committed-but-not-pushed
     dispatch never silently resolves as 'done'.
     """
     push_timeout = _salvage_push_timeout_s()
-    # OI-2716: a detached HEAD has nothing to track and ``push origin HEAD`` is
-    # not a full refname, so it pushes with an explicit refspec and no -u.
-    push_argv = (
-        ["git", "-C", str(cwd), "push", "origin", f"HEAD:refs/heads/{branch}"]
-        if _is_detached_head(cwd)
-        else ["git", "-C", str(cwd), "push", "-u", "origin", branch]
-    )
+    # OI-2716: in a detached HEAD the commits are on HEAD, not on the branch.
+    refused, detail, push_args = push_refusal(cwd, branch, source="HEAD" if _is_detached_head(cwd) else branch)
+    if refused:
+        return _PushOutcome(ok=False, reason=f"git push refused, {refused}: {detail}", landed=False)
     try:
-        proc = subprocess.run(
-            push_argv, capture_output=True, text=True, timeout=push_timeout,
-        )
+        proc = push_read(cwd, push_args, timeout=push_timeout)
     except subprocess.TimeoutExpired:
         return _PushOutcome(
             ok=False,
             reason=(
                 f"git push origin {branch} timed out after {push_timeout}s "
-                f"({SALVAGE_PUSH_TIMEOUT_KEY}; a slow pre-push hook needs a higher value)"
+                f"({SALVAGE_PUSH_TIMEOUT_KEY}; a slow push needs a higher value)"
             ),
+            landed=failed_push_state("", started=True),
         )
     except Exception as exc:  # noqa: BLE001 — a push error must never crash the lane
-        return _PushOutcome(ok=False, reason=f"git push raised: {exc}")
+        # Only an exec that was refused proves that git never ran; e.g. a decode error comes after the push.
+        started = not isinstance(exc, (FileNotFoundError, PermissionError))
+        return _PushOutcome(ok=False, reason=f"git push raised: {exc}", landed=failed_push_state("", started=started))
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         return _PushOutcome(
             ok=False,
             reason=f"git push origin {branch} failed (rc={proc.returncode}): {stderr}",
+            landed=failed_push_state(stderr, started=True),
         )
-    return _PushOutcome(ok=True)
+    record_push(cwd, push_args)
+    return _PushOutcome(ok=True, landed=True)
 
 
 def _record_corrective_receipt(
@@ -1267,7 +1281,7 @@ def _record_corrective_receipt(
         "status": "failed",
         "autopr_rejected": True,
         "autopr_reason": reason,
-        "autopr_kind": kind,
+        "autopr_kind": "rate_limited" if kind == "pr_failed" and reason.startswith("rate_limited") else kind,
         # OI-1415: the canonical failure_reason field (receipt_schema.py /
         # failure_classification.py, read generically by e.g.
         # dispatch_outcome_classifier._classify_receipts) — same text as

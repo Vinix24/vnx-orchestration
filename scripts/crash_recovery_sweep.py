@@ -37,7 +37,12 @@ _LIB = _HERE / "lib"
 sys.path[:] = [p for p in sys.path if os.path.realpath(p or '.') != os.path.realpath(_LIB)]
 sys.path.insert(0, str(_LIB))
 
-from crash_recovery_sweep import DEFAULT_MAX_ORPHANS, sweep  # noqa: E402
+# Not a plain import: imported under its own name, this wrapper would find itself (OI-3097).
+from lib_module import load_lib_module  # noqa: E402
+
+_lib = load_lib_module("crash_recovery_sweep")
+DEFAULT_MAX_ORPHANS = _lib.DEFAULT_MAX_ORPHANS
+sweep = _lib.sweep
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 
 
