@@ -601,7 +601,7 @@ class ReportParser:
                     metadata['terminal'] = _track_to_terminal[track_match.group(1)]
 
     def _metadata_apply_defaults(self, metadata: Dict[str, Any]) -> None:
-        """extract_metadata step 8: defaults, one-line scalars and the terminal-to-track map."""
+        """extract_metadata step 8: defaults and one-line scalars."""
         _clean_scalar = self._clean_scalar
         # Ensure required fields have defaults
         metadata.setdefault('terminal', 'unknown')
@@ -616,12 +616,6 @@ class ReportParser:
         metadata['gate'] = _clean_scalar(metadata.get('gate', 'unknown'), default='unknown')
         metadata['task_id'] = _clean_scalar(metadata.get('task_id', 'unknown'), default='unknown')
         metadata['dispatch_id'] = _clean_scalar(metadata.get('dispatch_id', 'unknown'), default='unknown')
-
-        # Map Terminal to track for receipt compatibility
-        if 'terminal' in metadata:
-            terminal = metadata['terminal']
-            track_map = {'T1': 'A', 'T2': 'B', 'T3': 'C'}
-            metadata['track'] = track_map.get(terminal, terminal)
 
     def extract_recommendations(self, content: str) -> Dict[str, List[str]]:
         """Extract recommendations and next steps"""
@@ -901,7 +895,6 @@ class ReportParser:
             'role': self._resolve_receipt_role(metadata),
             'timestamp': _work_ts,
             'terminal': metadata.get('terminal', 'unknown'),
-            'track': metadata.get('track'),  # Include track field for terminal routing
             'type': metadata.get('type', 'UNKNOWN'),
             'gate': metadata.get('gate', 'unknown'),
             'status': _receipt_status,

@@ -37,7 +37,7 @@ CASES = {
     "empty": ("", None, [
         ("terminal", "unknown"), ("gate", "unknown"), ("status", "unknown"),
         ("confidence", 0.5), ("task_id", "unknown"), ("dispatch_id", "unknown"),
-        ("type", "UNKNOWN"), ("title", "No title"), ("track", "unknown"),
+        ("type", "UNKNOWN"), ("title", "No title"),
     ]),
     "frontmatter_body_wins": (
         "---\nmodel: kimi-k3\nprovider: kimi\nrole: unknown\n  nested: x\n#c: y\n"
@@ -46,7 +46,7 @@ CASES = {
             ("model", "sonnet"), ("provider", "kimi"), ("task_id", "fm-task"),
             ("status", "success"), ("type", "REPORT"), ("title", "Frontmatter case"),
             ("terminal", "unknown"), ("gate", "unknown"), ("confidence", 0.5),
-            ("dispatch_id", "unknown"), ("track", "unknown"),
+            ("dispatch_id", "unknown"),
         ]),
     "frontmatter_prose_model_rejected": (
         "---\nmodel: the model field names, the provider\nprovider: claude\n---\nbody\n",
@@ -54,7 +54,6 @@ CASES = {
             ("provider", "claude"), ("terminal", "unknown"), ("gate", "unknown"),
             ("status", "unknown"), ("confidence", 0.5), ("task_id", "unknown"),
             ("dispatch_id", "unknown"), ("type", "UNKNOWN"), ("title", "No title"),
-            ("track", "unknown"),
         ]),
     "bold_header_fields": (
         "# Implementation: Bold fields\n**Terminal**: T2 (Track B)\n**Gate**: gate_x\n"
@@ -63,7 +62,6 @@ CASES = {
             ("terminal", "T2"), ("gate", "gate_x"), ("confidence", 0.5),
             ("task_id", "task-9"), ("dispatch_id", "20261114-bold"), ("model", "opus"),
             ("type", "IMPLEMENTATION"), ("title", "Bold fields"), ("status", "unknown"),
-            ("track", "B"),
         ]),
     "midfile_model_provider": (
         "# Report: Mid\n" + _PAD + "the **Model**: field names the provider in prose\n"
@@ -71,7 +69,7 @@ CASES = {
             ("model", "deepseek-v4-pro"), ("provider", "deepseek"), ("type", "REPORT"),
             ("title", "Mid"), ("terminal", "unknown"), ("gate", "unknown"),
             ("status", "unknown"), ("confidence", 0.5), ("task_id", "unknown"),
-            ("dispatch_id", "unknown"), ("track", "unknown"),
+            ("dispatch_id", "unknown"),
         ]),
     "plain_text_identity": (
         "Model: `sonnet`\nProvider: claude\nDispatch-id: plain-777\nSession: sess_42\n",
@@ -79,7 +77,7 @@ CASES = {
             ("provider", "claude"), ("dispatch_id", "plain-777"), ("session_id", "sess_42"),
             ("terminal", "unknown"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("type", "UNKNOWN"),
-            ("title", "No title"), ("track", "unknown"),
+            ("title", "No title"),
         ]),
     "plain_text_unknown_model": (
         # The plain-text fallback skips unknown-like values, but the identity
@@ -87,7 +85,7 @@ CASES = {
         "Model: unknown\nProvider: none\n", None, [
             ("model", "unknown"), ("provider", "none"), ("terminal", "unknown"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("dispatch_id", "unknown"),
-            ("type", "UNKNOWN"), ("title", "No title"), ("track", "unknown"),
+            ("type", "UNKNOWN"), ("title", "No title"),
         ]),
     "yaml_block": (
         "**Model**: opus\n```yaml\ndispatch_id: yaml-123\nmodel: sonnet\nStatus: done\n"
@@ -95,14 +93,14 @@ CASES = {
             ("model", "opus"), ("session", "abc-def"), ("dispatch_id", "yaml-123"),
             ("status", "done"), ("session_id", "abc-def"), ("terminal", "unknown"),
             ("gate", "unknown"), ("confidence", 0.5), ("task_id", "unknown"),
-            ("type", "UNKNOWN"), ("title", "No title"), ("track", "unknown"),
+            ("type", "UNKNOWN"), ("title", "No title"),
         ]),
     "yaml_model_fills_absent": (
         "```yaml\nmodel: opus\nprovider: claude\n```\n", None, [
             ("model", "opus"), ("provider", "claude"), ("terminal", "unknown"),
             ("gate", "unknown"), ("status", "unknown"), ("confidence", 0.5),
             ("task_id", "unknown"), ("dispatch_id", "unknown"), ("type", "UNKNOWN"),
-            ("title", "No title"), ("track", "unknown"),
+            ("title", "No title"),
         ]),
     "table_dispatch_id": (
         "| Field | Value |\n|---|---|\n| **Dispatch-ID** | 20260218-151417-tbl |\n"
@@ -110,7 +108,7 @@ CASES = {
             ("owner", "Track C lead"), ("dispatch_id", "20260218-151417-tbl"),
             ("terminal", "T3"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("type", "UNKNOWN"),
-            ("title", "No title"), ("track", "C"),
+            ("title", "No title"),
         ]),
     "identity_block_at_tail_and_cleaning": (
         "# Report: Tail\n" + _PAD * 3 + "\n**Dispatch-ID:** **tail-555**\n"
@@ -118,7 +116,6 @@ CASES = {
             ("dispatch_id", "tail-555"), ("model", "opus"), ("type", "REPORT"),
             ("title", "Tail"), ("terminal", "unknown"), ("gate", "unknown"),
             ("status", "unknown"), ("confidence", 0.5), ("task_id", "unknown"),
-            ("track", "unknown"),
         ]),
     "unknown_dispatch_id_filename_fallback": (
         "**Dispatch-ID**: unknown\n**Confidence**: 0.85\n",
@@ -126,45 +123,42 @@ CASES = {
             ("confidence", 0.85), ("dispatch_id", "20260527-132804-B-pip-repackage"),
             ("terminal", "T2"), ("gate", "unknown"), ("status", "unknown"),
             ("task_id", "unknown"), ("type", "UNKNOWN"), ("title", "No title"),
-            ("track", "B"),
         ]),
     "filename_unknown_stays_unknown": (
         "body\n", "unknown.md", [
             ("terminal", "unknown"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("dispatch_id", "unknown"),
-            ("type", "UNKNOWN"), ("title", "No title"), ("track", "unknown"),
+            ("type", "UNKNOWN"), ("title", "No title"),
         ]),
     "terminal_from_value_and_manager": (
         "**Author**: T-MANAGER\n**Status**: line one\n", None, [
             ("author", "T-MANAGER"), ("status", "line one"), ("terminal", "T-MANAGER"),
             ("gate", "unknown"), ("confidence", 0.5), ("task_id", "unknown"),
             ("dispatch_id", "unknown"), ("type", "UNKNOWN"), ("title", "No title"),
-            ("track", "T-MANAGER"),
         ]),
     "terminal_last_resort_scan_inline_code": (
         "`**Owner**: T3` and `**Lead**: Track A`\n", None, [
             ("terminal", "T3"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("dispatch_id", "unknown"),
-            ("type", "UNKNOWN"), ("title", "No title"), ("track", "C"),
+            ("type", "UNKNOWN"), ("title", "No title"),
         ]),
     "terminal_last_resort_track_letter": (
         "`**Lead**: Track A`\n", None, [
             ("terminal", "T1"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("dispatch_id", "unknown"),
-            ("type", "UNKNOWN"), ("title", "No title"), ("track", "A"),
+            ("type", "UNKNOWN"), ("title", "No title"),
         ]),
     "explicit_terminal_track_value": (
         "**Terminal**: Track B\n**Terminal2**: x\n", None, [
             ("terminal", "T2"), ("terminal2", "x"), ("gate", "unknown"),
             ("status", "unknown"), ("confidence", 0.5), ("task_id", "unknown"),
             ("dispatch_id", "unknown"), ("type", "UNKNOWN"), ("title", "No title"),
-            ("track", "B"),
         ]),
     "explicit_terminal_other_value": (
         "**Terminal**: worker-7\n", None, [
             ("terminal", "worker-7"), ("gate", "unknown"), ("status", "unknown"),
             ("confidence", 0.5), ("task_id", "unknown"), ("dispatch_id", "unknown"),
-            ("type", "UNKNOWN"), ("title", "No title"), ("track", "worker-7"),
+            ("type", "UNKNOWN"), ("title", "No title"),
         ]),
 }
 

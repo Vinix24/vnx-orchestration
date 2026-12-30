@@ -129,7 +129,7 @@ def test_library_sites(store, site):
         with sqlite3.connect(state / "runtime_coordination.db") as conn:
             conn.execute("UPDATE tracks SET project_id='other', goal_state='OTHER-GOAL'")
     if site == "replay_context_assembler":
-        call = lambda: mod._track_goal_section({"track": "T-NOW"}, state)
+        call = lambda: mod._track_goal_section({"track_id": "T-NOW"}, state)
     else:
         mod.init_schema(state)
         with sqlite3.connect(state / "runtime_coordination.db") as conn:

@@ -62,6 +62,15 @@ def _track(value: Any, absent: str) -> str:
     return NO_TRACK_PREFIX + NOT_RECORDED
 
 
+def horizon_track(line: Any) -> str:
+    """The horizon track id a ledger line names in ``track_id``, or "" when it names none.
+
+    The field ``track`` of an old line is a lane letter made from its terminal, so it is never read.
+    """
+    text = _text(line.get("track_id")) if isinstance(line, Mapping) else ""
+    return text if _is_id(text) else ""
+
+
 def _parent(value: Any, absent: str) -> str:
     """A dispatch id or ``none`` as it is; *absent* when there is none; malformed is ``unknown``, never ``none``."""
     if _absent(value):
