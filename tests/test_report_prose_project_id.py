@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 import test_report_to_receipt_converter as converter_tests
@@ -163,7 +165,8 @@ def test_prose_behind_project_id_keeps_the_role_of_the_dispatch(state_dir, tmp_p
 def test_a_quarantine_in_the_same_second_as_a_retry_keeps_the_alarm(
     state_dir, v3, tmp_path, monkeypatch
 ):
-    now = _pin_clock(monkeypatch)["epoch"]  # every scan below is in this one second
+    clock, now = _pin_clock(monkeypatch), float(int(time.time()))
+    clock["epoch"] = now  # every scan below is in this one second, inside the real alarm window
     _insert_row(state_dir, metadata='{"lifecycle_mode": "v3"}')
     monkeypatch.setenv("VNX_PROJECT_ID", "proj-beta")
     _report(tmp_path)
