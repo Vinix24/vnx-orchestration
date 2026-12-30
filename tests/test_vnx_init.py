@@ -11,6 +11,7 @@ import argparse
 import os
 import plistlib
 import sqlite3
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -896,16 +897,63 @@ class TestNewProjectIdentity:
         migrate = machine.vnx(root, "migrate", "--project-dir", str(root))
         assert migrate.returncode == 0, migrate.stdout + migrate.stderr
 
-    def test_project_with_its_own_data_dir_does_not_move(self, machine):
+    def test_project_with_a_database_in_its_data_dir_does_not_move(self, machine):
         root = machine.project("p-own")
-        (root / ".vnx-data").mkdir()
-        (root / ".vnx-data" / "kept.txt").write_text("kept")
+        subprocess.run(["git", "-C", str(root), "remote", "add", "origin",
+                        "https://example.invalid/acme/p-own.git"], check=True, env=machine.env)
+        local = root / ".vnx-data"
+        first = machine.vnx(root, "init", VNX_DATA_DIR=str(local), VNX_DATA_DIR_EXPLICIT="1")
+        assert first.returncode == 0, first.stdout + first.stderr
+        (local / ".vnx-project-id").unlink()  # a database and no data marker
         init = machine.vnx(root, "init")
         assert init.returncode == 0, init.stdout + init.stderr
         assert not (root / ".vnx-project-id").exists()
         assert not (machine.home / ".vnx-data").exists()
-        assert (root / ".vnx-data" / "kept.txt").read_text() == "kept"
         assert (root / ".vnx-data" / "mode.json").is_file()
+
+    @pytest.mark.parametrize("leftover", ["mode.json", "state/cli_invocations.ndjson"])
+    def test_data_dir_without_a_store_is_a_new_project(self, machine, leftover):
+        root = machine.project("p-left")
+        old = root / ".vnx-data" / leftover
+        old.parent.mkdir(parents=True)
+        old.write_text('{"mode": "operator"}\n')
+        init = machine.vnx(root, "init")
+        assert init.returncode == 0, init.stdout + init.stderr
+        (machine.base / "task.md").write_text("# Task\n\nSay what this project holds.\n")
+        stage = machine.vnx(root, "dispatch", "stage", "--instruction",
+                            str(machine.base / "task.md"), "--dispatch-id", "first-one",
+                            "--role", "backend-developer", "--slot", "T1")
+        assert stage.returncode == 0, stage.stdout + stage.stderr
+        assert (root / ".vnx-project-id").read_text() == "p-left\n"
+        assert [p.name for p in (machine.home / ".vnx-data").iterdir()] == ["p-left"]
+        assert (machine.home / ".vnx-data/p-left/dispatches/pending/first-one").is_dir()
+        assert old.read_text().startswith('{"mode": "operator"}\n')  # the CLI log appends
+
+    @pytest.mark.parametrize("folder, stored",
+                             [("p-folder", False), ("p-folder", True), ("p-remote", True)])
+    def test_git_remote_names_the_store(self, machine, folder, stored):
+        root = machine.project(folder)
+        subprocess.run(["git", "-C", str(root), "remote", "add", "origin",
+                        "https://example.invalid/acme/p-remote.git"], check=True, env=machine.env)
+        if stored:
+            (machine.home / ".vnx-data" / "p-remote").mkdir(parents=True)
+        init = machine.vnx(root, "init")
+        assert init.returncode == 0, init.stdout + init.stderr
+        assert "from the git remote: store" in init.stdout
+        assert (root / ".vnx-project-id").read_text() == "p-remote\n"
+        assert [p.name for p in (machine.home / ".vnx-data").iterdir()] == ["p-remote"]
+
+    def test_fabric_inside_the_project_writes_mode_in_its_store(self, machine):
+        root = machine.project("p-embed")
+        for part in ("bin", "scripts", "vnx_cli", "schemas", "templates", "configs", "skills", "hooks"):
+            shutil.copytree(REPO / part, root / ".vnx" / part,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        elsewhere = machine.project("p-elsewhere")  # as CI: run from another project
+        (elsewhere / ".vnx-project-id").write_text("p-elsewhere\n")
+        init = subprocess.run([str(root / ".vnx/bin/vnx"), "init"], cwd=elsewhere,
+                              env=machine.env, capture_output=True, text=True, timeout=300)
+        assert init.returncode == 0, init.stdout + init.stderr
+        assert (machine.home / ".vnx-data" / "p-embed" / "mode.json").is_file()
 
     def test_second_folder_with_the_same_name_is_refused(self, machine):
         first = machine.project("one", "p-same")
