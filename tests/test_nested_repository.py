@@ -16,15 +16,12 @@ import builder_sampler  # noqa: E402
 import dispatch_envelope as de  # noqa: E402
 import lane_reproduction  # noqa: E402
 import phantom_guard  # noqa: E402
-import report_extraction  # noqa: E402
 import tmux_worktree  # noqa: E402
 import worktree_inventory  # noqa: E402
 import worktree_lane_files  # noqa: E402
 import worktree_removal_guard  # noqa: E402
 import worktree_salvage  # noqa: E402
-from append_receipt_internals import git_provenance  # noqa: E402
 from nested_repository import find_nested_repository  # noqa: E402
-from provider_spawns import kimi_spawn  # noqa: E402
 
 DID = "nested-probe"
 
@@ -72,11 +69,8 @@ ENTRY_POINTS = {
     "lane_files_unsaved": lambda t: worktree_lane_files._unsaved(t.wt, ["f"], t.repo),
     "salvage_status": lambda t: worktree_salvage._status_entries(t.wt),
     "salvage_patches": lambda t: worktree_salvage._patch_bodies(t.wt, t.head, [], []),
-    "kimi_changes": lambda t: kimi_spawn._worktree_has_changes(t.wt, base_ref="main"),
     "phantom_diff": lambda t: phantom_guard.compute_worktree_diff(t.wt, base_ref="main"),
     "reproduction_count": lambda t: lane_reproduction._dropped_paths(t.wt, t.head),
-    "git_provenance": lambda t: git_provenance._build_git_provenance(t.wt),
-    "report_extraction": lambda t: report_extraction.extract_git_provenance(t.wt),
 }
 
 
