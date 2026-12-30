@@ -1,15 +1,13 @@
-"""OI-3840: prose about a project id in a report is not the dispatch's project.
-
-Start lines come from the real ``dispatch_start.begin``; the fixtures and the
-ledger helpers are those of ``test_k8b_report_writers``.
-"""
+"""OI-3840: prose about a project id in a report is not the dispatch's project."""
 
 from __future__ import annotations
 
 import pytest
 
+import test_report_to_receipt_converter as converter_tests
+from test_kact_rejection_alarm_time import _pin_clock, _seed_history, _stamp_at
 from test_k8b_report_writers import (  # noqa: F401 — fixtures are used by name
-    DISPATCH, PROJECT, _begin, _branch, _deadletter_index, _door_start_time,
+    DISPATCH, PROJECT, ROLE, _begin, _lines, _branch, _deadletter_index, _door_start_time,
     _first_refusal_entry, _hermetic_append, _insert_row, _ledger, _of_type,
     _report_text, _seed_aged_history, _tenant, clock, rtc, spec_file, state_dir, v3,
 )
@@ -32,9 +30,10 @@ def _scan(tmp_path, state_dir):
     return rtc.scan_and_convert([tmp_path / "reports"], state_dir=state_dir)
 
 
-def _status(state_dir):
+def _health(state_dir):
     path = state_dir.parent / "health" / "report_to_receipt_converter.json"
-    return rtc.json.loads(path.read_text(encoding="utf-8"))["status"]
+    beacon = rtc.json.loads(path.read_text(encoding="utf-8"))
+    return beacon["status"], beacon["details"]["recent_rejected_count"]
 
 
 def _ingested_projects(state_dir):
@@ -50,9 +49,7 @@ def test_the_report_is_booked_once_under_its_own_project(
 ):
     _begin(state_dir, spec_file)
     _report(tmp_path, body_value=value)
-
     stats = _scan(tmp_path, state_dir)
-
     assert (stats.new_count, stats.error_count) == (1, 0)
     assert _ingested_projects(state_dir) == [PROJECT]
 
@@ -77,7 +74,6 @@ def test_a_foreign_id_in_the_report_ends_after_a_day(
     entry = _first_refusal_entry(state_dir, report)
     assert "project_mismatch" in entry["reason"]
     _seed_aged_history(state_dir, entry, hours_ago=observed / 3600)
-
     assert rtc._convert_one_detailed(report, receipts_file=str(_ledger(state_dir)))[1] == outcome
     assert report.is_file() is (outcome == "error")
     assert [line.split(" ")[2] for line in _deadletter_index(state_dir)] == (
@@ -85,17 +81,22 @@ def test_a_foreign_id_in_the_report_ends_after_a_day(
     assert _ingested_projects(state_dir) == []
 
 
-def test_a_foreign_id_from_the_environment_is_never_dead_lettered(
-    state_dir, v3, tmp_path, monkeypatch
+@pytest.mark.parametrize("code, env, named, ledger", [
+    ("project_mismatch", "proj-beta", None, ""),  # the environment's tenant, not the report's
+    ("ledger_unreadable", PROJECT, PROJECT, f'{{"dispatch_id": "{DISPATCH}"\n{{}}\n'),
+])
+def test_a_refusal_that_can_still_change_is_never_dead_lettered(
+    state_dir, v3, tmp_path, monkeypatch, code, env, named, ledger
 ):
     _insert_row(state_dir, metadata='{"lifecycle_mode": "v3"}')  # no start line names a tenant
-    monkeypatch.setenv("VNX_PROJECT_ID", "proj-beta")
-    report = _report(tmp_path)
+    monkeypatch.setenv("VNX_PROJECT_ID", env)
+    _ledger(state_dir).write_text(ledger, encoding="utf-8")
+    report = _report(tmp_path, frontmatter=named)
     entry = _first_refusal_entry(state_dir, report)
-    assert "project_mismatch" in entry["reason"]
+    assert code in entry["reason"]
     _seed_aged_history(state_dir, entry, hours_ago=7 * 24)
-
-    assert rtc._convert_one_detailed(report, receipts_file=str(_ledger(state_dir)))[1] == "error"
+    stats = _scan(tmp_path, state_dir)
+    assert (stats.error_count, stats.rejected_count) == (1, 0)
     assert report.is_file()
     assert _deadletter_index(state_dir) == []
 
@@ -103,14 +104,12 @@ def test_a_foreign_id_from_the_environment_is_never_dead_lettered(
 def test_a_report_refused_before_because_of_prose_is_taken_in_by_the_next_scan(
     state_dir, spec_file, v3, clock, tmp_path
 ):
-    """A refused report gets no watermark, so the next scan reads the same bytes
-    again; the history the old refusal left does not block it."""
+    """A refused report gets no watermark: the next scan reads it again, history or not."""
     _begin(state_dir, spec_file)
     _report(tmp_path, body_value=_PROSE)
     _seed_aged_history(state_dir, {
         "dispatch_id": DISPATCH, "file": f"{DISPATCH}.md", "kind": "lifecycle_refusal",
         "reason": "ledger lifecycle project_mismatch: seeded"})
-
     assert _scan(tmp_path, state_dir).new_count == 1
     assert _ingested_projects(state_dir) == [PROJECT]
 
@@ -122,11 +121,10 @@ def test_health_is_ok_on_the_scan_after_the_last_refusal_is_gone(
     _report(tmp_path, body_value="proj-beta")
     for _ in range(2):
         assert _scan(tmp_path, state_dir).error_count == 1
-        assert _status(state_dir) == "fail"
-
+        assert _health(state_dir) == ("fail", 1)
     _report(tmp_path)  # the line that was refused is gone
     assert _scan(tmp_path, state_dir).new_count == 1
-    assert _status(state_dir) == "ok"
+    assert _health(state_dir) == ("ok", 0)
 
 
 def test_a_dead_lettered_refusal_keeps_health_at_fail_on_the_next_scan(
@@ -137,8 +135,44 @@ def test_a_dead_lettered_refusal_keeps_health_at_fail_on_the_next_scan(
     _scan(tmp_path, state_dir)
     entries = rtc._load_prior_rejected_history(state_dir)
     _seed_aged_history(state_dir, entries[0], hours_ago=_DAY / 3600)
-
     assert _scan(tmp_path, state_dir).rejected_count == 1
     _scan(tmp_path, state_dir)
+    assert _health(state_dir) == ("fail", 1)
 
-    assert _status(state_dir) == "fail"
+
+@pytest.mark.parametrize("value", ["`proj-beta`", "**proj-beta**", "'proj-beta'", '"proj-beta"'])
+def test_a_marked_up_foreign_id_is_not_taken_for_prose(
+    state_dir, spec_file, v3, clock, tmp_path, value
+):
+    _begin(state_dir, spec_file)
+    _report(tmp_path, body_value=value)
+    stats = _scan(tmp_path, state_dir)
+    assert (stats.new_count, stats.error_count) == (0, 1)
+
+
+def test_prose_behind_project_id_keeps_the_role_of_the_dispatch(state_dir, tmp_path):
+    converter_tests.TestIdentityPropagation()._make_metadata_db(
+        state_dir, [(DISPATCH, PROJECT, "debugger")])
+    report = _report(tmp_path, body_value=_PROSE)
+    report.write_text(report.read_text(encoding="utf-8").replace(f"role: {ROLE}\n", ""),
+                      encoding="utf-8")
+    assert _scan(tmp_path, state_dir).new_count == 1
+    assert [line["role"] for line in _lines(state_dir)] == ["debugger"]
+
+
+def test_a_quarantine_in_the_same_second_as_a_retry_keeps_the_alarm(
+    state_dir, v3, tmp_path, monkeypatch
+):
+    now = _pin_clock(monkeypatch)["epoch"]  # every scan below is in this one second
+    _insert_row(state_dir, metadata='{"lifecycle_mode": "v3"}')
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj-beta")
+    _report(tmp_path)
+    _scan(tmp_path, state_dir)
+    [entry] = rtc._load_prior_rejected_history(state_dir)
+    _seed_history(state_dir, [{**entry, "alarm_seconds": 25 * 3600,
+                               "rejected_at": _stamp_at(now - 3600)}])
+    assert _scan(tmp_path, state_dir).error_count == 1  # the environment's tenant: retried
+    _report(tmp_path, frontmatter="proj-beta")  # now the report names it: final
+    assert _scan(tmp_path, state_dir).rejected_count == 1
+    _scan(tmp_path, state_dir)
+    assert _health(state_dir) == ("fail", 1)

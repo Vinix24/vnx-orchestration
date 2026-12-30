@@ -49,6 +49,10 @@ def reports_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def clock(monkeypatch):
+    return _pin_clock(monkeypatch)
+
+
+def _pin_clock(monkeypatch) -> dict:
     """Pin ``datetime.now`` (stamps) and ``time.time`` (the deadline)."""
     state = {"epoch": _BASE}  # whole seconds: stamps and deadline agree
     real = rtc.datetime
@@ -81,15 +85,18 @@ def _history_dispatch(state_dir: Path, dispatch_id: str) -> dict:
 
 
 def _refuse_once(reports_dir: Path, state_dir: Path, did: str, *, attempt: int = 3,
-                 start_project_id: str = _TENANT) -> tuple:
+                 start_project_id: str | None = _TENANT,
+                 report_project_id: str | None = _TENANT) -> tuple:
     """Start a v3 dispatch, write its report, take the first sighting."""
-    (state_dir / "t0_receipts.ndjson").write_text(
+    if start_project_id:  # None: the caller's database row holds the mode
+        (state_dir / "t0_receipts.ndjson").write_text(
         json.dumps({"timestamp": "2026-06-01T10:00:00Z", "event_type": "dispatch_started",
                     "dispatch_id": did, "project_id": start_project_id, "attempt": 1,
                     "lifecycle_mode": "v3"}) + "\n", encoding="utf-8")
     report = reports_dir / f"{did}.md"
     report.write_text(
-        f"---\ndispatch_id: {did}\nproject_id: {_TENANT}\nprovider: claude\n"
+        f"---\ndispatch_id: {did}\n"
+        + (f"project_id: {report_project_id}\n" if report_project_id else "") + "provider: claude\n"
         f"model: claude-sonnet-4-6\nattempt: {attempt}\n---\n\n"
         "## Summary\n\nImplemented the feature per dispatch specification. "
         "All tests pass and coverage is at target.\n\n"
@@ -169,11 +176,19 @@ def test_a_legacy_entry_starts_at_zero(reports_dir: Path, state_dir: Path, clock
     assert _history_dispatch(state_dir, did).get("alarm_seconds") == 3600
 
 
-def test_a_transient_code_is_never_dead_lettered(reports_dir: Path, state_dir: Path, clock):
-    """Unchanged: project_mismatch hinges on resolve_project_id(), not on alarm."""
+def test_a_transient_code_is_never_dead_lettered(
+    reports_dir: Path, state_dir: Path, clock, monkeypatch
+):
+    """project_mismatch against the environment's tenant is transient, whatever the alarm."""
+    from test_k8b_report_writers import _init_store, _insert_row
+
     did = "20260601-tenant"
+    _init_store(state_dir)
+    _insert_row(state_dir, dispatch_id=did, project_id="proj-elsewhere",
+                metadata='{"lifecycle_mode": "v3"}')
+    monkeypatch.setenv("VNX_PROJECT_ID", _TENANT)
     report, ours = _refuse_once(reports_dir, state_dir, did, attempt=1,
-                                start_project_id="proj-elsewhere")
+                                start_project_id=None, report_project_id=None)
     assert ours["reason"].startswith("ledger lifecycle project_mismatch: ")
     _seed_history(state_dir, [{**ours, "alarm_seconds": 48 * 3600,
                                "first_rejected_at": _stamp_at(clock["epoch"] - 48 * 3600),
