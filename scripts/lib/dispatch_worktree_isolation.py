@@ -41,7 +41,6 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
-
 from rescue_git import rescue_argv
 
 log = logging.getLogger(__name__)
