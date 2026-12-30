@@ -93,30 +93,28 @@ def test_a_merge_of_main_is_scanned_for_its_own_lines_only(env, own, expected):
     assert scan(env, git(env["wt"], "rev-parse", "HEAD"))[1] == expected
 
 
-def assert_fallback(env, sha, url, why):
-    """The old ``base..sha`` range: the signed commit is scanned again and the detail says why."""
+def assert_refused_range(env, sha, url, why):
+    """All three readers refuse a range that cannot be proven, and name the cause."""
     pushed, secrets = scan(env, sha, url)
-    note = f"published_range_fallback: {why}"
-    assert pushed[0] is None and note in pushed[1], pushed
-    assert secrets[0] == "secret_in_publication", secrets
-    assert "commit_message: pem_block" in secrets[1] and note in secrets[1]
+    assert pushed[0] == "pushed_range_unknown" and why in pushed[1], pushed
+    assert secrets[0] == "secret_scan_failed" and why in secrets[1], secrets
+    with pytest.raises(lp._ScanRefused, match=why):
+        lp._changed_paths(env["wt"], env["base"], sha, url)
 
 
-def test_an_unreachable_remote_keeps_the_old_range(env):
-    sha = built_on_signed_main(env)
-    assert_fallback(env, sha, str(env["tmp"] / "gone.git"), "ls_remote_failed")
+def test_an_unreachable_remote_refuses(env):
+    assert_refused_range(env, built_on_signed_main(env), str(env["tmp"] / "gone.git"), "ls_remote_failed")
 
 
-def test_an_option_like_remote_url_keeps_the_old_range(env):
-    sha = built_on_signed_main(env)
-    assert_fallback(env, sha, "--upload-pack=x", "remote_url_unresolved")
+def test_an_option_like_remote_url_refuses(env):
+    assert_refused_range(env, built_on_signed_main(env), "--upload-pack=x", "remote_url_unresolved")
 
 
-def test_a_remote_without_main_keeps_the_old_range(env):
+def test_a_remote_without_main_refuses(env):
     sha = built_on_signed_main(env)
     empty = env["tmp"] / "empty.git"
     git(env["tmp"], "init", "--bare", "-q", str(empty))
-    assert_fallback(env, sha, str(empty), "ls_remote_no_main")
+    assert_refused_range(env, sha, str(empty), "ls_remote_no_main")
 
 
 def test_a_branch_whose_name_only_ends_in_main_is_not_main(env):
@@ -124,27 +122,115 @@ def test_a_branch_whose_name_only_ends_in_main_is_not_main(env):
     other = env["tmp"] / "other.git"
     git(env["tmp"], "init", "--bare", "-q", str(other))
     git(env["repo"], "push", "-q", str(other), f"{sha}:refs/x/refs/heads/main")
-    assert_fallback(env, sha, str(other), "ls_remote_no_main")
+    assert_refused_range(env, sha, str(other), "ls_remote_no_main")
 
 
-def test_a_main_object_the_store_does_not_hold_keeps_the_old_range(env):
+def test_a_hanging_remote_refuses(env, monkeypatch):
     sha = built_on_signed_main(env)
+    monkeypatch.setenv("GIT_SSH_COMMAND", "sleep 2 #")
+    monkeypatch.setattr(lp, "LS_REMOTE_TIMEOUT_S", 0.2)
+    assert_refused_range(env, sha, "ssh://host.invalid/r.git", "ls_remote_timeout")
+
+
+def move_remote(env, branch="main"):
+    """Move *branch* on the origin from a clone, so the lane's object store does not hold the new commit."""
     clone = env["tmp"] / "clone"
     git(env["tmp"], "clone", "-q", str(env["origin"]), str(clone))
     git(clone, "-c", "user.name=u", "-c", "user.email=u@example.com", "commit", "-q",
         "--allow-empty", "-m", "elsewhere")
-    git(clone, "push", "-q", "origin", "HEAD:main")
-    assert_fallback(env, sha, str(env["origin"]), "main_object_missing")
+    git(clone, "push", "-q", "origin", f"HEAD:{branch}")
 
 
-def test_a_hanging_remote_keeps_the_old_range(env, monkeypatch):
-    sha = built_on_signed_main(env)
-    monkeypatch.setenv("GIT_SSH_COMMAND", "sleep 2 #")
-    monkeypatch.setattr(lp, "LS_REMOTE_TIMEOUT_S", 0.2, raising=False)
-    assert_fallback(env, sha, "ssh://host.invalid/r.git", "ls_remote_timeout")
+def assert_published(env):
+    out = published(env)
+    assert out.ok and out.detail == "", out
+
+
+def test_a_main_that_moved_on_is_fetched(env):
+    built_on_signed_main(env)
+    move_remote(env)
+    assert_published(env)
+
+
+def test_a_remote_with_only_master_is_read_through_head(env):
+    git(env["origin"], "branch", "-m", "main", "master")
+    git(env["origin"], "symbolic-ref", "HEAD", "refs/heads/master")
+    move_remote(env, "master")
+    assert_published(env)
+
+
+def commit_base(env, files):
+    """Commit *files* in the worktree, make that commit the dispatch base, and build on it."""
+    commit_files(env, files)
+    env["base"] = git(env["wt"], "rev-parse", "HEAD")
+    commit_files(env, {"later.txt": "clean work\n"})
+    return git(env["wt"], "rev-parse", "HEAD")
+
+
+def nothing_pushed(env):
+    return git(env["repo"], "ls-remote", str(env["origin"]), f"refs/heads/{REF}") == ""
+
+
+def test_a_base_the_remote_does_not_hold_is_read_too(env, monkeypatch):
+    monkeypatch.setenv("VNX_PUBLICATION_NAME_CHECK", "refuse")
+    monkeypatch.setenv("VNX_PUBLICATION_FORBIDDEN_PATHS", "private/notes/")
+    sha = commit_base(env, {"private/notes/k.txt": f"{BEGIN}\nabc\n{END}\n"})
+    url = str(env["origin"])
+    assert scan(env, sha)[1] == ("secret_in_publication", "private/notes/k.txt: pem_block")
+    assert lp._find_published_names(env["wt"], env["base"], sha, "t", "b", REF, url)[0] == \
+        "forbidden_path_in_publication"
+    assert not published(env).ok and nothing_pushed(env)
+
+
+def test_no_common_history_refuses_even_clean_commits(env):
+    other = env["tmp"] / "other.git"
+    git(env["tmp"], "init", "--bare", "-q", "-b", "main", str(other))
+    git(env["repo"], "checkout", "-q", "--orphan", "unrelated")
+    git(env["repo"], "commit", "-qm", "unrelated")
+    git(env["repo"], "push", "-q", str(other), "HEAD:main")
+    with patch("lane_publication.ensure_pr", side_effect=ok_pr):
+        out = publish(env, remote_url=str(other))
+    assert out.reason == "pushed_range_unknown" and out.detail == "no_common_history", out
+    assert git(env["repo"], "ls-remote", str(other), f"refs/heads/{REF}") == ""
+
+
+def test_a_stacked_base_on_another_branch_publishes(env):
+    commit_base(env, {"first.txt": "predecessor\n"})
+    git(env["wt"], "push", "-q", "origin", f"{env['base']}:refs/heads/predecessor")
+    assert_published(env)
+
+
+def test_a_stacked_base_that_was_squashed_into_main_publishes(env):
+    commit_base(env, {"first.txt": "predecessor\n"})
+    squash = git(env["wt"], "commit-tree", f"{env['base']}^{{tree}}", "-p", f"{env['base']}^", "-m", "squash")
+    git(env["wt"], "push", "-q", "origin", f"{squash}:refs/heads/main")
+    assert_published(env)
+
+
+@pytest.mark.parametrize("failures,ok", [(1, True), (2, False)])
+def test_ls_remote_gets_one_more_try(env, monkeypatch, failures, ok):
+    real, left = subprocess.run, [failures]
+
+    def run(cmd, *args, **kwargs):
+        if "ls-remote" in cmd and "--symref" in cmd and left[0]:
+            left[0] -= 1
+            return subprocess.CompletedProcess(cmd, 128, "", "")
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(lp.subprocess, "run", run)
+    out = published(env)
+    assert out.ok is ok and nothing_pushed(env) is not ok, out
+    assert ok or (out.reason == "pushed_range_unknown" and "ls_remote_failed" in out.detail), out
+
+
+def test_an_ancestor_question_that_fails_refuses(env):
+    sha, missing = built_on_signed_main(env), "1" * 40
+    reason, detail = lp.find_published_secrets(env["wt"], missing, sha, "t", "b", REF, str(env["origin"]))
+    assert (reason, detail) == ("secret_scan_failed", "ancestry_unknown")
 
 
 def test_a_successful_publication_names_the_fallback(env):
+    git(env["origin"], "update-ref", "refs/heads/keep", env["base"])
     git(env["origin"], "update-ref", "-d", "refs/heads/main")
     out = published(env)
     assert out.ok and "published_range_fallback: ls_remote_no_main" in out.detail, out
@@ -174,5 +260,5 @@ def test_a_push_that_lands_elsewhere_exempts_nothing(env, monkeypatch, config, w
     (env["tmp"] / ".gitconfig").write_text(config.format(first=env["origin"], second=second))
     monkeypatch.setenv("HOME", str(env["tmp"]))  # the trusted bare drops GIT_CONFIG_GLOBAL
     out = published(env)
-    assert out.reason == "secret_in_publication" and "k.txt: pem_block" in out.detail and why in out.detail, out
+    assert out.reason == "pushed_range_unknown" and out.detail == why, out
     assert git(second, "for-each-ref") == ""
