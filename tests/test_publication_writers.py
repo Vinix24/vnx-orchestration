@@ -57,8 +57,6 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", run), monkeypatch.setattr(fcr, "_api_request", api)
     monkeypatch.setattr(shutil, "which", lambda name, *a, **k: name), monkeypatch.delenv("GH_REPO", raising=False)
     monkeypatch.setattr(fcr, "_installation_token_with_freshness", lambda **_kw: ("t", True))
-    if cached := getattr(sys.modules.get("publication_names"), "_says_private", None):
-        cached.cache_clear()
     said.asked = lambda: sum("--hostname" in call for call in said.calls)
     said.on_github = lambda: (git(repo, "remote", "set-url", "origin", "https://github.com/acme/tool.git"), monkeypatch.chdir(repo))
     said.refs = lambda: set(git(bare, "for-each-ref", "--format=%(refname:lstrip=2)").split())
@@ -290,14 +288,21 @@ def test_a_check_keeps_its_conclusion_and_loses_only_its_text(box, conclusion):
     assert [run["output"]["summary"] for run in sent] == ["fine"] * 2 + [
         f"The summary is withheld: {reason}." for reason in (FOUND, FOUND, SECRET, SECRET)]
 
-@pytest.mark.parametrize("case, asked, posted", [("public", 1, 0), ("private", 1, 2), ("off", 0, 2), ("no list", 0, 2)])
-def test_the_visibility_is_asked_once_and_only_when_it_decides(box, monkeypatch, case, asked, posted):
+@pytest.mark.parametrize("case, asked, posted", [("public", 2, 0), ("private", 2, 2), ("off", 0, 2), ("no list", 0, 2)])
+def test_the_visibility_is_asked_once_per_publication_and_only_when_it_decides(box, monkeypatch, case, asked, posted):
     box.private = "true" if case == "private" else "false"
     monkeypatch.setenv("VNX_PUBLICATION_NAME_CHECK", "off") if case == "off" else None
     box.names.unlink() if case == "no list" else None
     for text in (f"one {NAME}", f"two {NAME}"):
         gate_recorder.close_pr(7, text, repo="acme/tool")
     assert (box.asked(), sum("--comment" in call for call in box.calls)) == (asked, posted)
+
+def test_a_repository_that_became_public_is_read_again(box):
+    box.private = "true"
+    gate_recorder.close_pr(7, f"one {NAME}", repo="acme/tool")
+    box.private = "false"
+    gate_recorder.close_pr(7, f"two {NAME}", repo="acme/tool")
+    assert [call[-1] for call in box.calls if "--comment" in call] == [f"one {NAME}"]
 
 WRITES = re.compile(r"""["']git["'], [^_]*["']push["']|rescue_argv\([^,]+, ["']push["']|["']push["'], ["'](?:-u["'], ["']origin|--no-verify|origin)|["'](?:--method|-X)["']"""
                     r"""|["'](?:pr|issue|release|run|workflow)["'], ["'](?:create|comment|close|merge|edit|ready|review|reopen|rerun|run)["']"""
