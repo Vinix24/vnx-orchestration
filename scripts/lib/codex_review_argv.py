@@ -156,6 +156,12 @@ def _listable(path: str) -> bool:
     return True
 
 
+def sandbox_command(argv: Sequence[str], command: Sequence[str]) -> list[str]:
+    """``command`` under ``codex sandbox`` with the ``-c`` options of ``argv``; no model call."""
+    config = [part for flag, value in zip(argv, argv[1:]) if flag == "-c" for part in (flag, value)]
+    return [argv[0], "sandbox", *config, "--", *command]
+
+
 def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]] = None) -> None:
     """Call right before each start, with its cwd and env. Without a profile there is nothing to prove.
     Else one ``codex sandbox`` run, no model: the cwd lists and no denied root does, or ``ReadDenyUnavailable``."""
@@ -167,9 +173,8 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
     if not roots:
         return _prove_with_canary(argv, cwd, env)
     here = os.path.realpath(cwd or Path.cwd())
-    config = [part for flag, value in zip(argv, argv[1:]) if flag == "-c" for part in (flag, value)]
     try:
-        done = subprocess.run([argv[0], "sandbox", *config, "--", "/bin/sh", "-c", _CHECK, "check", here, *roots],
+        done = subprocess.run(sandbox_command(argv, ["/bin/sh", "-c", _CHECK, "check", here, *roots]),
                               cwd=here, env=env, timeout=_CHECK_TIMEOUT, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # a held pipe outlives the timeout
     except subprocess.TimeoutExpired:
