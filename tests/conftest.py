@@ -1101,15 +1101,6 @@ def _stub_review_risk_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.fixture(autouse=True)
-def _publication_notice_is_given() -> None:
-    """It is printed once per process, so without this it lands in the output of whichever test comes first."""
-    import contextlib, io
-    with contextlib.suppress(ImportError), contextlib.redirect_stderr(io.StringIO()):
-        import publication_names
-        publication_names._notice_absent()
-
-
 @pytest.fixture()
 def attributed_forge_target(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

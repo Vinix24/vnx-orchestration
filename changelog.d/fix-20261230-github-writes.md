@@ -1,1 +1,1 @@
-- Every push and every PR text, PR comment and check summary that VNX sends to GitHub is read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`); a refused rescue keeps its worktree (ADR-100).
+- Every push that VNX sends to GitHub is read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`); a refused rescue keeps its worktree (ADR-100).

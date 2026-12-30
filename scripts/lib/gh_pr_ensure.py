@@ -54,10 +54,6 @@ def find_open_pr(branch: str, repo_root: Path, *, timeout: int = 20, clock: Call
         raise GhRefused() from exc
 
 
-class PublicationRefused(Exception):
-    """A text of the pull request may not be published; the message is the reason code."""
-
-
 def create_pr(
     branch: str,
     repo_root: Path,
@@ -70,16 +66,10 @@ def create_pr(
 ) -> Optional[int]:
     """Create a GitHub PR for *branch*; return the PR number, or None on failure.
 
-    Raises PublicationRefused before any call when a text holds a secret or a private name.
     Raises GhRefused for a rate limit; `gh` unavailability / auth / network errors are reported via the
     None return, not propagated — a transient GitHub outage must not crash a
     dispatch lane.
     """
-    from publication_guard import origin_push_url, text_refusal  # here: lane_publication imports this module
-    refused, _detail = text_refusal(
-        (("pr_title", title), ("pr_body", body), ("branch_name", branch)), origin_push_url(repo_root))
-    if refused:
-        raise PublicationRefused(refused)
     cmd = ["gh", "pr", "create", "--title", title, "--body", body, "--head", branch]
     if draft:
         cmd.append("--draft")
@@ -127,17 +117,13 @@ def ensure_pr(
     Returns {"pr_number": int|None, "created": bool, "reason": str|None}.
     "reason" is populated only when pr_number is None (a genuine failure).
     It starts with ``rate_limited`` or ``failed`` when GitHub gave no answer; after such a lookup no PR is created.
-    It is the reason code of ``publication_guard`` when a text of the PR may not be published.
     """
     wait = LimitWait(f"pull request of {branch}", clock=clock, sleep=sleep)
     pr_number, refused = wait.run(lambda: find_open_pr(branch, repo_root, clock=clock))
     if pr_number is not None or refused:
         return {"pr_number": pr_number, "created": False, "reason": refused}
 
-    try:
-        pr_number, refused = wait.run(lambda: create_pr(branch, repo_root, title=title, body=body, draft=draft, clock=clock))
-    except PublicationRefused as exc:
-        return {"pr_number": None, "created": False, "reason": str(exc)}
+    pr_number, refused = wait.run(lambda: create_pr(branch, repo_root, title=title, body=body, draft=draft, clock=clock))
     if pr_number is not None:
         return {"pr_number": pr_number, "created": True, "reason": None}
 

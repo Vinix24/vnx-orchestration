@@ -1,11 +1,11 @@
-"""The reading of ``lane_publication`` for every other push and text that VNX sends to GitHub (ADR-100 A2).
+"""The reading of ``lane_publication`` for every other push that VNX sends to GitHub (ADR-100 A2).
 
-Both functions give ``(reason, detail)``, ``(None, "")`` when it may go, and never raise: an exception refuses.
-No detail and no log line holds a name, a domain, a secret, a path or the text itself.
+``push_refusal`` gives ``(reason, detail)``, ``(None, "")`` when it may go, and never raises: an exception refuses.
+No detail and no log line holds a name, a domain, a secret or a path.
 """
 import logging
 from pathlib import Path
-from typing import Callable, Iterable, Optional, Tuple, Union
+from typing import Callable, Optional, Tuple, Union
 
 import lane_publication as lane
 import publication_names
@@ -75,15 +75,3 @@ def _checked(what: str, verdict: Callable[[], Verdict]) -> Verdict:
 def push_refusal(wt_path: Union[Path, str], ref: str, *, source: str = "HEAD") -> Verdict:
     """Why the push of *source* to *ref* on ``origin`` may not go. A caller that pushes a branch by name gives that name."""
     return _checked("push", lambda: _push_verdict(Path(wt_path), ref, source))
-
-
-def text_refusal(texts: Iterable[Tuple[str, str]], push_url: Callable[[], str]) -> Verdict:
-    """Why these ``(place, text)`` pairs may not go to the repository of *push_url*; a place is a fixed word of the caller."""
-    def verdict() -> Verdict:
-        pairs = [(place, text, None) for place, text in texts]
-        # long_value masks and names no refusal (ADR-076 decision 9): the review-cap marker line would always hit it
-        if hits := [f"{place}: {name}" for place, text, _ in pairs
-                    for name in lane._hit_names(text, None) if name != "long_value"]:
-            return SECRET, "; ".join(hits)
-        return publication_names.refusal(pairs, lambda: publication_names.is_private(push_url))
-    return _checked("text", verdict)
