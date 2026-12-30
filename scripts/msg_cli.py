@@ -182,9 +182,11 @@ def _release(args, now) -> int:
     return _out(args, {"unknown": list(unknown)}, "released" + "".join(f"\nunknown now: {i}" for i in unknown))
 
 
-def _agent_turns(now) -> int:
-    """The round over the agent sessions (ADR-121). A failure is one masked line, after the text of the messages."""
+def _step(name: str, now) -> int:
+    """The agent turns (ADR-121) or the standstill alarm. A failure is one masked line, after the text of the messages."""
     try:
+        if name == "standstill":
+            return _module("standstill_alarm").run(am.msg_dir(), now=now)
         turns = _module("agent_turn_sweep")
         if turns.enabled():
             turns.run(_module("agent_turns").turns_dir(), now=now)
@@ -194,7 +196,7 @@ def _agent_turns(now) -> int:
             shown = " ".join(_module("secret_patterns").mask(f"{type(exc).__name__}: {exc}").split())
         except Exception:  # vnx-silent-except: the text is not shown; the line and the exit code stay
             shown = "not shown"
-        logging.getLogger(__name__).error("agent turns not read: %s", shown)
+        logging.getLogger(__name__).error("%s not read: %s", name, shown)
         return 1
 
 
@@ -202,9 +204,9 @@ def _sweep(args, now) -> int:
     try:
         code = _sweep_messages(args, now)
     except Exception:
-        _agent_turns(now)
+        _step("agent turns", now), _step("standstill", now)
         raise  # the exit code and the text of the messages stay as they are
-    return _agent_turns(now) or code
+    return max(_step("agent turns", now), _step("standstill", now)) or code
 
 
 def _sweep_messages(args, now) -> int:

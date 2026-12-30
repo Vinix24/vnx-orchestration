@@ -19,8 +19,8 @@ import agent_turns as at
 import content_class as cc
 import secret_patterns
 from ndjson_io import NdjsonCorruptionError
-from operator_queue import read_inbox_summary, state_dir_for
-from session_state_freshness import T0_STATE_STALE_AFTER_HOURS
+from operator_queue import read_inbox_summary
+from session_state_freshness import read_live_work
 
 SHOWN_ORIGINS = ("typed", "unknown")
 STALE_AFTER, CUT, WAIT_S = timedelta(minutes=15), 120, 5
@@ -141,26 +141,6 @@ def _printed(entry: tuple, cut: int = None) -> str:
     return _screen(entry[0], cut) if entry[1] is None else f"    | {entry[1]}"
 
 
-def _live_work(project: str, now: datetime) -> tuple:
-    try:
-        index = json.loads((state_dir_for(project) / "t0_index.json").read_bytes())
-        if not str(index["schema"]).startswith("t0_index/1."):
-            return None, "live_work_unreadable"
-        if now - _when(index["timestamp"]) > timedelta(hours=T0_STATE_STALE_AFTER_HOURS):
-            return None, "live_work_stale"
-        if "live_work" not in index:
-            return None, "live_work_absent"
-        work = index["live_work"]
-        counts = [work["counts"][n] for n in ("live", "starting", "unmeasured")]
-        if work["available"] is not True or any(type(c) is not int or c < 0 for c in counts) or counts[2] != 0:
-            return None, "live_work_unreadable"
-        return counts[0] + counts[1], None
-    except FileNotFoundError:
-        return None, "live_work_absent"
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):  # vnx-silent-except: the code says it
-        return None, "live_work_unreadable"
-
-
 def _open_points(project: str) -> tuple:
     try:
         got = read_inbox_summary(project)
@@ -178,7 +158,7 @@ def _entry(fold: at.Fold, agent: str, unread: list, now: datetime) -> dict:
     newest = (_shown(fold, agent) or [None])[-1]
     project = next((t.project_id for t in reversed(list(fold.turns.values()))
                     if _name(t) == agent and t.project_id), None)
-    live, live_why = _live_work(project, now) if project else (None, None)
+    live, live_why = read_live_work(project, now) if project else (None, None)
     points, points_why = _open_points(project) if project else (None, None)
     return {"name": agent, "state": newest.state if newest else "unknown",
             "asked_at": newest and newest.asked_at, "answered_at": newest and newest.answered_at,
