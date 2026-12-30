@@ -272,6 +272,18 @@ def test_salvage_and_push_run_no_hook_of_the_project(repo, gh, place, state):
     assert repo.remote_head(f"dispatch/{did}") == _git(wt, "rev-parse", "HEAD").stdout.strip()
 
 
+@pytest.mark.parametrize("place", HOOK_PLACES)
+def test_a_push_from_a_detached_head_runs_no_hook_either(repo, place):
+    wt = repo.add_worktree("h-detached")
+    repo.commit(wt, "beta.py", "print('beta')\n")
+    _git(wt, "checkout", "-q", "--detach")
+    marker = install_marker_hooks(repo.main, repo.root, place)
+
+    assert pe._push_branch(branch="dispatch/h-detached", cwd=wt).ok
+    assert not marker.exists(), marker.read_text()
+    assert repo.remote_head("dispatch/h-detached") == _git(wt, "rev-parse", "HEAD").stdout.strip()
+
+
 # ---------------------------------------------------------------------------
 # Defect 2: a regenerated FEATURE_PLAN.md is not forgotten work
 # ---------------------------------------------------------------------------
