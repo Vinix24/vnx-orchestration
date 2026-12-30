@@ -880,6 +880,10 @@ CASES = [  # (line type, change, field names in the finding)
       for sha in (DROP, None, "unknown") for when in (DROP, None, "yesterday", AFTER)],
     ("merge", {"writer_sha": "f" * 40, "role": DROP, "ingested_at": AFTER}, ["role"]),
     ("merge", {"project_id": "other", "role": DROP}, []),
+    # only ``pushed`` is a boolean field: in a text field a boolean is no value
+    ("merge", {"role": True}, ["role"]),
+    ("end", {"model": False}, ["model"]),
+    ("end", {"pushed": False}, []),
 ]
 
 
@@ -895,6 +899,32 @@ def test_each_kind_of_incomplete_is_named(identity_env, git_repo, kind, change, 
     _rewrite(identity_env, [line])
 
     assert [f["fields"] for f in _findings(identity_env, git_repo)] == ([expected] if expected else [])
+
+
+def test_a_line_with_an_unknown_project_is_counted_and_another_projects_line_is_not(
+        identity_env, git_repo):
+    line = {**_written(identity_env)["merge"], "ingested_at": AFTER}
+    _rewrite(identity_env, [{**line, "project_id": "unknown"},
+                            {**line, "project_id": "other", "role": None}])
+
+    assert _findings(identity_env, git_repo) == [
+        {"key": ("unknown", DID, None), "fields": ["project_id"]}]
+
+
+def test_the_activation_commit_leaves_an_older_writers_incomplete_line_out(
+        identity_env, git_repo, monkeypatch):
+    line = {**_written(identity_env)["merge"], "ingested_at": AFTER}
+    del line["role"]
+    # both writers have the cutoff, so only the activation commit can tell them apart
+    monkeypatch.setattr(lifecycle_count, "IDENTITY_CUTOFF_COMMIT", git_repo["old"])
+    _rewrite(identity_env, [{**line, "dispatch_id": f"d-{age}", "writer_sha": git_repo[age]}
+                            for age in ("old", "new")])
+
+    count = _count(identity_env, git_repo, activation_commit=git_repo["new"])
+
+    assert count["status"] == "measured", count
+    assert count["findings"]["incomplete_identity"] == [
+        {"key": (PROJECT, "d-new", None), "fields": ["role"]}]
 
 
 def test_a_gate_line_without_a_dispatch_id_is_read_from_the_gate_stream(identity_env, git_repo):
