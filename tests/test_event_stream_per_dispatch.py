@@ -7,14 +7,18 @@ import json
 import multiprocessing
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "scripts" / sub) for sub in ("lib", "")]
 
+import decision_executor  # noqa: E402
 import dispatch_start  # noqa: E402
+import dispatch_worktree_isolation as dwi  # noqa: E402
 import event_analyzer  # noqa: E402
 import event_store  # noqa: E402
+import plan_gate_panel  # noqa: E402
 import report_assembler  # noqa: E402
 import retroactive_backfill  # noqa: E402
 import t0_decision_summarizer  # noqa: E402
@@ -264,3 +268,24 @@ def test_the_summarizer_reads_t0_through_the_store(store, tmp_path, monkeypatch)
     assert len(t0_decision_summarizer.load_session_events(A)) == 1
     with pytest.raises(FileNotFoundError):
         t0_decision_summarizer.load_session_events(B)
+
+
+@pytest.mark.parametrize("terminal, disk_full", [(t, d) for t in ("T0", "plan-gate-parent") for d in (False, True)])
+def test_a_writer_without_a_teardown_archives_its_own_stream(store, tmp_path, monkeypatch, caplog, terminal, disk_full):
+    monkeypatch.setattr(event_store, "_write_archive", Mock(side_effect=OSError("disk full") if disk_full else event_store._write_archive))
+    if terminal == "T0":
+        monkeypatch.setattr(decision_executor, "_cycle_dispatch_count", 0)  # earlier tests in this process count too
+        monkeypatch.setattr(decision_executor, "_get_dispatch_writer", lambda: (Mock(), lambda **_: A))
+        assert "dispatched" == decision_executor._handle_dispatch(
+            {"dispatch_target": "T1", "dispatch_task": "a task"}, "test", state_dir=tmp_path / "state", dry_run=False)
+    else:
+        reaped = Mock(preserved_path=None, branch_kept_local=False, branch_kept_remote=False)
+        monkeypatch.setattr(dwi, "resolve_consumer_project_root", lambda: tmp_path)
+        monkeypatch.setattr(dwi, "_dispatch_worktree_dir", lambda *_: tmp_path / "absent")  # the real one may run git
+        monkeypatch.setattr(dwi, "remove_dispatch_worktree_if_present", lambda d, **kw: dwi._emit_provider_teardown_events(
+            kw["terminal_id"], d, "clean", reaped, None, fabric_versions=("", ""), data_dir=kw["data_dir"]))
+        monkeypatch.setattr(plan_gate_panel.subprocess, "run", Mock(side_effect=plan_gate_panel.subprocess.TimeoutExpired("child", 1)))
+        with pytest.raises(plan_gate_panel.subprocess.TimeoutExpired):
+            plan_gate_panel._run_provider_lane_child(["child"], env={}, timeout_seconds=1, dispatch_id=A, data_dir=tmp_path)
+    assert ([lane["dispatch_id"] for lane in store.list_lanes()], "disk full" in caplog.text) == ([A] * disk_full, disk_full)
+    assert [e["dispatch_id"] for e in _read((store.live_path if disk_full else store.resolve_archive)(terminal, A))] == [A]

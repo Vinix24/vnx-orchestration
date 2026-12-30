@@ -164,7 +164,7 @@ _PANEL_TERMINAL_ID = event_store.HARNESS_SEAT_TERMINAL
 # teardown. A reap by the parent means the child never reached that teardown (killed on
 # timeout), and a terminal of its own keeps that visible. The event itself is unchanged:
 # remove_dispatch_worktree builds it, this only names the stream
-# (<data_dir>/events/plan-gate-parent.ndjson).
+# (<data_dir>/events/archive/plan-gate-parent/<dispatch_id>.ndjson, archived right after the write).
 _PARENT_REAP_TERMINAL_ID = "plan-gate-parent"
 
 # The seat roster a run picks from: (label, provider string, model_arg), one per provider
