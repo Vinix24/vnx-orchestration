@@ -1455,6 +1455,13 @@ class GateRunner:
         try:
             prompt = self._resolve_prompt(gate, request_payload)
         except ReadDenyUnavailable as exc:  # codex never starts on a list that cannot be read
+            # The content check's refusal keeps its place: it ends the seat, with no takeover.
+            if refusal := review_content_check.review_refusal(
+                    gate, text=request_payload.get("prompt", ""), kind=review_content_check.DIFF,
+                    project_id=_rec.switch_project_id(self._state_dir), project_root=self._project_root):
+                return "", self._record_switched_off(
+                    gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+                    detail=refusal, reason=_rec.CONTENT_CLASS_REASON)
             return "", self._record_lane_failure(
                 gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
                 reason=READ_DENY_REASON, reason_detail=str(exc), started=started, output_lines=0,

@@ -149,6 +149,14 @@ def test_a_refused_seat_starts_nothing_and_gives_no_verdict(world, starts, capsy
     gate(world, "claude_gate", text)
     assert len(starts) == 1
 
+def test_a_malformed_deny_list_does_not_hide_the_content_refusal(world, starts, caplog):
+    bound(world, review_read_deny={"tool": ["/invented-malformed-value"]})
+    result, on_disk = gate(world, "codex_gate", "clean", "Clïent/a")
+    assert (result["status"], result["reason"]) == ("not_executable", REASON) and starts == []
+    stored = "".join(p.read_text(encoding="utf-8") for p in (world / "data").rglob("*") if p.is_file())
+    assert on_disk.exists() and '"executing"' not in stored
+    assert "invented-malformed-value" not in stored + json.dumps(result) + caplog.text
+
 @pytest.mark.parametrize("provider", ["codex", "gemini", "kimi", "deepseek-harness", "glm-harness", "litellm:deepseek", "litellm:ollama/x"])
 def test_the_enriched_instruction_is_checked_again(world, starts, monkeypatch, provider):
     monkeypatch.setattr("skill_context._inject_skill_context", lambda *a: "clean ~/Personal/x")
