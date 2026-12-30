@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -59,6 +60,9 @@ def _receipt(tmp_path: Path, dispatch_id: str, **fields) -> None:
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"event_type": "task_complete", "dispatch_id": dispatch_id, **fields}) + "\n")
+
+
+REAL_GH_VIEW = gate_recorder._gh_pr_view_json  # before the offline guard wraps it
 
 
 def _builder(
@@ -598,12 +602,16 @@ class TestCodexNeverReadsACodexBuild:
     def rounds(self, store, monkeypatch):
         reads = []
 
-        def run(pr, providers, commits=True, branch="fix/r7b", stack=None):
+        def run(pr, providers, commits=True, branch="fix/r7b", stack=None, broken=False):
             ids = [f"dlv-pr{f'-r{n}' if n > 1 else ''}" for n in range(1, len(providers) + 1)]
             for did, provider in zip(ids, providers):
                 if provider:
                     _builder(store["data_dir"], provider, "gpt-5.5" if provider == "codex" else "opus", did)
+            if broken:
+                (store["data_dir"] / "dispatches" / "active" / ids[0] / "dispatch-spec.json").write_text("{torn")
             messages = [f"fix: round\n\nWhy.\n\nDispatch-ID: {did}\n" for did in ids] if commits else None
+            if commits == 100:
+                messages = (messages * 100)[:100]
             monkeypatch.setattr("gate_request_handler.get_pr_commit_messages",
                                 lambda n: reads.append(n) or messages, raising=False)
             return _request(pr, stack, ids[-1], branch)["requested"]
@@ -631,17 +639,60 @@ class TestCodexNeverReadsACodexBuild:
         seen = seat["builder_vendor"]["pr_builders"]
         assert seen["never_reviews_itself"] == [] and list(seen["skipped"]) == ["dlv-pr-r2"]
 
-    @pytest.mark.parametrize("branch,reader", [
-        ("dispatch/dlv-pr", "deepseek_gate"), ("dispatch/dlv-pr-r2", "codex_gate"), ("dispatch/dlv-p", "codex_gate")])
-    def test_unread_commits_leave_the_branch_and_the_request(self, rounds, branch, reader):
-        seat = rounds[0](2402, ["codex", "claude"], commits=False, branch=branch)[0]
-        assert seat["gate"] == reader and seat["builder_vendor"]["pr_builders"]["commits"] == "not_read"
+    UNREAD = [({"commits": False}, "commits of the PR were not read"),
+              ({"commits": 100}, "first 100 commits"),
+              ({"broken": True}, "spec of dispatch dlv-pr was not read")]
+
+    @pytest.mark.parametrize("unread,said", UNREAD)
+    def test_an_incomplete_history_passes_codex_over(self, store, rounds, unread, said):
+        seat, *others = rounds[0](2402, ["claude", "claude"], **unread)
+        assert (seat["seat"], seat["gate"], seat.get("takeover_reason")) == (
+            "codex_gate", "deepseek_gate", "pr_builders_unknown")
+        assert said in seat["takeover_path"][0]["detail"] and "codex_gate" not in [s["gate"] for s in others]
+        assert not (store["requests"] / "pr-2402-codex_gate.json").exists()
+
+    @pytest.mark.parametrize("unread,said", UNREAD)
+    def test_the_setting_by_hand_keeps_codex_on_an_incomplete_history(self, rounds, monkeypatch, unread, said):
+        monkeypatch.setenv(KEY, "codex_gate")
+        seat = rounds[0](2405, ["claude", "claude"], **unread)[0]
+        assert seat["gate"] == "codex_gate" and seat["builder_vendor"]["same_model_gates_source"] == "env"
+
+    @pytest.mark.parametrize("branch", ["dispatch/dlv-pr", "dispatch/dlv-p"])
+    def test_a_known_codex_build_keeps_the_stronger_reason(self, rounds, branch):
+        providers = ["codex", "claude"] if branch == "dispatch/dlv-pr" else ["claude", "codex"]
+        seat = rounds[0](2406, providers, commits=False, branch=branch)[0]
+        assert seat["takeover_reason"] == NEVER and seat["builder_vendor"]["pr_builders"]["commits"] == "not_read"
+
+    def test_a_listed_codex_names_the_earlier_build_it_reads(self, rounds, monkeypatch):
+        monkeypatch.setenv(KEY, "codex_gate")
+        record = rounds[0](2407, ["codex", "claude"])[0]["builder_vendor"]
+        assert record["builder_model"] == "opus"
+        assert record["decided_by"] == {"dispatch_id": "dlv-pr", "builder_model": "gpt-5.5"}
+
+    @pytest.mark.parametrize("answers,calls,read", [
+        ([(1, ""), (0, '{"commits": [{"messageBody": "b"}]}')], 2, True),
+        ([(1, ""), (1, "")], 2, False),
+        ([(0, "")], 1, False), ([(0, '{"commits": []}')], 1, False), ([(0, "{torn")], 1, False)])
+    def test_only_a_failed_commit_read_is_tried_once_more(self, monkeypatch, answers, calls, read):
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            seen.append(kwargs["timeout"])
+            code, out = answers[len(seen) - 1]
+            return subprocess.CompletedProcess(argv, code, stdout=out, stderr="")
+
+        monkeypatch.setattr(gate_recorder, "_gh_pr_view_json", REAL_GH_VIEW)
+        monkeypatch.setattr(gate_recorder.shutil, "which", lambda _name: "gh")
+        monkeypatch.setattr(gate_recorder.subprocess, "run", fake_run)
+        assert (gate_recorder.get_pr_commit_messages(7) is not None, seen) == (read, [10] * calls)
 
     def test_with_only_codex_left_the_seat_ends_unfilled(self, store, rounds, monkeypatch):
         monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate")
         seat, = rounds[0](2403, ["codex", "claude"], stack=["codex_gate"])
         assert seat["status"] == "chain_exhausted" and seat["takeover_path"][0]["reason"] == NEVER
         assert not (store["requests"] / "pr-2403-codex_gate.json").exists()
+        seat, = rounds[0](2408, ["claude"], commits=False, stack=["codex_gate"])
+        assert seat["status"] == "chain_exhausted" and seat["takeover_path"][0]["reason"] == "pr_builders_unknown"
 
     def test_a_seat_that_moves_on_reads_the_commits_from_its_record(self, rounds):
         import review_gate_manager as rgm

@@ -1,0 +1,1 @@
+- codex is passed over on a PR whose builds were not all read (`pr_builders_unknown`); the commit read is tried once more, and the record names an earlier build that decided.
