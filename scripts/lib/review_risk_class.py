@@ -101,7 +101,7 @@ _BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 
 @dataclass(frozen=True)
 class ProjectPaths:
-    """The project's own high-risk paths, lower case; ``error`` says why the list cannot be trusted."""
+    """The paths a project names in one setting, lower case; ``error`` says why the list cannot be trusted."""
 
     entries: Tuple[str, ...] = ()
     error: str = ""
@@ -120,7 +120,12 @@ class ProjectPaths:
 
 
 def project_high_risk_paths() -> ProjectPaths:
-    """The one reader of :data:`HIGH_RISK_PATHS_SETTING`.
+    """The paths of :data:`HIGH_RISK_PATHS_SETTING`."""
+    return project_paths(HIGH_RISK_PATHS_SETTING)
+
+
+def project_paths(setting: str) -> ProjectPaths:
+    """The one reader of a setting that lists repository paths. Its ``error`` can hold an entry of the list.
 
     Strict, through the store ``config_runtime`` wired: ``config_runtime.get``
     reads a broken project_config as "no row", which here would be an empty list.
@@ -132,13 +137,13 @@ def project_high_risk_paths() -> ProjectPaths:
     config_runtime.autowire()
     status = config_runtime.wire_status()
     if status is not None and status.cause == "resolver_failed":
-        return ProjectPaths(error=f"{HIGH_RISK_PATHS_SETTING} cannot be read: {status.cause}")
+        return ProjectPaths(error=f"{setting} cannot be read: {status.cause}")
     resolver, project_id = config_runtime.strict_resolver() or (None, None)
     raw, source = config_registry.resolve_with_source(
-        HIGH_RISK_PATHS_SETTING, project_id, resolver, strict_resolver=True,
+        setting, project_id, resolver, strict_resolver=True,
     )
     if source in config_registry.ERROR_SOURCES or not isinstance(raw, str):
-        return ProjectPaths(error=f"{HIGH_RISK_PATHS_SETTING} cannot be read: {source}")
+        return ProjectPaths(error=f"{setting} cannot be read: {source}")
     entries: List[str] = []
     wrong: List[str] = []
     for item in (part.strip() for part in raw.split(",")):
@@ -150,7 +155,7 @@ def project_high_risk_paths() -> ProjectPaths:
             or ".." in item.replace("\\", "/").split("/") or any(ch in item for ch in "\0\n\r")
         )
         (wrong if never_right else entries).append(item if never_right else norm.lower())
-    error = f"{HIGH_RISK_PATHS_SETTING} holds an entry that can never be right: {', '.join(map(repr, wrong))}"
+    error = f"{setting} holds an entry that can never be right: {', '.join(map(repr, wrong))}"
     return ProjectPaths(tuple(sorted(set(entries))), error if wrong else "")
 
 

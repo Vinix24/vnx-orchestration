@@ -1,0 +1,1 @@
+- feat(lane): a project names paths that are never published in `VNX_PUBLICATION_FORBIDDEN_PATHS`; the lane refuses a push that adds or changes one.
