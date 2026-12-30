@@ -319,6 +319,22 @@ def test_merge_preflight_finds_what_create_made(repo, layout):
     assert '"branch": "vnx/fp1"' in res.stdout, res.stderr
 
 
+def test_merge_preflight_does_not_enter_a_nested_repository(repo, layout, tmp_path):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    inner, marker, script = wt / "inner", tmp_path / "marker", tmp_path / "monitor.sh"
+    identity = ("-c", "user.email=t@example.com", "-c", "user.name=t")
+    _git(wt, "init", "-q", str(inner))
+    _git(inner, *identity, "commit", "-qm", "inner", "--allow-empty")
+    _git(wt, "add", "inner")
+    script.write_text(f"#!/bin/sh\necho entered >> '{marker}'\n")
+    script.chmod(0o755)
+    _git(inner, "config", "core.fsmonitor", str(script))
+    res = _command(repo, env, "merge_preflight", "fp1", "--json")
+    assert '"branch": "vnx/fp1"' in res.stdout, res.stderr
+    assert not marker.exists()
+
+
 def test_status_held_worktrees_counts_configured_root(repo, volume):
     sys.path.insert(0, str(LIB.parents[1]))
     from vnx_cli.commands import status as status_cmd

@@ -118,7 +118,7 @@ HELP
 
   # Block removal if worktree has uncommitted changes (unless --force)
   local dirty_files
-  dirty_files="$(git -C "$wt_dir" status --porcelain 2>/dev/null || true)"
+  dirty_files="$(git -C "$wt_dir" status --porcelain --ignore-submodules=dirty 2>/dev/null || true)"
   if [ -n "$dirty_files" ]; then
     if [ "$force" = true ]; then
       log "[finish-worktree] WARN: Worktree has uncommitted changes — proceeding with --force"

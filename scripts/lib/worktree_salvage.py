@@ -552,7 +552,7 @@ def _patch_bodies(worktree_path: Path, head: str, entries: list[tuple[str, str]]
     specs = ["--", "."] + [f":(exclude,literal){path}" for path in sorted(excluded)]
     flags = ["--binary", "--full-index"]
     return (
-        _run_git(["diff", "--cached", *flags, head, *specs], worktree_path,
+        _run_git(["diff", "--cached", IGNORE_NESTED, *flags, head, *specs], worktree_path,
                  "read staged changes"),
         _run_git(["diff", IGNORE_NESTED, *flags, *specs], worktree_path, "read unstaged changes"),
     )

@@ -78,6 +78,7 @@ from _streaming_drainer import (  # noqa: E402
 from canonical_event import CanonicalEvent  # noqa: E402
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env  # noqa: E402
 import provider_switch  # scripts/lib, added to the path above
+from nested_repository import IGNORE_NESTED
 # OI-1087: the read-only task-class list lives in ONE place — phantom_guard's
 # REVIEW_TASK_CLASSES is the fabric's SSOT for "a verdict, not a diff, is the
 # expected deliverable". The fabrication guard below keys off the same list so
@@ -878,7 +879,7 @@ def _worktree_has_changes(worktree: Any, base_ref: str = "origin/main") -> Optio
             return None
 
     # 1. Uncommitted / untracked work.
-    status = _git(["status", "--porcelain"])
+    status = _git(["status", "--porcelain", IGNORE_NESTED])
     if status is None:
         return None
     if status.returncode != 0:

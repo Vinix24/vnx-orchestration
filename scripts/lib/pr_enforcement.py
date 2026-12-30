@@ -106,6 +106,7 @@ from pathlib import Path
 from typing import Optional
 
 from lane_publication import failed_push_state
+from nested_repository import IGNORE_NESTED, find_nested_repository
 from publication_guard import push_read, push_refusal, record_push
 from rescue_git import rescue_argv
 
@@ -341,7 +342,7 @@ def _classify_dirty_worktree(*, wt_path: "Path | str") -> _DirtyClassification:
             [
                 "git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input",
                 "-c", "core.quotePath=false",
-                "-C", str(wt_path), "status", "--porcelain", "-uall",
+                "-C", str(wt_path), "status", "--porcelain", "-uall", IGNORE_NESTED,
             ],
             capture_output=True, text=True, timeout=15,
         )
@@ -427,6 +428,43 @@ def _classify_dirty_worktree(*, wt_path: "Path | str") -> _DirtyClassification:
         tracked_paths=tuple(tracked_paths),
         untracked_paths=tuple(untracked_paths),
         generated_paths=generated_paths,
+    )
+
+
+def _dirty_outcome_without_git(
+    *,
+    dispatch_id: str,
+    branch: str,
+    worktree_state: str,
+    wt_path: "Optional[Path | str]",
+    receipts_file: "str | Path",
+    pr_title: str,
+    pr_body: str,
+    provider: "Optional[str]",
+    terminal: "Optional[str]",
+) -> Optional[PrEnforcementResult]:
+    """The outcome of a ``dirty`` tree that no git command may read, else ``None``."""
+    if wt_path is None:
+        # Back-compat: a caller that has not wired the worktree path through
+        # yet gets the original degraded-safe behaviour, not a silent upgrade
+        # to a check it never opted into.
+        return PrEnforcementResult(
+            applicable=False, ok=True,
+            reason=(
+                f"worktree_state={worktree_state!r} — uncommitted changes left in the "
+                f"worktree; wt_path not provided, cannot classify substantive vs "
+                "scratch (phantom_guard's domain)"
+            ),
+        )
+    nested = find_nested_repository(wt_path)
+    if nested is None:
+        return None
+    reason = f"nested_repository: {nested} inside the worktree; nothing was salvaged, committed or pushed"
+    return _handle_dirty_substantive_outcome(
+        dispatch_id=dispatch_id, branch=branch, wt_path=Path(wt_path), receipts_file=receipts_file,
+        tracked_paths=(nested,), untracked_paths=(), evidence=reason, pr_title=pr_title,
+        pr_body=pr_body, skip_pr=True, pushed=False, landed=None, reason=reason,
+        provider=provider, terminal=terminal,
     )
 
 
@@ -537,18 +575,13 @@ def enforce_pr_exists(
             reason=f"worktree_state={worktree_state!r} — no changes to push or open a PR for",
         )
     if worktree_state == "dirty":
-        if wt_path is None:
-            # Back-compat: a caller that has not wired the worktree path through
-            # yet gets the original degraded-safe behaviour, not a silent upgrade
-            # to a check it never opted into.
-            return PrEnforcementResult(
-                applicable=False, ok=True,
-                reason=(
-                    f"worktree_state={worktree_state!r} — uncommitted changes left in the "
-                    f"worktree; wt_path not provided, cannot classify substantive vs "
-                    "scratch (phantom_guard's domain)"
-                ),
-            )
+        unread = _dirty_outcome_without_git(
+            dispatch_id=dispatch_id, branch=branch, worktree_state=worktree_state, wt_path=wt_path,
+            receipts_file=receipts_file, pr_title=pr_title, pr_body=pr_body,
+            provider=provider, terminal=terminal,
+        )
+        if unread is not None:
+            return unread
         classification = _classify_dirty_worktree(wt_path=wt_path)
         if classification.substantive:
             return _handle_dirty_substantive(
@@ -1117,6 +1150,8 @@ def _worktree_kept_fields(wt_path: "Path | str", pushed: bool) -> dict:
     commit is on no remote branch (teardown honours the same test)."""
     if pushed:
         return {}
+    if find_nested_repository(wt_path) is not None:  # no git in such a tree
+        return {"worktree_kept": str(wt_path), "worktree_kept_reason": "nested_repository"}
     sha = unpublished_head_commit(wt_path)
     if sha is None:
         return {}

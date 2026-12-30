@@ -86,7 +86,7 @@ HELP
   local git_branch
   git_branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
-  if [ -n "$(git -C "$wt_dir" status --porcelain 2>/dev/null)" ]; then
+  if [ -n "$(git -C "$wt_dir" status --porcelain --ignore-submodules=dirty 2>/dev/null)" ]; then
     git_dirty=true
     verdict="NO-GO"
     blockers=$((blockers + 1))
