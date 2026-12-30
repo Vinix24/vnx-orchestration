@@ -328,6 +328,11 @@ Four steps stay operator actions. VNX does not do them for you:
 
 ## Rollback procedure
 
+### Migrations in release v1.15.1
+
+Release 1.15.1 migrates no store. One new configuration key: `VNX_MSG_REFUSE_SENDMESSAGE`, off by
+default. The section on v1.15.0 below holds for this release too. Going back to 1.14.1 needs no step in a store.
+
 ### Migrations in release v1.15.0
 
 Release 1.15.0 migrates no store: no new migration file, no `user_version` change

@@ -6,6 +6,56 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-30
+
+**What's new**
+
+You see which agents wait for you. `vnx agents` shows one line per agent, with those that need an answer on top. It stays empty until you turn the recording on; the section of 1.15.0 says how.
+
+You hear it in time when something is about to stop. A week before a Claude login ends you get one point in the inbox with the command that renews it. A project that keeps building without a review gets one point as well.
+
+You can stop a builder. `vnx dispatch cancel <id> --reason "<text>"` ends a running Claude builder and books it as cancelled.
+
+Messages between agents arrive more reliably. The bell of the mailbox keeps working after a `cd`, and a role that never had a listener can be handed over the first time. If you want, a direct message between two agents that are both on the mailbox is refused and the agent gets the command for the mailbox instead. That switch is off.
+
+The state of the T0 waits at most two seconds per notice for the inbox. When another process holds the inbox longer, the build goes on and says that the inbox is not up to date.
+
+**For who updates**
+
+This release replaces 1.15.0, which was never released on its own. Everything in the section of 1.15.0 below is part of it, the table of configuration keys included. On top of 1.15.0 come ten pull requests: #3719, #3723, #3727, #3735, #3759, #3761, #3763, #3767, #3867 and #3872. #3727 and #3872 change tests only. Where a command there names the folder `versions/v1.15.0`, use `versions/v1.15.1`.
+
+One new configuration key: `VNX_MSG_REFUSE_SENDMESSAGE`, off by default. With the key on, every refusal leaves a line in `sendmessage-refusals.ndjson`, and `vnx msg status` counts those of the last 24 hours.
+
+A builder is known by the marker its lane sets, so the hooks of a T0 stay out of a builder's run.
+
+One unreadable event archive no longer stops the daily compression.
+
+When the lane saves or pushes a builder's work, it runs no git hook of the project. If a hook holds a check that you need, run that check in your CI.
+
+If you use the bell in folders outside this project and come from 1.14.0 or older, run `vnx guard install --bell on` once. A session that is open at that moment picks the new hook entry up by itself: I measured that it hears the bell again after its next `cd`.
+
+There is no migration. To go back, pin 1.14.1 again; no store needs a step. The new key is ignored there. Read "Migrations and rollback" in the section of 1.15.0 first: what it says about 1.14.0 comes back in 1.14.1 too, and it names a nightly job to stop before you go back.
+
+- Hooks know a builder by the marker its lane sets (`VNX_CURRENT_DISPATCH_ID`): no reconcile on a builder start, no push to main, no doorbell, no T0 guard (OI-3697).
+
+- The mailbox bell is watched again after a `cd` (new `CwdChanged` hook) and rings from any directory (OI-3707).
+
+- agent-messages: `VNX_MSG_REFUSE_SENDMESSAGE` (off by default) refuses a `SendMessage` to a role that the mailbox takes now, and names the `vnx msg send` command (ADR-115).
+
+- With `VNX_MSG_REFUSE_SENDMESSAGE` on, every refused `SendMessage` leaves a line in `sendmessage-refusals.ndjson`, and `vnx msg status` counts those of the last 24 hours (OI-3723).
+
+- `vnx msg`: the first planned rotation of a role that never had a listener is accepted, and a text field that is too long is refused with its size and limit (OI-3704, OI-3706).
+
+- A held inbox lock no longer hangs the T0 state build on the review-silence point (OI-3667), and one unreadable event archive no longer stops the daily compression round (OI-3632).
+
+- The login notice in the T0 state build waits at most two seconds for the lock of the inbox and then says the inbox is not up to date (OI-3667).
+
+- When the lane rescues a builder's work, its git commands in that worktree run no client hook.
+
+- test(cli): the re-exec tests give `VNX_PIN_REEXECED`, `PYTHONPATH` and `PYTHONSAFEPATH` back, so they no longer break later tests in the same worker (OI-3711).
+
+- test(ci): the profile comparison starts from the merge base with origin/main, so it holds on a release branch.
+
 ## [1.15.0] - 2026-12-27
 
 This release shows which agents wait for you, gives a project that builds on without a review one inbox point, and warns a week before a Claude login ends. The approval box gets its commands and ships switched off. I counted 74 commits since v1.14.0 (`git log --format='%h %s' v1.14.0..origin/main`: 46 feat, 22 fix, 5 test, 1 docs), #3496 to #3708, and 74 changelog fragments, which the entries below come from. The themes follow, with every pull request in one of them. Three commits typed `test` carry behaviour too: #3648, #3666 and #3700.
