@@ -1278,7 +1278,6 @@ def run_envelope_headless_plan(
 
 
 def _refuse_nested(dispatch_id, result, nested: str):
-    """The failed result for a worktree that holds a repository: nothing is committed or published."""
     error = f"nested_repository: {nested!r}"
     logger.warning("envelope: %s dispatch=%s; nothing is published from this worktree", error, dispatch_id)
     result.pushed = False
@@ -1366,8 +1365,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         result = _prior_result = run_worker()
         end = datetime.now(timezone.utc)
         _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
-        nested = find_nested_repository(wt_path)  # before the first git command of the lane (OI-3819)
-        if nested is not None:
+        if (nested := find_nested_repository(wt_path)) is not None:  # before the lane's first git command (OI-3819)
             result = _refuse_nested(plan.dispatch_id, result, nested)
             return _exit.govern(enriched_spec, result, start, end, integrity=integrity, base_ref=base_ref)
         result = _commit_builder_work(plan, result, commit_inputs, wt_path, project_root)

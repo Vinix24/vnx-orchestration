@@ -7,6 +7,7 @@ reap()      → three-state cleanup based on classification
 from __future__ import annotations
 
 import fcntl
+import functools
 import logging
 import re
 import shutil
@@ -301,25 +302,19 @@ def resolve_effective_branch(
     return effective_branch
 
 
-def _held_for_review(wt, current: str, branch: str, dispatch_id: str, is_drift: bool) -> bool:
-    """True when the tree must be preserved before git reads its files; the reason is logged."""
-    if (nested := find_nested_repository(wt)) is not None:  # OI-3819
-        logger.warning("classify_path: nested_repository %r in worktree %s (dispatch %s); classified 'dirty'",
-                       nested, wt, dispatch_id)
-        return True
-    if is_drift:
-        drift_id = _DISPATCH_BRANCH_RE.match(current).group("id")
-        logger.warning(
-            "OI-1124 BRANCH-IDENTITY DRIFT: worktree %s (dispatch %s) is "
-            "checked out on %r, which names a DIFFERENT dispatch (%r); "
-            "expected %r. Classifying 'dirty' so the worktree is preserved "
-            "for identity review instead of reaped or merged under the "
-            "wrong name.",
-            wt, dispatch_id, current, drift_id, branch,
-        )
-    return is_drift
+def _dirty_when_nested(classify):
+    """A tree that holds a repository is 'dirty', before git reads its files (OI-3819)."""
+    @functools.wraps(classify)
+    def guarded(**kwargs):
+        if (nested := find_nested_repository(kwargs["wt"])) is not None:
+            logger.warning("classify_path: nested_repository %r in worktree %s; classified 'dirty'",
+                           nested, kwargs["wt"])
+            return "dirty"
+        return classify(**kwargs)
+    return guarded
 
 
+@_dirty_when_nested
 def classify_path(
     *,
     wt: "Path | str",
@@ -385,7 +380,16 @@ def classify_path(
     effective_branch, _is_drift = _drift_safe_effective_branch(
         current=current, branch=branch, dispatch_id=dispatch_id,
     )
-    if _held_for_review(wt, current, branch, dispatch_id, _is_drift):
+    if _is_drift:
+        drift_id = _DISPATCH_BRANCH_RE.match(current).group("id")
+        logger.warning(
+            "OI-1124 BRANCH-IDENTITY DRIFT: worktree %s (dispatch %s) is "
+            "checked out on %r, which names a DIFFERENT dispatch (%r); "
+            "expected %r. Classifying 'dirty' so the worktree is preserved "
+            "for identity review instead of reaped or merged under the "
+            "wrong name.",
+            wt, dispatch_id, current, drift_id, branch,
+        )
         return "dirty"
 
     if not ignore_working_tree:

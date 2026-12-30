@@ -10,9 +10,7 @@ IGNORE_NESTED = "--ignore-submodules=all"
 def find_nested_repository(worktree) -> Optional[str]:
     """The relative path of the first folder below *worktree* that holds ``.git``, else ``None``.
 
-    Starts no process and follows no link. A folder that cannot be listed counts as found and its
-    path is returned. A worktree that does not exist holds nothing to enter.
-    """
+    No process, no links followed. An unlistable folder counts as found; an absent worktree does not."""
     root = os.fspath(worktree)
     unlisted: "list[str]" = []
 
