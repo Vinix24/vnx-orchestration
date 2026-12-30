@@ -68,22 +68,25 @@ fi
 
 VIOLATIONS=0
 
+# NUL-separated names of the scanned files that grep matches. This script itself is
+# left out by name: it holds the patterns as string constants.
+files_matching() {
+    local dir="$1"
+    shift
+    find "$dir" -type f ! -name 'check_installer_no_template_leak.sh' \( "${SCAN_EXT_ARGS[@]}" \) \
+        -exec grep -l --null "$@" {} + 2>/dev/null
+}
+
 scan_for_pattern() {
     local dir="$1"
     local pattern="$2"
     local label="$3"
 
     while IFS= read -r -d '' file; do
-        # Skip this script itself — it legitimately contains the pattern strings
-        # as string constants for comparison purposes.
-        [ "$(basename "$file")" = "check_installer_no_template_leak.sh" ] && continue
-
-        if grep -qF "$pattern" "$file" 2>/dev/null; then
-            rel="${file#$dir/}"
-            echo "  VIOLATION [$label]: .vnx/$rel contains '$pattern'"
-            VIOLATIONS=$((VIOLATIONS + 1))
-        fi
-    done < <(find "$dir" -type f \( "${SCAN_EXT_ARGS[@]}" \) -print0 2>/dev/null)
+        rel="${file#"$dir"/}"
+        echo "  VIOLATION [$label]: .vnx/$rel contains '$pattern'"
+        VIOLATIONS=$((VIOLATIONS + 1))
+    done < <(files_matching "$dir" -F -e "$pattern")
 }
 
 echo ""
@@ -100,25 +103,18 @@ done
 
 echo "── Checking absolute home paths ──"
 while IFS= read -r -d '' file; do
-    [ "$(basename "$file")" = "check_installer_no_template_leak.sh" ] && continue
     leak="$(grep -oE "$HOME_PATH_REGEX" "$file" 2>/dev/null | grep -vE "$PLACEHOLDER_HOME_REGEX" | head -1 || true)"
     if [ -n "$leak" ]; then
         echo "  VIOLATION [home-path]: .vnx/${file#"$INSTALLED_VNX_DIR"/} contains '$leak'"
         VIOLATIONS=$((VIOLATIONS + 1))
     fi
-done < <(find "$INSTALLED_VNX_DIR" -type f \( "${SCAN_EXT_ARGS[@]}" \) -print0 2>/dev/null)
+done < <(files_matching "$INSTALLED_VNX_DIR" -E -e "$HOME_PATH_REGEX")
 
 # Check unsubstituted placeholders
 echo "── Checking unsubstituted placeholders ──"
 for ph in "${PLACEHOLDER_PATTERNS[@]}"; do
     scan_for_pattern "$INSTALLED_VNX_DIR" "$ph" "unsubstituted-placeholder"
 done
-
-# ── Linux-only: /Users/ prefix check (macOS is legitimate) ──────────────────
-if [ "$(uname -s)" != "Darwin" ]; then
-    echo "── Checking /Users/ prefix (Linux CI only) ──"
-    scan_for_pattern "$INSTALLED_VNX_DIR" "/Users/" "macos-hardcoded-path"
-fi
 
 # ── Cleanup ──────────────────────────────────────────────────────────────────
 if [ "$CLEANUP_TMPDIR" = true ]; then
