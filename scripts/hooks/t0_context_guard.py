@@ -83,11 +83,12 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 # segment (it runs at the project root), so its absence is the T0 signal.
 _WORKER_TERMINAL_CWD_RE = re.compile(r"(?:^|/)\.claude/terminals/(T[1-3])(?:/|$)")
 
+_SPAWN = rotation_state.rotate_spawn_command(__file__)  # not _HOOKS_DIR: that one is resolved
 ROTATE_HOW = (
     "Rotatie = de rotate-skill: /build-log wrap (schrijft daily-log/handoff.md met genummerde "
     "next steps en, als er een /goal loopt, een sectie '## Actief /goal'), daarna "
-    "scripts/t0_rotate_spawn.sh, dat een verse T0 start die de handoff via /kickoff oppakt."
-)
+    f"{_SPAWN}, dat een verse T0 start die de handoff via /kickoff oppakt."
+) if _SPAWN else "Rotatie = de rotate-skill."
 
 
 def _is_t0_session(cwd: str, env: dict) -> bool:

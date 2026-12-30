@@ -1034,6 +1034,13 @@ def finish_wrap(sdir: Path, *, project_root: Path, handoff: Path, daily_log: Pat
 # ── wrap proof: the check compose runs (operator decision 2026-10-16 b) ──────
 
 
+def rotate_spawn_command(caller: str) -> Optional[str]:
+    """The spawn script of the install that holds ``caller`` (a file in ``scripts/<folder>``), quoted
+    for a shell; None when it is not there. Symlinks stay: ``current`` outlives a version folder."""
+    script = Path(os.path.abspath(caller)).parent.parent / "t0_rotate_spawn.sh"
+    return shlex.quote(str(script)) if script.is_file() else None
+
+
 class WrapProofError(Exception):
     """One wrap-proof check failed. ``check`` names it, ``detail`` says what was found."""
 
@@ -1043,9 +1050,10 @@ class WrapProofError(Exception):
         self.detail = detail
 
     def refusal(self, handoff: Path) -> str:
+        script = rotate_spawn_command(__file__)
+        emergency = f"{script} --skip-wrap-reason \"<why>\"" if script else "the rotate skill"
         return (f"handoff {handoff} fails wrap proof check '{self.check}': {self.detail}. "
-                "The emergency path is t0_rotate_spawn.sh --skip-wrap-reason \"<why>\", recorded "
-                "in the ledger; otherwise run /build-log wrap")
+                f"The emergency path is {emergency}, recorded in the ledger; otherwise run /build-log wrap")
 
 
 def _wrap_block(handoff: Path) -> Dict[str, Any]:

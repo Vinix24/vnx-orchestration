@@ -2931,7 +2931,8 @@ def _check_predecessor_verdict(
 
 def _check_promoted_verdict(*, dispatch_id: str, project_id: str, state_dir: Path) -> Optional[ConstraintVerdict]:
     """A deliverable that is still ``proposed`` is refused here, in a dry run too (OI-3783). The start would refuse it
-    later with ``start_attempt_unreadable``, and a queue that asked for a dry run first would call it started."""
+    later with ``start_attempt_unreadable``, and a queue that asked for a dry run first would call it started.
+    A database that cannot be read gives a ``warn``: the check was not made, and that is said (OI-3806)."""
     import sqlite3
     import deliverable_predecessor_gate as dpg
 
@@ -2939,8 +2940,9 @@ def _check_promoted_verdict(*, dispatch_id: str, project_id: str, state_dir: Pat
         return None
     try:
         state = dpg.read_state(state_dir / "runtime_coordination.db", project_id, dispatch_id)
-    except sqlite3.Error:  # vnx-silent-except: the start reads this row itself and refuses what it cannot read
-        return None
+    except sqlite3.Error as exc:
+        return ConstraintVerdict(code="deliverable-promotion-unchecked", severity="warn", message=(
+            f"could not check whether {dispatch_id} is promoted: the database cannot be read ({exc})."))
     if state != "proposed":
         return None
     return ConstraintVerdict(code="deliverable-not-promoted", severity="blocking", message=(
