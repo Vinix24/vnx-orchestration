@@ -1,4 +1,4 @@
-"""The pushes of pr_enforcement.py are read for secrets and private names first (ADR-100 A2). Every name is invented."""
+"""Every push of VNX to GitHub is read for secrets and private names first (ADR-100 A2). Every name is invented."""
 import subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,10 +7,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
 
+import chain_origin_anchor as coa
 import pr_enforcement as pe
 import publication_guard as pg
+import worktree_release as wr
 
-NAME, CANARY, BRANCH = "Acme Example", "ghp_" + "Ca7" * 10, "dispatch/dlv-1"
+NAME, CANARY, BRANCH, SEAL = "Acme Example", "ghp_" + "Ca7" * 10, "dispatch/dlv-1", "chain-origin-seal/t/epoch-1"
 FOUND, SECRET = "private_name_in_publication", "secret_in_publication"
 
 def git(cwd, *args):
@@ -45,14 +47,34 @@ def _enforce(box, cwd, detach=False):
     assert out.landed is out.ok
     return out.ok, out.reason
 
+def _rescue(box, kind, branch=BRANCH):
+    if kind != "unpushed_commits":
+        (box.wt / "late.txt").write_text("late\n")
+    ok, ref, why = wr.rescue_worktree(str(box.wt), branch, kind, dry_run=False)
+    assert ok or (ref == "" and box.wt.is_dir())
+    return ok, why
+
+def _seal(box, act):
+    try:
+        act()
+    except RuntimeError as exc:
+        return False, str(exc)
+    return True, ""
+
 PUSHES = {
     "enforce": (BRANCH, lambda box: _enforce(box, box.wt)), "enforce detached": (BRANCH, lambda box: _enforce(box, box.wt, True)),
     "enforce from the main checkout": (BRANCH, lambda box: _enforce(box, box.repo)),
+    "rescue committable": (f"vnx-release/{BRANCH}", lambda box: _rescue(box, "committable")),
+    "rescue unpushed": (BRANCH, lambda box: _rescue(box, "unpushed_commits", f"refs/heads/{BRANCH}")),
+    "rescue both": (BRANCH, lambda box: _rescue(box, "both")),
+    "seal": (SEAL, lambda box: _seal(box, lambda: coa._commit_and_push_anchor(box.wt, "main", [{"key": "k"}], identity="t", epoch=1))),
+    "seal resumed": (SEAL, lambda box: (git(box.wt, "branch", SEAL), _seal(box, lambda: coa._resume_partial_seal(box.repo, "main", "t", 1)))[1]),
 }
 
 @pytest.mark.parametrize("text, reason", [(NAME, FOUND), (CANARY, SECRET), ("fine", None)], ids=["name", "secret", "clean"])
 @pytest.mark.parametrize("writer", PUSHES)
 def test_a_push_reads_every_commit_first(box, monkeypatch, caplog, writer, text, reason):
+    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
     ref, push = PUSHES[writer]
     commit(box.wt, "b.txt", f"x\n{text}\n"), commit(box.wt, "b.txt", "x\n")  # gone again in the last commit
     ok, why = push(box)
@@ -62,8 +84,9 @@ def test_a_push_reads_every_commit_first(box, monkeypatch, caplog, writer, text,
 
 @pytest.mark.parametrize("writer", PUSHES)
 def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch, writer):
+    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
     ref, push = PUSHES[writer]
-    local = "HEAD" if writer == "enforce detached" else f"refs/heads/{BRANCH}"
+    local = "HEAD" if writer == "enforce detached" else f"refs/heads/{SEAL if ref == SEAL else BRANCH}"
     reading, seen = pg.lane._find_published_names, {}
 
     def read_then_commit(*args):
@@ -77,10 +100,15 @@ def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch,
     ok, why = push(box)
     assert git(box.bare, "rev-parse", ref) == seen["read"] == git(box.repo, "rev-parse", f"refs/remotes/origin/{ref}")
     assert subprocess.run(["git", "-C", str(box.bare), "cat-file", "-e", seen["new"]], capture_output=True).returncode != 0
-    assert ok, why
+    if writer.startswith("rescue"):
+        assert not ok and "head_moved_during_push" in why
+        assert box.wt.is_dir() and git(box.wt, "rev-parse", "HEAD") == seen["new"]
+    else:
+        assert ok, why
 
 @pytest.mark.parametrize("writer", PUSHES)
 def test_the_worktree_configuration_does_not_move_the_push(box, monkeypatch, writer):
+    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
     ref, push = PUSHES[writer]
     second, reading = box.repo.parent / "second.git", pg.lane._find_published_names
     subprocess.run(["git", "init", "-q", "--bare", str(second)], check=True)
@@ -119,6 +147,52 @@ def test_a_secret_in_a_path_with_a_name_shows_only_the_kind(box):
     commit(box.wt, f"{NAME}.txt", CANARY)
     ok, why = _enforce(box, box.wt)
     assert not ok and why.endswith(f"{SECRET}: github_token")
+
+@pytest.mark.parametrize("main_known", [True, False])
+def test_a_refused_rescue_keeps_the_worktree_also_the_second_time(box, main_known):
+    (box.wt / "only-here.txt").write_text(CANARY)
+    git(box.repo, "worktree", "lock", str(box.wt))
+    if not main_known:
+        git(box.bare, "update-ref", "-d", "refs/heads/main"), git(box.repo, "update-ref", "-d", "refs/remotes/origin/main")
+    for _ in range(2):
+        entry, = wr.release_locked_worktrees(repo_root=box.repo, dry_run=False).entries
+        assert (SECRET if main_known else "publication_range_unknown") in entry.error and not entry.removed, entry
+        assert (box.wt / "only-here.txt").read_text() == CANARY and box.refs() == ({"main"} if main_known else set())
+
+def test_a_head_that_cannot_be_read_after_the_push_fails_the_rescue(box, monkeypatch):
+    run = wr._run
+    monkeypatch.setattr(wr, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 128, "", "")
+                        if argv[-2:] == ["rev-parse", "HEAD"] else run(argv, **kw))
+    commit(box.wt, "b.txt", "x\n")
+    ok, why = _rescue(box, "unpushed_commits")
+    assert not ok and "head_moved_during_push" in why
+
+def test_a_rescue_push_that_times_out_does_not_show_the_command(box, monkeypatch):
+    def slow(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(["git", "push", "address"], 1)
+    monkeypatch.setattr(wr, "push_read", slow)
+    commit(box.wt, "b.txt", "x\n")
+    assert _rescue(box, "unpushed_commits") == (False, "git push failed: push_timed_out")
+
+@pytest.mark.parametrize("status_fails", [False, True], ids=["written", "unreadable"])
+def test_a_tree_that_changed_during_the_rescue_stays_locked(box, monkeypatch, status_fails):
+    reading, run = pg.lane._find_published_names, wr._run
+
+    def read_then_write(*args):
+        verdict = reading(*args)
+        (box.wt / "after.txt").write_text("after\n")
+        return verdict
+
+    if status_fails:
+        monkeypatch.setattr(wr, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 128, "", "")
+                            if "--ignore-submodules=dirty" in argv else run(argv, **kw))
+    else:
+        monkeypatch.setattr(pg.lane, "_find_published_names", read_then_write)
+    (box.wt / "work.txt").write_text("work\n")
+    git(box.repo, "worktree", "lock", str(box.wt))
+    entry, = wr.release_locked_worktrees(repo_root=box.repo, dry_run=False).entries
+    assert entry.error == "changed_during_rescue" and not entry.removed, entry
+    assert box.wt.is_dir() and "\nlocked" in git(box.repo, "worktree", "list", "--porcelain")
 
 def test_an_exception_in_the_reading_refuses(box, monkeypatch, caplog):
     def fail(*_args, **_kwargs):

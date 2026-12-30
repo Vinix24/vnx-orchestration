@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from publication_guard import push_read, push_refusal, record_push
 from rescue_git import rescue_argv
 from worktree_discovery import delete_refusal
 
@@ -223,6 +224,14 @@ def list_locked_worktrees(repo_root: Path | None = None) -> list[dict]:
 
 # ── release classification ────────────────────────────────────────────────
 
+def _clean_without_base(wt: Path) -> tuple[ReleaseClass, str]:
+    """A clean tree without a known base goes only when origin has its HEAD: it can be a rescue commit whose push was refused."""
+    from pr_enforcement import unpublished_head_commit
+    if unpublished_head_commit(wt) is None:
+        return ("releasable", "base unresolvable; HEAD is on origin")
+    return ("unpushed_commits", "base unresolvable; HEAD is not on origin")
+
+
 def classify_for_release(wt_path: str, branch: str) -> tuple[ReleaseClass, str]:
     """Classify a worktree for release purposes.
 
@@ -286,7 +295,7 @@ def classify_for_release(wt_path: str, branch: str) -> tuple[ReleaseClass, str]:
         # Can't determine base — if there are changes, report them
         if has_changes:
             return ("committable", f"{change_detail} (base unresolvable)")
-        return ("releasable", "base unresolvable; treating as clean")
+        return _clean_without_base(wt)
 
     base_sha = mb_result.stdout.strip()
 
@@ -335,6 +344,31 @@ def classify_for_release(wt_path: str, branch: str) -> tuple[ReleaseClass, str]:
 def _sanitize_branch_name(name: str) -> str:
     """Replace unsafe characters in a branch name segment."""
     return _UNSAFE_BRANCH_CHARS.sub("-", name)
+
+
+_RESCUE_PUSH_TIMEOUT_S = 900
+
+
+def _push_checked(wt: Path, ref: str, source: str) -> subprocess.CompletedProcess:
+    """Read the push of *source* to *ref*, then push only what was read; stdout is the pushed commit.
+
+    A refusal is a failed push, and so is a HEAD that is no longer that commit: the caller removes the tree.
+    """
+    refused, detail, push_args = push_refusal(wt, ref, source=source)
+    if refused:
+        return subprocess.CompletedProcess([], 1, "", f"{refused}: {detail}")
+    try:
+        push = push_read(wt, push_args, timeout=_RESCUE_PUSH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:  # its message holds the whole command line, so only this word goes on
+        return subprocess.CompletedProcess([], 1, "", "push_timed_out")
+    if push.returncode != 0:
+        return push
+    record_push(wt, push_args)
+    sha = push_args[1].partition(":")[0]
+    head = _run(["git", "-C", str(wt), "rev-parse", "HEAD"])
+    if head.returncode != 0 or head.stdout.strip() != sha:
+        return subprocess.CompletedProcess([], 1, "", "head_moved_during_push")
+    return subprocess.CompletedProcess([], 0, sha, "")
 
 
 def rescue_worktree(
@@ -391,29 +425,17 @@ def rescue_worktree(
             if commit.returncode != 0:
                 return (False, "", f"git commit failed: {commit.stderr.strip()}")
 
-            rescue_commit = _run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"]
-            ).stdout.strip()
-
-            push = _run(
-                rescue_argv(wt, "push", "origin", f"HEAD:refs/heads/{rescue_branch}")
-            )
+            push = _push_checked(wt, rescue_branch, "HEAD")
             if push.returncode != 0:
                 return (False, "", f"git push to {rescue_branch} failed: {push.stderr.strip()}")
 
-            return (True, rescue_branch, rescue_commit[:8])
+            return (True, rescue_branch, push.stdout[:8])
 
         if classification == "unpushed_commits":
-            push = _run(
-                rescue_argv(wt, "push", "-u", "origin", branch)
-            )
+            push = _push_checked(wt, branch, branch)
             if push.returncode != 0:
                 return (False, "", f"git push failed: {push.stderr.strip()}")
-
-            rescue_commit = _run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"]
-            ).stdout.strip()
-            return (True, branch, rescue_commit[:8])
+            return (True, branch, push.stdout[:8])
 
         if classification == "both":
             # Check if there are uncommitted changes to stage
@@ -439,16 +461,10 @@ def rescue_worktree(
                 if commit.returncode != 0:
                     return (False, "", f"git commit failed: {commit.stderr.strip()}")
 
-            push = _run(
-                rescue_argv(wt, "push", "-u", "origin", branch)
-            )
+            push = _push_checked(wt, branch, branch)
             if push.returncode != 0:
                 return (False, "", f"git push failed: {push.stderr.strip()}")
-
-            rescue_commit = _run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"]
-            ).stdout.strip()
-            return (True, branch, rescue_commit[:8])
+            return (True, branch, push.stdout[:8])
 
         return (True, "", "")
 
@@ -489,6 +505,20 @@ def _kept_by_location(root: Path, wt_path: str, entry: ReleaseEntry) -> bool:
     if refusal:
         entry.error = f"kept: {refusal}"
     return bool(refusal)
+
+
+def _changed_during_rescue(wt_path: str, entry: ReleaseEntry) -> bool:
+    """True, with entry.error set, unless a rescued tree is proven clean: ``--force`` would lose what was written since."""
+    if not entry.rescued:
+        return False
+    status = _run([
+        "git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input", "-C", str(wt_path),
+        "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty",
+    ])
+    if status.returncode == 0 and not status.stdout.strip():
+        return False
+    entry.error = "changed_during_rescue"
+    return True
 
 
 def release_locked_worktrees(
@@ -558,7 +588,7 @@ def release_locked_worktrees(
 
         # 3. Unlock + remove (detached/unreachable/error skip removal above),
         # only past the SV-3b location checks; a kept tree is neither unlocked nor removed.
-        if _kept_by_location(root, wt_path, entry) or dry_run:
+        if _kept_by_location(root, wt_path, entry) or dry_run or _changed_during_rescue(wt_path, entry):
             entry.removed = False  # Would remove
         else:
             unlocked = _unlock_worktree(root, wt_path)
