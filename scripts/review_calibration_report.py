@@ -5,8 +5,11 @@ A re-anchored round is the verdict already counted and is skipped. A result in
 ``review_gates/results`` with ``calibration_line: failed`` is a re-ask missing from the count.
 
 Read-only: it writes nothing. A missing, unreadable or partly malformed ledger is
-reported as such and is never shown as a week with zero contradictions (exit 2 when
-either ledger cannot be read; the report of the other one is still printed).
+reported as such and is never shown as a week with zero contradictions. Exit 2 when
+a ledger cannot be read: with an unreadable `calibration_unavailable.ndjson` the
+report of the rounds is still printed, with an unreadable `rounds.ndjson` no report
+is. A `rounds.ndjson` that does not exist is no rounds when there are re-asks or lost
+results to show, and unreadable otherwise.
 """
 from __future__ import annotations
 

@@ -271,7 +271,7 @@ def test_the_base_dispatch_is_round_0_and_rk_is_round_k(lane, suffix, names):
     assert select(lane, dispatch_id=f"{DID}{suffix}", project_id="proj-b") == {}
 
 
-def select_with_ci(lane, report, log, older=()):
+def select_with_ci(lane, report, log, older=(), old=2):
     """A pushed delivery branch with one gate result for its head, and a fake ``gh``."""
     (lane["data"] / "unified_reports" / "gate.md").write_text("gate finding")
     git(lane["wt"], "push", "-q", "origin", f"HEAD:{REF}")
@@ -286,7 +286,7 @@ def select_with_ci(lane, report, log, older=()):
         if argv[0] != "gh":
             return real(argv, **kwargs)
         logs = [log, *older]  # run 5 is the newest, 4 and lower are older; the last one is of another commit
-        runs = [{"databaseId": 5 - i, "headSha": "old" if i == 2 else "abc", "workflowName": "VNX CI"}
+        runs = [{"databaseId": 5 - i, "headSha": "old" if i == old else "abc", "workflowName": "VNX CI"}
                 for i in range(len(logs))]
         out = json.dumps(runs) if argv[2] == "list" else logs[5 - int(argv[3])]
         return subprocess.CompletedProcess(argv, 1 if out is None else 0, out or "", "")
@@ -327,6 +327,19 @@ def test_every_red_run_of_the_newest_commit_gets_a_part(lane):
     newer, older = got.split("CI run 4 (VNX CI) on abc")
     assert "CI run 5 (VNX CI) on abc\nno test is named in this log" in newer
     assert "FAILED t.py::test_red" in older and "no test is named" not in older and "stale" not in got
+
+
+@pytest.mark.parametrize("count,last", [
+    (4, None), (5, "1 more red runs of abc are left out: 1"),
+    (10, "at least 6 more red runs of abc are left out: 1, 0, -1, -2, -3, -4")], ids=["four", "five", "ten"])
+def test_red_runs_that_are_left_out_are_named(lane, count, last):
+    logs = [ci_log("s", f"FAILED t.py::test_{n}") for n in range(count)]
+    got = select_with_ci(lane, "gate.md", logs[0], logs[1:], old=None)["ci-failure.txt"]
+    assert got.count("(VNX CI) on abc") == 4
+    if last is None:  # byte for byte what it was: it ends with the log of the fourth run
+        assert got.endswith("FAILED t.py::test_3\n") and "left out" not in got
+    else:
+        assert got.endswith(f"\n{last}\n")
 
 
 def test_named_tests_survive_the_limit_and_the_rest_is_counted(lane):
