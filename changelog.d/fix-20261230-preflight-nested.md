@@ -1,0 +1,1 @@
+- `vnx merge-preflight` and `vnx finish-worktree` name a repository inside the worktree and stop, because `git status` does not read it.

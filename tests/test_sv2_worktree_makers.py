@@ -1,4 +1,5 @@
 """SV-2 (scratch-volume): every worktree maker creates under worktree_location's create_root."""
+import json
 import os
 import subprocess
 import sys
@@ -136,9 +137,10 @@ def _setup_sh(repo, env_extra, *args):
     (base / "lib").mkdir(parents=True, exist_ok=True)
     (base / "vnx_worktree_setup.sh").write_text(SETUP_SH.read_text())
     (base / "lib" / "vnx_paths.sh").write_text('export PROJECT_ROOT="${PROJECT_ROOT:?}"\n')
-    link = base / "lib" / "worktree_location.py"
-    if not link.exists():
-        link.symlink_to(LIB / "worktree_location.py")
+    for module in ("worktree_location.py", "nested_repository.py"):
+        link = base / "lib" / module
+        if not link.exists():
+            link.symlink_to(LIB / module)
     env = {k: v for k, v in os.environ.items() if k != "VNX_WORKTREE_ROOT"}
     env.update({"PROJECT_ROOT": str(repo), "VNX_PROJECT_ID": "sv2-test", **env_extra})
     return subprocess.run(["bash", str(base / "vnx_worktree_setup.sh"), *args], cwd=repo, env=env,
@@ -333,6 +335,60 @@ def test_merge_preflight_does_not_enter_a_nested_repository(repo, layout, tmp_pa
     res = _command(repo, env, "merge_preflight", "fp1", "--json")
     assert '"branch": "vnx/fp1"' in res.stdout, res.stderr
     assert not marker.exists()
+
+
+def _nest_changed_repository(wt):
+    """Commit a repository below *wt*, then change a file in it."""
+    inner, identity = wt / "inner", ("-c", "user.email=t@example.com", "-c", "user.name=t")
+    _git(wt, "init", "-q", str(inner))
+    (inner / "g.txt").write_text("a")
+    _git(inner, "add", "g.txt")
+    _git(inner, *identity, "commit", "-qm", "inner")
+    _git(wt, "add", "inner")
+    _git(wt, *identity, "commit", "-qm", "link")
+    (inner / "g.txt").write_text("b")
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_merge_preflight_blocks_only_on_a_nested_repository(repo, layout, nested):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    if nested:
+        _nest_changed_repository(wt)
+    res = _command(repo, env, "merge_preflight", "fp1", "--json")
+    report = json.loads(res.stdout)
+    assert report["verdict"] == "NO-GO"  # the copy has no CI check, so the verdict alone proves nothing
+    assert report["git_dirty"] is nested
+    assert ("nested_repository: inner inside the worktree" in res.stderr) is nested
+
+
+def test_merge_preflight_blocks_when_it_cannot_look(repo, layout):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    (repo.parent / "home" / "scripts" / "lib" / "nested_repository.py").unlink()
+    res = _command(repo, env, "merge_preflight", "fp1", "--json")
+    assert res.returncode != 0
+    assert json.loads(res.stdout)["git_dirty"] is True
+    assert "Could not look for a repository inside the worktree" in res.stderr
+
+
+def test_finish_worktree_stops_on_a_nested_repository(repo, layout):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    _nest_changed_repository(wt)
+    (wt / ".vnx-data").mkdir(exist_ok=True)
+    (wt / ".vnx-data" / "keep").write_text("x")
+    res = _command(repo, env, "finish_worktree", "fp1")
+    assert res.returncode != 0
+    assert "nested_repository: inner inside the worktree" in res.stderr
+    assert (wt / "inner" / "g.txt").read_text() == "b" and (wt / ".vnx-data" / "keep").exists()
+
+
+def test_nested_repository_cli_cannot_look_is_not_none(tmp_path):
+    cli = [sys.executable, str(LIB / "nested_repository.py")]
+    for args in ([], [""], [str(tmp_path / "absent")]):
+        res = subprocess.run([*cli, *args], capture_output=True, text=True)
+        assert res.returncode == 2 and "could not look" in res.stderr
 
 
 def test_status_held_worktrees_counts_configured_root(repo, volume):
