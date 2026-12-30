@@ -1,0 +1,1 @@
+- `scripts/probe_lane_guard.sh` measures with a real claude that the lane's spawn guard in `--settings` refuses a spawn in a project without `.claude` and in one that disables hooks (OI-3810; T0/operator only).
