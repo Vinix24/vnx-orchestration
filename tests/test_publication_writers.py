@@ -301,9 +301,9 @@ def test_the_visibility_is_asked_once_and_only_when_it_decides(box, monkeypatch,
 
 WRITES = re.compile(r"""["']git["'], [^_]*["']push["']|rescue_argv\([^,]+, ["']push["']|["']push["'], ["'](?:-u["'], ["']origin|--no-verify|origin)|["'](?:--method|-X)["']"""
                     r"""|["'](?:pr|issue|release|run|workflow)["'], ["'](?:create|comment|close|merge|edit|ready|review|reopen|rerun|run)["']"""
-                    r"""|def _api_request|^\s*(?:git (?:-C \S+ )?push|gh (?:pr|issue) (?:create|comment|close|merge|edit))\b|gh api -X""", re.M)
+                    r"""|def _api_request|\bpush_read\(|^\s*(?:git (?:-C \S+ )?push|gh (?:pr|issue) (?:create|comment|close|merge|edit))\b|gh api -X""", re.M)
 GUARDED = {f"scripts/lib/{name}.py" for name in ("chain_origin_anchor", "forge_check_run", "gate_recorder", "gate_request_handler",
-                                                 "gh_pr_ensure", "lane_publication", "pr_enforcement", "worktree_release")}
+                                                 "gh_pr_ensure", "lane_publication", "pr_enforcement", "publication_guard", "worktree_release")}
 NO_FREE_TEXT = {"scripts/commands/protect_branch.sh", "scripts/forge/apply_branch_protection.py", "scripts/lib/daily_metrics/github_fetch.py",
                 "scripts/pr_merge.py", "scripts/probes/builder_sandbox_live.py"}
 
