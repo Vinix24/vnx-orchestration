@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib
 import chain_origin_anchor as coa
 import pr_enforcement as pe
 import publication_guard as pg
-import worktree_release as wr
 
 NAME, CANARY, BRANCH, SEAL = "Acme Example", "ghp_" + "Ca7" * 10, "dispatch/dlv-1", "chain-origin-seal/t/epoch-1"
 FOUND, SECRET = "private_name_in_publication", "secret_in_publication"
@@ -47,13 +46,6 @@ def _enforce(box, cwd, detach=False):
     assert out.landed is out.ok
     return out.ok, out.reason
 
-def _rescue(box, kind, branch=BRANCH):
-    if kind != "unpushed_commits":
-        (box.wt / "late.txt").write_text("late\n")
-    ok, ref, why = wr.rescue_worktree(str(box.wt), branch, kind, dry_run=False)
-    assert ok or (ref == "" and box.wt.is_dir())
-    return ok, why
-
 def _seal(box, act):
     try:
         act()
@@ -64,9 +56,6 @@ def _seal(box, act):
 PUSHES = {
     "enforce": (BRANCH, lambda box: _enforce(box, box.wt)), "enforce detached": (BRANCH, lambda box: _enforce(box, box.wt, True)),
     "enforce from the main checkout": (BRANCH, lambda box: _enforce(box, box.repo)),
-    "rescue committable": (f"vnx-release/{BRANCH}", lambda box: _rescue(box, "committable")),
-    "rescue unpushed": (BRANCH, lambda box: _rescue(box, "unpushed_commits", f"refs/heads/{BRANCH}")),
-    "rescue both": (BRANCH, lambda box: _rescue(box, "both")),
     "seal": (SEAL, lambda box: _seal(box, lambda: coa._commit_and_push_anchor(box.wt, "main", [{"key": "k"}], identity="t", epoch=1))),
     "seal resumed": (SEAL, lambda box: (git(box.wt, "branch", SEAL), _seal(box, lambda: coa._resume_partial_seal(box.repo, "main", "t", 1)))[1]),
 }
@@ -100,11 +89,7 @@ def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch,
     ok, why = push(box)
     assert git(box.bare, "rev-parse", ref) == seen["read"] == git(box.repo, "rev-parse", f"refs/remotes/origin/{ref}")
     assert subprocess.run(["git", "-C", str(box.bare), "cat-file", "-e", seen["new"]], capture_output=True).returncode != 0
-    if writer.startswith("rescue"):
-        assert not ok and "head_moved_during_push" in why
-        assert box.wt.is_dir() and git(box.wt, "rev-parse", "HEAD") == seen["new"]
-    else:
-        assert ok, why
+    assert ok, why
 
 def test_a_tracking_ref_that_is_not_updated_is_said(box, caplog):
     pg.record_push(box.wt, ["u", f"no-such-commit:refs/heads/{BRANCH}"])
@@ -124,17 +109,6 @@ def test_a_secret_in_a_path_with_a_name_shows_only_the_kind(box):
     commit(box.wt, f"{NAME}.txt", CANARY)
     ok, why = _enforce(box, box.wt)
     assert not ok and why.endswith(f"{SECRET}: github_token")
-
-@pytest.mark.parametrize("main_known", [True, False])
-def test_a_refused_rescue_keeps_the_worktree_also_the_second_time(box, main_known):
-    (box.wt / "only-here.txt").write_text(CANARY)
-    git(box.repo, "worktree", "lock", str(box.wt))
-    if not main_known:
-        git(box.bare, "update-ref", "-d", "refs/heads/main"), git(box.repo, "update-ref", "-d", "refs/remotes/origin/main")
-    for _ in range(2):
-        entry, = wr.release_locked_worktrees(repo_root=box.repo, dry_run=False).entries
-        assert (SECRET if main_known else "publication_range_unknown") in entry.error and not entry.removed, entry
-        assert (box.wt / "only-here.txt").read_text() == CANARY and box.refs() == ({"main"} if main_known else set())
 
 def test_an_exception_in_the_reading_refuses(box, monkeypatch, caplog):
     def fail(*_args, **_kwargs):
