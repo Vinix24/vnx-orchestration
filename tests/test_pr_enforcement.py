@@ -70,6 +70,7 @@ def _ok_push(monkeypatch):
         raise AssertionError(f"unexpected subprocess.run call: {args}")
 
     monkeypatch.setattr(pr_enforcement.subprocess, "run", _fake_run)
+    monkeypatch.setattr(pr_enforcement, "push_refusal", lambda *a, **kw: (None, ""))  # it reads with real git
     return calls
 
 
@@ -102,6 +103,7 @@ def test_committed_pushes_then_creates_pr(monkeypatch):
 def test_committed_push_failure_is_loud(monkeypatch, tmp_path):
     """A failed push must NOT silently resolve as done — ok=False + corrective receipt."""
     import pr_enforcement
+    monkeypatch.setattr(pr_enforcement, "push_refusal", lambda *a, **kw: (None, ""))
     monkeypatch.setattr(
         pr_enforcement.subprocess, "run",
         lambda *a, **kw: _CompletedRC(128, err="fatal: could not read username"),

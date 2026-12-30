@@ -106,6 +106,7 @@ from pathlib import Path
 from typing import Optional
 
 from lane_publication import failed_push_state
+from publication_guard import push_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -1225,11 +1226,15 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     push_timeout = _salvage_push_timeout_s()
     # OI-2716: a detached HEAD has nothing to track and ``push origin HEAD`` is
     # not a full refname, so it pushes with an explicit refspec and no -u.
+    detached = _is_detached_head(cwd)
     push_argv = (
         ["git", "-C", str(cwd), "push", "origin", f"HEAD:refs/heads/{branch}"]
-        if _is_detached_head(cwd)
+        if detached
         else ["git", "-C", str(cwd), "push", "-u", "origin", branch]
     )
+    refused, detail = push_refusal(cwd, branch, source="HEAD" if detached else branch)
+    if refused:
+        return _PushOutcome(ok=False, reason=f"git push refused, {refused}: {detail}", landed=False)
     try:
         proc = subprocess.run(
             push_argv, capture_output=True, text=True, timeout=push_timeout,

@@ -79,6 +79,7 @@ if str(_LIB_DIR) not in sys.path:
 import forge_credential_file as credential_file  # noqa: E402
 from chain_origin_anchor import _owner_repo_from_remote  # noqa: E402
 from forge_protection_drift import PROTECTION_YAML_RELATIVE_PATH  # noqa: E402
+from publication_guard import text_refusal  # noqa: E402
 
 #: scripts/lib/forge_check_run.py -> scripts/lib -> scripts -> repo root.
 #: Only locates the fabric's own App config (``DEFAULT_YAML_PATH``). It is the
@@ -710,6 +711,15 @@ def installation_token(*, now: Optional[datetime] = None, force_refresh: bool = 
 # ---------------------------------------------------------------------------
 
 
+def _checked_output(name: str, title: str, summary: str, project_root: Optional[Path]) -> Dict[str, str]:
+    """The ``output`` of a run. The merge door needs the conclusion, so a refused text never stops the call."""
+    refused, _detail = text_refusal((("check_title", title), ("check_summary", summary)),
+                                    lambda: f"https://github.com/{resolve_owner_repo(project_root)}")
+    if refused:
+        return {"title": name, "summary": f"The summary is withheld: {refused}."}
+    return {"title": title, "summary": summary}
+
+
 def publish_check_run(
     head_sha: str,
     name: str,
@@ -738,7 +748,7 @@ def publish_check_run(
         "head_sha": head_sha,
         "status": "completed",
         "conclusion": conclusion,
-        "output": {"title": name, "summary": summary},
+        "output": _checked_output(name, name, summary, project_root),
     }
     if details_url:
         body["details_url"] = details_url
@@ -909,7 +919,7 @@ def patch_check_run(
         {
             "status": "completed",
             "conclusion": conclusion,
-            "output": {"title": title, "summary": summary},
+            "output": _checked_output(name, title, summary, project_root),
         }
     )
     return _github_json(

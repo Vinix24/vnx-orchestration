@@ -32,6 +32,7 @@ if str(_LIB_DIR) not in _sys.path:
     _sys.path.insert(0, str(_LIB_DIR))
 
 from gh_pr_ensure import ensure_pr  # noqa: E402  (thin PR-creation helper, reused not reinvented)
+from publication_guard import push_refusal  # noqa: E402
 from ndjson_hash_chain import (  # noqa: E402
     EPOCH_MARKER_TYPE,
     _append_epoch_marker_locked,
@@ -765,6 +766,13 @@ def _seal_branch_name(identity: str, epoch: int) -> str:
     return f"chain-origin-seal/{safe_identity}/epoch-{epoch}"
 
 
+def _push_seal_branch(project_root: Path, branch_name: str) -> None:
+    refused, detail = push_refusal(project_root, branch_name, source=branch_name)
+    if refused:
+        raise RuntimeError(f"git push refused in {project_root}: {refused}: {detail}")
+    _git_run_checked(project_root, "push", "-u", "origin", branch_name)
+
+
 def _commit_and_push_anchor(
     project_root: Path,
     base_branch: str,
@@ -823,7 +831,7 @@ def _commit_and_push_anchor(
     _git_run_checked(
         project_root, "commit", "-m", f"chore(chain-origin): seal epoch {epoch} for {identity}"
     )
-    _git_run_checked(project_root, "push", "-u", "origin", branch_name)
+    _push_seal_branch(project_root, branch_name)
 
     pr_result = ensure_pr(
         branch_name,
@@ -887,7 +895,7 @@ def _resume_partial_seal(project_root: Path, base_branch: str, identity: str, ep
     recompute its name and push it.
     """
     branch_name = _seal_branch_name(identity, epoch)
-    _git_run_checked(project_root, "push", "-u", "origin", branch_name)
+    _push_seal_branch(project_root, branch_name)
 
     pr_result = ensure_pr(
         branch_name,
