@@ -369,3 +369,20 @@ def test_without_a_list_of_this_project_git_is_not_asked(family, boundary):
     fake_git(family, "sys.exit(1)")
     argv = cra.codex_review_argv_prefix(cwd=family / "main")
     assert not (family / "asked").exists() and str(family / "one") not in " ".join(argv)
+
+
+@pytest.mark.parametrize("work_tree", [False, True])
+def test_the_git_environment_does_not_choose_the_repository(family, monkeypatch, work_tree):
+    monkeypatch.setenv("GIT_DIR", str(family / "other/.git"))
+    if work_tree:
+        monkeypatch.setenv("GIT_WORK_TREE", str(family / "other"))
+    for cwd in ("main", "one"):
+        assert denied(family, cwd) == files_below("main", "one", "main/trees/two")
+
+
+def test_a_project_file_that_links_outside_every_checkout_is_denied_by_its_real_path_too(family):
+    name, real = family / "one/conf/secret.yaml", family / "outside/secret.yaml"
+    name.parent.mkdir(), real.parent.mkdir(), real.write_text("x")
+    name.symlink_to(real)
+    assert paths(family, "one") == files_below("one") | {"outside/secret.yaml"}
+    assert denied(family, "one") == files_below("main", "one", "main/trees/two") | {"outside/secret.yaml"}
