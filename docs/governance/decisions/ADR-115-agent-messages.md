@@ -325,7 +325,7 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 
 - **`transact` is the only writer.** It takes the exclusive lock (waits at most 10 s), folds, calls `build(fold)`, validates every returned line against this contract, appends them with one `O_APPEND` write and fsyncs. `build` returns lines without `schema`, `event_id` and `ts`; `transact` adds those. A `Refused` from `build` passes through with nothing written; the caller then writes its `refused` line in a second `transact`. `build` never calls the ledger, because the lock is not re-entrant. It raises `LedgerUnwritable` or `LedgerUnreadable`.
 - `fold.line_count` includes a torn last line, so a `listener` line at position `i` of the returned list has generation `line_count + i + 1`. The transitions to `unknown` come before the `listener` line. `last_line` holds the last readable listener per role, also when `listeners` no longer has it; `listen` compares with that one, so a lost holder does not free its messages.
-- `send`, `ack` and `update` resolve role, session, listener and policy inside `build`, so the check and the write share one lock. `effective_class` runs before the lock, and any answer of it that is not a data class is the refusal; `scan_secret` covers `body`, `ref`, `idempotency_key` and `note` before anything else is done with them.
+- `send`, `ack` and `update` resolve role, session, listener and policy inside `build`, so the check and the write share one lock. After `check_send` allows, `send` also asks `check_read` for the holder of the receiving role: when it may not read, nothing is written and the sender gets that reason code; without a holder the message is written and waits. `effective_class` runs before the lock, and any answer of it that is not a data class is the refusal; `scan_secret` covers `body`, `ref`, `idempotency_key` and `note` before anything else is done with them.
 - **An absent or failing lookup refuses, never allows.** The core allows only on the exact string `"allow"`. An import error, an exception other than `Refused` and `BoundaryRuleError`, `None` or a string outside the reason codes is `roles_unavailable`, `listener_unavailable` or `policy_unavailable`. The same holds for `runner_is_fresh`: anything but `True` is `sweep_stale`.
 - An absent `ring` or one that fails never undoes a send: the message stands, the attempt is `failed`, and the exit code is 0. `msg_cli.py` rings for the ids that `listen` and `release` return.
 - `agent_messages.py` imports the other five `agent_message_*` modules and `content_class.py` only inside functions. Those five import only names of this contract from it and test against a stand-in with these signatures until MSG-1 is merged.
@@ -380,8 +380,9 @@ needs approval. With it on, a call that would get the hint gets `permissionDecis
 the hint unless all of these are certain:
 
 - the receiver holds its role now (`listening`): otherwise nobody is there to read the post;
-- messages are on, the ledger was read, the fixed runner is fresh (the check of `vnx msg send`) and the ledger folder
-  can be written: otherwise the send can fail, or nobody follows up a missing acknowledgement;
+- the receiver may read the message (`check_read`): otherwise `vnx msg send` refuses it;
+- messages are on, the ledger was read, the fixed runner is fresh (the check of `vnx msg send`) and the ledger folder,
+  ledger and lock file can be written: otherwise the send can fail, or nobody follows up a missing acknowledgement;
 - the hourly limit of the route is not reached, counted by the function the send uses: otherwise both ways are closed;
 - the call holds a `message` with text: a call with only `notify_when_idle` asks for a notice, which the mailbox lacks.
 
@@ -395,7 +396,7 @@ A refusal without a line does not happen: when the write fails, the message goes
 ## Amendment of 27 December 2026: the bell and `cd`
 
 Measured with Claude Code 2.1.357: a `cd` (also `cd` back) clears the watched files; "awake after 2 s" was measured without a `cd`.
-A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `moved` need the ledger to name the session as holder, in any directory.
+A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `moved` need the ledger to name the session as holder, in any directory. When the ledger cannot be read, a session in the folder of a role gets one line on stderr and exit 1; any other session hears nothing.
 
 ## Consequences
 

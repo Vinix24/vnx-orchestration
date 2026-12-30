@@ -497,7 +497,9 @@ def test_the_real_read_policy_closes_opens_and_scans(world):
     """MSG-2c and MSG-2d as they are merged: no rule is closed, a row opens, a malformed key is unreadable."""
     (world.fakes / "agent_message_read_policy.py").unlink()
     world.forget("agent_message_read_policy")
-    mid = world.send().message_id
+    put(world.box, listener(B, "s-beta", am.read_fold(world.box).line_count + 1, "released"))
+    mid = world.send().message_id  # nobody holds the role, so the message is written and waits
+    put(world.box, listener(B, "s-beta", am.read_fold(world.box).line_count + 1))
     refused("secret_detected", lambda: world.send("k2", body="sk-" + "a" * 20))
     refused("provider_closed", lambda: world.ack(mid))
     assert am.inbox(world.box, cwd=world.at("beta")) == ({"message_id": mid, "from_role": A, "reason": "provider_closed"},)
@@ -509,6 +511,47 @@ def test_the_real_read_policy_closes_opens_and_scans(world):
         {"provider": "claude", "classes": ["own"], "projects": ["alpha"], "decision": "B-20261222-0a1b2c3d"}]}))
     assert am.show(world.box, mid, cwd=world.at("beta"))["body"] == "hello" and world.ack(mid).state == "taken"
     assert Path(sys.modules["agent_message_read_policy"].__file__).parent == LIB
+
+
+@pytest.mark.parametrize("account, code", [("vnx", "provider_closed"), ("sm", "account_crosses")])
+def test_send_says_at_once_that_the_holder_cannot_read(world, account, code):
+    """OI-3824: the reason of the read check goes to the sender and the ledger gets no line."""
+    (world.fakes / "agent_message_read_policy.py").unlink()
+    world.forget("agent_message_read_policy")
+    world.fake("agent_message_roles", FAKES["agent_message_roles"].replace('{"vnx"}', '{"vnx", "sm"}'))
+    count = am.read_fold(world.box).line_count
+    put(world.box, {**listener(B, "s-beta", count + 1), "account": account})
+    before = ledger(world.box)
+    error = refused(code, lambda: world.send(body="only for beta"))
+    assert error.detail == "the receiver cannot read this message now" and ledger(world.box) == before
+    put(world.box, listener(B, "s-beta", count + 2, "released"))
+    assert world.send(body="only for beta").state == "new"
+
+
+@pytest.mark.parametrize("damage", ["ledger", "lock", "receiver"])
+def test_a_sendmessage_is_refused_only_when_the_send_can_go(world, monkeypatch, damage):
+    """OI-3823: a ledger or lock that cannot be written, or a receiver that may not read, refuses nothing."""
+    monkeypatch.setenv("VNX_MSG_REFUSE_SENDMESSAGE", "1")
+
+    def asked():
+        fold = am.read_fold(world.box)
+        book = importlib.import_module("agent_message_roles").load_roles()
+        return am.refuses_sendmessage(world.box, fold, book, A, B, now=NOW)
+    assert asked() is True
+    if damage == "receiver":
+        world.fake("agent_message_read_policy",
+                   FAKES["agent_message_read_policy"] + "\ndef check_read(*a, **k): return 'provider_closed'\n")
+    else:
+        closed, real = world.box / (am.LEDGER if damage == "ledger" else am.LOCK), os.access
+        if damage == "ledger":
+            closed.chmod(0o400)  # the lock keeps its bits: the reads before the question need it
+
+        def access(path, mode, **kwargs):  # root may write everything, so the answer is given here
+            if Path(path) == closed and mode & os.W_OK:
+                return False
+            return real(path, mode, **kwargs)
+        monkeypatch.setattr(os, "access", access)
+    assert asked() is False
 
 
 def test_update_asks_the_read_policy_again(world):

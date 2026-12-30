@@ -537,7 +537,9 @@ def sweep(box, when):
 
 
 def certain(pair, switch="1"):
-    """Everything a refusal needs: the switch on and a fresh sweep of the fixed runner."""
+    """Everything a refusal needs: the switch on, a fresh sweep of the fixed runner and a receiver that may read."""
+    rule = {"provider": "claude", "classes": ["public", "own"], "projects": ["demo"], "decision": "B-20261222-0a1b2c3d"}
+    (pair / ".vnx" / "content_boundary.json").write_text(json.dumps({"version": 1, "provider_class_rules": [rule]}))
     sweep(pair, datetime.now(timezone.utc))
     return {"VNX_MSG_REFUSE_SENDMESSAGE": switch, "VNX_MSG_SWEEP_FRESH_S": "3600"}
 
@@ -743,12 +745,22 @@ def test_the_project_commands_find_the_hook_after_a_cd(box, project, cwd):
         assert result(done) == expected, event
 
 
-@pytest.mark.parametrize("damage", [lambda box: None, lambda box: (box / "roles.json").write_text("{"), break_ledger],
-                         ids=["sound", "roles", "ledger"])
+@pytest.mark.parametrize("damage", [lambda box: None, lambda box: (box / "roles.json").write_text("{")],
+                         ids=["sound", "roles"])
 def test_a_session_that_holds_nothing_hears_and_says_nothing(home, damage):
     damage(home)
     for folder in (home / "project", home / "client"):
         assert both(home, folder) == both(home, folder.name, level=user) == [(0, "", "")] * 2
+
+
+def test_an_unreadable_ledger_is_named_in_the_folder_of_a_role_only(home):
+    """OI-3709: a bell that cannot read says so where that leaks nothing, once, and nowhere else."""
+    break_ledger(home)
+    failed = [(1, "", f"[vnx msg] doorbell {word} failed: LedgerUnreadable\n") for word in ("moved", "changed")]
+    assert both(home, home / "project") == both(home, "project", level=user) == failed
+    assert both(home, home / "client") == both(home, "client", level=user) == [(0, "", "")] * 2
+    assert both(home, home / "project", VNX_MSG_ENABLED="0") == [(0, "", "")] * 2
+    assert result(run(home, "moved", stdin="{not json")) == (0, "", "")
 
 
 def test_no_watch_when_off_or_after_a_rotation(box):
