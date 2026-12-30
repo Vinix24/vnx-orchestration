@@ -38,7 +38,7 @@ import project_harnesses
 from project_id_derivation import PROJECT_FILE_NAME, derive_project_id
 from project_id_migration import resolve_init_project_id, run_quality_intelligence_migration
 from vnx_install import check_packages
-from vnx_paths import ensure_env
+from vnx_paths import ensure_env, resolve_paths
 from vnx_skills import is_opted_out, iter_skill_dirs
 
 # ---------------------------------------------------------------------------
@@ -845,6 +845,52 @@ def run_init(paths: Dict[str, str], skip_hooks: bool = False,
     return results
 
 
+# bin/vnx exports these from its own guess of the store, made before the marker existed.
+_STORE_ENV_KEYS = tuple(f"VNX_{name}_DIR" for name in (
+    "DATA", "STATE", "DISPATCH", "LOGS", "PIDS", "LOCKS", "SOCKETS", "REPORTS",
+    "HEADLESS_REPORTS", "DB",
+))
+
+
+def claim_new_project_identity() -> None:
+    """Give a new project its root marker before any path is resolved.
+
+    An existing project (explicit data dir, its own .vnx-data, or a marker) is left alone.
+    Raises ValueError when the id is invalid or the folder name belongs to another store.
+    """
+    root = Path(resolve_paths()["PROJECT_ROOT"])
+    marker = root / PROJECT_FILE_NAME
+    local = root / ".vnx-data"
+    if (os.environ.get("VNX_DATA_DIR_EXPLICIT") == "1" or local.is_dir()
+            or marker.exists() or marker.is_symlink()):
+        return
+    sys.path.insert(0, str(SCRIPT_DIR.parent))
+    from vnx_cli.commands.init_cmd import _write_project_id_marker
+
+    given = os.environ.get("VNX_PROJECT_ID") or None
+    pid = derive_project_id(root, explicit=given)
+    store = Path(os.environ.get("VNX_DATA_HOME") or Path.home() / ".vnx-data").expanduser() / pid
+    claimed = False
+    if given is None:
+        try:
+            store.mkdir(parents=True)  # atomic claim: one of two same-named folders wins
+            claimed = True
+        except FileExistsError:
+            raise ValueError(
+                f"project id {pid!r} (from the folder name) is in use: {store} exists. "
+                "Choose another one: VNX_PROJECT_ID=<id> vnx init"
+            ) from None
+    try:
+        _write_project_id_marker(root, pid)
+    except OSError:
+        if claimed:
+            store.rmdir()
+        raise
+    for key, value in list(os.environ.items()):
+        if key in _STORE_ENV_KEYS and value and Path(value).resolve().is_relative_to(local.resolve()):
+            del os.environ[key]
+
+
 def main() -> int:
     import argparse
 
@@ -863,6 +909,12 @@ def main() -> int:
     ], help="Run only a specific step")
     args = parser.parse_args()
 
+    if not args.step:
+        try:
+            claim_new_project_identity()
+        except (OSError, ValueError) as exc:
+            print(f"[init] [{STATUS_ICON[FAIL]}] identity: {exc}", file=sys.stderr)
+            return 1
     paths = ensure_env()
 
     if args.step:
