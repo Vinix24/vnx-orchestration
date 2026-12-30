@@ -106,7 +106,7 @@ from pathlib import Path
 from typing import Optional
 
 from lane_publication import failed_push_state
-from publication_guard import push_refusal, record_push
+from publication_guard import push_read, push_refusal, record_push
 from rescue_git import rescue_argv
 
 logger = logging.getLogger(__name__)
@@ -1230,9 +1230,7 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     if refused:
         return _PushOutcome(ok=False, reason=f"git push refused, {refused}: {detail}", landed=False)
     try:
-        proc = subprocess.run(
-            rescue_argv(cwd, "push", *push_args), capture_output=True, text=True, timeout=push_timeout,
-        )
+        proc = push_read(cwd, push_args, timeout=push_timeout)
     except subprocess.TimeoutExpired:
         return _PushOutcome(
             ok=False,

@@ -282,7 +282,8 @@ def test_chain_origin_commit_targets_worktree_in_dispatch_context(tmp_path, disp
         return subprocess.CompletedProcess(args=(), returncode=0, stdout="", stderr="")
 
     monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(chain_origin_anchor, "_git_run_checked", _fake_push)
+    monkeypatch.setattr(chain_origin_anchor, "_git_run_checked", lambda *a, **kw: None)
+    monkeypatch.setattr(chain_origin_anchor, "push_read", _fake_push)
     monkeypatch.setattr(chain_origin_anchor, "push_refusal", lambda *a, **kw: (None, "", ["u", "HEAD:refs/heads/b"]))  # the fake made no branch
     try:
         # With a worktree target the guard passes and the checkout lands on the

@@ -63,13 +63,15 @@ def _ok_push(monkeypatch):
     import pr_enforcement
     calls = {"n": 0}
 
+    def _fake_push(root, push_args, *, timeout):
+        calls["n"] += 1
+        return _CompletedRC(0)
+
     def _fake_run(args, **kw):
-        if args[0] == "git" and "push" in args:
-            calls["n"] += 1
-            return _CompletedRC(0)
         raise AssertionError(f"unexpected subprocess.run call: {args}")
 
     monkeypatch.setattr(pr_enforcement.subprocess, "run", _fake_run)
+    monkeypatch.setattr(pr_enforcement, "push_read", _fake_push)
     monkeypatch.setattr(pr_enforcement, "push_refusal", lambda *a, **kw: (None, "", ["u", "HEAD:refs/heads/b"]))  # it reads with real git
     return calls
 
@@ -105,7 +107,7 @@ def test_committed_push_failure_is_loud(monkeypatch, tmp_path):
     import pr_enforcement
     monkeypatch.setattr(pr_enforcement, "push_refusal", lambda *a, **kw: (None, "", ["u", "HEAD:refs/heads/b"]))
     monkeypatch.setattr(
-        pr_enforcement.subprocess, "run",
+        pr_enforcement, "push_read",
         lambda *a, **kw: _CompletedRC(128, err="fatal: could not read username"),
     )
 
@@ -610,7 +612,7 @@ def test_push_failed_still_works_with_new_params(monkeypatch, tmp_path):
     """push_failed is still recorded when push fails, new params passed but ignored."""
     import pr_enforcement as _mod
     monkeypatch.setattr(
-        _mod.subprocess, "run",
+        _mod, "push_read",
         lambda *a, **kw: _CompletedRC(128, err="fatal: remote rejected"),
     )
     monkeypatch.setattr(_mod, "push_refusal", lambda *a, **kw: (None, "", ["u", "HEAD:refs/heads/b"]))  # this test reads the push that fails

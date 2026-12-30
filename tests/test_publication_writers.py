@@ -91,6 +91,29 @@ def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch,
     assert subprocess.run(["git", "-C", str(box.bare), "cat-file", "-e", seen["new"]], capture_output=True).returncode != 0
     assert ok, why
 
+@pytest.mark.parametrize("writer", PUSHES)
+def test_the_worktree_configuration_does_not_move_the_push(box, monkeypatch, writer):
+    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
+    ref, push = PUSHES[writer]
+    second, reading = box.repo.parent / "second.git", pg.lane._find_published_names
+    subprocess.run(["git", "init", "-q", "--bare", str(second)], check=True)
+
+    def read_then_redirect(*args):
+        verdict = reading(*args)
+        git(box.wt, "config", f"url.{second}.insteadOf", str(box.bare))
+        return verdict
+
+    monkeypatch.setattr(pg.lane, "_find_published_names", read_then_redirect)
+    commit(box.wt, "b.txt", "x\n")
+    ok, why = push(box)
+    assert ref in box.refs() and not git(second, "for-each-ref")
+    assert ok, why
+
+def test_a_push_without_the_bare_repository_is_a_failure(box, monkeypatch):
+    monkeypatch.setattr(pg.lane, "_git", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", ""))
+    done = pg.push_read(box.wt, ["u", "HEAD:refs/heads/b"], timeout=1)
+    assert (done.returncode, done.stderr) == (1, "git_common_dir_unresolved")
+
 def test_a_tracking_ref_that_is_not_updated_is_said(box, caplog):
     pg.record_push(box.wt, ["u", f"no-such-commit:refs/heads/{BRANCH}"])
     assert "tracking ref of origin was not updated" in caplog.text

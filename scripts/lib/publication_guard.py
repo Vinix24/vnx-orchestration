@@ -2,9 +2,11 @@
 
 ``push_refusal`` gives ``(reason, detail, push_args)`` and never raises: an exception refuses. ``push_args`` is all that
 may be pushed, ``[<address it read>, <commit it read>:refs/heads/<ref>]``, and ``None`` on a refusal.
+``push_read`` sends it from the lane's own bare repository, so the git configuration of the worktree does not move it.
 No detail and no log line holds a name, a domain, a secret or a path.
 """
 import logging
+import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple, Union
 
@@ -79,6 +81,15 @@ def push_refusal(wt_path: Union[Path, str], ref: str, *, source: str = "HEAD") -
     read: List[str] = []
     refused, detail = _checked("push", lambda: _push_verdict(Path(wt_path), ref, source, read))
     return refused, detail, None if refused else read
+
+
+def push_read(root: Union[Path, str], push_args: List[str], *, timeout: int) -> subprocess.CompletedProcess:
+    """Push what was read, from the same kind of repository as the reading. A ``TimeoutExpired`` goes to the caller."""
+    with lane._trusted_bare(Path(root)) as (env, hooks, tmp, error):
+        if error:
+            return subprocess.CompletedProcess(["git", "push"], 1, "", error)
+        return lane._git("-c", f"core.hooksPath={hooks}", "-c", "protocol.ext.allow=never",
+                         "push", "--no-verify", *push_args, cwd=tmp, env=env, timeout=timeout)
 
 
 def record_push(root: Union[Path, str], push_args: List[str]) -> None:
