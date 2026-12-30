@@ -97,7 +97,7 @@ with patch("lane_publication.ensure_pr", side_effect=fake_ensure):
                      ref="dispatch/" + sys.argv[3], base_sha=sys.argv[5],
                      remote_url=lp.read_remote_url(Path(sys.argv[4])))
 builtins.open, os.open = real_open, real_osopen
-print(json.dumps({"ok": out.ok, "pr": out.pr_number, "title": seen.get("title"), "body": seen.get("body"),
+print(json.dumps({"why": [out.reason, out.detail], "ok": out.ok, "pr": out.pr_number, "title": seen.get("title"), "body": seen.get("body"),
                   "kwargs": sorted(seen), "touched": [p for p in opened if "/.vnx/pr" in p]}))
 """
 
@@ -143,7 +143,7 @@ def test_worker_pr_metadata_is_never_read_the_lane_owns_title_and_body(env, plan
     )
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert got["ok"] and got["pr"] == 7
+    assert got["ok"] and got["pr"] == 7, got["why"]
     assert got["title"] == "work"  # the pinned commit's subject, never the planted metadata
     assert DID in got["body"] and "SECRET" not in got["body"] and "worker" not in got["body"]
     assert "body_file" not in got["kwargs"]
@@ -236,7 +236,11 @@ def test_push_failure_and_bad_ref_stay_visible(env):
     git(env["repo"], "config", "remote.origin.url", str(env["tmp"] / "missing.git"))
     with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
         out = run(env)
-    assert not out.ok and out.reason == "lane_push_failed" and m.call_count == 0
+    assert not out.ok and out.reason == "pushed_range_unknown" and m.call_count == 0  # no remote to prove the range
+    hook = env["origin"] / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n"), hook.chmod(0o755)
+    out = run(env, remote_url=str(env["origin"]))
+    assert not out.ok and out.reason == "lane_push_failed" and remote_sha(env) == ""
     assert lp.trusted_push(wt_path=env["wt"], sha="0" * 40, ref="../x", remote_url="x")
 
 

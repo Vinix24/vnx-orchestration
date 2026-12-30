@@ -134,47 +134,99 @@ def _push_goes_elsewhere(env: dict, tmp: str, remote_url: str) -> str:
     return "" if read.stdout == push.stdout else "push_url_differs"
 
 
-def _remote_main(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Optional[str], str]":
-    """``(sha, "")`` of the push destination's ``main`` when the object store holds that commit, else ``(None, why)``.
+def _ls_remote(env: dict, tmp: str, remote_url: str) -> "tuple[Optional[str], str]":
+    """``(every ref of the remote, "")`` or ``(None, why)``; a failure or timeout gets one more try."""
+    why = ""
+    for _ in range(2):
+        try:
+            proc = subprocess.run(
+                ["git", "-c", "protocol.ext.allow=never", "ls-remote", "--symref", remote_url],
+                cwd=tmp, env=env, capture_output=True, text=True, errors="replace", timeout=LS_REMOTE_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            why = "ls_remote_timeout"
+            continue
+        if proc.returncode == 0:
+            return proc.stdout, ""
+        why = f"ls_remote_failed rc={proc.returncode}"
+    return None, why
+
+
+def fetch_remote_branch(env: dict, tmp: str, remote_url: str, ref: str) -> Optional[str]:
+    """Fetch *ref* into the temporary repository of *env*; the commit it holds, or None."""
+    got = _git("-c", "protocol.ext.allow=never", "fetch", "-q", "--no-tags", remote_url, ref,
+               cwd=tmp, env=env, timeout=PUSH_TIMEOUT_S)
+    head = _git("rev-parse", "--verify", "FETCH_HEAD^{commit}", cwd=tmp, env=env)
+    return head.stdout.strip() if got.returncode == 0 and head.returncode == 0 else None
+
+
+def _main_branch(env: dict, tmp: str, remote_url: str, rows: "list[list[str]]") -> "tuple[Optional[str], str]":
+    """``(sha, "")`` of ``main``, else of the branch the remote ``HEAD`` names, with its object in the store."""
+    ref = "refs/heads/main"
+    if not any(row[1:] == [ref] for row in rows):  # exact ref names only: a tail match is another ref
+        named = [row[0][5:] for row in rows if row[1:] == ["HEAD"] and row[0].startswith("ref: refs/heads/")]
+        ref = named[0] if len(named) == 1 else ref
+    found = [row[0] for row in rows if row[1:] == [ref] and _SHA_RE.fullmatch(row[0])]
+    if len(found) != 1:
+        return None, "ls_remote_no_main"
+    kind = _git("cat-file", "-t", found[0], cwd=tmp, env=env)
+    if kind.returncode == 0 and kind.stdout.strip() == "commit":
+        return found[0], ""
+    fetched = fetch_remote_branch(env, tmp, remote_url, ref)
+    return (fetched, "") if fetched else (None, "main_object_missing")
+
+
+def _remote_state(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Optional[str], str, set[str]]":
+    """``(main sha or None, why, every commit a ref of the remote is exactly at)``.
 
     The remote itself is asked: a ref in the worktree or common dir is worker-writable. *why* never
     carries git output, which can name a URL with credentials.
     """
     if not remote_url or remote_url.startswith("-"):
-        return None, "remote_url_unresolved"
+        return None, "remote_url_unresolved", set()
+    tips: "set[str]" = set()
     try:
         if why := _push_goes_elsewhere(env, tmp, remote_url):
-            return None, why
-        proc = subprocess.run(
-            ["git", "-c", "protocol.ext.allow=never", "ls-remote", remote_url, "refs/heads/main"],
-            cwd=tmp, env=env, capture_output=True, text=True, errors="replace", timeout=LS_REMOTE_TIMEOUT_S)
-        if proc.returncode != 0:
-            return None, f"ls_remote_failed rc={proc.returncode}"
-        # ls-remote matches on the tail of a ref name: only the exact ref counts.
-        rows = [line.split("\t") for line in proc.stdout.splitlines()]
-        found = [row[0] for row in rows if row[1:] == ["refs/heads/main"] and _SHA_RE.fullmatch(row[0])]
-        if len(found) != 1:
-            return None, "ls_remote_no_main"
-        kind = _git("cat-file", "-t", found[0], cwd=tmp, env=env)
+            return None, why, tips
+        out, why = _ls_remote(env, tmp, remote_url)
+        if out is None:
+            return None, why, tips
+        rows = [line.split("\t") for line in out.splitlines()]
+        tips = {row[0] for row in rows if len(row) == 2 and _SHA_RE.fullmatch(row[0])}
+        return (*_main_branch(env, tmp, remote_url, rows), tips)
     except subprocess.TimeoutExpired:
-        return None, "ls_remote_timeout"
+        return None, "ls_remote_timeout", tips
     except OSError as exc:
-        return None, f"ls_remote_os_error {type(exc).__name__}"
-    if kind.returncode != 0 or kind.stdout.strip() != "commit":
-        return None, "main_object_missing"
-    return found[0], ""
+        return None, f"ls_remote_os_error {type(exc).__name__}", tips
+
+
+def _remote_main(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Optional[str], str]":
+    """``(sha, "")`` of the push destination's main branch, else ``(None, why)``."""
+    return _remote_state(env, tmp, remote_url)[:2]
+
+
+def _is_related(env: dict, tmp: str, *args: str) -> bool:
+    """``git merge-base`` as a yes or no; an exit code other than 0 or 1 answers neither."""
+    code = _git("-c", "core.commitGraph=false", "merge-base", *args, cwd=tmp, env=env).returncode
+    if code not in (0, 1):
+        raise _ScanRefused("ancestry_unknown")
+    return code == 0
 
 
 def _published_range(env: dict, tmp: str, base_sha: str, sha: str,
                      remote_url: Optional[str]) -> "tuple[list[str], Optional[str], str]":
     """``(revision args, remote main sha, note)`` for the commits the push would publish.
 
-    Without a proven remote main the range stays ``base_sha..sha``, which scans more, never less.
+    A base is left out only when the remote holds it. Raises ``_ScanRefused`` when that cannot be proven.
     """
-    main, why = _remote_main(env, tmp, remote_url)
+    main, why, tips = _remote_state(env, tmp, remote_url)
     if main is None:
+        if base_sha not in tips:
+            raise _ScanRefused(_joined("base_not_on_remote" if tips else "", why))
         return [f"{base_sha}..{sha}"], None, f"published_range_fallback: {why}, scanned base..sha"
-    return [sha, "--not", base_sha, main], main, ""
+    if not _is_related(env, tmp, sha, main):
+        raise _ScanRefused("no_common_history")
+    held = [base_sha] if _is_related(env, tmp, "--is-ancestor", base_sha, main) else []
+    return [sha, "--not", *held, main], main, ""
 
 
 def _pushed_names(env: dict, tmp: str, revs: "list[str]", *only: str) -> "tuple[list[str], str]":
@@ -194,8 +246,8 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
                        remote_url: Optional[str] = None) -> "tuple[Optional[str], str]":
     """``(reason, detail)`` if a commit the push publishes touches a lane-owned path, else ``(None, note)``.
 
-    The commits are those in ``base_sha..sha`` that the remote main does not already hold;
-    *note* is empty, or names why the remote main could not be left out.
+    The commits are those the remote does not hold yet (``_published_range``); a range that cannot be
+    proven is ``pushed_range_unknown``. *note* is empty, or names why the remote main was not known.
 
     Git runs in the trusted bare repo without the commit-graph (``_pushed_names``): grafts, a shallow file or config that the
     builder can write in the common dir must not hide a commit that the push would send.
@@ -210,7 +262,10 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
         ancestor = _git(*graph_off, "merge-base", "--is-ancestor", base_sha, sha, cwd=tmp, env=env)
         if ancestor.returncode != 0:
             return unknown, f"base {base_sha} is not a proven ancestor (rc={ancestor.returncode})"
-        revs, _main, note = _published_range(env, tmp, base_sha, sha, remote_url)
+        try:
+            revs, _main, note = _published_range(env, tmp, base_sha, sha, remote_url)
+        except _ScanRefused as exc:
+            return unknown, str(exc)
         touched, error = _pushed_names(env, tmp, revs)
     if error:
         return unknown, _joined(error, note)
@@ -609,7 +664,7 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
                            body: str, ref: str, remote_url: Optional[str] = None) -> "tuple[Optional[str], str]":
     """``(reason, detail)`` for what the push and the PR would publish (ADR-100 A2, OI-3275).
 
-    Every commit in ``base_sha..sha`` that the remote main does not hold is read on its own:
+    Every commit the remote does not hold yet is read on its own, and an unproven range refuses:
     content added and removed again is still pushed. A line already on the remote is not published again (OI-3322). The detail holds
     places and pattern names, never a value. A read that fails or an object too large to read is
     a refusal, not a clean result.

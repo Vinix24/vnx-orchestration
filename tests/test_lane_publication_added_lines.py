@@ -29,6 +29,7 @@ def on_base(env, name, content):
     """Put *content* on the base commit, as something the remote already has."""
     (env["repo"] / name).write_text(content)
     git(env["repo"], "add", name), git(env["repo"], "commit", "-qm", "already on base")
+    git(env["repo"], "push", "-q", "origin", "HEAD:main")  # a base is left out only when the remote holds it
     env["base"] = git(env["repo"], "rev-parse", "HEAD")
     git(env["wt"], "reset", "-q", "--hard", env["base"])
 
