@@ -708,6 +708,11 @@ def test_a_valid_seat_run_without_readable_steps_is_unreadable(proof, monkeypatc
         writer.started("r1", 2**22 + 12345, hsp.current_values(), bound_usd=0.1, release=lambda: None)
         writer.result("r1", "pass", steps={}, cost_usd=0.01)
     assert set(_seat_row(proof).values()) == {"unreadable"}
+    monkeypatch.setattr(hsp, "read_status", lambda *_: hsp.Status("proof_unknown", "proof_unknown: boundary digest unreadable: x"))
+    assert set(_seat_row(proof).values()) == {"unreadable"}
+    monkeypatch.setattr(hsp, "read_status", lambda *_: hsp.Status("valid", "run r1"))
+    monkeypatch.setattr(hsp, "_read", lambda _: Path("/nonexistent/x").read_bytes())
+    assert set(_seat_row(proof).values()) == {"unreadable"}
 
 
 @pytest.mark.parametrize("step,outcome,lost", [
