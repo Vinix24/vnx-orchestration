@@ -36,7 +36,6 @@ RESOLVE_ROOT = REPO_ROOT / "scripts" / "lib" / "vnx_resolve_root.sh"
 PLUGIN = REPO_ROOT / "scripts" / "ci" / "pytest_collection_manifest.py"
 SERIAL_LIST = REPO_ROOT / "scripts" / "ci" / "serial_tests.txt"
 
-QUARANTINE_K = "not test_ensure_receipt_does_not_touch_real_store"
 XDIST_FLAGS = ["-n", "4", "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"]
 
 # The selection block of the Profile A step in .github/workflows/vnx-ci.yml
@@ -244,7 +243,9 @@ def test_full_vector_matches_the_inline_block_on_the_real_tree(tmp_path):
     listed = [row.split()[0] for row in rows if row.startswith("tests/") and "::" not in row.split()[0]]
     assert listed, "the real exclusion list was not read"
     assert ignores == [f"--ignore={REPO_ROOT}/{entry}" for entry in listed], "the real exclusion list was not read"
-    assert vector[:7] == ["-q", f"{REPO_ROOT}/tests", "-p", "no:cacheprovider", "--timeout=180", "-k", QUARANTINE_K]
+    named = [row.split()[0].split("::")[-1] for row in rows if row.startswith("tests/") and "::" in row.split()[0]]
+    expression = " and ".join(f"not {name}" for name in named)
+    assert vector[:7] == ["-q", f"{REPO_ROOT}/tests", "-p", "no:cacheprovider", "--timeout=180", "-k", expression]
     assert vector[7:] == ignores
 
 
