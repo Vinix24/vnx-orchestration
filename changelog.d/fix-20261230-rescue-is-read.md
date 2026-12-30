@@ -1,0 +1,1 @@
+- The seal and the rescue of a locked worktree are read before they are pushed, like the pushes of `pr_enforcement.py`; a refused or changed rescue keeps its worktree (ADR-100).
