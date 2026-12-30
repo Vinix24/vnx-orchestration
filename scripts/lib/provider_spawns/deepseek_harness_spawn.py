@@ -47,6 +47,7 @@ if _LIB_DIR not in sys.path:
 
 from provider_spawns.claude_spawn import spawn_claude  # noqa: E402 (path-setup above)
 import provider_switch  # scripts/lib, added to the path above
+from env_scrub_patterns import SESSION_IDENTITY_NAMES
 
 from load_deepseek_key import resolve_deepseek_api_key  # (path-setup above: scripts/lib injected into sys.path)
 
@@ -89,6 +90,8 @@ DEEPSEEK_API_KEY_ENV = "DEEPSEEK_API_KEY"
 # ANTHROPIC_AUTH_TOKEN override is exactly the ambiguity the measured-safe key-auth
 # recipe is meant to eliminate.
 _HARNESS_SCRUB_KEYS: frozenset = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"})
+# What the child loses: those credentials, and who the firing session is (OI-3816).
+_CHILD_DROP_NAMES: frozenset = _HARNESS_SCRUB_KEYS | SESSION_IDENTITY_NAMES
 
 
 def resolve_harness_model(model: Optional[str] = None) -> str:
@@ -129,7 +132,7 @@ def build_harness_child_env(api_key: str, base_env: Optional[Dict[str, str]] = N
     would sit next to the redirect (constraint deepseek-harness-subscription-blocked).
     """
     env = dict(os.environ if base_env is None else base_env)
-    for key in _HARNESS_SCRUB_KEYS:
+    for key in _CHILD_DROP_NAMES:
         env.pop(key, None)
     env.update(build_harness_env(api_key))
     env.update(harness_config_env(HARNESS_LANE))
@@ -343,7 +346,7 @@ def spawn_deepseek_harness(
         extra_env=merged_env,
         extra_cli_args=cli_args,
         cwd=cwd,
-        scrub_env_keys=_HARNESS_SCRUB_KEYS,
+        scrub_env_keys=frozenset(_CHILD_DROP_NAMES),
         base_url_family=provider_switch.DEEPSEEK,
         **review_scope_kwargs(kwargs, merged_env),
     )

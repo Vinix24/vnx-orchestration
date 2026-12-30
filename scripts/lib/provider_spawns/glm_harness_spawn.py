@@ -37,6 +37,7 @@ if _LIB_DIR not in sys.path:
 
 from provider_spawns.claude_spawn import spawn_claude  # noqa: E402
 import provider_switch  # scripts/lib, added to the path above
+from env_scrub_patterns import SESSION_IDENTITY_NAMES
 
 from provider_spawns.harness_config_dir import (
     HarnessConfigDirError,
@@ -59,6 +60,8 @@ MCP_OFF_CONFIG = '{"mcpServers":{}}'
 # deepseek_harness_spawn's _HARNESS_SCRUB_KEYS: an inherited OAuth token must not survive
 # into this redirected CLI either.
 _HARNESS_SCRUB_KEYS: frozenset = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"})
+# What the child loses: those credentials, and who the firing session is (OI-3816).
+_CHILD_DROP_NAMES: frozenset = _HARNESS_SCRUB_KEYS | SESSION_IDENTITY_NAMES
 
 
 def resolve_harness_model(model: Optional[str] = None) -> str:
@@ -201,7 +204,7 @@ def spawn_glm_harness(
         extra_env=merged_env,
         extra_cli_args=cli_args,
         cwd=cwd,
-        scrub_env_keys=_HARNESS_SCRUB_KEYS,
+        scrub_env_keys=frozenset(_CHILD_DROP_NAMES),
         base_url_family=provider_switch.GLM,
         **review_scope_kwargs(kwargs, merged_env),
     )

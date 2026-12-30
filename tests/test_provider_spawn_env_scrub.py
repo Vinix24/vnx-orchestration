@@ -38,9 +38,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 import actor_class  # noqa: E402
+import test_glm_harness_spawn_credential_scrub as harness_capture  # noqa: E402
 
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS  # noqa: E402
 from provider_spawns import codex_spawn as cs  # noqa: E402
+from provider_spawns import deepseek_harness_spawn as ds  # noqa: E402
 from provider_spawns import gemini_spawn as gs  # noqa: E402
 from provider_spawns import kimi_spawn as ks  # noqa: E402
 from subprocess_adapter import _child_env  # noqa: E402
@@ -168,6 +170,34 @@ class TestClaudeLaneIdentity:
         assert (done.returncode, done.stderr) == (
             0, "[vnx] session_reconcile_autoclose: skipped: worker session d-scrub-claude\n")
         assert tree.runs() == 0
+
+
+def _harness_child(lane_name: str, parent: dict) -> dict:
+    """The env the real harness code hands its child when the parent is ``parent``."""
+    with patch.dict("os.environ", parent, clear=True):
+        if lane_name == "direct":
+            return ds.build_harness_child_env(parent["DEEPSEEK_API_KEY"])
+        lane = harness_capture.gh if lane_name == "glm" else ds
+        return harness_capture.TestFinalPopenEnvScrub()._run_spawn({}, lane=lane)
+
+
+@pytest.mark.parametrize("lane_name", ["deepseek", "glm", "direct"])
+def test_harness_child_of_a_t0_shell_drops_identity_and_credentials_only(lane_name, tmp_path):
+    parent = {
+        **_leaked_secrets_env(tmp_path),
+        "DEEPSEEK_API_KEY": "fake-test-deepseek-not-real",
+        "ANTHROPIC_API_KEY": "fake-test-anthropic-not-real",
+        "CLAUDE_CODE_OAUTH_TOKEN": "fake-test-oauth-not-real",
+    }
+    child = _harness_child(lane_name, parent)
+
+    assert actor_class.derive(child, isatty=False) != actor_class.T0
+    assert not set(_T0_SHELL) & set(child)
+    assert "ANTHROPIC_API_KEY" not in child
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in child
+    assert child["ANTHROPIC_BASE_URL"]
+    assert child["ANTHROPIC_AUTH_TOKEN"]
+    assert child["SOME_SERVICE_TOKEN"] == _FAKE_WORKER_TOKEN
 
 
 if __name__ == "__main__":
