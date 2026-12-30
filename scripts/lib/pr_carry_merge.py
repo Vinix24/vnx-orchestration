@@ -22,13 +22,13 @@ DOOR, RUNNER = (Path(__file__).resolve().parents[1] / name for name in ("pr_merg
 RUNNER_LIMIT_S, DOOR_LIMIT_S = 600.0, 2400.0  # the door itself may wait 600 seconds for its lock on main
 
 
-def _run(ctx: pr_carry.Context, command: List[str], limit_s: float) -> Tuple[Optional[int], str]:
+def _run(ctx: pr_carry.Context, command: List[str], limit_s: float, *held: int) -> Tuple[Optional[int], str]:
     """``(exit code, stdout)``; no code when it did not run or ran over its limit. Only masked text goes to the log.
     The one override the door reads from the environment is taken out."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_OVERRIDE_B3")} | {"VNX_PROJECT_ROOT": str(ctx.root)}
     try:
         done = subprocess.run(command, cwd=str(ctx.root), env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, errors="replace", timeout=limit_s)
+                              text=True, errors="replace", timeout=limit_s, pass_fds=held)
     except (OSError, subprocess.TimeoutExpired) as exc:
         pr_carry.say("no_answer", f"{Path(command[1]).name}: {type(exc).__name__}")
         return None, ""
@@ -95,6 +95,9 @@ def _merged_on_head(ctx: pr_carry.Context) -> bool:
 def step_merge(ctx: pr_carry.Context) -> pr_carry.Outcome:
     if not _registered(ctx):
         return seats._stop("obligation_unregistered")
+    # the door inherits this lock: one that outlives its killed chain keeps the next chain from calling a second
+    if (alone := pr_carry.lock(ctx.state_dir, ctx.state["pr"], ".door")) is None:
+        return seats._stop("merge_unknown")
     stop, base = seats._read_pr(ctx)  # the runner took time: once more, right before ``ready`` or the merge
     if stop:
         return stop
@@ -103,7 +106,7 @@ def step_merge(ctx: pr_carry.Context) -> pr_carry.Outcome:
     if not pr_carry.record_step(ctx, "merge", "calling", mark="door"):  # a merge no line announces is not started
         return seats._stop("ledger_unwritable")
     answer = _answer(ctx, _run(ctx, [sys.executable, str(DOOR), "--pr", str(ctx.state["pr"]), "--dispatch-id",
-                                     ctx.state["dispatch_id"], "--head", ctx.state["head"], "--json"], DOOR_LIMIT_S)[1])
+                                     ctx.state["dispatch_id"], "--head", ctx.state["head"], "--json"], DOOR_LIMIT_S, alone)[1])
     if answer.get("success") is True:
         proven = answer.get("receipt_ok") is True
         return pr_carry.Outcome(True, pr_carry.MERGED) if proven else seats._stop("merge_unrecorded")

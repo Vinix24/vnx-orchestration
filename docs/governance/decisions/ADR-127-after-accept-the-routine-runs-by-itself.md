@@ -15,7 +15,7 @@ The steps, in order:
 
 1. **CI** on the pinned head, through the shared snapshot (ADR-120) and the workflow the merge door uses. Built.
 2. **Review seats and their warnings.** ADR-128. Built.
-3. **Merge.** Built. First the chain books the review obligation of the PR (`gate_obligation_runner.py --no-review`, which starts no reviewer), because the door refuses a PR without one: `obligation_unregistered`. It ends in `ready` with a reason unless `VNX_PR_CARRY_MERGE` is exactly `1`, the class is `low` or `medium`, the size is a plain GO within the limit and no path is a launchd job. Then it calls `pr_merge.py` once, with `--head` on the accepted commit; the `calling` line is in the ledger before that call. An answer it cannot read costs one read of the PR, never a second call.
+3. **Merge.** Built. First the chain books the review obligation of the PR (`gate_obligation_runner.py --no-review`, which starts no reviewer), because the door refuses a PR without one: `obligation_unregistered`. It ends in `ready` with a reason unless `VNX_PR_CARRY_MERGE` is exactly `1`, the class is `low` or `medium`, the size is a plain GO within the limit and no path is a launchd job. Then it calls `pr_merge.py` once, with `--head` on the accepted commit; the `calling` line is in the ledger before that call. An answer it cannot read costs one read of the PR, never a second call. An earlier call of the door that still runs ends the new chain in `merge_unknown`.
 4. **Main.** Follows: wait for room on main before the call, and for the CI of the merge commit after it. Until then a merge ends in `merged`.
 
 Every step is a `pr_carry_step` event (ADR-005), written before the step counts as done. The state file holds codes, numbers and ids only.

@@ -1,10 +1,10 @@
 """Step 4 of pr-carry (ADR-127): real command, fake ``gh`` and door. ``PATCH`` gives class and size: no remote here."""
+import fcntl
 import json
 
 import pytest
 
 from test_pr_carry import DISPATCH, HEAD, INVENTED, OTHER_HEAD, REPO, ended, world  # noqa: F401
-from test_pr_merge_door_permit import SHA, _merged, _run, door  # noqa: F401
 
 MERGED, HALF = {"state": "MERGED"}, "{\n half"
 PATCH = r'''
@@ -33,6 +33,12 @@ import json, os, sys, time; from pathlib import Path
 ctl, gh = json.loads(Path(__file__).with_name("chain.json").read_text()), Path(os.environ["FAKE_GH_CTL"])
 Path(__file__).with_name("doors").open("a").write(json.dumps([sys.argv[1:], os.environ.get("VNX_OVERRIDE_B3")]) + "\n")
 gh.write_text(json.dumps({**json.loads(gh.read_text()), **ctl.get("gh", {})}))
+if ctl.get("outlives"):
+    os.kill(os.getppid(), 9)
+    for _ in range(600):  # at most 60 seconds, so that a failed test leaves nothing behind
+        if Path(__file__).with_name("go").exists(): break
+        time.sleep(0.1)
+    sys.exit()
 print("CI gate: ok"); print(ctl.get("error"), file=sys.stderr); time.sleep(ctl.get("sleep", 0))
 print(ctl.get("raw") or json.dumps({"pr_number": 5, "success": True, "receipt_ok": True, **ctl.get("answer", {})}, indent=2))
 '''
@@ -89,10 +95,15 @@ def test_the_obligation_is_booked_from_the_verdict_and_never_by_a_review(carry, 
     assert not list((world.state / "review_gates").glob("*/*kimi_gate*"))
 
 
-def test_the_door_refuses_another_head_than_the_accepted_one(door):
-    assert _run("--head", OTHER_HEAD) == _run("--head", SHA[:12]) == _run("--head", "") == 1
-    assert door.calls == [] and door.receipts("pr_merged") == []
-    assert _run("--head", SHA) == 0 and _merged(door)
+def test_a_door_that_outlives_its_killed_chain_stays_the_only_one(carry, world):
+    code, word, _, doors = carry(outlives=1)
+    assert (code, word, len(doors)) == (8, "died", 1)
+    code, word, _, doors = carry()
+    assert (code, word, len(doors)) == (7, "merge_unknown", 1)
+    (world.tmp / "bin" / "go").touch()
+    with open(next((world.state / "pr_carry").glob("*.door"))) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)  # returns when the first door has ended
+    assert carry()[:2] == (0, "merged")
 
 
 def test_no_module_of_the_chain_names_a_way_past_a_gate():

@@ -256,9 +256,9 @@ def _record_fault(ctx: Context) -> None:
         say("ledger_unwritable", f"{type(exc).__name__}: {exc}")
 
 
-def lock(state_dir: Path, pr: int) -> Optional[int]:
+def lock(state_dir: Path, pr: int, suffix: str = ".lock") -> Optional[int]:
     """The descriptor of the held chain lock, or None when a living process holds it."""
-    path = state_path(state_dir, pr).with_suffix(".lock")
+    path = state_path(state_dir, pr).with_suffix(suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
