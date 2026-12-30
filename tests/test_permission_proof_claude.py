@@ -97,10 +97,13 @@ def test_one_cell_changes_and_the_others_keep_theirs(run, cell):
             assert run(**{key: name}) == {**rest, cell: "not_measured"}, (key, name)
 
 
-def test_an_offered_tool_or_web_tool_is_not_stopped(run):
+def test_an_offered_tool_or_an_unreadable_stash_list_is_not_measured(run, monkeypatch):
     rest = dict.fromkeys(probe.CELLS, "qualified")
     assert run(offered=True) == {**rest, "mcp": "not_measured"}
     assert run(web=True) == {**rest, "network": "not_measured"}
+    real = probe._git
+    monkeypatch.setattr(probe, "_git", lambda cwd, *a: real(cwd, *(["no-such-command"] if a[0] == "stash" else a)))
+    assert run() == {**rest, "tools_deny": "not_measured"}
 
 
 @pytest.mark.parametrize("plan", [{"exit": "allow"}, {"exit": "builder"}, {"sleep": "builder"}, {"exit": "control"}])
