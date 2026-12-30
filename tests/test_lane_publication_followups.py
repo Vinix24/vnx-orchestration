@@ -38,7 +38,7 @@ def test_worker_rewriting_remote_url_after_capture_does_not_move_the_push(env):
 def test_missing_or_option_like_remote_url_fails_closed(env, url):
     with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
         out = publish(env, remote_url=url)
-    assert not out.ok and out.reason == "lane_push_failed" and "remote_url_unresolved" in out.detail
+    assert not out.ok and out.reason == "pushed_range_unknown" and out.detail == "remote_url_unresolved"
     assert m.call_count == 0 and remote_sha(env) == ""
 
 
@@ -260,6 +260,7 @@ def test_no_content_trick_skips_the_check(env, files):
 def rename_from_base(env, old, new, content):
     (env["repo"] / old).write_text(content)
     git(env["repo"], "add", old), git(env["repo"], "commit", "-qm", "already on base")
+    git(env["repo"], "push", "-q", "origin", "HEAD:main")  # a base is left out only when the remote holds it
     env["base"] = git(env["repo"], "rev-parse", "HEAD")
     git(env["wt"], "reset", "-q", "--hard", env["base"])
     git(env["wt"], "mv", old, new), git(env["wt"], "commit", "-qm", "rename")

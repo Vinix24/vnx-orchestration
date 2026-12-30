@@ -180,6 +180,7 @@ def test_lane_paths_already_in_the_base_do_not_block(env):
     commit_forced(env, ".vnx/inputs/x")
     remove(env, ".vnx/inputs/x")
     env["base"] = git(env["wt"], "rev-parse", "HEAD")
+    git(env["wt"], "push", "-q", "origin", "HEAD:main")  # a base is left out only when the remote holds it
     work(env)
     out, _ = publish(env)
     assert out.ok and pushed(env) == out.sha, out
