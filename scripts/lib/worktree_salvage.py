@@ -36,7 +36,7 @@ modes and is a named problem, never a silent pass.
 
 :func:`verify` returns ``[]`` only when the tree holds nothing else — ``git
 status --porcelain=v2 -z --untracked-files=all --ignored=matching
---ignore-submodules=all`` names no entry this salvage does not cover (a tracked
+--ignore-submodules=dirty`` names no entry this salvage does not cover (a tracked
 entry with a staged or unstaged change is carried by a patch; an untracked or
 non-throwaway ignored entry is carried by the untracked archive; an IGNORED
 entry is excused only inside a throwaway cache DIRECTORY from

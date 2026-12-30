@@ -4,7 +4,8 @@ from __future__ import annotations
 import os
 from typing import Optional
 
-IGNORE_NESTED = "--ignore-submodules=all"
+# Not "all": that would also hide a staged change of the link itself.
+IGNORE_NESTED = "--ignore-submodules=dirty"
 
 
 def find_nested_repository(worktree) -> Optional[str]:

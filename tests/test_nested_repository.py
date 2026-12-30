@@ -76,7 +76,6 @@ ENTRY_POINTS = {
 
 @pytest.mark.parametrize("name", ENTRY_POINTS)
 def test_the_lane_does_not_enter(trap, name):
-    # A change next to the link, so that each reader has something to read.
     (trap.wt / "f").write_text("changed\n")
     ENTRY_POINTS[name](trap)
     assert not trap.marker.exists()
@@ -98,8 +97,7 @@ def test_the_work_block_fails_and_publishes_nothing(trap, tmp_path, monkeypatch,
     for name in ("_commit_builder_work", "_enforce_push_pr", "take_reproduction", "_resolve_phantom_diff",
                  "_capture_remote_url", "_capture_commit_inputs", "_collect_lane_report"):
         monkeypatch.setattr(de, name, lambda *a, _name=name, **k: calls.append(_name))
-    lane_exit = SimpleNamespace(govern=lambda spec, result, *a, **k: governed.append(result) or result,
-                                close=lambda result=None: None)
+    lane_exit = SimpleNamespace(govern=lambda spec, result, *a, **k: governed.append(result) or result, close=lambda result=None: None)
     de._work_then_govern(
         lane_exit, SimpleNamespace(dispatch_id=DID, work_ref=None),
         SimpleNamespace(role=role, data_dir=tmp_path, provider="claude", terminal_id="t"),
@@ -155,3 +153,7 @@ def test_an_empty_submodule_folder_is_not_found_and_verdicts_stay(tmp_path):
     assert verdict() == "clean"
     (wt / "f").write_text("changed\n")
     assert verdict() == "dirty"
+    git(wt, "checkout", "-q", "--", "f")
+    git(wt, "update-index", "--cacheinfo", f"160000,{base},sub")  # the folder of sub stays empty
+    got = (verdict(), worktree_removal_guard._evidence(wt)[1], worktree_inventory.dirty_count(wt, repo))
+    assert got == ("dirty", worktree_removal_guard.REASON_DIRTY, 1)
