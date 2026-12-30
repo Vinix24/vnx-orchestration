@@ -257,6 +257,7 @@ def test_every_push_of_enforce_pr_exists_says_what_it_did_to_the_remote(store, r
     git("remote", "add", "origin", str(store.parent / "origin.git"))
     (repo / "a.py").write_text("base\n"), git("add", "a.py"), git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
+    git("push", "-q", "origin", f"{base}:refs/heads/main")  # the publication guard reads from the remote main
     if road != "salvage":
         (repo / "a.py").write_text("worker\n"), git("commit", "-qam", "worker")
     if road == "salvage after a delivery":

@@ -13,6 +13,8 @@ import gate_recorder
 import gate_request_handler as grh
 import gh_pr_ensure as ghe
 import pr_enforcement as pe
+import publication_guard as pg
+import review_cap_verdicts as rcv
 import worktree_release as wr
 
 NAME, CANARY, BRANCH, SEAL = "Acme Example", "ghp_" + "Ca7" * 10, "dispatch/dlv-1", "chain-origin-seal/t/epoch-1"
@@ -141,6 +143,20 @@ def test_a_pull_request_is_closed_without_a_refused_comment(box, caplog):
     assert closed and FOUND in why and FOUND in caplog.text and NAME not in f"{why}{caplog.text}{box.calls}"
     assert box.calls[-1] == ["gh", "pr", "close", "7", "--repo", "acme/tool"]
     assert gate_recorder.close_pr(7, "back", repo="acme/tool") == (True, "") and box.calls[-1][-2:] == ["--comment", "back"]
+
+def test_the_marker_of_a_review_cap_verdict_is_posted(box):
+    comment = f"closed\n<!-- vnx-review-cap-verdict: {rcv.verdict_id_for(7, 'a' * 40)} -->"
+    assert gate_recorder.close_pr(7, comment, repo="acme/tool") == (True, "") and box.calls[-1][-2:] == ["--comment", comment]
+
+@pytest.mark.parametrize("reading, read", [
+    ("find_published_secrets", lambda box: pg.push_refusal(box.wt, BRANCH)),
+    ("_hit_names", lambda box: pg.text_refusal((("pr_comment", "fine"),), pg.origin_push_url(box.wt)))], ids=["push", "text"])
+def test_an_exception_in_the_reading_refuses(box, monkeypatch, caplog, reading, read):
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("unreadable-detail")
+    monkeypatch.setattr(pg.lane, reading, fail)
+    assert read(box) == ("publication_check_failed", "RuntimeError")
+    assert "publication_check_failed" in caplog.text and "unreadable-detail" not in caplog.text
 
 def test_a_refused_review_comment_blocks_the_gate(box, monkeypatch):
     box.on_github()

@@ -613,6 +613,7 @@ def test_push_failed_still_works_with_new_params(monkeypatch, tmp_path):
         _mod.subprocess, "run",
         lambda *a, **kw: _CompletedRC(128, err="fatal: remote rejected"),
     )
+    monkeypatch.setattr(_mod, "push_refusal", lambda *a, **kw: (None, ""))  # this test reads the push that fails
 
     import append_receipt
     captured = {}

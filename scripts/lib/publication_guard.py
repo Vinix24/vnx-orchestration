@@ -81,7 +81,9 @@ def text_refusal(texts: Iterable[Tuple[str, str]], push_url: Callable[[], str]) 
     """Why these ``(place, text)`` pairs may not go to the repository of *push_url*; a place is a fixed word of the caller."""
     def verdict() -> Verdict:
         pairs = [(place, text, None) for place, text in texts]
-        if hits := [f"{place}: {name}" for place, text, _ in pairs for name in lane._hit_names(text, None)]:
+        # long_value masks and names no refusal (ADR-076 decision 9): the review-cap marker line would always hit it
+        if hits := [f"{place}: {name}" for place, text, _ in pairs
+                    for name in lane._hit_names(text, None) if name != "long_value"]:
             return SECRET, "; ".join(hits)
         return publication_names.refusal(pairs, lambda: publication_names.is_private(push_url))
     return _checked("text", verdict)
