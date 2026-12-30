@@ -15,6 +15,9 @@ OI-3810: does a real `claude` run the spawn guard that the lane passes in `--set
 
 | Date | claude --version | Question | Outcome | Probe output sha256 |
 |---|---|---|---|---|
+| 2026-12-30 | 2.1.357 | no-project-settings | blocked | c86ebde5b1008f02ec4fbced9f0e830d8e0ce06254d5dec5d41d48721d031c34 |
+| 2026-12-30 | 2.1.357 | project-disables-hooks | blocked | d32eae1be636327472f831e68aab9fb12885b10ed71e0466c82777ca48fd3768 |
+| 2026-12-30 | 2.1.357 | harmless | not blocked | 7ef60db84ffadf14c0cd4c2282e577f89e1e120c3b5039fa28e65f559aa36a40 |
 
 ## Cell B
 
