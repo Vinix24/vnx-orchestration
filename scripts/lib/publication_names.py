@@ -5,8 +5,10 @@ Nothing of a list, and no text that holds a name, reaches a detail, a log line o
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
+import time
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -14,6 +16,8 @@ from typing import Callable, Iterable, List, Optional, Set, Tuple
 
 KEY = "VNX_PUBLICATION_NAME_CHECK"
 FOUND, UNAVAILABLE = "private_name_in_publication", "publication_names_unavailable"
+LISTS_DIR = "~/.config/vnx/private-names.d"  # more lists, next to the default one; the commit check does not read them
+AGE_KEY = "VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS"
 PATHS_KEY = "VNX_PUBLICATION_FORBIDDEN_PATHS"
 PATH_FOUND, PATHS_UNAVAILABLE = "forbidden_path_in_publication", "forbidden_paths_unavailable"
 logger = logging.getLogger(__name__)
@@ -29,15 +33,19 @@ def _guard():
     import private_names
     return private_names
 
+def _setting(key: str) -> Optional[str]:
+    """The value of *key*, read strictly: None, or an exception, when it cannot be read."""
+    import config_registry, config_runtime
+    strict = config_runtime.strict_resolver() if config_runtime.autowire() else None
+    if strict is None and getattr(config_runtime.wire_status(), "cause", None) == "resolver_failed":
+        return None
+    resolver, project_id = strict or (None, None)
+    return config_registry.resolve_with_source(key, project_id, resolver, use_default_resolver=False, strict_resolver=True)[0]
+
 def _mode() -> str:
     """``public``, ``off`` or ``refuse``; a value that cannot be read, or another one, is ``refuse``."""
     try:
-        import config_registry, config_runtime
-        strict = config_runtime.strict_resolver() if config_runtime.autowire() else None
-        if strict is None and getattr(config_runtime.wire_status(), "cause", None) == "resolver_failed":
-            return "refuse"
-        resolver, project_id = strict or (None, None)
-        value = config_registry.resolve_with_source(KEY, project_id, resolver, use_default_resolver=False, strict_resolver=True)[0]
+        value = _setting(KEY)
     except Exception as exc:  # the strictest value, and the log says why
         logger.warning("%s cannot be read (%s); it counts as refuse", KEY, type(exc).__name__)
         return "refuse"
@@ -67,7 +75,42 @@ def _private_list() -> Optional[Path]:
             return None
     return path
 
-def _load_private(path: Path) -> list:
+def _folder_lists() -> Tuple[List[Path], str]:
+    """``(the *.txt entries of the folder, sorted, "")``, or ``([], why)`` when it is there and cannot be listed."""
+    if os.environ.get("VNX_PRIVATE_NAMES_FILE"):  # then only that file counts
+        return [], ""
+    folder = Path(os.path.expanduser(LISTS_DIR))
+    try:
+        return sorted(folder / name for name in os.listdir(folder) if name.endswith(".txt")), ""
+    except FileNotFoundError as exc:  # a folder that is a link to nothing is there
+        return [], type(exc).__name__ if folder.is_symlink() else ""
+    except OSError as exc:
+        return [], type(exc).__name__
+
+def _max_age_days() -> int:
+    value = (_setting(AGE_KEY) or "").strip()
+    if not re.fullmatch("[0-9]+", value):
+        raise _Unusable(f"{AGE_KEY} cannot be read or is no whole number of 0 or more")
+    return int(value)
+
+def _load_lists(path: Optional[Path], entries: List[Path], unlisted: str) -> list:
+    """The default list and those of the folder as one; a name of the folder is ``<line> of list <n>``."""
+    if unlisted:
+        raise _Unusable(f"the folder of private-name lists cannot be listed ({unlisted})")
+    names = _load_private(path) if path else []
+    days = _max_age_days() if entries else 0
+    for n, entry in enumerate(entries, 1):
+        found = _load_private(entry, f"list {n} of the folder of private names")
+        try:
+            stale = days and time.time() - entry.stat().st_mtime > days * 86400  # of the real file
+        except OSError as exc:
+            raise _Unusable(f"the age of list {n} cannot be read ({type(exc).__name__})") from None
+        if stale:
+            raise _Unusable(f"list {n} is older than {days} days")
+        names += [(f"{k} of list {n}", pattern) for k, pattern in found]
+    return names
+
+def _load_private(path: Path, which: str = "the list of private names") -> list:
     guard = _guard()
     try:
         names = guard.load_names(path) if path.is_file() else None  # a pipe would never answer
@@ -77,7 +120,7 @@ def _load_private(path: Path) -> list:
     except (OSError, UnicodeDecodeError) as exc:
         problem = type(exc).__name__
     if problem:
-        raise _Unusable(f"the list of private names cannot be used ({problem})")
+        raise _Unusable(f"{which} cannot be used ({problem})")
     return names
 
 def _load_client(boundary):
@@ -93,13 +136,13 @@ def _load_client(boundary):
 def _new_names(text: str, added: Optional[Set[int]], names: list) -> List[str]:
     """``private name #k`` per match that touches a new line, each judged by its own span; an overlapping match counts too."""
     hits = set()
-    for k, pattern in names:
+    for order, (k, pattern) in enumerate(names):
         line = pos = 0
         while match := pattern.search(text, pos):  # a lookbehind still sees the character before pos
             line, pos = line + text.count("\n", pos, match.start()), match.start() + 1
             if added is None or not added.isdisjoint(range(line, line + match[0].count("\n") + 1)):
-                hits.add((line, k))
-    return [f"private name #{k}" for _, k in sorted(hits)]
+                hits.add((line, order, k))
+    return [f"private name #{k}" for *_, k in sorted(hits)]
 
 def _found(texts: Iterable[Text], names: list, domains) -> List[str]:
     from client_name_check import client_places
@@ -143,14 +186,15 @@ def refusal(texts: Iterable[Text], private: Callable[[], bool]) -> Tuple[Optiona
         from content_class import load_boundary
         boundary, path = load_boundary(), _private_list()
         client = boundary.file_state == "unusable" or boundary.client_name_lists is not None or boundary.client_name_lists_error
-        if path is None and not client:
+        entries, unlisted = _folder_lists()
+        if path is None and not entries and not unlisted and not client:
             if mode == "refuse":
                 return UNAVAILABLE, "this machine has no list of private names or client domains"
             _notice_absent()
             return None, ""
         if mode == "public" and private():
             return None, ""
-        found = _found(texts, _load_private(path) if path else [], _load_client(boundary))
+        found = _found(texts, _load_lists(path, entries, unlisted), _load_client(boundary))
     except Exception as exc:  # fail closed, and of a foreign one only its type: a message can hold a path or a value
         return UNAVAILABLE, str(exc) if isinstance(exc, _Unusable) else f"the check stopped: {type(exc).__name__}"
     return (FOUND, "; ".join(found)) if found else (None, "")

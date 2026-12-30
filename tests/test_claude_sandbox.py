@@ -269,7 +269,8 @@ def test_vnx_secret_files_denied_names_list_stays_readable(worktree: Path, vnx_h
 def test_the_builder_deny_list_is_exactly_this(worktree: Path, vnx_home: Path) -> None:
     _canary(vnx_home / ".config/vnx/private-names.txt")
     _canary(vnx_home / ".config/vnx/mc-api.env")
-    names = (".claude", ".claude.json", ".codex", ".config/gh", ".config/vnx/mc-api.env", ".config/vnx/provider-usage.env",
+    names = (".claude", ".claude.json", ".codex", ".config/gh", ".config/vnx/mc-api.env", ".config/vnx/private-names.d",
+             ".config/vnx/provider-usage.env",
              ".ssh", ".vnx-data", "Library/Keychains", "Library/Mail", "Library/Messages")
     sb = build_sandbox(worktree, "d-1", home=vnx_home)
     assert sb.settings["sandbox"]["filesystem"]["denyRead"] == [str(vnx_home / name) for name in names]
@@ -317,6 +318,36 @@ def test_symlinked_names_list_target_stays_readable(worktree: Path, vnx_home: Pa
     sb = build_sandbox(worktree, "d-1", home=vnx_home)
     _assert_readable(sb, real)
     _assert_readable(sb, config / "private-names.txt")
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_the_folder_of_name_lists_and_what_it_links_to_are_denied_to_a_builder(worktree: Path, vnx_home: Path, present) -> None:
+    config = vnx_home / ".config" / "vnx"
+    folder, default = config / "private-names.d", _canary(config / "private-names.txt")
+    denied = [folder]
+    if present:
+        real = _canary(vnx_home / "other-project" / "names.txt")
+        folder.mkdir()
+        (folder / "a.txt").symlink_to(real), (folder / "b.txt").symlink_to(default)
+        denied += [folder / "a.txt", real]
+    sb = build_sandbox(worktree, "d-1", home=vnx_home)
+    _assert_denied(sb, *denied)
+    _assert_readable(sb, default)  # the commit check reads it, also when the folder links to it
+
+
+def test_a_folder_of_name_lists_that_cannot_be_listed_refuses_a_builder(vnx_home: Path, monkeypatch) -> None:
+    folder, real_iterdir = vnx_home / ".config/vnx/private-names.d", Path.iterdir
+    folder.mkdir()
+
+    def iterdir(self):
+        if self == folder:
+            raise PermissionError("denied")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    with pytest.raises(LaneUnsandboxed):
+        deny_read_paths(vnx_home)
+    assert str(folder) in deny_read_paths(vnx_home, unlisted_ok=True)
 
 
 def test_unlistable_config_dir_refuses(worktree: Path, vnx_home: Path) -> None:

@@ -711,7 +711,7 @@ def installation_token(*, now: Optional[datetime] = None, force_refresh: bool = 
 # ---------------------------------------------------------------------------
 
 
-def _checked_output(name: str, title: str, summary: str, project_root: Optional[Path]) -> Dict[str, str]:
+def _checked_output(title: str, summary: str, project_root: Optional[Path]) -> Dict[str, str]:
     """The ``output`` of a run. The merge door needs the conclusion, so a refused text never stops the call."""
     refused, _detail = text_refusal((("check_title", title), ("check_summary", summary)),
                                     lambda: f"https://github.com/{resolve_owner_repo(project_root)}")
@@ -757,7 +757,7 @@ def publish_check_run(
         "head_sha": head_sha,
         "status": "completed",
         "conclusion": conclusion,
-        "output": _checked_output(name, name, summary, project_root),
+        "output": _checked_output(name, summary, project_root),
     }
     if details_url:
         body["details_url"] = details_url
@@ -928,7 +928,7 @@ def patch_check_run(
         {
             "status": "completed",
             "conclusion": conclusion,
-            "output": _checked_output(name, title, summary, project_root),
+            "output": _checked_output(title, summary, project_root),
         }
     )
     return _github_json(

@@ -104,6 +104,16 @@ def test_the_names_list_is_denied_to_a_seat_in_both_spellings_and_not_to_a_build
     assert not any(str(path) in text for path in denied for text in (json.dumps(builder.settings), *builder.deny_rules))
 
 
+def test_the_folder_of_name_lists_and_its_link_targets_are_denied_to_a_seat(seat):
+    folder, real = Path.home() / ".config/vnx/private-names.d", seat / "lists/linked.txt"
+    folder.mkdir(parents=True), real.parent.mkdir(exist_ok=True), real.write_text("invented\n")
+    (folder / "a.txt").symlink_to(real)
+    wanted = {f"{t}(/{p}{s})" for p in (folder, real) for t in ("Read", "Grep", "Glob") for s in ("", "/**")}
+    assert wanted <= set(claude_sandbox.seat_deny_rules(seat / "out", None))
+    for lane in ("deepseek", "glm"):
+        assert wanted <= set(_flag_entries(_seat(lane, seat / "out")[1], "--disallowedTools"))
+
+
 def test_a_checkout_below_a_private_folder_stays_readable_for_a_text_seat(seat):
     data = Path.home() / ".vnx-data"
     subprocess.run(["git", "-C", str(seat / "Clïents/a"), "worktree", "add", "-q", "--detach", str(data / "p/wt")], check=True)
