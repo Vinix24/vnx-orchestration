@@ -188,6 +188,20 @@ def read_status(state_dir: Path, project_id: str, current: Optional[dict] = None
     return Status("valid", f"run {last['run_id']}")
 
 
+def valid_run(state_dir: Path, project_id: str) -> tuple[Status, Optional[dict]]:
+    """:func:`read_status` and the steps of the run it admits; None without a valid run or readable steps."""
+    status = read_status(state_dir, project_id)
+    if status.condition != "valid":
+        return status, None
+    try:
+        _, rows, _ = _read(Path(state_dir))
+    except OSError:  # vnx-silent-except: None is the visible failure, the caller reads it as unreadable
+        return status, None
+    steps = next((r.get("steps") for r in rows
+                  if r["event"] == "result" and f"run {r['run_id']}" == status.detail), None)
+    return status, steps if isinstance(steps, dict) and steps else None
+
+
 def _fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
