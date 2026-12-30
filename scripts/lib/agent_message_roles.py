@@ -235,6 +235,19 @@ def _run_refusal(fold: "Fold", book: RoleBook, role: Role, prior: Any, session: 
     return "" if right else "it belongs to another holder or successor"
 
 
+def _reuses_own_run(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: Any) -> bool:
+    """This session used the run id itself and nothing shows a holder since, as when a conversation is reopened.
+    It then proves no new takeover and ``listen`` goes on without it. Whatever cannot be shown keeps the refusal."""
+    last = fold.last_line.get(role.role)
+    if run_id not in fold.run_ids or last is None or last.session != session.session or _damaged_after(fold, last):
+        return False
+    try:
+        proof = _read_proof(role, run_id)
+        return (role_for(Path(proof["role_dir"]), book).role, proof["to_session"]) == (role.role, session.session)
+    except Exception:  # vnx-silent-except: False leaves the run id refused as used before
+        return False
+
+
 def _held_before(fold: "Fold", role: str, session: Session) -> bool:
     """Whether the ledger or the proof of the last rotation shows that this session held the role."""
     last = fold.last_line.get(role)
@@ -353,8 +366,9 @@ def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) 
         _require_account(role, session)
 
         def build(fold: "Fold") -> List[dict]:
-            action, frees = _decide(fold, book, role, session, run_id)
-            return _lines(fold, role.role, session, action, frees, run_id=run_id) if action else []
+            offered = None if _reuses_own_run(fold, book, role, session, run_id) else run_id
+            action, frees = _decide(fold, book, role, session, offered)
+            return _lines(fold, role.role, session, action, frees, run_id=offered) if action else []
 
         fold, lines = transact(directory, build, now=now)
         ids = tuple(line["message_id"] for line in lines if line["event"] == "transition")

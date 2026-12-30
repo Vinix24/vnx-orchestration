@@ -22,6 +22,7 @@ from append_receipt_internals import payload  # noqa: E402
 from append_receipt_internals.common import AppendReceiptError  # noqa: E402
 from coordination_db import db_path_from_state_dir  # noqa: E402
 from report_lifecycle_mode import report_line  # noqa: E402
+from report_parser import ReportParser  # noqa: E402
 
 PROJECT, DISPATCH = "proj-alpha", "dlv-v8"
 KEY = {"project_id": PROJECT, "dispatch_id": DISPATCH}
@@ -149,3 +150,12 @@ def test_both_writers_book_the_block_of_the_start_line_the_door_wrote(store, wri
         assert run.returncode == 0, run.stderr
         append(store, json.loads(run.stdout))
     assert block(ledger(store)[-1]) == {**FROM_START, **REPORTED}
+
+
+def test_a_receipt_made_from_a_report_has_a_terminal_and_no_track(tmp_path):
+    report = tmp_path / "dlv-v11.md"
+    report.write_text("# Report: Lane letter\n**Dispatch-ID**: dlv-v11\n**Terminal**: T1\n**Track**: audit-spoor\n"
+                      "**Model**: opus\n**Provider**: claude\n**Date**: 2026-11-05T10:00:00Z\n\n## Summary\nDone.\n")
+    line = ReportParser().parse_report(str(report))
+    assert (line["dispatch_id"], line["terminal"]) == ("dlv-v11", "T1")
+    assert "track" not in line

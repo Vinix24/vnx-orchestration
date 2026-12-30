@@ -102,7 +102,8 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 | planned rotation with a valid run id | taken over, messages stay `taken` |
 | old process is dead | taken over; `taken` and `waiting` become `unknown` |
 | old listener alive or not provably dead, no run id | `role_held`, with the holder in the message |
-| run id used before, of another role, holder or successor, or without a valid `takeover.json` | `run_id_refused`. A run id counts once |
+| run id used before, of another role, holder or successor, or without a valid `takeover.json` | `run_id_refused`. A run id proves one takeover |
+| run id this session used itself, its listener line is still the last one of the role with no damaged line after it, and the proof is readable, of this role and names it | as without a run id; the line holds none |
 | `release` by the holder | released; `taken` and `waiting` become `unknown` |
 | `release --role <role> --decision <id>` (a Codex thread that no longer answers) | the same, with the decision id on the line |
 | old session writes after the takeover | `generation_stale` |

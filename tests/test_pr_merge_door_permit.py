@@ -155,6 +155,26 @@ def _refusal(gh: FakeGitHub) -> Dict[str, Any]:
     return refusals[0]
 
 
+# --- --head pins the accepted commit -----------------------------------------------------
+
+
+@pytest.mark.parametrize("extra", [
+    ["--head", "e" * 40], ["--head", SHA[:12]], ["--head", ""],
+    ["--head", "e" * 40, "--override-reason", "gate flaked"],
+])
+def test_another_head_than_the_accepted_one_is_refused(door: FakeGitHub, extra: List[str]) -> None:
+    merges: List[int] = []
+    door.merge = lambda: merges.append(1) or (True, "")
+    assert _run(*extra) == pr_merge.EXIT_ERROR
+    assert merges == [] and door.receipts("pr_merged") == []
+    assert "head_moved" in _refusal(door)["preflight_gates"][0]["message"]
+
+
+def test_the_accepted_head_merges(door: FakeGitHub) -> None:
+    assert _run("--head", SHA) == pr_merge.EXIT_OK
+    assert _merged(door)["door_check"]["merge_outcome"] == "merged"
+
+
 # --- the permit on a merge --------------------------------------------------------------
 
 

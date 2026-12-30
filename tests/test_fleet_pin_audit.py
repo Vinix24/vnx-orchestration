@@ -4,9 +4,11 @@ Every test builds its own tmp store, registry and projects; the operator's
 ``~/.vnx-system``, ``~/.vnx/projects.json`` and the real repos are never read.
 """
 
+import contextlib
 import json
 import os
 import plistlib
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
+import config_store_db
 import fleet_pin_audit as fpa
 import health_beacon
 
@@ -582,6 +585,105 @@ def test_a_failed_beacon_write_does_not_change_the_verdict(tmp_path, monkeypatch
 
     assert code == 1
     assert "could not write state" in err
+
+
+# ---------------------------------------------------------------------------
+# Worktree roots: read per project, create nothing (OI-3798)
+# ---------------------------------------------------------------------------
+
+def _set_worktree_root(data_home, project_id, value):
+    """Write the ``project_config`` row in that project's own store."""
+    state = data_home / project_id / "state"
+    state.mkdir(parents=True)
+    with contextlib.closing(sqlite3.connect(state / "runtime_coordination.db")) as conn:
+        config_store_db.ensure_config_tables(conn)
+        conn.execute("INSERT INTO project_config (project_id, config_key, config_value, updated_by) "
+                     "VALUES (?, 'VNX_WORKTREE_ROOT', ?, 'test')", (project_id, value))
+        conn.commit()
+
+
+@pytest.fixture()
+def two_projects(tmp_path, monkeypatch):
+    """``alpha`` has a worktree root in its own store, ``beta`` never set one."""
+    for name in ("VNX_DATA_DIR", "VNX_DATA_DIR_EXPLICIT", "VNX_WORKTREE_ROOT",
+                 "VNX_OVERRIDE_WORKTREE_ROOT", "VNX_PROJECT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    data_home = tmp_path / "data-home"
+    monkeypatch.setenv("VNX_DATA_HOME", str(data_home))
+    monkeypatch.setattr(fpa, "FABRIC_SOURCE", tmp_path / "fabric")
+    volume = tmp_path / "vol"
+    volume.mkdir()
+    repos = {name: _git_repo(tmp_path / name, pin="1.7.6") for name in ("alpha", "beta")}
+    scan = tmp_path / "scan"
+    scan.mkdir()
+    return {"store": _store(tmp_path / "store"), "registry": _registry(tmp_path, repos),
+            "data_home": data_home, "volume": volume, "repos": repos, "scan": scan}
+
+
+def test_each_project_is_looked_up_with_its_own_setting_and_nothing_is_created(two_projects, capsys):
+    fleet, volume = two_projects, two_projects["volume"]
+    _set_worktree_root(fleet["data_home"], "alpha", f"{volume}/{{project}}")
+
+    code, out, _ = _run(fleet, capsys, "--scan-root", str(fleet["scan"]), "--json")
+
+    assert code == 0, out
+    assert list(volume.iterdir()) == []
+
+
+def test_worktree_in_a_projects_own_configured_root_is_found(two_projects, capsys):
+    fleet, volume = two_projects, two_projects["volume"]
+    _set_worktree_root(fleet["data_home"], "alpha", f"{volume}/{{project}}")
+    (volume / "alpha").mkdir()
+    _worktree(fleet["repos"]["alpha"], volume / "alpha" / "alpha-wt")
+
+    _, out, _ = _run(fleet, capsys, "--scan-root", str(fleet["scan"]), "--json")
+
+    assert json.loads(out)["projects"]["alpha-wt"]["owner"] == "alpha"
+    assert [p.name for p in volume.iterdir()] == ["alpha"]
+
+
+@pytest.mark.parametrize("fault", ["parent-missing", "store-corrupt", "root-is-a-file"])
+def test_one_unresolvable_project_does_not_stop_the_others(two_projects, tmp_path, capsys, fault):
+    fleet, volume = two_projects, two_projects["volume"]
+    # alpha must come first: only then does beta show that the search goes on.
+    assert [p["name"] for p in json.loads(fleet["registry"].read_text())["projects"]] == ["alpha", "beta"]
+    _set_worktree_root(fleet["data_home"], "beta", f"{volume}/{{project}}")
+    (volume / "beta").mkdir()
+    _worktree(fleet["repos"]["beta"], volume / "beta" / "beta-wt")
+    detail = ""
+    if fault == "parent-missing":
+        _set_worktree_root(fleet["data_home"], "alpha", f"{tmp_path}/unmounted/{{project}}")
+        expected = "worktree_root_parent_missing"
+    elif fault == "root-is-a-file":
+        _set_worktree_root(fleet["data_home"], "alpha", f"{volume}/{{project}}")
+        (volume / "alpha").write_text("", encoding="utf-8")
+        expected, detail = "worktree_root_unreadable", "is not a directory"
+    else:
+        state = fleet["data_home"] / "alpha" / "state"
+        state.mkdir(parents=True)
+        (state / "runtime_coordination.db").write_text("not a database", encoding="utf-8")
+        expected = "worktree_root_unreadable"
+    state_dir, beacon = _state_dir(tmp_path)
+
+    code = _beacon_run(fleet["store"], fleet["registry"], state_dir, fleet["scan"], capsys)
+    capsys.readouterr()
+    assert code == 2
+    payload = json.loads(beacon.read_text(encoding="utf-8"))
+    assert payload["status"] == "unmeasured"
+    assert expected in payload["details"]["reason"]
+    assert expected in payload["details"]["unresolved_projects"]["alpha"]
+
+    code, out, _ = _run(fleet, capsys, "--scan-root", str(fleet["scan"]), "--json")
+    report = json.loads(out)
+    assert code == 2 and "beta" in report["projects"]
+    assert list(report["unresolved_projects"]) == ["alpha"]
+    assert expected in report["unresolved_projects"]["alpha"]
+    assert detail in report["unresolved_projects"]["alpha"]
+    assert report["projects"]["beta-wt"]["owner"] == "beta"
+
+    code, out, _ = _run(fleet, capsys, "--scan-root", str(fleet["scan"]))
+    assert code == 2 and " beta " in out
+    assert any(ln.startswith("[FAIL] alpha ") and expected in ln for ln in out.splitlines())
 
 
 # ---------------------------------------------------------------------------

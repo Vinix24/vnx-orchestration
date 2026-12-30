@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
+import config_registry
 import config_runtime
 
 WORKTREE_ROOT_KEY = "VNX_WORKTREE_ROOT"
@@ -64,6 +65,27 @@ def _read_key(key: str) -> str:
     return (value or "").strip()
 
 
+def _read_project_key(key: str, project_id: str, repo_root: Path) -> str:
+    """``key`` as the project asked about sees it: the registry chain over that project's own store.
+
+    Binds nothing in this process. An id no store can be written under has no project row.
+    """
+    from t0_context_budget import _store_resolver
+    from vnx_paths import _PROJECT_ID_RE, resolve_project_data_root
+
+    try:
+        resolver = None
+        if _PROJECT_ID_RE.match(project_id or ""):
+            resolver = _store_resolver(resolve_project_data_root(project_id, repo_root) / "state")
+        value, source = config_registry.resolve_with_source(
+            key, project_id, resolver, use_default_resolver=False, strict_resolver=True)
+    except Exception as exc:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{key} of {project_id} could not be read: {exc}") from exc
+    if source in config_registry.ERROR_SOURCES:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{key} of {project_id} could not be read: {source}")
+    return (value or "").strip()
+
+
 def _expand(key: str, raw: str, project_id: str) -> Tuple[Path, Path, bool]:
     """Return (root, storage parent, has_project_dir) for a set value."""
     if _PLACEHOLDER in raw:
@@ -77,22 +99,28 @@ def _expand(key: str, raw: str, project_id: str) -> Tuple[Path, Path, bool]:
     return root, root.parent, False
 
 
-def _prepare(key: str, raw: str, project_id: str) -> Path:
+def _prepare(key: str, raw: str, project_id: str, *, read_only: bool = False) -> Path:
     root, parent, has_project_dir = _expand(key, raw, project_id)
     if not root.is_absolute():
         raise WorktreeLocationError(REASON_UNREADABLE, f"{key}={raw!r} is not an absolute path")
     if not parent.is_dir():
         raise WorktreeLocationError(
             REASON_PARENT_MISSING, f"{key}: storage parent {parent} does not exist (volume not mounted?)")
-    if has_project_dir and not root.is_dir():
+    if read_only:
+        if _exists(root) and not root.is_dir():
+            raise WorktreeLocationError(REASON_UNREADABLE, f"{key}: {root} is not a directory")
+    elif has_project_dir and not root.is_dir():
         root.mkdir(mode=0o755, parents=False, exist_ok=True)
         os.chmod(root, 0o755)
     return root
 
 
-def _configured_create_root(project_id: str, repo_root: Path) -> Path:
-    raw = _read_key(WORKTREE_ROOT_KEY)
-    return _prepare(WORKTREE_ROOT_KEY, raw, project_id) if raw else default_worktree_root(repo_root)
+def _configured_create_root(project_id: str, repo_root: Path, *, read_only: bool = False) -> Path:
+    raw = (_read_project_key(WORKTREE_ROOT_KEY, project_id, repo_root) if read_only
+           else _read_key(WORKTREE_ROOT_KEY))
+    if not raw:
+        return default_worktree_root(repo_root)
+    return _prepare(WORKTREE_ROOT_KEY, raw, project_id, read_only=read_only)
 
 
 def _registered_worktrees(repo_root: Path) -> "tuple[Path, list[Path]]":
@@ -184,15 +212,18 @@ def _refuse_root_over_checkout(worktree: Path, main_checkout: Path) -> None:
             f"which contains the main checkout {main}")
 
 
-def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocation:
+def resolve_worktree_location(project_id: str, repo_root: Path, *, read_only: bool = False) -> WorktreeLocation:
     """Resolve create_root and discovery_roots; raises WorktreeLocationError on refusal.
 
     discovery_roots is the create root, the repo default when it exists, and every other root that
     still holds a registered worktree or a claim (ADR-101 decision 3). An unusable claim file does not
     stop this; it is listed in ``unusable_claims``. Such an other root that is or
     contains the main checkout refuses: everything beside the repo would count as a worktree.
+
+    ``read_only`` creates nothing (a missing create root simply holds no worktrees) and reads the
+    key from the store of ``project_id``, not from the store of the running process.
     """
-    create = _configured_create_root(project_id, repo_root)
+    create = _configured_create_root(project_id, repo_root, read_only=read_only)
     default = default_worktree_root(repo_root)
     roots = [create]
     seen = {create.resolve()}

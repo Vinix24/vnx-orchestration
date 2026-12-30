@@ -93,10 +93,9 @@ counts: an old session still alive by then means the successor died during boot.
 **Who is guarded.** Three rules, all required: see [Who is guarded](#who-is-guarded). Anything
 else is a silent no-op.
 
-**Registration.** Fabric: `.claude/settings.json`. Consumers: `templates/settings_vnx_keys.json.tmpl`
-(what `vnx regen-settings --merge`, and so `vnx init` / `bootstrap_hooks`, writes) and the
-`vnx init` templates `templates/init/{default,minimal}/settings.json.j2`. The PreToolUse entry
-matches `Bash|Skill|SlashCommand` only.
+**Registration.** The guard is registered on the user level by `vnx guard install`; see
+[User-level install and check](#user-level-install-and-check). The PreToolUse entry matches
+`Bash|Skill|SlashCommand` only.
 
 ## Who is guarded
 
@@ -108,7 +107,9 @@ A session is guarded only when all three rules hold (`t0_context_guard.guarded_r
    directory, from the real path of the cwd up, that holds a `.git` entry (directory or file):
    the folder `git rev-parse --show-toplevel` names, found without starting git. The cwd is not
    under `.vnx-data/worktrees/`. A folder with only a project id, such as
-   `~/Desktop/BUSINESS/clients`, is not guarded.
+   `~/Desktop/BUSINESS/clients`, is not guarded. When the cwd has no such project, the root of
+   `CLAUDE_PROJECT_DIR` counts (`hook_coverage.session_project_root`); a cwd in a dispatch
+   worktree stops the search.
 2. **The T0 by convention.** `t0_context_guard._is_t0_session` says T0: an explicit
    `VNX_TERMINAL` (or `VNX_TERMINAL_ID`) wins, else no `VNX_DISPATCH_ID`/`VNX_TMUX_SIGNAL_DIR`,
    else a cwd outside the `T1`, `T2` and `T3` directories under `.claude/terminals`. So an attended session at the project root or
@@ -129,7 +130,7 @@ session's own shell.
 `CLAUDE_CODE_CHILD_SESSION=1` in all three, so it tells them apart no more than the pane does.
 The plan-gate panel sets `VNX_WORKER_SCOPED=1` on its seats.
 
-The shim (`scripts/hooks/vnx_hook_shim.sh`) checks rule 1 itself, from the process cwd, before
+The shim (`scripts/hooks/vnx_hook_shim.sh`) checks rule 1 itself, from the process cwd and then `CLAUDE_PROJECT_DIR`, before
 Python starts. Outside a guarded project it exits 0 without output.
 
 **Which code runs.** The fabric repo runs its own `<root>/scripts/hooks/<entry>`, but only when
@@ -306,8 +307,9 @@ Claude account directory exists or everything is covered, WARN otherwise. It als
 `vnx guard install`, when no account has the three entries.
 
 `vnx init` (when it writes `settings.json`) and `vnx regen-settings` (`--full` and `--merge`,
-not `--dry-run`) print one line when no account on the machine has the user-level guard, using
-the install's own account discovery and entry check. Nothing is installed automatically.
+not `--dry-run`) print one line when an account on the machine lacks the user-level guard, using
+the install's own account discovery and entry check; when other accounts do have it, the line
+names the folders of those without. Nothing is installed automatically.
 
 **Rollback.** Switching `current` to a version without the shim makes the written command exit 1
 with `vnx: guard shim missing: <path>` on every event, under bash and under dash, and `check`
@@ -321,8 +323,8 @@ on 2026-10-16 (10 runs per hook on a fixture project, at most 0.354 s for the sl
 a test keeps each one at or above three times that maximum, rounded up. `pretooluse_t0_no_subagents.py` is
 NOT started through the shim. It recognises a T0 session by its cwd or by the launch directory in
 its transcript path, because a T0's cwd drifts (3 of 143 real T0 sessions also carried the
-operator's home as cwd). The shim's rule 1 tests the cwd and exits 0 outside a project with a T0
-folder, which is exactly the moment the transcript test exists for. So the templates register
+operator's home as cwd). The shim's rule 1 tests the cwd and `CLAUDE_PROJECT_DIR` and exits 0 when neither is a project with
+a T0 folder, which is exactly the moment the transcript test exists for. So the templates register
 the inline command `scripts/lib/t0_subagent_block.py` renders: it tests that the entry exists in
 the install the command names, runs it with `python3` and maps every non-zero exit to 1. A
 missing entry exits 1 with `vnx: hook entry missing: <path>`; no case exits 2, which would block
@@ -477,7 +479,7 @@ curation step itself is not proven.
   attachments, no harness-written `isMeta` or `<synthetic>` messages, no sidechains. The newest
   entries win the byte budget (UTF-8), and the output runs oldest first. The entry that no
   longer fits whole keeps its header and the end of its text.
-- `t0_rotation_state.py skips [--since DAYS]` lists the skip receipts of the last 7 days
+- `t0_rotation_state.py skips [--since DAYS] [--project-root R]` lists the skip receipts of the last 7 days
   (default), one line each, then a count. The kickoff shows them, so the emergency path cannot
   quietly become the normal path.
 
@@ -670,7 +672,8 @@ A transition is a `state_mutation` receipt in `t0_receipts.ndjson`, appended thr
 `append_receipt_payload`. That file is the first canonical ledger in the Decision of
 `docs/governance/decisions/ADR-005-ndjson-audit-ledger-primary.md`, and the path is the one
 `scripts/lib/state_mutation.py`, `roadmap_manager.py` and `pr_merge.py` already use for
-state-file writes. The receipt is written BEFORE the state file it describes changes. The ledger
+state-file writes. The rotation writes to the ledger beside its own state
+(`<data>/state/t0_receipts.ndjson` for a `file` under `<data>/state/t0_rotation/`), also when the shell stands in another project. The receipt is written BEFORE the state file it describes changes. The ledger
 wins: a crash between the two can duplicate an event on the retry and cannot lose one.
 
 - **Pending marker** (`pending-pane-<pane>.json`): written only on a transition, the first
@@ -684,8 +687,9 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
   nothing can retry that transition. The refusal is reported on stderr.
 - **Wrap skip**: receipt first, then the spawn. Here a refusal does stop it: nothing is up yet,
   and an unrecorded skip is exactly what the receipt exists to prevent (risk T9). The spawner
-  exits 6 and opens no window. `skips` reads these receipts back from the same ledger
-  (`VNX_T0_ROTATION_RECEIPTS_FILE`, else `append_receipt`'s default).
+  exits 6 and opens no window. `skips` reads these receipts back
+  (`VNX_T0_ROTATION_RECEIPTS_FILE`, else the ledger of `--project-root`, else
+  `append_receipt`'s default).
 - **Delivery and kickoff-done**: receipt first, then the file (`delivery.json`,
   `kickoff_done.json`), and a refusing ledger stops what follows. The delivery job closes no
   window and sends no `/goal` without an acknowledged append; `kickoff-done` writes no marker
@@ -704,7 +708,8 @@ count, so no band would ever fire. A T0 therefore starts with
 where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the HARD band plus 100000
 (700000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
 `--claude-settings` prints the whole JSON that both launch paths pass). No config key:
-the window follows the bands. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
+the window follows the bands. Both launch paths pass `--project-root`, so the window (and the
+spawner's effort) come from the launched project, not from the shell's folder. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
 `scripts/commands/start.sh` (claude branch only). A flag is used, not an exported env var, because a
 flag applies to that session only; an env var would reach every `claude -p` the T0 starts. A failed
 budget call launches with 700000 and logs one line; it never blocks a rotation or a start.

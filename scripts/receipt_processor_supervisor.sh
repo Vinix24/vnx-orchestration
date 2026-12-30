@@ -123,9 +123,11 @@ _cleanup() {
     fi
     rm -f "$PID_FILE"
     # EXIT trap from singleton_enforcer runs on exit and removes lock files.
-    exit 0
+    # 128+signal, never 0: launchd (KeepAlive.SuccessfulExit=false) must start the job again (OI-3811).
+    exit "$1"
 }
-trap '_cleanup' INT TERM
+trap '_cleanup 130' INT
+trap '_cleanup 143' TERM
 
 # Write supervisor PID file.
 echo $$ > "$PID_FILE"

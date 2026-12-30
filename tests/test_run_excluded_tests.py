@@ -57,6 +57,21 @@ def test_a_hanging_row_ends_with_its_grandchild_and_the_next_row_runs(tmp_path):
             time.sleep(0.05)
 
 
+def test_a_row_that_cannot_start_is_not_started_and_the_next_row_runs(tmp_path, monkeypatch):
+    (tmp_path / "test_g.py").write_text("def test_a():\n    pass\n")
+    real = runner.subprocess.Popen
+
+    def popen(command, **kwargs):
+        if "test_no.py" in command:
+            raise OSError("cannot start")
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    code, table = _run(tmp_path, ["test_no.py", "test_g.py"])
+    assert code == 0
+    assert _outcomes(table) == {"test_no.py": "not_started", "test_g.py": "green"}
+
+
 def test_rows_after_the_total_limit_are_not_measured(tmp_path):
     code, table = _run(tmp_path, ["test_a.py", "test_b.py"], "--total-seconds", "0")
     assert code == 0 and set(_outcomes(table).values()) == {"not_measured"}

@@ -244,3 +244,37 @@ def test_unresolvable_project_id_gives_defaults_one_stderr_line(tmp_path, capfd)
     assert budget.thresholds(root) == budget.Thresholds(400_000, 500_000, 600_000)
     err = capfd.readouterr().err
     assert "unreadable" in err and err.count("\n") == 1
+
+
+def _cli(cwd: Path, *args: str):
+    return subprocess.run([sys.executable, str(BUDGET), *args], text=True, capture_output=True,
+                          env=_env({"CLAUDE_PROJECT_DIR": str(cwd)}), cwd=str(cwd))
+
+
+@pytest.mark.parametrize("option,of_a,of_b,of_none", [
+    ("--compact-window", "750000", "850000", "700000"),
+    ("--claude-settings", '{"autoCompactWindow":750000,"idleCompaction":false}',
+     '{"autoCompactWindow":850000,"idleCompaction":false}',
+     '{"autoCompactWindow":700000,"idleCompaction":false}'),
+    ("--effort", "low", "high", "xhigh"),
+])
+def test_project_root_option_names_the_only_project(tmp_path, option, of_a, of_b, of_none):
+    a = _project(tmp_path, "proj-a", {HARD: "650000", budget.EFFORT_KEY: "low"})
+    b = _project(tmp_path, "proj-b", {HARD: "750000", budget.EFFORT_KEY: "high"})
+    empty = tmp_path / "no-project"
+    empty.mkdir()
+    for args, expected in (([option, "--project-root", str(b)], of_b), ([option], of_a),
+                           ([option, "--project-root", str(empty)], of_none),
+                           ([option, "--project-root", ""], of_none)):
+        proc = _cli(a, *args)
+        assert (proc.returncode, proc.stdout.strip()) == (0, expected), (args, proc.stderr)
+
+
+@pytest.mark.parametrize("args", [
+    ["--effort", "--project-root"], ["--project-root", "--effort"], ["--project-root", "/x"],
+    ["--bogus", "--project-root", "/x"], ["t.jsonl", "--project-root", "/x"],
+])
+def test_a_wrong_project_root_call_is_the_usage_line(tmp_path, args):
+    proc = _cli(tmp_path, *args)
+    assert (proc.returncode, proc.stdout) == (2, "")
+    assert proc.stderr.startswith("usage: t0_context_budget.py")

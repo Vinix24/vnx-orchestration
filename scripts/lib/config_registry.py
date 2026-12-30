@@ -661,6 +661,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "public repository, when this machine has a list; without one it publishes with a notice. refuse, and any unreadable "
         "or unknown value: every push, and no list refuses. off: nothing.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("public", "refuse", "off")),
+    # Read by publication_names.path_refusal.
+    "VNX_PUBLICATION_FORBIDDEN_PATHS": _e(
+        "VNX_PUBLICATION_FORBIDDEN_PATHS", "string", "", "gate",
+        "ADR-100 A2: comma-separated repository paths the lane never publishes, in the form of VNX_REVIEW_HIGH_RISK_PATHS. "
+        "A pushed commit that adds or changes one refuses the publication; VNX_PUBLICATION_NAME_CHECK decides for which "
+        "pushes. An unreadable value or an entry that can never be right refuses too. Unset checks nothing.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_ENABLED": _e("VNX_STANDING_GRANTS_ENABLED", "bool", "0", "gate",
         "ADR-116: 1 allows grants (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_DEFAULT_DAYS": _e("VNX_STANDING_GRANTS_DEFAULT_DAYS", "integer", "14", "gate",

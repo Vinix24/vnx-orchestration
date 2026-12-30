@@ -101,13 +101,17 @@ def _ci_failure(project_root: Path, branch: str) -> "dict[str, str]":
     if runs == []:
         return {}
     sha, out, shown = runs[0]["headSha"], [], False
-    for run in [r for r in runs if r["headSha"] == sha][:4]:
+    red = [r for r in runs if r["headSha"] == sha]
+    for run in red[:4]:
         run_id = str(int(run["databaseId"]))
         log = _run(["gh", "run", "view", run_id, "--log-failed"], project_root)
         shown = shown or bool(log.strip())
         out += _ci_part(run_id, run["workflowName"], sha, log)
     if not shown:
         raise LaneInputsRefused(f"CI run {int(runs[0]['databaseId'])} is red but shows no failing lines")
+    if left_out := [str(int(r["databaseId"])) for r in red[4:]]:
+        floor = "at least " if len(red) == 10 else ""  # --limit 10: more red runs of this commit may exist
+        out += [f"{floor}{len(left_out)} more red runs of {sha} are left out: {', '.join(left_out)}", ""]
     return {"ci-failure.txt": "\n".join(out)}
 
 

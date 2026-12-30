@@ -276,7 +276,7 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 | `events_count`, `events_sha256` | end | N lines, and the SHA-256 of the first N lines as raw bytes | `events_unavailable: <reason>` instead of both |
 | `prev_epoch`, `prev_epoch_lines`, `prev_epoch_tail_hash`, `prev_epoch_sha256` | `chain_epoch_start` marker | the closed epoch before it | - |
 
-`dispatch_id` is never written as `unknown`: it is part of the outcome identity, so it stays omitted. The lane letter `track` disappears once its readers have `track_id`. A line with an incomplete block is counted, never refused.
+`dispatch_id` is never written as `unknown`: it is part of the outcome identity, so it stays omitted. Since V-11 the report writer (`scripts/report_parser.py`) no longer writes the lane letter `track`. Old lines keep it, and no reader translates a letter into a track: a reader takes the track from `track_id` (`horizon_track` in `scripts/lib/identity_block.py`). A line with an incomplete block is counted, never refused.
 
 ## `provenance.diff_summary.paths` — the doc-only invariant's evidence
 

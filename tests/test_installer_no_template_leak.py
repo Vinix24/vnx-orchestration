@@ -6,8 +6,7 @@ projects, and that all install-time {{PLACEHOLDER}} variables are substituted.
 Design:
 - Source check: shipped source files must not contain hardcoded developer paths.
 - Install check: run install.sh with a controlled HOME to verify clean output.
-  Using HOME=/tmp/vnx-test-home-<pid> makes the test deterministic on any OS.
-  On CI (Ubuntu), real HOME=/home/runner also works — no /Users/ will appear.
+  A temporary HOME makes the test deterministic on any OS.
 
 Dispatch-ID: 20260525-083038-wave2a-6-installer-template-leak
 """
@@ -18,7 +17,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -185,8 +183,8 @@ class TestInstallerOutputIsClean:
     """install.sh output must be free of developer paths and unsubstituted placeholders."""
 
     @pytest.fixture(scope="class")
-    def installed_dir(self, tmp_path_factory):
-        """Run install.sh once for the whole class; yield the .vnx install dir."""
+    def installed(self, tmp_path_factory):
+        """Run install.sh once for the whole class; give the .vnx dir and its HOME."""
         target = tmp_path_factory.mktemp("install_target")
         fake_home = tmp_path_factory.mktemp("fake_home")
 
@@ -196,7 +194,11 @@ class TestInstallerOutputIsClean:
             f"stdout: {result.stdout[-2000:]}\n"
             f"stderr: {result.stderr[-2000:]}"
         )
-        return target / ".vnx"
+        return target / ".vnx", fake_home
+
+    @pytest.fixture(scope="class")
+    def installed_dir(self, installed):
+        return installed[0]
 
     def test_no_developer_username_in_installed_files(self, installed_dir):
         """No absolute home path or developer-specific ID in installed output."""
@@ -231,16 +233,10 @@ class TestInstallerOutputIsClean:
             + "\n".join(violations)
         )
 
-    def test_projects_example_paths_use_fake_home(self, installed_dir, tmp_path_factory):
+    def test_projects_example_paths_use_fake_home(self, installed):
         """projects.json.example paths must use the current HOME after install."""
-        # Run a fresh install with a known fake home to verify path derivation.
-        target = tmp_path_factory.mktemp("path_check_target")
-        fake_home = Path("/tmp/vnx-wave2a-test-home")
-
-        result = _run_install(target, fake_home)
-        assert result.returncode == 0, f"install.sh failed: {result.stderr[-1000:]}"
-
-        example = target / ".vnx" / "scripts" / "aggregator" / "projects.json.example"
+        installed_dir, fake_home = installed
+        example = installed_dir / "scripts" / "aggregator" / "projects.json.example"
         assert example.exists(), "projects.json.example not found after install"
 
         content = example.read_text()
@@ -258,28 +254,6 @@ class TestInstallerOutputIsClean:
                                 capture_output=True, text=True)
         assert result.returncode == 0, result.stdout[-2000:]
 
-    def test_no_users_prefix_on_linux_ci(self, installed_dir):
-        """On Linux CI (non-macOS), no /Users/ prefix should appear in installed files.
-
-        This test is skipped on macOS where /Users/ is the legitimate HOME prefix.
-        On GitHub Actions (ubuntu-latest), HOME=/home/runner — no /Users/ can appear
-        unless a path was hardcoded (not derived from $HOME).
-        """
-        if sys.platform == "darwin":
-            pytest.skip("On macOS, /Users/ is a legitimate HOME prefix — skip CI-only check")
-
-        violations: list[str] = []
-        for f in _text_files_in(installed_dir):
-            content = _read_safe(f)
-            if "/Users/" in content:
-                rel = f.relative_to(installed_dir)
-                violations.append(f".vnx/{rel}: contains '/Users/' (hardcoded macOS path?)")
-
-        assert not violations, (
-            "Hardcoded /Users/ paths found in installed output on non-macOS host:\n"
-            + "\n".join(violations)
-        )
-
 
 # ---------------------------------------------------------------------------
 # R2 regression tests — shell injection + sed escaping (PR-WAVE2A-6 R2)
@@ -295,6 +269,14 @@ class TestCheckerCatchesPlantedHomePath:
         result = subprocess.run(["bash", str(CHECKER_SH), str(tmp_path)], capture_output=True, text=True)
         assert result.returncode == 1, result.stdout
         assert "home-path" in result.stdout
+
+    @pytest.mark.parametrize("name", ["my conf.json", "my\nconf.json"], ids=["space", "newline"])
+    def test_odd_file_name_gives_one_violation(self, tmp_path, name):
+        (tmp_path / name).write_text('{"root": "/Users/someone"}')
+        result = subprocess.run(["bash", str(CHECKER_SH), str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 1, result.stdout
+        assert result.stdout.count("VIOLATION [") == 1, result.stdout
+        assert f".vnx/{name} contains '/Users/someone'" in result.stdout
 
     def test_placeholder_home_path_passes(self, tmp_path):
         (tmp_path / "doc.md").write_text("Example: /Users/x/project and /home/you/.vnx\n")
