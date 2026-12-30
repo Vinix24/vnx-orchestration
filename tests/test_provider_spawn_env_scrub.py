@@ -65,6 +65,8 @@ def _leaked_secrets_env(tmp_path: Path) -> dict:
         "SOME_SERVICE_TOKEN": _FAKE_WORKER_TOKEN,
         "PATH": "/usr/bin",
         "VNX_STATE_DIR": str(tmp_path / "state"),  # clear=True drops the isolation of the suite
+        "VNX_DATA_DIR": str(tmp_path / "data"),  # the kimi policy record is written under this one
+        "VNX_DATA_DIR_EXPLICIT": "1",
         **_T0_SHELL,  # the firing shell is a T0 (OI-3815)
     }
 
