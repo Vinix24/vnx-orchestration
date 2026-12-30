@@ -9,6 +9,13 @@ OI-3227: what `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` does to the PreToolUse hook
 | Date | claude --version | Mode | Question | Outcome | Probe output sha256 |
 |---|---|---|---|---|---|
 
+## Lane guard
+
+OI-3810: does a real `claude` run the spawn guard that the lane passes in `--settings`, in a project without `.claude` and in one that sets `disableAllHooks: true`? Only the T0/operator measures: `scripts/probe_lane_guard.sh --append`. Good is `blocked`, `blocked` and, for `harmless`, `not blocked`.
+
+| Date | claude --version | Question | Outcome | Probe output sha256 |
+|---|---|---|---|---|
+
 ## Cell B
 
 Cell B (track `agents-als-map-fase-1`, point 5): does `claude -p` WITHOUT `--bare` still authenticate through OAuth on the own account, or did `--bare` become the default? The subscription lane (`claude_headless`) starts `claude -p` without `--bare` and breaks if that changes.
