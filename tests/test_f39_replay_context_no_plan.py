@@ -141,7 +141,7 @@ class TestSection4TrackGoal:
 
         prompt = assemble_t0_context(
             state_path=state_path,
-            receipt={"track": "track-a", **_RECEIPT},
+            receipt={"track_id": "track-a", **_RECEIPT},
             state_dir=state_dir,
         )
 
@@ -154,7 +154,7 @@ class TestSection4TrackGoal:
 
     def test_section_4_omitted_without_a_state_dir(self, tmp_path: Path) -> None:
         """The replay harness has no live state dir; it gets no invented plan."""
-        prompt = assemble_t0_context(state_path=_state_file(tmp_path), receipt={"track": "track-a", **_RECEIPT})
+        prompt = assemble_t0_context(state_path=_state_file(tmp_path), receipt={"track_id": "track-a", **_RECEIPT})
 
         assert "SECTION 4" not in prompt
         assert "# SECTION 5: Receipt to Process" in prompt
@@ -168,6 +168,17 @@ class TestSection4TrackGoal:
 
         assert "SECTION 4" not in prompt
 
+    @pytest.mark.parametrize("own", [{"track": "track-a"}, {"track": "track-a", "track_id": "no-track:none-given"}])
+    def test_section_4_omitted_for_a_line_that_names_no_horizon_track(self, tmp_path: Path, own: dict) -> None:
+        """The lane field ``track`` is no plan, also not when a track with that id exists."""
+        state_dir = tmp_path / "state"
+        _tracks_db(state_dir, [("track-a", "vnx-dev", "Track A", "Ship it.", "active")])
+
+        prompt = assemble_t0_context(
+            state_path=_state_file(tmp_path), receipt={**own, **_RECEIPT}, state_dir=state_dir)
+
+        assert "SECTION 4" not in prompt
+
     def test_section_4_omitted_when_the_track_is_not_in_the_db(self, tmp_path: Path) -> None:
         state_path = _state_file(tmp_path)
         state_dir = tmp_path / "state"
@@ -175,7 +186,7 @@ class TestSection4TrackGoal:
 
         prompt = assemble_t0_context(
             state_path=state_path,
-            receipt={"track": "track-missing", **_RECEIPT},
+            receipt={"track_id": "track-missing", **_RECEIPT},
             state_dir=state_dir,
         )
 
@@ -188,7 +199,7 @@ class TestSection4TrackGoal:
 
         prompt = assemble_t0_context(
             state_path=state_path,
-            receipt={"track": "track-a", **_RECEIPT},
+            receipt={"track_id": "track-a", **_RECEIPT},
             state_dir=state_dir,
         )
 
@@ -200,7 +211,7 @@ class TestSection4TrackGoal:
 
         prompt = assemble_t0_context(
             state_path=state_path,
-            receipt={"track": "track-a", **_RECEIPT},
+            receipt={"track_id": "track-a", **_RECEIPT},
             state_dir=tmp_path / "state",
         )
 
@@ -218,7 +229,7 @@ class TestSection4TrackGoal:
 
         prompt = assemble_t0_context(
             state_path=state_path,
-            receipt={"track": "track-a", **_RECEIPT},
+            receipt={"track_id": "track-a", **_RECEIPT},
             state_dir=state_dir,
         )
 

@@ -186,6 +186,19 @@ def test_a_track_id_can_never_look_like_a_no_track_value():
         assert not _ID_RE.fullmatch(ib.NO_TRACK_PREFIX + reason)
 
 
+@pytest.mark.parametrize("line,expected", [
+    ({"track_id": "track-1", "track": "A"}, "track-1"),
+    ({"track_id": " track-1\n"}, "track-1"),
+    *[({"track_id": f"no-track:{reason}", "track": "A"}, "") for reason in sorted(ib.NO_TRACK_REASONS)],
+    *[({"track_id": bad}, "") for bad in (
+        None, "", "  ", "no-track:", "no-track:other", "unknown", "a b", "../x", "x" * 129, 7, True, ["track-1"], b"track-1")],
+    ({"track": "track-1"}, ""), ({}, ""),
+    (None, ""), ("track-1", ""), (["track_id"], ""),
+])
+def test_horizon_track_reads_track_id_only(line, expected):
+    assert ib.horizon_track(line) == expected
+
+
 @pytest.mark.parametrize("odd", [None, 0, [], {}, b"x", "x" * 200_000], ids=["none", "zero", "list", "dict", "bytes", "long"])
 def test_no_odd_value_raises_or_leaks(odd):
     blocks = [ib.door_block(**{name: odd for name in GIVEN}, model_raw=odd), ib.model_fields(odd, odd)]

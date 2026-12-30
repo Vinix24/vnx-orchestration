@@ -140,10 +140,10 @@ class VNXCorrelationEngine:
                 except ValueError:
                     timestamp = datetime.now()
 
-            # Map track to terminal
-            track = receipt.get('track', '')
-            terminal_map = {'A': 'T1', 'B': 'T2', 'C': 'T3'}
-            terminal = terminal_map.get(track, track if track.startswith('T') else 'T0')
+            # The line names its terminal; one that names no T terminal counts for T0
+            terminal = str(receipt.get('terminal') or '')
+            if not terminal.startswith('T'):
+                terminal = 'T0'
 
             # Determine event type
             event_type = receipt.get('event', 'unknown')
