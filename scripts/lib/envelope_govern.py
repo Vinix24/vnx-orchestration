@@ -627,7 +627,7 @@ def _govern(
     end_time: datetime,
     phantom_diff: Optional[str] = None,
     integrity: Optional[Any] = None,
-    base_ref: str = "origin/main", lifecycle_v3: bool = False,
+    base_ref: str = "origin/main", lifecycle_v3: bool = False, attempt: Optional[int] = None,
 ) -> tuple:
     """Emit unified_report then dispatch receipt. Returns (report_path, receipt_path).
 
@@ -646,7 +646,7 @@ def _govern(
 
     ``lifecycle_v3`` (ADR-054) marks a v3 attempt: the same governance record is
     emitted as ``dispatch_governed``, never as a second end line. A caller
-    without a ``Handover`` leaves it False and nothing changes.
+    without a ``Handover`` leaves it False and nothing changes; ``attempt`` is its number.
     """
     from governance_emit import emit_dispatch_receipt, emit_unified_report  # noqa: PLC0415
 
@@ -757,7 +757,7 @@ def _govern(
                     run_ids=_run_ids, ledger_record=_ledger_record, report_path=report_path,
                     events_path=events_path, integrity=integrity, role=_role, role_app=_role_app,
                     skill_app=_skill_app, classification=_classification,
-                    contract_warnings=_contract_warnings, lifecycle_v3=lifecycle_v3,
+                    contract_warnings=_contract_warnings, lifecycle_v3=lifecycle_v3, attempt=attempt,
                 )
             except Exception as exc:
                 # OI-1179: a receipt-emit failure is a PROOF problem, not a WORK
@@ -789,7 +789,7 @@ def _emit_govern_receipt(
     run_ids: Any, ledger_record: Optional[Dict[str, Any]], report_path: Optional[Path],
     events_path: Any, integrity: Optional[Any], role: Any, role_app: Any, skill_app: Any,
     classification: Dict[str, Optional[str]],
-    contract_warnings: list, lifecycle_v3: bool,
+    contract_warnings: list, lifecycle_v3: bool, attempt: Optional[int],
 ) -> Optional[Path]:
     """The one ``emit_dispatch_receipt`` call of :func:`_govern`, on the values it resolved in order (R35 cut)."""
     return emit_dispatch_receipt(
@@ -850,7 +850,7 @@ def _emit_govern_receipt(
         # with a filterable warning code + severity=error when
         # violated.  The receipt status field is overridden to
         # "contract_invalid" above (binding, not observable).
-        warnings=contract_warnings or None, lifecycle_v3=lifecycle_v3,
+        warnings=contract_warnings or None, lifecycle_v3=lifecycle_v3, attempt=attempt,
     )
 
 

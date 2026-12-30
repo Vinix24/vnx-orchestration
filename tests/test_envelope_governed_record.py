@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,7 +88,7 @@ def _handover(mode: str) -> dispatch_start.Handover:
     return dispatch_start.Handover(PROJECT, DISPATCH_ID, 1, mode, 1, ts, ts, role="backend-developer")
 
 
-def _run_govern(data_dir: Path, *, lifecycle_v3: bool):
+def _run_govern(data_dir: Path, govern=_govern, **recorded_as):
     """Run the REAL GOVERN with every external seam the tests do not own stubbed."""
     (data_dir / "unified_reports" / f"{DISPATCH_ID}.md").write_text(
         _VALID_BODY, encoding="utf-8")
@@ -104,8 +105,7 @@ def _run_govern(data_dir: Path, *, lifecycle_v3: bool):
                                 token_usage={"input": 10, "output": 5})
         integrity = SimpleNamespace(final_prompt_path="/tmp/final_prompt.md",
                                     final_prompt_sha256="ab" * 32, injection_reconstructs=True)
-        return _govern(_spec(data_dir), result, start_time=START, end_time=END,
-                       integrity=integrity, lifecycle_v3=lifecycle_v3)
+        return govern(_spec(data_dir), result, START, END, integrity=integrity, **recorded_as)
 
 
 def _finalize_v3(store: Path) -> list:
@@ -138,6 +138,18 @@ def test_legacy_dispatch_still_writes_task_complete_with_the_same_field_set(stor
     assert set(legacy[0]) == set(governed[0])
     assert legacy[0]["schema_version"] == governed[0]["schema_version"] == 2
     assert legacy[0]["status"] == governed[0]["status"]
+
+
+@pytest.mark.parametrize("handover, attempt", [
+    (replace(_handover(dispatch_start.MODE_V3), attempt=2), {"attempt": 2}), (_handover(dispatch_start.MODE_LEGACY), {}), (None, {})])
+def test_the_line_carries_the_attempt_of_a_v3_handover_only(store, handover, attempt):
+    exit_ = _LaneExit(handover, state_dir=store / "state", wt_path=None, dispatch_id=DISPATCH_ID, project_root=store, terminal_id="T1")
+    with patch.object(exit_, "close"):
+        _run_govern(store, exit_.govern, base_ref="origin/main")
+    line, = _ledger(store / "state")
+    assert {key: line[key] for key in line if key == "attempt"} == attempt
+    source = (REPO / "scripts/lib/dispatch_envelope.py").read_text(encoding="utf-8")
+    assert (source.count("= _govern("), source.count("**_governed_as(")) == (5, 4)  # ``run_envelope`` has no hand-over
 
 
 # 2. dispatch_governed is no outcome and never a witness of the end.

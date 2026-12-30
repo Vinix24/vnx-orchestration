@@ -20,6 +20,7 @@ import event_analyzer  # noqa: E402
 import event_store  # noqa: E402
 import plan_gate_panel  # noqa: E402
 import report_assembler  # noqa: E402
+import report_extraction  # noqa: E402
 import retroactive_backfill  # noqa: E402
 import t0_decision_summarizer  # noqa: E402
 from event_store import EventStore  # noqa: E402
@@ -44,13 +45,13 @@ def _put(store, dispatch_id, *numbers, terminal="T1", pad=""):
 
 
 def _read(path):
-    opener = gzip.open if path.name.endswith(".gz") else open
-    with opener(path, "rt", encoding="utf-8") as f:
+    with event_store.open_archive_text(path) as f:
         return [json.loads(line) for line in f]
 
 
 def _numbers(path):
-    return [event["data"].get("n") for event in _read(path)]
+    """The numbers in *path*, a file or a ledger line."""
+    return [event["data"].get("n") for event in _read(event_store.archive_of_line(path) if isinstance(path, dict) else path)]
 
 
 def _old_shared_file(events, *dispatch_ids):
@@ -75,9 +76,7 @@ def test_two_dispatches_in_turn_keep_their_lines(store, events):
     assert len(list(store.tail_lane("T1"))) == 40 and store.last_event("T1", B)["dispatch_id"] == B
     lane, = store.list_lanes()
     assert (lane["id"], lane["event_count"], len(lane["runs"])) == ("T1", 40, 2)
-    for dispatch_id in (A, B):
-        assert _numbers(store.archive("T1", dispatch_id)) == list(range(20))
-    assert not (events / "T1.ndjson").exists()
+    assert [_numbers(store.archive("T1", d)) for d in (A, B)] == [list(range(20))] * 2 and not (events / "T1.ndjson").exists()
 
 
 def test_two_processes_at_the_same_time(store, events):
@@ -90,8 +89,7 @@ def test_two_processes_at_the_same_time(store, events):
     for worker in workers:
         worker.join(60)
     assert [worker.exitcode for worker in workers] == [0, 0]
-    for dispatch_id in (A, B):
-        assert _numbers(store.resolve_archive("T1", dispatch_id)) == list(range(100))
+    assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [list(range(100))] * 2
 
 
 def test_an_event_without_a_usable_id_stays_in_the_shared_file(store, events):
@@ -108,8 +106,7 @@ def test_an_old_shared_file_is_divided_once(store, events):
     (events / "decisions.ndjson").write_text(ledger)
     for _ in range(2):
         _put(EventStore(events_dir=events), A, 9)
-        assert _numbers(store.resolve_archive("T1", A)) == [0, 2]
-        assert _numbers(store.resolve_archive("T1", B)) == [1, 4]
+        assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [[0, 2], [1, 4]]
         assert _numbers(events / "T1.ndjson") == [3]
     store.close_attempt(A, 1)
     assert (events / "decisions.ndjson").read_text() == ledger
@@ -121,18 +118,43 @@ def test_the_lines_of_an_archive_that_cannot_be_written_stay(store, events, capl
     (events / "archive" / "T1" / f"{A}.ndjson.gz").write_bytes(b"no gzip")
     _put(store, "other", 1)
     assert _numbers(events / "T1.ndjson") == [0] and _numbers(store.resolve_archive("T1", B)) == [1]
-    assert "old lines left in" in caplog.text
+    assert "old lines left in" in caplog.text and report_extraction.dispatch_events(events, "T1", A) == [] and "cannot read" in caplog.text
 
 
-# --- a second attempt -------------------------------------------------------
+def test_an_interrupted_split_leaves_the_shared_file_whole(store, events, tmp_path, monkeypatch, caplog):
+    _old_shared_file(events, A, B, "")
+    shared, before, real = events / "T1.ndjson", (events / "T1.ndjson").read_bytes(), event_store.os.replace
+    with monkeypatch.context() as patch:
+        patch.setattr(event_store.os, "replace", lambda src, dest: real(src, tmp_path if Path(dest) == shared else dest))
+        _put(store, "other", 1)
+    assert shared.read_bytes() == before and not list(events.glob("*.tmp")) and "old lines left in" in caplog.text
+    _put(EventStore(events_dir=events), "other", 2)
+    assert _numbers(store.live_path("T1", "other")) == [1, 2] and _numbers(shared) == [2]
+    assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [[0], [1]]
+
+
+@pytest.mark.parametrize("step, left", [("_split_shared", [2, 9]), ("_rotate_on_size", [2, 9]), ("clear", [])])
+def test_a_waiter_on_a_divided_shared_file_leaves_the_new_one_right(events, monkeypatch, step, left):
+    """While the step waits on the lock, another store divides the file and appends line 9."""
+    _old_shared_file(events, A, B, "")
+    waiter = EventStore(events_dir=events, rotation_threshold_bytes=1)
+    waiter._divided.add("T1")
+    real = event_store.fcntl.flock
+    def flock(fd, operation):
+        monkeypatch.setattr(event_store.fcntl, "flock", real)
+        _put(EventStore(events_dir=events), "", 9)
+        real(fd, operation)
+    monkeypatch.setattr(event_store.fcntl, "flock", flock)
+    getattr(waiter, step)("T1")
+    assert _numbers(events / "T1.ndjson") == left
+    assert {path.name: _numbers(path) for path in waiter.list_archive_ids("T1")} == {f"{A}.ndjson": [0], f"{B}.ndjson": [1]}
 
 
 @pytest.fixture()
 def second_start(tmp_path, monkeypatch):
-    monkeypatch.setattr(dispatch_start, "lifecycle_enabled", lambda: True)
-    monkeypatch.setattr(dispatch_start, "process_started_at", lambda pid: "now")
-    monkeypatch.setattr(dispatch_start, "_plan_attempt", lambda **key: 2)
-    monkeypatch.setattr(dispatch_start, "_append_start_line", lambda *a, **k: None)
+    for name, fake in (("lifecycle_enabled", lambda: True), ("process_started_at", lambda pid: "now"),
+                       ("_plan_attempt", lambda **key: 2), ("_append_start_line", lambda *a, **k: None)):
+        monkeypatch.setattr(dispatch_start, name, fake)
     state = tmp_path / "state"
 
     def begin():
@@ -146,20 +168,24 @@ def second_start(tmp_path, monkeypatch):
 def test_attempt_two_leaves_two_files(store, events, second_start, compressed):
     _put(store, A, 1, 2)
     plain = store.archive("T1", A)
+    first_line = {"events_path": str(plain), "attempt": 1}
     if compressed:
         Path(f"{plain}.gz").write_bytes(gzip.compress(plain.read_bytes()))
         plain.unlink()
+    assert _numbers(first_line) == [1, 2]
     _put(store, A, 3)  # left in the live file
     _put(store, B, 7)
-    assert not second_start().exists()
+    assert not second_start().exists() and _numbers(first_line) == [1, 2, 3]
     _put(store, A, 4)
-    assert _numbers(store.archive("T1", A)) == [4]
+    assert _numbers({"events_path": str(store.archive("T1", A)), "attempt": 2}) == [4] and _numbers(first_line) == [1, 2, 3]
+    assert [_numbers({**first_line, "attempt": n}) for n in (None, True, "1")] == [[4]] * 3  # no number: the file it names
+    assert not any(map(event_store.archive_of_line, ({}, {"attempt": 1}, {**first_line, "events_path": f"{plain}/absent"})))
     first = store.resolve_archive("T1", f"{A}.attempt-1")
-    assert first.name.endswith(".gz") is compressed and _numbers(first) == [1, 2, 3]
-    assert store.event_count("T1", B) == 1
+    with pytest.raises(FileExistsError):  # the name of a closed attempt is never replaced
+        store.close_attempt(A, 1)
+    assert first.name.endswith(".gz") is compressed and _numbers(first) == [1, 2, 3] and store.event_count("T1", B) == 1
     assert event_store.find_archive_file(events / "archive", A) == plain
-    # both attempts count under the one dispatch
-    rows = event_analyzer.analyze_all(events / "archive")
+    rows = event_analyzer.analyze_all(events / "archive")  # both attempts count under the one dispatch
     assert [row.dispatch_id for row in rows] == [A, A]
     assert event_analyzer.get_summary(rows)["total_dispatches"] == 1
 
@@ -173,16 +199,6 @@ def test_a_failed_rename_leaves_a_mark_and_the_run_starts(store, second_start, m
     assert not second_start().exists()  # a later hand-over that succeeds takes the mark away
 
 
-def test_the_name_of_a_closed_attempt_is_never_replaced(store):
-    for n in (1, 2):
-        _put(store, A, n)
-        if n == 1:
-            store.close_attempt(A, 1)
-    with pytest.raises(FileExistsError):
-        store.close_attempt(A, 1)
-    assert _numbers(store.resolve_archive("T1", f"{A}.attempt-1")) == [1]
-
-
 def test_backfill_reads_both_attempts_of_a_dispatch(store, events, monkeypatch):
     for attempt, command in ((1, "git commit"), (2, "git push")):
         store.append("T1", {"type": "tool_use", "data": {"name": "Bash", "input": {"command": command}}}, dispatch_id=A)
@@ -192,9 +208,6 @@ def test_backfill_reads_both_attempts_of_a_dispatch(store, events, monkeypatch):
     assert [path.name for path in index.pop(A)] == [f"{A}.attempt-1.ndjson", f"{A}.ndjson"] and not index
     summary = retroactive_backfill._parse_archive(*retroactive_backfill._build_archive_index()[A])
     assert summary.committed and summary.pushed
-
-
-# --- size -------------------------------------------------------------------
 
 
 def test_a_run_above_the_threshold_has_one_archive_in_order(events):
@@ -207,14 +220,8 @@ def test_a_run_above_the_threshold_has_one_archive_in_order(events):
 @pytest.mark.parametrize("writes_fail", [1, 10**6])
 def test_the_hard_limit_empties_the_stream(store, events, monkeypatch, writes_fail):
     """The rotation fails; the hard limit moves the lines, or records their loss when it fails too."""
-    real, calls = event_store._write_archive, []
-
-    def write(*args):
-        calls.append(args)
-        if len(calls) <= writes_fail:
-            raise OSError("disk full")
-        return real(*args)
-
+    real = event_store._write_archive
+    write = Mock(side_effect=lambda *a: real(*a) if write.call_count > writes_fail else (_ for _ in ()).throw(OSError("disk full")))
     _put(store, A, *range(5))
     monkeypatch.setattr(event_store, "_write_archive", write)
     monkeypatch.setattr(event_store, "_SIZE_ROTATION_BYTES", 10)
@@ -230,10 +237,8 @@ def test_the_hard_limit_empties_the_stream(store, events, monkeypatch, writes_fa
     assert store.oversize_flags() == []
 
 
-# --- readers ----------------------------------------------------------------
-
-
 def test_the_report_finds_the_events_during_the_run_and_after(store, tmp_path, monkeypatch):
+    monkeypatch.delenv("VNX_HAIKU_CLASSIFY", raising=False)  # 1 starts a real claude (OI-3835)
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path))
     trigger = tmp_path / "trigger.json"
     trigger.write_text(json.dumps({"dispatch_id": A, "terminal": "T1", "track": "A"}))
@@ -249,14 +254,6 @@ def test_the_report_finds_the_events_during_the_run_and_after(store, tmp_path, m
     assert summary() == ("2", 2)
     store.archive("T1", A)
     assert summary() == ("2", 2)
-
-
-def test_an_unreadable_archive_gives_no_metrics_and_a_warning(store, events, caplog):
-    import report_extraction
-
-    (events / "archive" / "T1").mkdir(parents=True)
-    (events / "archive" / "T1" / f"{A}.ndjson.gz").write_bytes(b"no gzip")
-    assert report_extraction.dispatch_events(events, "T1", A) == [] and "cannot read" in caplog.text
 
 
 def test_the_summarizer_reads_t0_through_the_store(store, tmp_path, monkeypatch):

@@ -23,7 +23,7 @@ import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Union
+from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Set, Union
 
 if TYPE_CHECKING:
     from canonical_event import CanonicalEvent
@@ -96,6 +96,17 @@ def resolve_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optio
         if candidate.is_file():
             return candidate
     return None
+
+
+def archive_of_line(line: Mapping[str, Any]) -> Optional[Path]:
+    """The events of a ledger line's own attempt (ADR-119 decision 9), plain or ``.gz``:
+    ``<id>.attempt-<attempt>`` beside ``events_path``, else the file of ``events_path``, else None."""
+    recorded, attempt = line.get("events_path"), line.get("attempt")
+    if not isinstance(recorded, str) or not recorded:
+        return None
+    directory, name = Path(recorded).parent, archive_id(recorded)
+    own = resolve_archive_file(directory, f"{name}.attempt-{attempt}") if type(attempt) is int else None
+    return own or resolve_archive_file(directory, name)
 
 
 def open_archive_text(path: Union[str, Path]) -> IO[str]:
@@ -491,7 +502,7 @@ class EventStore:
                     # rotated while we waited, dropping the size back below the
                     # threshold.
                     size = os.fstat(f.fileno()).st_size
-                    if size <= threshold:
+                    if size <= threshold or os.fstat(f.fileno()).st_nlink == 0:  # no link: divided, nothing left here
                         return
                     f.seek(0)
                     first_line = b""
@@ -553,33 +564,29 @@ class EventStore:
     def _split_shared(self, terminal: str) -> None:
         """Move the lines of an old shared file into the archives of the dispatches they name.
 
-        Before ADR-119 decision 8 all dispatches of a terminal shared that file.
-        The step holds LOCK_EX on it. Lines without an owner stay, and so do
-        those of an archive that cannot be written; that error is then raised.
+        It is replaced in one step under LOCK_EX: an error there leaves every line. Lines without an
+        owner stay, and so do those of an archive that cannot be written; that error is then raised.
         """
+        path = self._terminal_path(terminal)
         try:
-            f = open(self._terminal_path(terminal), "rb+")
+            f = open(path, "rb+")
         except FileNotFoundError:
             return
         failed: Dict[str, Exception] = {}
-        with f:
+        with f:  # closing it releases the lock
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            try:
-                lines = [(self._shared_line_owner(line, terminal), line) for line in f]
-                owners = dict.fromkeys(owner for owner, _ in lines if owner)
-                for owner in owners:
-                    own = b"".join(line for name, line in lines if name == owner)
-                    try:
-                        _write_archive(self.archive_dir(terminal), owner, stat.S_IMODE(os.fstat(f.fileno()).st_mode), own)
-                    except Exception as exc:
-                        failed[owner] = exc
-                if len(failed) < len(owners):
-                    f.seek(0)
-                    f.write(b"".join(line for name, line in lines if name is None or name in failed))
-                    f.truncate()
-                    f.flush()
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            if os.fstat(f.fileno()).st_nlink == 0:  # another process divided it: look at the file that is there now
+                return self._split_shared(terminal)
+            mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+            lines = [(self._shared_line_owner(line, terminal), line) for line in f]
+            owners = dict.fromkeys(owner for owner, _ in lines if owner)
+            for owner in owners:
+                try:
+                    _write_archive(self.archive_dir(terminal), owner, mode, b"".join(line for name, line in lines if name == owner))
+                except Exception as exc:
+                    failed[owner] = exc
+            if len(failed) < len(owners):
+                _replace_from_scratch(path, mode, *(line for name, line in lines if name is None or name in failed))
         for exc in failed.values():
             raise exc
 
@@ -878,9 +885,11 @@ class EventStore:
         if not path.exists():
             return
 
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "rb+") as f:  # "w" would empty it before the lock
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
             try:
+                if os.fstat(f.fileno()).st_nlink == 0:  # replaced by a division while this waited
+                    return self.clear(terminal)
                 f.truncate(0)
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)

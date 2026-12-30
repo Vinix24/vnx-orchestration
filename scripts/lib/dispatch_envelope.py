@@ -748,6 +748,12 @@ def _prompt_receiver(lane: str, model: str) -> str:
         return "unknown-host"
 
 
+def _governed_as(handover) -> Dict[str, Any]:
+    """What ``_govern`` records of the hand-over: a v3 one with its attempt (ADR-054, ADR-119 decision 9)."""
+    v3 = getattr(handover, "is_v3", False)
+    return {"lifecycle_v3": True, "attempt": handover.attempt} if v3 else {"lifecycle_v3": False}
+
+
 def _refuse_content(spec, lane, integrity, dispatch_paths, project_id=None, handover=None) -> "Optional[EnvelopeResult]":
     """The binding content check (ADR-117) on the final prompt, project and paths: a governed refusal, or None. No ``observed``: the door logged it."""
     from vnx_paths import project_id_from_state_dir  # noqa: PLC0415
@@ -765,8 +771,7 @@ def _refuse_content(spec, lane, integrity, dispatch_paths, project_id=None, hand
     failed = _AdapterResult(returncode=1, completion_text="", status="failure", error=error,
                             spawn_refused="content_class_provider")
     now = datetime.now(timezone.utc)
-    report_path, receipt_path = _govern(spec, failed, now, now, integrity=integrity,
-                                        lifecycle_v3=getattr(handover, "is_v3", False))
+    report_path, receipt_path = _govern(spec, failed, now, now, integrity=integrity, **_governed_as(handover))
     return _pre_spawn_failure(handover, spec.state_dir, reason=REASON_PRE_SPAWN_ERROR, error=error,
                               report_path=report_path, receipt_path=receipt_path)
 
@@ -841,7 +846,7 @@ class _LaneExit:
                 spec, result, start, end, phantom_diff=phantom_diff,
                 integrity=integrity, base_ref=base_ref,
                 # ADR-054: a v3 attempt's governance record is ``dispatch_governed``.
-                lifecycle_v3=bool(getattr(self.handover, "is_v3", False)))
+                **_governed_as(self.handover))
         except BaseException as exc:
             self.status, self.reason = "failure", REASON_GOVERN_ERROR
             logger.exception("envelope: _govern raised dispatch=%s: %r", self.dispatch_id, exc)
@@ -994,7 +999,7 @@ def run_envelope_plan(
         _budget_fail_start = _budget_fail_end = datetime.now(timezone.utc)
         report_path, receipt_path = _govern(
             enriched_spec, _budget_fail_result, _budget_fail_start, _budget_fail_end,
-            integrity=integrity, lifecycle_v3=getattr(handover, "is_v3", False),
+            integrity=integrity, **_governed_as(handover),
         )
         return _pre_spawn_failure(
             handover, state_dir, reason=REASON_PRE_SPAWN_ERROR, error=str(_budget_exc),
@@ -1320,7 +1325,7 @@ def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, 
         _fail_start = _fail_end = datetime.now(timezone.utc)
         report_path, receipt_path = _govern(
             spec, _fail_result, _fail_start, _fail_end, integrity=integrity,
-            lifecycle_v3=getattr(handover, "is_v3", False))
+            **_governed_as(handover))
         return None, None, _pre_spawn_failure(
             handover, state_dir, reason=REASON_PRE_SPAWN_ERROR, error=_isolation_error,
             report_path=report_path, receipt_path=receipt_path,

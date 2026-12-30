@@ -128,7 +128,7 @@ def test_nothing_outside_the_boundary_writes_under_an_archive_dir():
     tree = ast.parse(Path(es.__file__).read_text())
     allowed = {
         "os.replace": {"_replace_from_scratch"},
-        "_replace_from_scratch": {"_extend_archive", "_extend_gz_archive"},
+        "_replace_from_scratch": {"_extend_archive", "_extend_gz_archive", "_split_shared"},  # the last: the shared live file
         "_extend_archive": {"_write_archive"},
         "_extend_gz_archive": {"_write_archive"},
     }

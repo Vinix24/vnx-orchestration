@@ -384,6 +384,7 @@ The receipt object written by `emit_dispatch_receipt` (the governed path) before
 | `pr_id` | string \| null | Associated PR number, when the dispatch produced one. |
 | `report_path` | string \| null | Path to the unified report for this dispatch (`unified_reports/<dispatch_id>.md`). Links the receipt to its report. |
 | `events_path` | string \| null | Path to the archived per-terminal event stream for this dispatch. See below. |
+| `attempt` | integer | On `dispatch_governed` only: the number of its v3 hand-over. Absent without one. |
 | `timestamp` | string | ISO 8601 UTC (`%Y-%m-%dT%H:%M:%SZ`) when the receipt was written. |
 | `recorded_at` | string | Same instant as `timestamp` on the governed path; the explicit record-time field. **Removed in v2** (§1) — a verified byte-identical duplicate of `timestamp`. |
 
@@ -401,7 +402,7 @@ It is `null` when the lane produces no event stream (tmux, claude subprocess) or
 - **After the archive step, and above 10 MB:** the lines move, in order, to the archive path above. `size-rotation-<ts>.ndjson` holds lines of the shared file only.
 - **An earlier attempt:** `{dispatch_id}.attempt-<k>.ndjson[.gz]` in the same directory. The plain name is always the current attempt.
 
-`events_path` turns dispatch→stream linkage from a filename convention (matching `dispatch_id`) into an explicit data pointer. A reviewer can walk from a receipt straight to its event archive instead of inferring the path. See `docs/operations/EVENT_STREAMS.md` and ADR-005. Unchanged in v2. An archive may be compressed later: the file then lives at `<events_path>.gz` and the receipt keeps the original path (receipts are never rewritten). Resolve it with `event_store.resolve_archive_file`.
+`events_path` turns dispatch→stream linkage from a filename convention (matching `dispatch_id`) into an explicit data pointer. A reviewer can walk from a receipt straight to its event archive instead of inferring the path. See `docs/operations/EVENT_STREAMS.md` and ADR-005. Unchanged in v2. An archive may be compressed later: the file then lives at `<events_path>.gz` and the receipt keeps the original path (receipts are never rewritten). A reader of `events_path` uses `event_store.archive_of_line(line)`, which gives the archive of the line's own `attempt`, plain or `.gz`. Lines from before V-12 have no `attempt` and stay as they are; until then both attempts of a dispatch stood in one archive, which their `events_path` still names.
 
 ## Status truth
 
