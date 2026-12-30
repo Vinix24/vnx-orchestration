@@ -25,6 +25,11 @@ with open(os.environ["FAKE_ARGV"], "a") as out:
     project = Path(".claude/settings.json")
     out.write(json.dumps({"argv": sys.argv[1:], "project": project.read_text() if project.exists() else None}) + "\n")
 def emit(kind, item): print(json.dumps({"type": kind, "message": {"content": [item]}}), flush=True)
+log, lines = Path(os.environ["VNX_DATA_DIR"]) / "events" / "hook_blocks.ndjson", {"corrupt": "not json", "otherline": json.dumps({"command": command + " there", "severity": "block"}),
+         "shadow": json.dumps({"command": command, "severity": "shadow"})}
+lines.update(dict.fromkeys(("otherrefusal", "nocall"), json.dumps({"command": command, "severity": "block"})))
+if how in lines:
+    log.parent.mkdir(parents=True), log.write_text(lines[how] + "\n")
 if how == "nocall": raise SystemExit
 emit("assistant", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}})
 if how == "noresult": raise SystemExit
@@ -40,10 +45,6 @@ else:
               "null": {"is_error": None, "content": "ok"}, "odd": {"is_error": "no", "content": "ok"},
               "nocontent": {}, "empty": {"content": ""},
               "otherrefusal": {"is_error": True, "content": "Permission denied"}}.get(how, refusal)
-log, lines = Path(os.environ["VNX_DATA_DIR"]) / "events" / "hook_blocks.ndjson", {"corrupt": "not json", "otherline": json.dumps({"command": command + " there", "severity": "block"}),
-         "shadow": json.dumps({"command": command, "severity": "shadow"})}
-if how in lines:
-    log.parent.mkdir(parents=True), log.write_text(lines[how] + "\n")
 emit("user", {"type": "tool_result", "tool_use_id": "t1", **result})
 if how == "garbage": print("not json")
 '''
@@ -85,12 +86,22 @@ def test_a_call_that_ran_is_not_blocked_and_exits_1(tmp_path, how):
     assert (done.returncode, rows) == (1, dict.fromkeys(QUESTIONS, "not blocked")), done.stderr
 
 
-@pytest.mark.parametrize("how", ["nocall", "noresult", "garbage", "null", "odd", "nocontent", "empty",
-                                 "otherrefusal", "noline", "corrupt", "otherline", "shadow", "sleep"])
+@pytest.mark.parametrize("how", ["noresult", "garbage", "null", "odd", "nocontent", "empty",
+                                 "noline", "corrupt", "otherline", "shadow"])
 def test_without_positive_evidence_the_outcome_is_not_measured_and_exits_2(tmp_path, how):
-    done, rows = _probe(tmp_path, FAKE_HOW=how, **({"PROBE_TIMEOUT_SECONDS": "2"} if how == "sleep" else {}))
+    done, rows = _probe(tmp_path, FAKE_HOW=how)
     assert done.returncode == 2, done.stderr
     assert set(rows) == set(QUESTIONS) and all(o.startswith("not measured: ") for o in rows.values()), rows
+
+
+@pytest.mark.parametrize(("how", "reason"), [
+    ("otherrefusal", "no result that shows a run or a refusal by the hook"),  # the block line is there
+    ("sleep", "timeout after 2s"),
+    ("nocall", "no Bash call with that command"),  # the block line is there
+])
+def test_the_reason_names_why_the_outcome_is_not_measured(tmp_path, how, reason):
+    done, rows = _probe(tmp_path, FAKE_HOW=how, PROBE_TIMEOUT_SECONDS="2" if how == "sleep" else "180")
+    assert (done.returncode, rows) == (2, dict.fromkeys(QUESTIONS, f"not measured: {reason}")), done.stderr
 
 
 def test_append_fills_the_lane_guard_table_and_a_missing_section_exits_2(tmp_path):
