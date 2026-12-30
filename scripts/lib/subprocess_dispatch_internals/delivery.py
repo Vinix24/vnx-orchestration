@@ -317,7 +317,6 @@ def deliver_via_subprocess(
     prompt seam; None leaves the assembled prompt unchanged.
     """
     import subprocess_dispatch as _sd
-    from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
     from provider_spawns.claude_spawn import spawn_claude
 
     chunk_timeout, total_deadline = apply_runtime_overrides(chunk_timeout, total_deadline)
@@ -378,7 +377,7 @@ def deliver_via_subprocess(
             total_deadline=total_deadline,
             role=role,
             requires_mcp=requires_mcp,
-            scrub_env_keys=DEFAULT_SCRUB_KEY_PATTERNS,
+            **_scrub_argument(terminal_id),
         )
         # Give the silence heartbeat thread access to the adapter so it can
         # kill the worker process on silence timeout (OI-944 / OI-1007).
@@ -415,6 +414,14 @@ def _content_refused_spawn(instruction: str, model: str, dispatch_id: str, dispa
     logger.warning("deliver_via_subprocess: dispatch %s not started: %s", dispatch_id, refusal)
     return ClaudeSpawnResult(returncode=1, completion={}, events_written=0, session_id=None,
                              timed_out=False, error=refusal, spawn_refused="content_class_provider")
+
+
+def _scrub_argument(terminal_id: str) -> "dict[str, frozenset]":
+    """spawn_claude's scrub argument: a T0 started here keeps the names that say it is one (OI-3815)."""
+    from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, SESSION_IDENTITY_NAMES
+
+    kept = SESSION_IDENTITY_NAMES if terminal_id == "T0" else frozenset()
+    return dict([("scrub_env_keys", DEFAULT_SCRUB_KEY_PATTERNS - kept)])
 
 
 def _build_spawn_env(
