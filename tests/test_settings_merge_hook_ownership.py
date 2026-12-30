@@ -33,6 +33,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import vnx_settings_merge as engine  # noqa: E402
+from lib import guard_install  # noqa: E402
 
 STALE_VNX_COMMAND = (
     "bash /home/tester/.vnx-system/versions/v1.7.1/scripts/hooks/"
@@ -345,3 +346,73 @@ def test_replace_hooks_is_refused_outside_merge(tmp_path):
     proc = _run_cli(project, tmp_path, "--full", "--replace-hooks", "--dry-run")
     assert proc.returncode != 0
     assert "--replace-hooks" in proc.stderr
+
+
+# ── A project's own scripts/hooks/ (OI-3746) ──────────────────────────────
+
+
+@pytest.mark.parametrize(("name", "own_file", "kept"), [
+    ("mine.sh", True, True),
+    ("sub/mine.sh", True, True),
+    ("gone_vnx_hook.sh", False, False),  # an old VNX hook whose file is gone
+    ("hookpin_check.sh", True, False),  # a name VNX ships stays VNX's
+])
+def test_merge_decides_a_project_scripts_hooks_command_by_its_files(
+        tmp_path, name, own_file, kept):
+    command = f'bash "$CLAUDE_PROJECT_DIR/scripts/hooks/{name}"'
+    existing = _settings_with_one_vnx_and_one_project_hook()
+    existing["hooks"]["PostToolUse"] = [{"matcher": "Edit", "hooks": [
+        {"type": "command", "command": command}]}]
+    project, settings_path = _write_settings(tmp_path, existing)
+    if own_file:
+        hook = project / "scripts" / "hooks" / name
+        hook.parent.mkdir(parents=True)
+        hook.write_text("exit 0\n", encoding="utf-8")
+
+    dry = _run_cli(project, tmp_path, "--merge", "--dry-run", "--json")
+    proc = _run_cli(project, tmp_path, "--merge", "--no-backup")
+
+    assert dry.returncode == 0 and proc.returncode == 0, dry.stderr + proc.stderr
+    report = json.loads(dry.stdout)["_vnx_hook_report"]["PostToolUse"]
+    written = json.loads(settings_path.read_text(encoding="utf-8"))
+    groups = written["hooks"].get("PostToolUse", [])
+    if kept:
+        assert [entry["command"] for entry in report["kept"]] == [command]
+        assert [(g["matcher"], _commands({"e": [g]})) for g in groups] == [("Edit", [command])]
+    else:
+        assert [entry["old_command"] for entry in report["replaced"]] == [command]
+        assert groups == []
+
+
+@pytest.mark.parametrize("command", [
+    "bash /p/.vnx/scripts/hooks/mine.sh",
+    "bash ${VNX_HOME}/scripts/hooks/mine.sh",
+    "bash /p/.vnx-system/current/scripts/hooks/mine.sh",
+    "bash scripts/hooks/mine.sh; bash scripts/hooks/absent.sh",
+    "bash scripts/hooks/$NAME",
+    "bash scripts/hooks/../hooks/mine.sh",
+])
+def test_an_install_or_unproven_name_stays_vnx_owned(tmp_path, command):
+    (tmp_path / "scripts" / "hooks").mkdir(parents=True)
+    (tmp_path / "scripts" / "hooks" / "mine.sh").write_text("", encoding="utf-8")
+    roots = (str(REPO_ROOT), str(tmp_path))
+    assert engine.is_vnx_owned_hook({"command": command}, set(), roots) is True
+
+
+# ── The missing-guard notice per account (OI-3743) ────────────────────────
+
+
+def test_the_notice_names_only_the_account_without_the_guard(tmp_path):
+    for name in (".claude", ".claude-second"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / ".claude.json").write_text("{}", encoding="utf-8")
+    assert guard_install.write_settings(tmp_path / ".claude" / "settings.json").status == "written"
+
+    notice = guard_install.missing_guard_notice(tmp_path)
+    assert notice and "\n" not in notice
+    assert "~/.claude-second" in notice and "~/.claude," not in notice
+    assert "vnx guard install" in notice and "vnx guard check" in notice
+
+    second = tmp_path / ".claude-second" / "settings.json"
+    assert guard_install.write_settings(second).status == "written"
+    assert guard_install.missing_guard_notice(tmp_path) is None
