@@ -5013,7 +5013,7 @@ def fulfill_obligation(
     record: Dict[str, Any],
     *,
     result_index: Optional[GateResultIndex] = None,
-    force_rerun: str = "", snapshot: Optional[_GithubSnapshot] = None,
+    force_rerun: str = "", snapshot: Optional[_GithubSnapshot] = None, no_review: bool = False,
 ) -> Dict[str, Any]:
     """Attempt fulfilment of one pending obligation.
 
@@ -5102,16 +5102,18 @@ def fulfill_obligation(
 
     return _fulfill_attempt_gate(
         state_dir, path, record, resolution, _name_draft_override(outcome, decision), dispatch_id=dispatch_id,
-        gate=gate, attempts=attempts, now=now, force_rerun=force_rerun, snapshot=snapshot,
+        gate=gate, attempts=attempts, now=now, force_rerun=force_rerun, snapshot=snapshot, no_review=no_review,
     )
 
 
 def _fulfill_attempt_gate(
     state_dir: Path, path: Path, record: Dict[str, Any], resolution, outcome: Dict[str, Any], *,
     dispatch_id: str, gate: str, attempts: int, now: str, force_rerun: str,
-    snapshot: Optional[_GithubSnapshot],
+    snapshot: Optional[_GithubSnapshot], no_review: bool = False,
 ) -> Dict[str, Any]:
     """:func:`fulfill_obligation`'s ``attempt_gate`` path: launch under the run lock."""
+    if no_review:  # the one path that starts a reviewer; nothing is written, so the next run decides again
+        return {**outcome, "detail": "needs a review run, which --no-review does not start"}
     # decision["kind"] == "attempt_gate": a PR is resolved — actually run it.
     pr_number = resolution.pr_number
     owner_repo = resolution.owner_repo or _resolve_github_owner_repo(state_dir)
@@ -5355,7 +5357,7 @@ def run(
     write: bool = True,
     since: Optional[str] = None,
     dispatch_prefix: Optional[str] = None,
-    force_rerun: str = "",
+    force_rerun: str = "", no_review: bool = False,
 ) -> Dict[str, Any]:
     """Fulfil every in-scope pending obligation under ``state_dir``. Returns a summary.
 
@@ -5478,7 +5480,7 @@ def run(
             continue
         outcome = fulfill_obligation(
             state_dir, path, record, result_index=result_index, force_rerun=force_rerun,
-            snapshot=snapshot,
+            snapshot=snapshot, **({"no_review": True} if no_review else {}),
         )
         outcomes.append(outcome)
         # R10: in_flight and retry_capped leave the obligation open as well.
@@ -5628,6 +5630,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         ),
     )
     parser.add_argument("--reason", default=None, help="Why: required with --force-rerun, recorded with it")
+    parser.add_argument("--no-review", action="store_true", help="Book existing verdicts only; never start a review")
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -5654,7 +5657,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         write=not args.no_write,
         since=args.since,
         dispatch_prefix=args.dispatch_prefix,
-        force_rerun=force_rerun,
+        force_rerun=force_rerun, no_review=args.no_review,
     )
     if args.json:
         print(json.dumps(summary, indent=2))

@@ -179,12 +179,12 @@ def _line(shown: Dict[str, Any]) -> str:
 
 
 def _exit_of(word: str) -> int:
-    if word == pr_carry.READY:
+    if word in (pr_carry.READY, pr_carry.MERGED):
         return 0
     if word == "died":
         return 8
     if word in ("running", "unknown", "wait_timeout", "ci_unknown", pr_carry.NO_CHAIN, "timed_out",
-                "seats_unknown", "head_unknown", "review_outcome_unknown"):
+                "seats_unknown", "head_unknown", "review_outcome_unknown", "merge_unknown"):
         return 7
     return 3
 

@@ -576,6 +576,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "first_seat_or_every_seat_on_signal. Only sample and real_warning can be switched off; "
         "any other name switches nothing off and is logged. Unset switches nothing off.",
         approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_PR_CARRY_MERGE": _e(
+        "VNX_PR_CARRY_MERGE", "string", "0", "gate",
+        "1 lets the pr-carry chain merge a small PR of class low or medium through the merge door (ADR-127); else off.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Read by review_risk_class.project_high_risk_paths.
     "VNX_REVIEW_HIGH_RISK_PATHS": _e(
         "VNX_REVIEW_HIGH_RISK_PATHS", "string", "", "gate",

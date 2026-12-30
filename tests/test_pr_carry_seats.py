@@ -50,14 +50,14 @@ def chain(world, monkeypatch):
                             world.manager, not ask)
         done = world.wait()
         end = json.loads(done.stdout)
-        return done.returncode, end["result"], end["step"]
+        return done.returncode, end["result"], min(end["step"], 3)  # step 4 has its own tests
 
     made.carry = carry
     return made
 
 
 def steps(world):
-    return [(e["step"], e["code"]) for e in world.events()]
+    return [(e["step"], e["code"]) for e in world.events() if e["step"] != "merge"]
 
 
 def head_reads(world):  # by the review steps; every other call of ``gh`` asks for other fields
@@ -143,7 +143,7 @@ def test_j4_the_head_is_read_once_more_right_before_ready(chain, monkeypatch):
     ({"advisory_findings": ["a string"]}, "needs_reading", 3, 3),
     ({"advisory_findings": None}, "needs_reading", 3, 3),
     ({"required_reruns": ["codex_gate"]}, "needs_reading", 3, 3),
-    ({"advisory_findings": [{"severity": "info", "message": "i"}]}, "ready", 0, 3),
+    ({"advisory_findings": [{"severity": "info", "message": "i"}]}, "ready", 0, 4),
 ], ids=["fail", "no-verdict", "other-head", "warning", "no-severity", "string", "no-list", "rerun", "info"])
 def test_j5_what_the_record_says_decides_the_end(world, record, word, code, step):
     """J5, and J6 for ``unavailable``: a limit of one second, so only a silent seat meets it."""
@@ -212,7 +212,7 @@ def test_j9_waiting_does_not_load_github(chain, monkeypatch):
 
     assert chain.carry({20: arrives}) == (0, "ready", 3)
     assert before == [1, 1]
-    assert (chain.looks, head_reads(chain.world)) == (20, 4)  # before the pass, and first and last in the next step
+    assert (chain.looks, head_reads(chain.world)) == (20, 5)  # before the pass, first and last in step 3, and in step 4
 
 
 def test_the_second_of_two_required_seats_arrives_while_the_chain_waits(chain, monkeypatch):

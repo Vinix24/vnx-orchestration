@@ -24,7 +24,7 @@ FAKE_GH = r'''
 import base64, json, os, sys, time
 from pathlib import Path
 ctl = json.loads(Path(os.environ["FAKE_GH_CTL"]).read_text())
-args = " ".join(sys.argv[1:])
+args = " ".join(sys.argv[1:]).removeprefix("--repo acme/widget ")
 Path(os.environ["FAKE_GH_CTL"]).with_name("calls").open("a").write(json.dumps(sys.argv[1:]) + "\n")
 def fail(text):
     sys.stderr.write(text)
@@ -39,6 +39,8 @@ if "config get user" in args or "api --hostname github.com user" in args:
 elif args.startswith("pr view"):
     print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"],
                       "baseRefName": "main"}))
+elif args.startswith("pr list"):
+    print(json.dumps([{"number": 5, "state": ctl["state"], "headRefName": ctl["branch"], "headRefOid": ctl["head"]}]))
 elif "/contents/" in args:
     if ctl.get("protection") is None:
         fail("HTTP 404: Not Found")
@@ -131,6 +133,7 @@ class World:
         self.set()
         self.manager = tmp / "bin" / "manager.py"  # every start names it: no test may reach the real one
         self.manager.write_text(f"LIB, VERDICT = {str(REPO / 'scripts' / 'lib')!r}, {WRITE_VERDICT!r}\n{FAKE_MANAGER}")
+        self.obligation(pr_number=5, status="fulfilled")
         self.review()
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("VNX_") and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PROJECT_ROOT")}
@@ -166,6 +169,11 @@ class World:
     def command(self, *args):
         return [sys.executable, str(CLI), "--project-root", str(self.root), *args,
                 *(["--review-manager", str(self.manager)] if args[0] == "start" else [])]
+
+    def obligation(self, **fields):
+        folder = self.state / "review_gates" / "obligations"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{DISPATCH}.json").write_text(json.dumps({"dispatch_id": DISPATCH, "gate": "codex_gate", **fields}))
 
     def run(self, *args):
         return subprocess.run(self.command(*args), env=self.env, capture_output=True, text=True, timeout=90)

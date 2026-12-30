@@ -100,9 +100,9 @@ The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_COD
 
 | Code | Meaning |
 |------|---------|
-| `0` | `ready` |
-| `3` | A stop that needs T0: `ci_red`, `head_moved`, `pr_closed`, `no_ci`, `rejected`, `needs_reading`, `seat_unavailable`, `ledger_unwritable`, `ledger_unreadable`, `state_unreadable`, `internal_error`, and `ready_for_review` (a chain from before ADR-128: CI green, no review read; `start` goes on) |
-| `7` | `ci_unknown`, `seats_unknown`, `head_unknown`, `review_outcome_unknown` (a seat was asked on this head, its run is gone and there is no verdict; it is not asked again), a limit (`timed_out in step <n>`), `no_chain`, `unknown` (the process cannot be measured) or `wait_timeout` (its own `--timeout`) |
+| `0` | `merged`, or `ready` with a `reason` why the chain did not merge: `merge_off`, `class_high`, `above_limit`, `launchd_path`, `merge_unmeasured` |
+| `3` | A stop that needs T0: `ci_red`, `head_moved`, `pr_closed`, `no_ci`, `rejected`, `needs_reading`, `seat_unavailable`, `ledger_unwritable`, `ledger_unreadable`, `state_unreadable`, `internal_error`, `obligation_unregistered` (the merge door would find no review obligation), `door_refused` (`gates` names the gate), `merge_unrecorded` (merged, no receipt), and `ready_for_review` (a chain from before ADR-128: CI green, no review read; `start` goes on) |
+| `7` | `ci_unknown`, `seats_unknown`, `head_unknown`, `review_outcome_unknown` (a seat was asked on this head, its run is gone and there is no verdict; it is not asked again), `merge_unknown` (the merge door gave no answer and the PR is not seen merged on this head), a limit (`timed_out in step <n>`), `no_chain`, `unknown` (the process cannot be measured) or `wait_timeout` (its own `--timeout`) |
 | `8` | `died at step <n>` |
 
 With `--wait-only` the chain asks no seat for a review and waits for the verdicts somebody else asked for.
