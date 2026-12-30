@@ -53,7 +53,7 @@ vnx doctor
 ```
 
 `vnx init` creates the tracked project scaffold (`.vnx/`, `.vnx-project-id`,
-and `agents/`) and a resolved runtime state directory. Both pip and source
+and `agents/`), a resolved runtime state directory and both runtime databases. Both pip and source
 init reuse an existing project marker, otherwise slugify the directory basename
 (or use a deterministic `vnx-<8 hex>` path hash if no valid slug exists). Source
 init anchors `<data-root>/.vnx-project-id` before initializing its store; it needs
@@ -85,8 +85,9 @@ missing worker CLI.
 ```bash
 git init -q -b main && git add -A && git commit -q -m "initial scaffold"
 git remote add origin git@github.com:<you>/<repo>.git && git push -u origin main
-vnx migrate
 ```
+
+You only need `vnx migrate` after an upgrade, or when `vnx init` tells you to run it.
 
 Then dispatch one of the built-in roles. The single-entry door checks the role
 against the `agents/` registry, so use a role name from it (`research-analyst`
