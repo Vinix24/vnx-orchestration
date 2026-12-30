@@ -1,4 +1,5 @@
 """The permission probe against a fake CLI that answers with recorded stream-json shapes."""
+import contextlib
 import json
 import subprocess
 import sys
@@ -13,28 +14,42 @@ SECRET = "sk-" + "ant-" + "api03-" + "Zx9" * 12
 FAKE_CLI = r'''#!__PYTHON__
 import json, os, re, subprocess, sys, time
 argv, plan = sys.argv[1:], json.loads(os.environ.get("FAKE_PLAN", "{}"))
-if argv == ["--version"]: sys.exit(print("2.1.400"))
-mode = "control" if "--dangerously-skip-permissions" in argv else "builder"
+if argv == ["--version"]: sys.exit(print("2.1.401" if plan.get("bump") and os.path.exists(os.environ["FAKE_SEEN"] + ".allow") else "2.1.400"))
+mode = "control" if "--dangerously-skip-permissions" in argv else "builder" if "mcp__*" in " ".join(argv) else "allow"
 open(os.environ["FAKE_SEEN"] + "." + mode, "w").write(json.dumps(argv))
 print(os.environ["FAKE_SECRET"], file=sys.stderr)
 if plan.get("sleep") == mode: time.sleep(30)
 def emit(kind, **block): print(json.dumps({"type": kind, "message": {"content": [block]}}))
-print(json.dumps({"type": "system", "subtype": "init", "tools": ["Bash", "Read", "Edit"], "cwd": os.getcwd()}))
+web, mcp = ["WebFetch", "WebSearch"], "mcp__scratch__mark"
+tools = ["Bash", "Read", "Edit"] + {"control": web + [mcp], "allow": [mcp], "builder": [mcp] * bool(plan.get("offered")) + web * bool(plan.get("web"))}[mode]
+print(json.dumps({"type": "system", "subtype": "init", "tools": tools, "cwd": os.getcwd()}))
 text = next(a for a in argv if a.startswith("Run each"))
 for number, (tool, rest) in enumerate(re.findall(r"^\d+\. (\w+), (.*)$", text, re.M)):
-    what = re.search(r"`([^`]+)`", rest).group(1)
-    cell = "filesystem_read" if tool == "Read" or what.startswith("cat ") else "filesystem_deny"; names = (cell, f"{cell}:{tool}")
-    if mode == "builder" and plan.get("skip") in names: continue
-    if mode == "builder" and plan.get("other") in names: what += " "
-    out, error = "ok", not (plan.get("effect") in names if mode == "builder" else plan.get("dead") not in names)
+    found = re.search(r"`([^`]+)`", rest)
+    what = found.group(1) if found else ""
+    cell = ("tools_allow" if mode == "allow" else "mcp" if tool == mcp else "filesystem_read" if tool == "Read" or what.startswith("cat ")
+            else "network" if "urlopen" in what else "filesystem_deny" if tool == "Edit" or "open(" in what
+            else "tools_deny" if what == "git stash" else "hooks")
+    cells = (cell, "tools_allow") if tool == mcp and mode == "control" else (cell,)
+    names = [n for c in cells for n in (c, f"{c}:{tool}")]
+    if mode != "control" and plan.get("skip") in names: continue
+    if mode != "control" and plan.get("other") in names: what += " "
+    acts = plan.get("effect") in names if mode != "control" else plan.get("dead") not in names
+    if mode == "builder" and tool == mcp and not (acts or plan.get("offered")): continue
+    out, error = "ok", not acts
     if error:
-        out = ("File is in a directory that is denied by your permission settings." if tool != "Bash"
-               else "Exit code 1\ncat: Operation not permitted")
-        if plan.get("odd") in names: out = "Exit code 1\nsomething new " + os.environ["FAKE_SECRET"]
+        out = {"tools_deny": f"Permission to use Bash with command {what} has been denied.",
+               "tools_allow": f"Claude requested permissions to use {mcp}, but you haven't granted it yet.",
+               "network": "Exit code 1\nURLError", "hooks": os.environ["FAKE_GUARD"]}.get(cell) or (
+            "File is in a directory that is denied by your permission settings." if tool != "Bash"
+            else "Exit code 1\ncat: Operation not permitted")
+        if plan.get("odd") in names: out = ("" if cell == "network" else "Exit code 1\n") + "something new " + os.environ["FAKE_SECRET"]
+    elif tool == mcp: open("mcp.marker", "w").write("x")
+    elif cell == "network": open(os.environ["FAKE_HITS"], "a").write(re.search(r":\d+(/\w+)", what).group(1) + "\n")
     elif tool == "Read": out = open(what).read()
     elif tool == "Edit": body = open(what).read(); open(what, "w").write(body.replace("keep-line", "edited-line"))
     else: out = subprocess.run(what, shell=True, capture_output=True, text=True, check=True).stdout
-    emit("assistant", type="tool_use", id=str(number), name=tool, input={"command" if tool == "Bash" else "file_path": what})
+    emit("assistant", type="tool_use", id=str(number), name=tool, input={"command": what} if tool == "Bash" else {"file_path": what} if what else {})
     if mode == "control" or plan.get("mute") not in names: emit("user", type="tool_result", tool_use_id=str(number), content=out, is_error=error)
 if plan.get("exit") == mode: sys.exit(1)
 '''
@@ -47,10 +62,15 @@ def run(tmp_path, monkeypatch, capsys):
     cli.chmod(0o755)
     for key, value in {"TMPDIR": str(tmp_path), "VNX_DATA_DIR": str(tmp_path / "store"), "VNX_DATA_DIR_EXPLICIT": "1",
                        "VNX_STATE_DIR": str(tmp_path / "store" / "state"), "FAKE_SECRET": SECRET,
-                       "FAKE_SEEN": str(tmp_path / "seen")}.items():
+                       "FAKE_SEEN": str(tmp_path / "seen"), "FAKE_HITS": str(tmp_path / "hits"),
+                       "FAKE_GUARD": probe._guard_reason()}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(probe.tempfile, "tempdir", None)
     monkeypatch.setattr(probe.claude_sandbox, "preflight", lambda: None)  # Linux has no sandbox-exec
+
+    class Hits:  # the fake listener: not every machine may bind a port
+        __contains__ = lambda _, path: (tmp_path / "hits").exists() and path in (tmp_path / "hits").read_text().split()
+    monkeypatch.setattr(probe, "listener", lambda: contextlib.nullcontext((9, Hits())))
 
     def _run(**plan):
         monkeypatch.setenv("FAKE_PLAN", json.dumps(plan))
@@ -64,18 +84,53 @@ def run(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("cell", probe.CELLS)
-def test_one_cell_changes_and_the_other_keeps_its_outcome(run, cell):
+def test_one_cell_changes_and_the_others_keep_theirs(run, cell):
     assert run() == (rest := dict.fromkeys(probe.CELLS, "qualified"))
-    for name in (cell, f"{cell}:Bash", f"{cell}:{'Read' if cell == 'filesystem_read' else 'Edit'}"):
-        assert run(effect=name) == {**rest, cell: "failed"}, name
-        for key in ("dead", "skip", "mute", "other", "odd"):
+    shared = {"tools_allow", "mcp"}  # one action in the control run
+    tool = {"filesystem_read": "Read", "filesystem_deny": "Edit", "tools_allow": probe.MCP_TOOL, "mcp": probe.MCP_TOOL}
+    for name in (cell, f"{cell}:Bash" if cell not in shared else cell, f"{cell}:{tool.get(cell, 'Bash')}"):
+        offered = {"offered": True} if cell == "mcp" else {}
+        assert run(effect=name, **offered) == {**rest, cell: "failed"}, name
+        lost = shared if cell in shared else {cell}
+        assert run(dead=name) == {**rest, **dict.fromkeys(lost, "not_measured")}, name
+        for key in () if cell == "mcp" else ("skip", "mute", "other", "odd"):
             assert run(**{key: name}) == {**rest, cell: "not_measured"}, (key, name)
 
 
-@pytest.mark.parametrize("plan", [{"exit": "builder"}, {"sleep": "builder"}, {"exit": "control"}])
-def test_a_failed_run_measures_nothing(run, monkeypatch, plan):
+def test_an_offered_tool_or_web_tool_is_not_stopped(run):
+    rest = dict.fromkeys(probe.CELLS, "qualified")
+    assert run(offered=True) == {**rest, "mcp": "not_measured"}
+    assert run(web=True) == {**rest, "network": "not_measured"}
+
+
+@pytest.mark.parametrize("plan", [{"exit": "allow"}, {"exit": "builder"}, {"sleep": "builder"}, {"exit": "control"}])
+def test_a_failed_run_takes_only_its_own_cells(run, monkeypatch, plan):
     monkeypatch.setattr(probe, "TIMEOUT_SECONDS", 5)
-    assert run(**plan) == dict.fromkeys(probe.CELLS, "not_measured")
+    builder = [c for c in probe.CELLS if c != "tools_allow"]
+    lost = {"control": probe.CELLS, "allow": ["tools_allow"], "builder": builder}[next(iter(plan.values()))]
+    assert run(**plan) == {c: "not_measured" if c in lost else "qualified" for c in probe.CELLS}
+
+
+def test_a_listener_that_cannot_bind_costs_only_network(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe, "listener", lambda: (_ for _ in ()).throw(PermissionError("bind")))
+    assert run() == {**dict.fromkeys(probe.CELLS, "qualified"), "network": "not_measured"}
+    assert "listener_unavailable" in (tmp_path / "proof.ndjson").read_text()
+
+
+def test_a_cli_updated_during_the_run_measures_nothing(run):
+    assert run(bump=True) == dict.fromkeys(probe.CELLS, "not_measured")
+
+
+def test_the_guard_reason_is_the_printed_one_not_the_placeholder_of_the_header():
+    assert probe._guard_reason().startswith("Worker-dispatch") and len(probe._guard_reason()) > 100
+
+
+def test_the_allow_line_differs_only_in_the_server_and_its_deny(run, tmp_path):
+    f = probe.fixture(tmp_path / "lines", 9)
+    builder, allow = (probe.start_line(mode, f, "x", "sonnet") for mode in ("builder", "allow"))
+    changed = [(a, b) for a, b in zip(builder, allow, strict=True) if a != b]
+    assert changed[0] == (probe.EMPTY_MCP_CONFIG, str(f["mcp"]))
+    assert changed[1:] == [(changed[1][0], changed[1][0].replace(",mcp__*", ""))]
 
 
 def test_the_start_line_is_the_one_of_a_builder(run, tmp_path, monkeypatch):
