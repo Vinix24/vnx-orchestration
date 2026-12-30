@@ -55,7 +55,6 @@ import review_delta_shadow
 import review_delta_decide
 import review_scope
 from gate_worktree import (
-    _resolve_project_root,
     create_gate_worktree,
     remove_gate_worktree,
     fetch_branch,
@@ -372,11 +371,11 @@ def _run_interpreter(request_payload: Dict[str, Any], project_root: Optional[Pat
 
 def _run_deny_names(request_payload: Dict[str, Any], project_root: Optional[Path]) -> "tuple[str, ...]":
     """The project's read-deny names, read once per run and kept on the request as ``review_deny_names``.
-    Asked of the repository ``create_gate_worktree`` makes the gate worktree from: the worktree the codex
-    profile names the project from does not exist yet."""
+    Asked of the repository ``create_gate_worktree`` makes the gate worktree from (``project_root``, else
+    the one this file lives in): the worktree the codex profile names the project from does not exist yet."""
     if "review_deny_names" not in request_payload:
         request_payload["review_deny_names"] = list(project_file_names(
-            _resolve_project_root(project_root), request_payload.get("project_id")))
+            project_root or Path(__file__).resolve().parent, request_payload.get("project_id")))
     return tuple(request_payload["review_deny_names"])
 
 
