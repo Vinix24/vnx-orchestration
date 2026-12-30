@@ -3,7 +3,9 @@
 Five defects over this project's ``v3`` lines — a start without an end past its
 deadline plus the sweep's grace, an end without a start, a double end, a
 projection conflict, an unknown provenance — paired on ``(project_id,
-dispatch_id, attempt)`` inside the ``writer_sha`` cohort. It decides nothing:
+dispatch_id, attempt)`` inside the ``writer_sha`` cohort. Beside them, and outside
+``total``: the lines with an incomplete identity block (ADR-119 decision 7), which
+includes gate, merge and ``gate_events.ndjson`` lines. It decides nothing:
 ``ledger_health``'s four checks keep their exit-code fold and this sits beside
 them, and what cannot be measured is ``unmeasured`` with a reason, never zero.
 """
@@ -23,6 +25,8 @@ from dispatch_lifecycle import (  # its table, its grace, its parser: never a co
     SWEEP_HEARTBEAT_FILENAME, _as_utc, deadline_for,
 )
 from coordination_db import DISPATCH_TRANSITIONS, TERMINAL_DISPATCH_STATES  # never a copy
+from ghost_receipt_filter import gate_events_file
+from identity_completeness import incomplete_fields
 from ledger_end_line import end_line
 from ndjson_hash_chain import ledger_segments
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict, read_ndjson_strict_bytes
@@ -33,7 +37,13 @@ from vnx_paths import project_id_from_state_dir
 LEDGER_FILENAME = "t0_receipts.ndjson"
 STATUS_MEASURED, STATUS_UNMEASURED, COHORT_ALL = "measured", "unmeasured", "all_v3"
 DEFECTS = ("start_without_end", "end_without_start", "double_end", "projection_conflict",
-           "provenance_unknown")
+           "provenance_unknown", "incomplete_identity")
+# A flag, not a fault of the lifecycle: it stays out of ``total``, which turns the count's beacon red.
+OUTSIDE_TOTAL = ("incomplete_identity",)
+# The merge of V-8, the last of V-7 to V-10: code without it did not write the whole identity block.
+IDENTITY_CUTOFF_COMMIT = "b0c3e90d8"
+# The moment of that merge: judges a line whose writer cannot be tested against the commit.
+IDENTITY_CUTOFF_AT = datetime(2026, 12, 29, 23, 50, 7, tzinfo=timezone.utc)
 KEY_FIELDS = ("project_id", "dispatch_id", "attempt")
 GIT_TIMEOUT_SECONDS = 10.0  # a git that hangs must never hang the count
 DEFAULT_REPO = Path(__file__).resolve().parent  # the checkout that writes the lines
@@ -110,14 +120,69 @@ def _ledger_lines(path: Path) -> list:
     return lines
 
 
-def _records(state_dir: Path, repo: str, activation, project: str):
+def _gate_stream_lines(state_dir: Path) -> list:
+    """``gate_events.ndjson``, where gate lines without a dispatch id go; absent is no lines."""
+    path = gate_events_file(state_dir)
+    try:
+        return read_ndjson_strict(path)
+    except FileNotFoundError:
+        return []
+    except (NdjsonCorruptionError, OSError) as exc:
+        raise Unmeasured(f"cannot read {path}: {exc}") from exc
+
+
+@lru_cache(maxsize=None)
+def _writer_has_cutoff(repo: str, sha: str):
+    """Does the writer's commit contain the cutoff? ``None``: this repository cannot tell.
+
+    A shallow clone or a release without one of the two commits must not break the count.
+    """
+    try:
+        if not (_known(repo, IDENTITY_CUTOFF_COMMIT) and _known(repo, sha)):
+            return None
+        return _in_cohort(repo, IDENTITY_CUTOFF_COMMIT, sha)
+    except Unmeasured:
+        return None
+
+
+def _predates_identity(line: dict, repo: str) -> bool:
+    """True only on evidence: the writer lacks the cutoff, or, untestable, the line was ingested before it."""
+    sha = line.get("writer_sha")
+    if isinstance(sha, str) and sha.strip() not in ("", PROJECT_UNKNOWN):
+        has_cutoff = _writer_has_cutoff(repo, sha.strip())
+        if has_cutoff is not None:
+            return not has_cutoff
+    try:
+        ingested = _parse_period_start(line.get("ingested_at"))
+    except Unmeasured:
+        return False
+    return ingested is not None and ingested < IDENTITY_CUTOFF_AT
+
+
+def _incomplete_identity(lines: list, repo: str, activation, project: str) -> list:
+    """``{"key", "fields"}`` per line of this project whose identity block is incomplete."""
+    found = []
+    for line in lines:
+        fields = incomplete_fields(line) if isinstance(line, dict) else []
+        if not fields:
+            continue
+        pid = line.get("project_id")  # ``unknown`` names no other project: it is the flag itself
+        if isinstance(pid, str) and pid.strip() not in ("", project, PROJECT_UNKNOWN):
+            continue
+        if activation and _verdict({**line, "project_id": project}, repo, activation, project) == "out":
+            continue
+        if not _predates_identity(line, repo):
+            found.append({"key": _key(line, loose=True), "fields": fields})
+    return found
+
+
+def _records(lines: list, repo: str, activation, project: str):
     """In-scope v3 starts and ends by key, the unknown-provenance keys, the problems.
 
     Records come back grouped by dispatch id and hold only lines the cohort keeps,
     so an attempt's one end is read through ``ledger_end_line.end_line`` without
     rescanning the ledger and without an excluded line deciding it.
     """
-    lines = _ledger_lines(state_dir / LEDGER_FILENAME)
     starts, ends, unknown, problems, records = {}, {}, [], [], {}
     for line in lines:
         if not isinstance(line, dict):
@@ -538,7 +603,7 @@ def _count_age(count: dict, now) -> str:
 
 
 def briefing_line(count: dict, now=None) -> str:
-    """The one SessionStart line: the cohort, the five numbers, the heartbeat's age and the count's."""
+    """The one SessionStart line: the cohort, the six numbers, the heartbeat's age and the count's."""
     if count.get("status") != STATUS_MEASURED:
         reason = _capped_reason(str(count.get("reason") or "not measured"), count.get("problems"))
         return f"lifecycle: unmeasured ({reason}); sweep unknown"
@@ -551,13 +616,14 @@ def briefing_line(count: dict, now=None) -> str:
     return (f"lifecycle [cohort {label}]: {counts.get('start_without_end')} start-without-end, "
             f"{counts.get('end_without_start')} end-without-start, "
             f"{counts.get('double_end')} double, {counts.get('projection_conflict')} conflict, "
-            f"{counts.get('provenance_unknown')} provenance-unknown; sweep {sweep}; "
+            f"{counts.get('provenance_unknown')} provenance-unknown, "
+            f"{counts.get('incomplete_identity')} incomplete-identity; sweep {sweep}; "
             f"{_count_age(count, now)}")
 
 
 def compute_lifecycle_count(state_dir, *, project_id=None, activation_commit=None, repo=None,
                             now=None, period_start=None) -> dict:
-    """Count the five defects over this project's ``v3`` lines. Read-only.
+    """Count the five defects over this project's ``v3`` lines, and the incomplete ones. Read-only.
 
     ``activation_commit`` narrows the cohort (without it every ``v3`` line is in
     and ``cohort`` says ``all_v3``), ``repo`` is the checkout the provenance is
@@ -579,8 +645,10 @@ def compute_lifecycle_count(state_dir, *, project_id=None, activation_commit=Non
         if activation and _git(Path(repo), "rev-parse", "--verify", "--quiet",
                                f"{activation}^{{commit}}"):
             return _unmeasured(f"activation commit {activation} does not resolve")
-        starts, ends, unknown, problems, records = _records(
-            state_path, repo, activation, project)
+        lines = _ledger_lines(state_path / LEDGER_FILENAME)
+        starts, ends, unknown, problems, records = _records(lines, repo, activation, project)
+        incomplete = _incomplete_identity(lines + _gate_stream_lines(state_path), repo,
+                                          activation, project)
         found = _defects(state_path, starts, ends, records, evaluated, problems)
         start = _parse_period_start(period_start)
         members = _membership(state_path, project, start, records)
@@ -588,12 +656,13 @@ def compute_lifecycle_count(state_dir, *, project_id=None, activation_commit=Non
             return _unmeasured("; ".join(problems), problems)
     except Unmeasured as exc:
         return _unmeasured(str(exc))
-    found["provenance_unknown"] = unknown
+    found["provenance_unknown"], found["incomplete_identity"] = unknown, incomplete
     counts = {name: len(found[name]) for name in DEFECTS}
     age, age_reason = _sweep_age(state_path, evaluated)
     return {"status": STATUS_MEASURED, "cohort": activation or COHORT_ALL,
             "evaluated_at": evaluated.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "counts": dict(counts, total=sum(counts.values())), "findings": found,
+            "counts": dict(counts, total=sum(n for name, n in counts.items() if name not in OUTSIDE_TOTAL)),
+            "findings": found,
             "sweep_heartbeat_age_seconds": age, "sweep_heartbeat_reason": age_reason,
             "membership": members, "membership_summary": _membership_summary(members),
             "period_start": start.strftime("%Y-%m-%dT%H:%M:%SZ") if start else None,
