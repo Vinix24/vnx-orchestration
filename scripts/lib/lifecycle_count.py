@@ -42,7 +42,7 @@ DEFECTS = ("start_without_end", "end_without_start", "double_end", "projection_c
 OUTSIDE_TOTAL = ("incomplete_identity",)
 # The merge of V-8, the last of V-7 to V-10: code without it did not write the whole identity block.
 IDENTITY_CUTOFF_COMMIT = "b0c3e90d8"
-# The moment of that merge: judges a line whose writer cannot be tested against the commit.
+# The moment of that merge: a line ingested before it is old, whatever wrote it.
 IDENTITY_CUTOFF_AT = datetime(2026, 12, 29, 23, 50, 7, tzinfo=timezone.utc)
 KEY_FIELDS = ("project_id", "dispatch_id", "attempt")
 GIT_TIMEOUT_SECONDS = 10.0  # a git that hangs must never hang the count
@@ -146,17 +146,17 @@ def _writer_has_cutoff(repo: str, sha: str):
 
 
 def _predates_identity(line: dict, repo: str) -> bool:
-    """True only on evidence: the writer lacks the cutoff, or, untestable, the line was ingested before it."""
-    sha = line.get("writer_sha")
-    if isinstance(sha, str) and sha.strip() not in ("", PROJECT_UNKNOWN):
-        has_cutoff = _writer_has_cutoff(repo, sha.strip())
-        if has_cutoff is not None:
-            return not has_cutoff
+    """True only on evidence: ingested before the cutoff, or the writer's commit lacks it."""
     try:
         ingested = _parse_period_start(line.get("ingested_at"))
     except Unmeasured:
-        return False
-    return ingested is not None and ingested < IDENTITY_CUTOFF_AT
+        ingested = None  # an unreadable time proves nothing: git decides
+    if ingested is not None and ingested < IDENTITY_CUTOFF_AT:
+        return True  # no commit can hold a later cutoff, so git is not asked
+    sha = line.get("writer_sha")
+    if isinstance(sha, str) and sha.strip() not in ("", PROJECT_UNKNOWN):
+        return _writer_has_cutoff(repo, sha.strip()) is False
+    return False
 
 
 def _incomplete_identity(lines: list, repo: str, activation, project: str) -> list:

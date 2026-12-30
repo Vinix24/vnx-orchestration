@@ -41,15 +41,16 @@ import dispatch_lifecycle as lifecycle  # noqa: E402
 import dispatch_start  # noqa: E402
 import gate_identity  # noqa: E402
 import governance_receipts  # noqa: E402
-import identity_block  # noqa: E402
 import ledger_health as lh  # noqa: E402
 import lifecycle_count  # noqa: E402
 import pr_merge  # noqa: E402
 import project_id_migration  # noqa: E402
+import report_lifecycle_mode  # noqa: E402
 from append_receipt_internals import lifecycle as append_lifecycle  # noqa: E402
 from append_receipt_internals import payload as payload_module  # noqa: E402
 from atomic_io import atomic_write_json  # noqa: E402
 from coordination_db import get_connection  # noqa: E402
+from ledger_schema_version import CURRENT_SCHEMA_VERSION  # noqa: E402
 from migrations.auto_apply import (  # noqa: E402
     _DEFAULT_MIGRATIONS_DIR,
     _RUNNERS_DIR,
@@ -808,18 +809,14 @@ def _written(state_dir: Path) -> dict:
             project_id=PROJECT, dispatch_id=DID, role=ROLE, base_sha="a" * 40, spec_file=spec,
             target_slot="T1", state_dir=state_dir,
             identity={"provider": "claude", "model": "opus"})
-    # V-13 writes the stream proof; until then no writer does, so the line gets it here.
     end = dispatch_exit.build_end_line(handover, role=ROLE, end_state="completed",
                                        head_sha="c" * 40, pushed=True)
-    payload_module.append_receipt_payload({**end, "events_unavailable": "no_stream"},
-                                          receipts_file=ledger)
+    lifecycle.finalize(state_dir=state_dir, project_id=PROJECT, dispatch_id=DID, attempt=1,
+                       end_state="completed", end_line=end)
     reported = {"timestamp": START, "event_type": "task_complete", "receipt_kind": "dispatch",
                 "project_id": PROJECT, "dispatch_id": DID, "status": "success", "role": ROLE,
                 "provider": "claude", "model": "opus"}
-    start = json.loads(_ledger(state_dir).read_text(encoding="utf-8").splitlines()[0])
-    report = {**reported, "event_type": "report_ingested", "attempt": 1,
-              **identity_block.later_block(project_id=PROJECT, dispatch_id=DID, start_line=start,
-                                           provider="claude", model="opus")}
+    report = report_lifecycle_mode.report_line({**reported, "attempt": 1}, state_dir=state_dir)
     payload_module.append_receipt_payload(report, receipts_file=ledger)
     for event in ("review_gate_request", "review_gate_result"):
         governance_receipts.emit_governance_receipt(
@@ -875,10 +872,6 @@ CASES = [  # (line type, change, field names in the finding)
     ("end", {"pushed": "unknown"}, ["pushed"]),
     ("end", {"head_sha": DROP}, ["head_sha"]),
     ("end", {"head_sha": DROP, "no_push": "no_push:no_worktree"}, []),
-    ("end", {"events_unavailable": DROP}, ["events_count", "events_sha256"]),
-    ("end", {"events_unavailable": DROP, "events_count": 3, "events_sha256": "ab"}, []),
-    ("end", {"events_unavailable": DROP, "events_count": True, "events_sha256": "ab"},
-     ["events_count"]),
     # the cutoff: by commit (the fixture repo's first commit predates it) and by ingest time
     ("merge", {"role": DROP, "writer_sha": "OLD"}, []),
     ("merge", {"writer_sha": DROP, "ingested_at": BEFORE}, []),
@@ -893,6 +886,7 @@ CASES = [  # (line type, change, field names in the finding)
 @pytest.mark.parametrize("kind, change, expected", CASES)
 def test_each_kind_of_incomplete_is_named(identity_env, git_repo, kind, change, expected):
     line = _written(identity_env)[kind]
+    line["ingested_at"] = AFTER  # not the machine's clock
     for name, value in change.items():
         if value is DROP:
             line.pop(name, None)
@@ -908,11 +902,27 @@ def test_a_gate_line_without_a_dispatch_id_is_read_from_the_gate_stream(identity
         "review_gate_result", receipt_kind="review_gate", gate="codex_gate", commit_sha="c" * 40,
         **gate_identity.gate_block({"provider": "claude", "model": "opus"}, dispatch_id="",
                                    reviewed_dispatch=""))
-    assert (identity_env / "gate_events.ndjson").exists()
+    line = json.loads((identity_env / "gate_events.ndjson").read_text(encoding="utf-8"))
+    _rewrite(identity_env, [{**line, "ingested_at": AFTER}], "gate_events.ndjson")
 
     assert _findings(identity_env, git_repo) == [
         {"key": (PROJECT, None, None),
          "fields": ["track_id", "parent_dispatch", "role"]}]
+
+
+def test_git_is_asked_only_about_a_line_from_after_the_cutoff(state_dir, git_repo, monkeypatch):
+    asked = []
+    monkeypatch.setattr(lifecycle_count, "_writer_has_cutoff",
+                        lambda _repo, sha: asked.append(sha) or True, raising=False)
+    writers = [(digit * 40, BEFORE) for digit in "123"] + [("4" * 40, AFTER)]
+    _rewrite(state_dir, [{"event_type": "pr_merged", "schema_version": CURRENT_SCHEMA_VERSION,
+                          "project_id": PROJECT, "writer_sha": sha, "ingested_at": when}
+                         for sha, when in writers])
+
+    count = _count(state_dir, git_repo)
+
+    assert count["counts"].get("incomplete_identity") == 1, count
+    assert asked == ["4" * 40]
 
 
 def test_an_unreadable_gate_stream_is_unmeasured(identity_env, git_repo):

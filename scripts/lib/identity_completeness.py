@@ -28,10 +28,9 @@ REQUIRED_FIELDS = {
     (MERGE_EVENT_TYPE, CURRENT_SCHEMA_VERSION): (*_COMMON, "merge_sha"),
 }
 # Fields of which one group is enough; with none complete, the last group's gaps are named.
+# V-13 writes the stream proof (``events_*``) and adds it here with a cutoff of its own.
 ONE_OF_FIELDS = {
-    (DISPATCH_FINISHED_EVENT_TYPE, LIFECYCLE_SCHEMA_VERSION): (
-        (("no_push",), ("head_sha",)),
-        (("events_unavailable",), ("events_count", "events_sha256"))),
+    (DISPATCH_FINISHED_EVENT_TYPE, LIFECYCLE_SCHEMA_VERSION): ((("no_push",), ("head_sha",)),),
 }
 
 
@@ -39,8 +38,6 @@ def _filled(name: str, value) -> bool:
     """Positive evidence only: absent, blank, ``unknown`` or a wrong type is not filled."""
     if name == "pushed" and isinstance(value, bool):
         return True
-    if name == "events_count":
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
     if not isinstance(value, str) or value.strip().lower() in ("", UNKNOWN):
         return False
     text = value.strip()
