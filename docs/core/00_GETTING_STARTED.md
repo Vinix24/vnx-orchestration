@@ -32,8 +32,11 @@ For full navigation, start at `../DOCS_INDEX.md`.
 ## VNX CLI Quick Reference
 
 ```bash
-# Initialize VNX in a new project with the pip CLI
+# Initialize VNX in a new project with the pip CLI (databases included)
 vnx init
+
+# Only after an upgrade, or when init says so
+vnx migrate
 
 # Health check
 vnx doctor

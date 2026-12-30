@@ -498,6 +498,8 @@ def _pretrust_gemini(project_root: Path) -> None:
 
 REGEN_TIMEOUT_SECONDS = 15
 PATCH_TIMEOUT_SECONDS = 15
+# A first migration took 0.6s; the rest is room for a loaded machine.
+MIGRATE_TIMEOUT_SECONDS = 120
 
 def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     """Deploy SessionStart hook and trigger settings merge."""
@@ -537,7 +539,8 @@ def _with_repair(failure: str, command: str) -> str:
     return f"{failure}{separator}repair with: {command}"
 
 
-def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float) -> Tuple[Optional[str], str]:
+def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float,
+             extra_env: Optional[Dict[str, str]] = None) -> Tuple[Optional[str], str]:
     """Run `vnx <argv>`; return (why it failed or None, last line of stderr)."""
     name = argv[0]
     try:
@@ -545,7 +548,7 @@ def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float) -> Tuple[Op
             [str(Path(paths["VNX_HOME"]) / "bin" / "vnx"), *argv],
             capture_output=True, text=True, errors="replace", timeout=timeout,
             env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
-                 "VNX_HOME": paths["VNX_HOME"]},
+                 "VNX_HOME": paths["VNX_HOME"], **(extra_env or {})},
         )
     except subprocess.TimeoutExpired:
         return f"{name} timed out after {timeout}s", ""
@@ -643,6 +646,58 @@ def init_db(paths: Dict[str, str]) -> StepResult:
                           f"quality_db_init.py failed: {(e.stderr + e.stdout).decode()[:500]}")
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as e:
         return StepResult("init-db", FAIL, str(e))
+
+
+# ---------------------------------------------------------------------------
+# Step: runtime-db
+# ---------------------------------------------------------------------------
+
+def _dispatches_fault(db_path: Path) -> Optional[str]:
+    """Why this store cannot take a dispatch, or None. Reads only."""
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(dispatches)")}
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as exc:
+        return f"cannot read {db_path}: {exc}"
+    return None if "project_id" in columns else f"{db_path}: dispatches has no project_id"
+
+
+def _runtime_db_result(db_path: Path, status: str, message: str) -> StepResult:
+    """`status` when the store can take a dispatch, otherwise FAIL with the repair."""
+    fault = _dispatches_fault(db_path)
+    if fault:
+        return StepResult("runtime-db", FAIL, _with_repair(fault, "vnx migrate"))
+    return StepResult("runtime-db", status, message)
+
+
+def init_runtime_db(paths: Dict[str, str]) -> StepResult:
+    """Make runtime_coordination.db through `vnx migrate`; never touch an existing one."""
+    db_path = Path(paths["VNX_STATE_DIR"]) / "runtime_coordination.db"
+    try:
+        db_path.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return StepResult("runtime-db", FAIL,
+                          _with_repair(f"cannot inspect {db_path}: {exc}", "vnx migrate"))
+    else:
+        return _runtime_db_result(db_path, SKIP, "Runtime database already present")
+
+    if not (Path(paths["VNX_HOME"]) / "bin" / "vnx").exists():
+        return StepResult("runtime-db", SKIP, "vnx binary not found")
+
+    # The child must use this init's store and identity, not resolve its own.
+    store = {"VNX_DATA_DIR": paths["VNX_DATA_DIR"], "VNX_DATA_DIR_EXPLICIT": "1"}
+    if paths.get("VNX_PROJECT_ID"):
+        store["VNX_PROJECT_ID"] = paths["VNX_PROJECT_ID"]
+    failure, _ = _run_vnx(paths, ["migrate", "--project-dir", paths["PROJECT_ROOT"]],
+                          MIGRATE_TIMEOUT_SECONDS, store)
+    if failure:
+        return StepResult("runtime-db", FAIL, _with_repair(failure, "vnx migrate"))
+    return _runtime_db_result(db_path, PASS, "Runtime database ready")
 
 
 # ---------------------------------------------------------------------------
@@ -780,6 +835,9 @@ def run_init(paths: Dict[str, str], skip_hooks: bool = False,
     results.append(generate_tri_files(paths))
     results.append(patch_agent_files(paths))
     results.append(init_db(paths))
+    if results[-1].status == FAIL:
+        return results
+    results.append(init_runtime_db(paths))
     if results[-1].status == FAIL:
         return results
     results.append(intelligence_import(paths))
