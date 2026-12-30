@@ -1,0 +1,1 @@
+- When the lane rescues a builder's work, its git commands in that worktree run no client hook.

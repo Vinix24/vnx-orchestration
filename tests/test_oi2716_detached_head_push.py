@@ -92,7 +92,7 @@ def test_attached_worktree_keeps_push_dash_u(repo, tmp_path):
     with patch("pr_enforcement.subprocess.run", side_effect=fake):
         # symbolic-ref answers 0 on the fake, so HEAD reads attached
         assert pe._push_branch(branch=BRANCH, cwd=wt).ok
-    assert calls[-1][-4:] == ["push", "-u", "origin", BRANCH]
+    assert calls[-1][-5:] == ["push", "--no-verify", "-u", "origin", BRANCH]
 
 
 def test_custom_branch_still_wins(repo, tmp_path):
