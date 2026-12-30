@@ -660,9 +660,11 @@ def _close(verdict: rcv.CapVerdict, deliverable: StepResult, repo: str) -> StepR
     detail = f"PR #{verdict.pr_number} in {repo} closed with a comment naming {verdict.verdict_id}"
     if posted:
         detail += ", posted by an earlier close that failed after it: not posted again"
+    if why:
+        detail = f"PR #{verdict.pr_number} in {repo} closed; {why}"
     return StepResult(
         STEP_PR_CLOSE, "closed", detail=detail,
-        fields={"pr_state": "CLOSED", "repo": repo, "comment": "already_posted" if posted else "posted"},
+        fields={"pr_state": "CLOSED", "repo": repo, "comment": "already_posted" if posted else "withheld" if why else "posted"},
     )
 
 
