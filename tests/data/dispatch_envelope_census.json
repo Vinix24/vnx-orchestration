@@ -2542,6 +2542,27 @@
       "symbol": "run_envelope_headless_plan"
     },
     {
+      "file": "tests/test_nested_repository.py",
+      "line": 64,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_only_untracked"
+    },
+    {
+      "file": "tests/test_nested_repository.py",
+      "line": 103,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_work_then_govern"
+    },
+    {
+      "file": "tests/test_nested_repository.py",
+      "line": 106,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_AdapterResult"
+    },
+    {
       "file": "tests/test_oi1372_pr_enforcement_branch_resolution.py",
       "line": 145,
       "mechanism": "direct-call",
@@ -3714,6 +3735,7 @@
     "dispatch_envelope::_lane_publish",
     "dispatch_envelope::_note_later_push",
     "dispatch_envelope::_only_untracked",
+    "dispatch_envelope::_phantom_diff_or_none",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
     "dispatch_envelope::_prompt_receiver",
@@ -3722,6 +3744,7 @@
     "dispatch_envelope::_raw_paths",
     "dispatch_envelope::_receipts_file_for",
     "dispatch_envelope::_refuse_content",
+    "dispatch_envelope::_refuse_nested",
     "dispatch_envelope::_resolve_base_sha",
     "dispatch_envelope::_spawn_marker",
     "dispatch_envelope::_stamp_headless_start",

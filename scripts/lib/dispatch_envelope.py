@@ -98,6 +98,7 @@ from paid_lane_budget import (  # noqa: E402
 from builder_guard import BuilderGuard  # noqa: E402
 from lane_reproduction import is_verifier, release_commits, take_reproduction  # noqa: E402
 from dispatch_cancel import read_request, settle  # noqa: E402
+from nested_repository import IGNORE_NESTED, find_nested_repository
 # ADR-045 K-5: the one end line per lane exit, published BEFORE the occupancy
 # flock is released (remove_dispatch_worktree below).
 from dispatch_exit import (  # noqa: E402
@@ -246,7 +247,7 @@ def _only_untracked(wt_path) -> bool:
     import subprocess  # noqa: PLC0415
     proc = subprocess.run(
         ["git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input", "-C", str(wt_path),
-         "status", "--porcelain"], capture_output=True, text=True)
+         "status", "--porcelain", IGNORE_NESTED], capture_output=True, text=True)
     lines = proc.stdout.splitlines() if proc.returncode == 0 else []
     return bool(lines) and all(line.startswith("?? ") for line in lines)
 
@@ -1276,6 +1277,20 @@ def run_envelope_headless_plan(
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)
 
 
+def _refuse_nested(dispatch_id, result, nested: str):
+    error = f"nested_repository: {nested!r}"
+    logger.warning("envelope: %s dispatch=%s; nothing is published from this worktree", error, dispatch_id)
+    result.pushed = False
+    return dataclasses.replace(result, returncode=1, status="failure", error=error)
+
+
+def _phantom_diff_or_none(dispatch_id, base_ref, wt_path, project_root) -> Optional[str]:
+    try:
+        return _resolve_phantom_diff(dispatch_id, base_ref=base_ref, wt_path=wt_path, repo=project_root)
+    except Exception:  # noqa: BLE001 — best-effort; None -> guard abstains, never false-rejects
+        return None
+
+
 def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, lane_fn, requirement):
     """The content check, then the dispatch worktree, or a governed refusal: ``(wt, root, refusal)``."""
     from dispatch_worktree_isolation import (  # noqa: PLC0415
@@ -1350,16 +1365,11 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         result = _prior_result = run_worker()
         end = datetime.now(timezone.utc)
         _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
+        if (nested := find_nested_repository(wt_path)) is not None:  # before the lane's first git command (OI-3819)
+            result = _refuse_nested(plan.dispatch_id, result, nested)
+            return _exit.govern(enriched_spec, result, start, end, integrity=integrity, base_ref=base_ref)
         result = _commit_builder_work(plan, result, commit_inputs, wt_path, project_root)
-        try:
-            _phantom_diff = _resolve_phantom_diff(
-                plan.dispatch_id,
-                base_ref=base_ref,
-                wt_path=wt_path,
-                repo=project_root,
-            )
-        except Exception:  # noqa: BLE001 — best-effort; None -> guard abstains, never false-rejects
-            _phantom_diff = None
+        _phantom_diff = _phantom_diff_or_none(plan.dispatch_id, base_ref, wt_path, project_root)
         # Rij-7: enforce push+PR BEFORE the teardown removes the worktree (the only
         # handle to the local branch). Only when the worker itself reported success.
         # A finding-verifier publishes nothing: the lane takes its test file (ADR-126).

@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
+from nested_repository import IGNORE_NESTED, find_nested_repository
 from worktree_discovery import WorktreeLocationError, discovery_roots
 
 KIND_DISPATCH = "dispatch"
@@ -123,9 +124,11 @@ def git_status_bytes(wt_path: Path) -> bytes | None:
     """Raw ``git status --porcelain -z`` output. No text mode: universal
     newlines would rewrite a ``\\r`` in a filename and the record would no
     longer name the file on disk. ``None`` when git could not run or failed."""
+    if find_nested_repository(wt_path) is not None:  # its changes are not listed: unmeasurable
+        return None
     try:
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-z"],
+            ["git", "status", "--porcelain", "-z", IGNORE_NESTED],
             cwd=str(wt_path), capture_output=True, check=False,
         )
     except OSError:
