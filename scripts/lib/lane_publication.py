@@ -38,6 +38,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Optional
 
+import publication_names
 import publication_record
 import secret_patterns
 from gh_failure import RATE_LIMITED
@@ -422,10 +423,10 @@ def _blob_text(env: dict, tmp: str, sides: "list[tuple[str, str, str]]",
     return text, set(range(text.count("\n") + 1)) if added is None else added
 
 
-def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Optional[str]):
+def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Optional[str], *, headers: bool = True):
     """Yield ``(place, text, added)`` for what the commits in *revs* publish; no file name decides anything.
 
-    Raw commit objects (headers and message), then every changed tree entry of every commit:
+    Raw commit objects (without *headers* only the message), then every changed tree entry of every commit:
     its path and, for a file or symlink, the new blob with the lines that commit adds. A gitlink
     publishes its sha.
     """
@@ -437,7 +438,7 @@ def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Option
         _scan_git(env, tmp, ["merge-base", "--is-ancestor", sha, main], "commit_list")
     for commit in dict.fromkeys([sha, *commits] if commits else []):
         message = _object_bytes(env, tmp, commit, "commit").decode("utf-8", "replace")
-        yield "commit_message", message, None
+        yield "commit_message", message if headers else message.partition("\n\n")[2], None
         parents = sum(line.startswith("parent ") for line in message.split("\n\n", 1)[0].split("\n"))
         for (mode, raw), sides in _commit_entries(env, tmp, commit).items():
             path = raw.decode("utf-8", "replace")
@@ -621,6 +622,32 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
     return ("secret_in_publication", _joined(*hits, note)) if hits else (None, note)
 
 
+def _push_destination(wt_path: Path, remote_url: Optional[str]) -> str:
+    """The address git pushes *remote_url* to, after the rewrites of the operator's git config; ``""`` when not proven."""
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error or not remote_url or remote_url.startswith("-") or _push_goes_elsewhere(env, tmp, remote_url):
+            return ""
+        return _git("remote", "get-url", "--push", "vnxpub", cwd=tmp, env=env).stdout.strip()
+
+
+def _name_texts(wt_path: Path, base_sha: str, sha: str, title: str, body: str, ref: str, remote_url: Optional[str]):
+    """The places and texts of ``find_published_secrets``, without the commit headers: an author is no finding."""
+    yield from (("pr_title", title, None), ("pr_body", body, None), ("branch_name", ref, None))
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            raise _ScanRefused(error)
+        revs, main, _note = _published_range(env, tmp, base_sha, sha, remote_url)
+        yield from _pushed_texts(env, tmp, revs, sha, main, headers=False)
+
+
+def _find_published_names(wt_path: Path, base_sha: str, sha: str, title: str, body: str, ref: str,
+                          remote_url: Optional[str]) -> "tuple[Optional[str], str]":
+    """``(reason, detail)`` when the push would publish a private name or a client domain (ADR-100 A2)."""
+    return publication_names.refusal(
+        _name_texts(wt_path, base_sha, sha, title, body, ref, remote_url),
+        lambda: publication_names.is_private(lambda: _push_destination(wt_path, remote_url)))
+
+
 def publish(**kwargs) -> PublishOutcome:
     """Pin the worktree HEAD, push it, open or update the PR. Applicable only past *base_sha*.
 
@@ -663,6 +690,9 @@ def _publish(
     reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref, remote_url)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
+    reason, found = _find_published_names(wt_path, base_sha, sha, title, body, ref, remote_url)
+    if reason:
+        return PublishOutcome(False, reason, sha=sha, detail=_joined(found, range_note, why), pre_push=pre)
     notes = (range_note, why)  # a fallback range reaches the receipt of a successful publication too
     record = _PublicationRecord(dispatch_id, wt_path, repo_root, sha, ref)
     reason, why = record.write(publication_record.PENDING)  # the same sha after a crash: push it again

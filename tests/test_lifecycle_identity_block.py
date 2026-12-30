@@ -215,7 +215,7 @@ def test_the_publication_says_whether_the_push_landed(store, step, expected):
     with patch.multiple(
             lane_publication, check_pinned_tree=lambda *_a: None,
             check_pushed_range=lambda *_a: (None, ""), pre_push_state=lambda *_a: ("not_run", (), ""),
-            _pr_text=lambda *_a: ("t", "b", ""),
+            _pr_text=lambda *_a: ("t", "b", ""), _find_published_names=lambda *_a: (None, ""),
             _PublicationRecord=lambda *_a: record, ensure_pr=lambda *_a, **_k: pr):
         with patch.object(lane_publication, "find_published_secrets", return_value=(None, "")), \
                 patch.object(lane_publication, "_git", side_effect=step.get("error"), return_value=head), \
