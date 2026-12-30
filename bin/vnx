@@ -937,11 +937,21 @@ cmd_init() {
     mode_flag="operator"
   fi
   if command -v "$VNX_PYTHON" >/dev/null 2>&1; then
-    PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c "
+    (
+      # write_mode checks the project of its working folder: the one just set up.
+      cd "$PROJECT_ROOT" || exit 1
+      # vnx_init.py fixes a new project's store after this shell guessed one: a guess
+      # that does not exist, or a .vnx-data without a store, is not the store.
+      if [ "${VNX_DATA_DIR_EXPLICIT:-}" != "1" ] &&
+         { [ ! -d "${VNX_DATA_DIR:-}" ] || [ "${VNX_DATA_DIR:-}" = "$PROJECT_ROOT/.vnx-data" ]; }; then
+        unset VNX_DATA_DIR
+      fi
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" -c "
 from vnx_mode import VNXMode, write_mode
 write_mode(VNXMode('$mode_flag'))
 print(f'[init] Mode set: $mode_flag')
 "
+    )
   fi
 
   log "[init] Done. Next: vnx doctor"

@@ -59,6 +59,9 @@ init reuse an existing project marker, otherwise slugify the directory basename
 init anchors `<data-root>/.vnx-project-id` before initializing its store; it needs
 no pre-created marker or `VNX_PROJECT_ID`. An existing data marker wins over a
 renamed directory. Conflicting project/data markers or store layouts refuse.
+In a new project both write `.vnx-project-id` in the project root; commit that file, so every command uses the same store.
+Source init takes the id from `VNX_PROJECT_ID`, else from the registry or git remote (both may join an existing store), else from the folder name,
+which it refuses when that is already a store id; then choose one with `VNX_PROJECT_ID=<id> vnx init`.
 Direct store initialization still requires a project id from the database layout, a `.vnx-project-id` marker, or
 `VNX_PROJECT_ID`; present sources must agree. Without a source it refuses and
 asks you to run `vnx init` in the project. A failed QI tenant reconciliation
