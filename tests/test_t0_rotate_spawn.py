@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import time
@@ -38,6 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SPAWN = REPO_ROOT / "scripts" / "t0_rotate_spawn.sh"
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
+import config_store_db
 import t0_rotation_state as rotation_state
 
 OLD_WIN = "@1"
@@ -2279,6 +2281,35 @@ def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
     assert proc.returncode == 0, proc.stderr
     assert proc.stderr.count("compact-window: t0_context_budget.py --compact-window failed") == 1
     assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000, "idleCompaction": False}
+
+
+def _banded_project(root: Path, name: str, hard: str, level: str) -> None:
+    """Give ``root`` a T0 project with its own HARD band and effort in its own store."""
+    (root / ".git").mkdir(parents=True)
+    (root / ".claude" / "terminals" / "T0").mkdir(parents=True)
+    (root / ".claude" / "terminals" / "T0" / "CLAUDE.md").write_text("T0\n")
+    (root / ".vnx-project-id").write_text(f"{name}\n")
+    state = root / ".vnx-data" / "state"
+    state.mkdir(parents=True)
+    conn = sqlite3.connect(state / "runtime_coordination.db")
+    try:
+        for key, value in (("VNX_T0_ROTATE_HARD_TOKENS", hard), (EFFORT_KEY, level)):
+            config_store_db.set_config(conn, name, key, value, actor="test", approval_id="appr-test")
+    finally:
+        conn.close()
+
+
+def test_the_launch_line_uses_the_project_of_project_root_not_of_the_cwd(rig):
+    """OI-3745: the spawner is started from another project that has its own bands."""
+    other = rig["tmp"] / "other"
+    _banded_project(rig["project"], "proj-target", "650000", "high")
+    _banded_project(other, "proj-other", "800000", "low")
+    _handoff(rig, HANDOFF_BASE)
+    proc = _spawn(rig, cwd=other)
+    assert proc.returncode == 0, proc.stderr
+    argv = shlex.split(_launch_line(rig))
+    assert json.loads(_settings_arg(rig))["autoCompactWindow"] == 750000
+    assert argv[argv.index("--effort") + 1] == "high"
 
 
 # ── takeover.json: who handed the message role to whom (MSG-2e) ──────────────

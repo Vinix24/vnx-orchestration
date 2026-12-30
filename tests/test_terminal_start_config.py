@@ -5,6 +5,7 @@ names keep their old constant defaults.
 """
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import sqlite3
@@ -90,7 +91,7 @@ def test_worker_model_env_is_restored_by_registry(monkeypatch):
 FALLBACK_SETTINGS = '{"autoCompactWindow":700000,"idleCompaction":false}'
 
 
-def _claude_t0_cmd(vnx_home: Path) -> tuple:
+def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO) -> tuple:
     """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash."""
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
     start = text.index("      local t0_settings")
@@ -100,7 +101,8 @@ def _claude_t0_cmd(vnx_home: Path) -> tuple:
               't0_model=default; t0_flags=""; t0_skip_flag=""\n'
               f"f() {{\n{branch}\n"
               'printf "%s" "$t0_cmd"\n}\nf\n')
-    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home)},
+    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home),
+                                                "PROJECT_ROOT": str(project_root)},
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return proc.stdout, proc.stderr
@@ -110,6 +112,19 @@ def test_the_claude_t0_launch_carries_the_auto_compact_window():
     cmd, err = _claude_t0_cmd(REPO)
     assert cmd.startswith(f"claude --model default --settings '{FALLBACK_SETTINGS}'")
     assert "failed" not in err  # the helper's answer, not the fallback that reads the same
+
+
+def test_the_budget_call_of_start_sh_carries_the_project_root(tmp_path):
+    lib = tmp_path / "home" / "scripts" / "lib"
+    lib.mkdir(parents=True)
+    (lib / "t0_context_budget.py").write_text(
+        "import json, pathlib, sys\n"
+        "pathlib.Path(__file__).with_name('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
+        f"print('{FALLBACK_SETTINGS}')\n")
+    project = tmp_path / "my project"
+    _claude_t0_cmd(tmp_path / "home", project)
+    argv = json.loads((lib / "argv.json").read_text())
+    assert argv == ["--claude-settings", "--project-root", str(project)]
 
 
 def test_start_sh_builds_t0_cmd_once_for_both_launch_sites():
