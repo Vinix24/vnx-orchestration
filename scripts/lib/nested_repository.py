@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import Optional
 
 # Not "all": that would also hide a staged change of the link itself.
@@ -27,3 +28,23 @@ def find_nested_repository(worktree) -> Optional[str]:
             return os.path.relpath(folder, root)
         directories[:] = sorted(name for name in directories if name.casefold() != ".git")
     return os.path.relpath(unlisted[0], root) if unlisted else None
+
+
+def _main(argv: "list[str]") -> int:
+    """Print the path and return 1; return 0 when there is none, 2 when it could not look."""
+    try:
+        (worktree,) = argv
+        if not os.path.isdir(worktree):
+            raise NotADirectoryError(f"not a directory: {worktree!r}")
+        nested = find_nested_repository(worktree)
+        if nested is None:
+            return 0
+        sys.stdout.buffer.write(os.fsencode(nested) + b"\n")
+    except Exception as error:
+        print(f"nested_repository: could not look: {error}", file=sys.stderr)
+        return 2
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))
