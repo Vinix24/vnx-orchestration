@@ -89,14 +89,14 @@ def test_stops_only_what_start_and_resume_start_in_this_scope(launch, tmp_path, 
     assert stopped == expected
 
 
-def test_launchd_does_not_restart_a_wrapper_that_was_stopped() -> None:
-    """Why the wrapper is conditional. When this fails, look at that condition again."""
+def test_launchd_starts_a_stopped_wrapper_again() -> None:
+    """Why `vnx stop` leaves the wrapper to launchd. When this fails, look at that condition again."""
     wrapper = (_ROOT / "scripts" / "receipt_processor_supervisor.sh").read_text(encoding="utf-8")
-    trap = re.search(r"^trap '(\w+)' .*\bTERM\b", wrapper, re.M)
-    assert trap, "the wrapper no longer traps TERM"
+    trap = re.search(r"^trap '(\w+) [1-9]\d*'[^\n#]*\bTERM\b", wrapper, re.M)
+    assert trap, "the TERM trap of the wrapper no longer hands a code other than 0 to its handler"
     handler = re.search(rf"^{trap.group(1)}\(\) \{{\n(.*?)^\}}\n", wrapper, re.M | re.S)
     assert handler, f"{trap.group(1)} not found in the wrapper"
-    assert handler.group(1).rstrip().splitlines()[-1].strip() == "exit 0"
+    assert handler.group(1).rstrip().splitlines()[-1].strip() == 'exit "$1"'
 
     plist = plistlib.loads((_ROOT / "scripts" / "launchd" / "com.vnx.receipt-processor.plist").read_bytes())
     assert plist["KeepAlive"] == {"SuccessfulExit": False}
