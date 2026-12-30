@@ -29,12 +29,13 @@ from secret_patterns import mask  # noqa: E402
 
 SCHEMA = "pr_carry/1"
 LIMITS = {"ci_minutes": 60.0, "seat_minutes": 45.0, "wait_minutes": 120.0, "publish_seconds": 30.0}
-READY, NO_CHAIN, UNREADABLE = "ready", "no_chain", "state_unreadable"
+READY, MERGED, NO_CHAIN, UNREADABLE = "ready", "merged", "no_chain", "state_unreadable"
 CI_ONLY = "ready_for_review"  # the end of a chain from before ADR-128: CI green, no review read
 END_CODES = frozenset({READY, CI_ONLY, "no_ci", "ci_unknown", "ci_red", "head_moved", "pr_closed", "timed_out",
                        "ledger_unwritable", "internal_error", UNREADABLE,
                        "rejected", "needs_reading", "seat_unavailable", "seats_unknown", "head_unknown",
-                       "review_outcome_unknown", "ledger_unreadable"})
+                       "review_outcome_unknown", "ledger_unreadable",
+                       MERGED, "obligation_unregistered", "door_refused", "merge_unrecorded", "merge_unknown"})
 FAILED_RUNS = frozenset({"failure", "timed_out", "startup_failure"})
 DISPATCH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -175,7 +176,12 @@ def step_warnings(ctx: Context) -> Outcome:
     return pr_carry_seats.step_warnings(ctx)
 
 
-STEPS: Tuple[Callable[[Context], Outcome], ...] = (step_ci, step_seats, step_warnings)
+def step_merge(ctx: Context) -> Outcome:
+    import pr_carry_merge  # noqa: PLC0415
+    return pr_carry_merge.step_merge(ctx)
+
+
+STEPS: Tuple[Callable[[Context], Outcome], ...] = (step_ci, step_seats, step_warnings, step_merge)
 
 
 def record_step(ctx: Context, step: str, code: str, mark: str = "",
@@ -215,7 +221,7 @@ def run_chain(ctx: Context) -> str:
             return _finish(ctx, outcome.code, outcome.run_id, outcome.detail)
         if step is step_ci:  # seats and warnings are evidence: read again at every start
             ctx.update(done=number)
-    return _finish(ctx, READY)
+    return _finish(ctx, MERGED)  # only a confirmed merge passes the last step; without one it ends itself
 
 
 def chain_main(root: Path, state_dir: Path, project_id: str, pr: int, dispatch_id: str, head: str,
@@ -250,9 +256,9 @@ def _record_fault(ctx: Context) -> None:
         say("ledger_unwritable", f"{type(exc).__name__}: {exc}")
 
 
-def lock(state_dir: Path, pr: int) -> Optional[int]:
+def lock(state_dir: Path, pr: int, suffix: str = ".lock") -> Optional[int]:
     """The descriptor of the held chain lock, or None when a living process holds it."""
-    path = state_path(state_dir, pr).with_suffix(".lock")
+    path = state_path(state_dir, pr).with_suffix(suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:

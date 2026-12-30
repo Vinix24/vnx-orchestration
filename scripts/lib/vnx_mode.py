@@ -67,7 +67,7 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     "main-window",
     # `vnx ci` (ADR-120): reads GitHub and keeps a machine-wide cache, no VNX state.
     "ci",
-    # `vnx pr-carry` (ADR-127): waits for CI after an accept; dispatches and merges nothing.
+    # `vnx pr-carry` (ADR-127): waits for CI and reviews after an accept; merges only with VNX_PR_CARRY_MERGE=1.
     "pr-carry",
     # `vnx impact` (ADR-074 besluit 8): collect keeps the CI shadow artifacts in a local ledger,
     # report only reads it. In no tier the mode gate refuses it as an unknown name (OI-2456).
