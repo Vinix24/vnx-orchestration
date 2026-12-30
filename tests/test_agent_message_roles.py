@@ -185,12 +185,19 @@ def test_a_reopened_session_in_a_new_process_listens_as_without_a_run_id(box):
     lambda box: box.be("other", pid=3),
     lambda box: _post(box.dir, {"event": "damaged"}),
     lambda box: box.proof.unlink(),
-], ids=["held-in-between", "another-session", "damaged", "no-proof"])
+    lambda box: box.prove(to_session="other"),
+    lambda box: box.prove(role_dir=str(box.other)),
+], ids=["held-in-between", "another-session", "damaged", "no-proof", "proof-of-another-session", "proof-of-another-role"])
 def test_a_used_run_id_stays_refused_without_every_condition(box, spoil):
     _took_over(box)
     box.release()
     spoil(box)
     refuses("run_id_refused", box.listen, RUN, why="used before")
+
+
+def test_a_run_id_nobody_used_is_not_left_out(box):
+    box.be("new", pid=2), box.listen(), box.release(), box.prove()
+    refuses("run_id_refused", box.listen, RUN, why="nobody holds the role")
 
 
 @pytest.mark.parametrize("process,dead", [(("dead", None), True), (("alive", "later"), True),
