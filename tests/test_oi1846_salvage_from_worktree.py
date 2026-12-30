@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import pr_enforcement as pe
+from _marker_hooks import HOOK_PLACES, install_marker_hooks
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 # The banner a stale FEATURE_PLAN.md carries on disk, spelled in pieces so the
@@ -117,19 +118,16 @@ def _install_operator_prepush_hook(repo: _Repo) -> None:
 
 
 def _install_flag_prepush_hook(repo: _Repo, flag: Path) -> None:
-    """A hook (shared by every checkout) that refuses pushes while *flag* exists.
+    """A server hook (``pre-receive`` in the bare origin) refusing pushes while *flag* exists.
 
     Lets a test let the worker's own push through and then make the SALVAGE push
     fail, with real git on both sides.
     """
-    hooks = repo.root / "shared-hooks"
-    hooks.mkdir()
-    hook = hooks / "pre-push"
+    hook = repo.bare / "hooks" / "pre-receive"
     hook.write_text(
         f"#!/bin/sh\nif [ -e '{flag}' ]; then echo 'push refused by test hook' >&2; exit 1; fi\nexit 0\n"
     )
     hook.chmod(hook.stat().st_mode | stat.S_IXUSR)
-    _git(repo.main, "config", "core.hooksPath", str(hooks))
 
 
 class _GhStub:
@@ -253,6 +251,25 @@ def test_without_wt_path_a_dirty_tree_stays_not_applicable(repo, gh):
     assert result.applicable is False and result.ok is True
     assert receipts == []
     assert repo.remote_head("dispatch/d4") is None
+
+
+@pytest.mark.parametrize("state", ["dirty", "committed"])
+@pytest.mark.parametrize("place", HOOK_PLACES)
+def test_salvage_and_push_run_no_hook_of_the_project(repo, gh, place, state):
+    """OI-3817: hooks that every linked worktree runs must not run in a rescue."""
+    did = f"h-{state}"
+    wt = repo.add_worktree(did)
+    repo.commit(wt, "beta.py", "print('beta')\n")
+    if state == "dirty":
+        (wt / "alpha.py").write_text("print('never committed')\n")
+    marker = install_marker_hooks(repo.main, repo.root, place)
+
+    result, _ = _enforce(repo, wt, did, state)
+
+    assert result.pushed is True, result.reason
+    assert not marker.exists(), marker.read_text()
+    assert ("SALVAGED" in repo.branch_subjects(f"dispatch/{did}")) is (state == "dirty")
+    assert repo.remote_head(f"dispatch/{did}") == _git(wt, "rev-parse", "HEAD").stdout.strip()
 
 
 # ---------------------------------------------------------------------------

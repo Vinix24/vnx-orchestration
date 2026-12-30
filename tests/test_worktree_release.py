@@ -17,6 +17,7 @@ _LIB_DIR = Path(__file__).resolve().parent.parent / "scripts" / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
+from _marker_hooks import HOOK_PLACES, install_marker_hooks
 from worktree_release import (
     ReleaseEntry,
     ReleaseReport,
@@ -388,6 +389,29 @@ def test_rescue_apply_both(tmp_path):
         text=True,
     ).strip()
     assert "feature/rescue-both-1" in remote_refs
+
+
+@pytest.mark.parametrize("classification", ["committable", "unpushed_commits", "both"])
+@pytest.mark.parametrize("place", HOOK_PLACES)
+def test_rescue_runs_no_hook_of_the_project(tmp_path, place, classification):
+    """OI-3817: a release rescue commits and pushes without a project hook."""
+    local = _init_git_repo_with_origin(tmp_path)
+    wt = tmp_path / "rescue-hooks-wt"
+    _make_worktree(local, "feature/hooks", wt)
+    if classification != "committable":
+        (wt / "committed.txt").write_text("committed\n")
+        subprocess.run(["git", "-C", str(wt), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-m", "work"], check=True, capture_output=True)
+    if classification != "unpushed_commits":
+        (wt / "uncommitted.txt").write_text("uncommitted\n")
+    marker = install_marker_hooks(local, tmp_path, place)
+
+    success, branch, commit = rescue_worktree(str(wt), "feature/hooks", classification, dry_run=False)
+
+    assert success is True, commit
+    assert not marker.exists(), marker.read_text()
+    remote = subprocess.check_output(["git", "-C", str(local), "ls-remote", "origin", branch], text=True)
+    assert remote.startswith(commit)
 
 
 def test_rescue_releasable_noop(tmp_path):
