@@ -1,0 +1,1 @@
+- A rotated T0 whose conversation is reopened gets its role back: a run id that the same session used itself no longer blocks `vnx msg listen` (OI-3777).
