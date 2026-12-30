@@ -144,7 +144,7 @@ def test_a_pull_request_is_closed_without_a_refused_comment(box, caplog):
 
 def test_a_refused_review_comment_blocks_the_gate(box, monkeypatch):
     box.on_github()
-    handler, payload = next(c for c in vars(grh).values() if hasattr(c, "_trigger_github_comment")), {}
+    handler, payload = grh.GateRequestHandlerMixin, {}
     assert handler._trigger_github_comment(None, 7, f"@claude {NAME}")[:2] == (grh.STATE_BLOCKED, FOUND)
     monkeypatch.setenv("VNX_CLAUDE_GITHUB_REVIEW_TRIGGER", "1"), monkeypatch.setenv("VNX_CLAUDE_GITHUB_REVIEW_COMMENT", f"@claude {NAME}")
     handler._apply_claude_github_configured_state(None, payload, 7)

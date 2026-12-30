@@ -32,9 +32,10 @@ def _merge_base(wt_path: Path, sha: str, url: str) -> Verdict:
             return None, error
         main, why = lane._remote_main(env, tmp, url)
         if why == "main_object_missing":  # main moved on since the last fetch; the objects stay in the temporary repository
-            lane._git("-c", "protocol.ext.allow=never", "fetch", "-q", "--no-tags", url, "refs/heads/main",
-                      cwd=tmp, env=env, timeout=lane.PUSH_TIMEOUT_S)
-            main, why = lane._remote_main(env, tmp, url)
+            got = lane._git("-c", "protocol.ext.allow=never", "fetch", "-q", "--no-tags", url, "refs/heads/main",
+                            cwd=tmp, env=env, timeout=lane.PUSH_TIMEOUT_S)
+            fetched = lane._git("rev-parse", "--verify", "FETCH_HEAD^{commit}", cwd=tmp, env=env)
+            main = fetched.stdout.strip() if got.returncode == 0 and fetched.returncode == 0 else None
         if main is None:
             return None, why
         base = lane._git("-c", "core.commitGraph=false", "merge-base", sha, main, cwd=tmp, env=env)
