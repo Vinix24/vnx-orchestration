@@ -7,6 +7,7 @@ import select
 import subprocess
 import sys
 import termios
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -42,11 +43,13 @@ def run(home, *argv, typed=RIGHT, between=lambda: None, tty=("in", "out"), entry
             if "in" not in tty:
                 os.write(told, typed)
             shown = b""
+            (limit := threading.Timer(30, child.kill)).start()  # else a wrong question hangs the test
             while part := os.read(child.stderr.fileno(), 65536):
                 shown += part
                 if shown.endswith(ask):
                     between()
                     os.write(told, typed)
+            limit.cancel()
             code = child.wait(60)
         out = b""
         while not out.endswith(b"\n") and select.select([seen], [], [], 10)[0]:

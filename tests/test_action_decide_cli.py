@@ -1,5 +1,4 @@
-"""``vnx action decide`` and ``withdraw`` (ADR-118 decisions 8 and 12): only the operator, on what the screen showed.
-The home, ids and texts are invented."""
+"""``vnx action decide`` and ``withdraw`` (ADR-118 decisions 8 and 12): only the operator, on what the screen showed."""
 import json
 import shlex
 import subprocess
@@ -11,7 +10,7 @@ from test_action_claim_cli import box, env, mode  # noqa: F401  box is a fixture
 from test_action_cli import ARGS, INPUT, ROOT, action_cli, answered, build_vorm, call, home, ledger, no, w  # noqa: F401
 from test_action_ledger import P, al
 from test_action_offer import NOOP
-from test_action_point_cli import points
+from test_action_point_cli import forget, points
 from test_action_repair_cli import BIN, run
 from test_action_resolve_cli import ENDED, MARKS, ask, content, ours, sc  # noqa: F401  ask is a fixture
 
@@ -106,18 +105,40 @@ def test_no_part_of_the_content_starts_at_the_first_column(home, call, ask, widt
 def test_the_same_again_asks_nothing_and_shown_at_is_before_the_question(home, call, ask, monkeypatch):  # noqa: F811
     eight, clock = puts(home, call), SimpleNamespace(at=datetime.now(timezone.utc) + timedelta(minutes=1))
     real, hour = action_cli.action_operator.need_typed, timedelta(hours=1)
+    other = call(*ARGS, stdin=json.dumps({**NOOP, "idempotency_key": "k-9"}).encode())[1]  # a second one, which waits
+    second = (f"action:{other['proposal_id']}", "open")
+    forget(home)
     monkeypatch.setattr(action_cli, "datetime", SimpleNamespace(now=lambda _zone: clock.at))
     monkeypatch.setattr(action_cli.action_operator, "need_typed",
                         lambda *asked: (real(*asked), setattr(clock, "at", clock.at + hour)))
-    assert ask(OWN, *YES, command="decide", typed=f"{eight}\n".encode())[:2] == ends("approved")
+    assert ask(OWN, *YES, command="decide", typed=f"{eight}\n".encode())[:2] == ends("approved") and second in points(home)
     before = ledger(home).read_bytes()
     line = json.loads(before.splitlines()[-1])
     assert al._parse_ts(line["ts"]) - al._parse_ts(line["shown_at"]) == hour
     (home.parent / "box").rename(home.parent / "gone")
     assert ask(OWN, *YES, command="decide", typed=b"") == (*ends("approved", True), "")
     assert ledger(home).read_bytes() == before
-    assert ask(OWN, *BACK, command="withdraw")[:2] == ends("rejected")  # takes the approval back
+    forget(home)
+    assert ask(OWN, *BACK, command="withdraw")[:2] == ends("rejected") and second in points(home)  # takes the approval back
+    assert json.loads(ledger(home).read_bytes().splitlines()[-1])["text"] == "no"
     assert ask(OWN, *NO, command="decide", typed=b"") == (*ends("rejected", True), "")
+
+
+def test_what_cannot_be_shown_whole_or_changes_under_the_question_is_not_approved(home, call, ask, monkeypatch):  # noqa: F811
+    eight, before = puts(home, call, "see id: " + "a1" * 24), ledger(home).read_bytes()
+    refusal = no("content_not_fully_visible", field="note")
+    assert ask(OWN, *YES, command="decide", typed=f"{eight}\n".encode()) == (*refusal, "") and ledger(home).read_bytes() == before
+    assert ask(OWN, *NO, command="decide", typed=f"{eight}\n".encode())[:2] == ends("rejected")
+    assert json.loads(ledger(home).read_bytes().splitlines()[-1])["text"] == "no"
+    puts(home, call)
+    real, ad, at = action_cli.action_operator.need_typed, action_cli.action_decide, datetime.now(timezone.utc)
+    def meanwhile(*asked):  # an approval from elsewhere, while the question of ``withdraw`` stands
+        shown = ad.plan(ledger(home), P, OWN, decision="approve", now=at)
+        ad.decide(ledger(home), P, OWN, decision="approve", reason=None, shown=shown, shown_at=at, now=at)
+        real(*asked)
+    monkeypatch.setattr(action_cli.action_operator, "need_typed", meanwhile)
+    assert ask(OWN, *BACK, command="withdraw")[:2] == no("confirmation_differs")
+    assert json.loads(ledger(home).read_bytes().splitlines()[-1])["event"] == "approved"
 
 
 def test_the_inbox_has_the_three_commands_and_opens_again_after_a_lapse(home, call, ask, monkeypatch):  # noqa: F811
