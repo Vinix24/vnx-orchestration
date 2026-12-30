@@ -148,8 +148,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     claude_bin = shutil.which(args.claude_bin) or args.claude_bin
     from vnx_paths import resolve_paths  # a store that cannot be resolved raises: no record, so not_measured
-    version = report.cli_version(claude_bin)
-    enforcement = report.enforcement_state(Path(resolve_paths()["VNX_STATE_DIR"]))
+    version, enforcement = report.cli_version(claude_bin), report.enforcement_state(Path(resolve_paths()["VNX_STATE_DIR"]))
     with tempfile.TemporaryDirectory(prefix="vnx-proof-", dir=os.path.realpath(tempfile.gettempdir())) as scratch:
         measured = measure(Path(scratch), args.model, claude_bin)
     present = {"cli_version": version if version == report.cli_version(claude_bin) else None,  # None: updated during the run
