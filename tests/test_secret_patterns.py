@@ -118,11 +118,47 @@ def test_every_token_in_every_value_context(tok, ctx):
     assert all(token[i:i + 8] not in out for i in range(len(token) - 7)), out
 
 
+# Built at runtime, so this file holds no matching line.
+PASS_NAMES = ["smtp" + "_pass", "DB" + "_PASSWD", "Gpg" + "_PassPhrase"]
+GROUPS = " ".join(c * 4 for c in "qzxv")
+QUOTES = ["", '"', "'"]
+
+
+@pytest.mark.parametrize("quote", QUOTES)
+@pytest.mark.parametrize("name", PASS_NAMES)
+def test_a_name_that_ends_in_pass_is_an_assignment(name, quote):
+    text = f"run {name}={quote}{'zq9' * 3}{quote} next"
+    assert sp.find(text) == ["secret_assignment"]
+    assert sp.mask(text) == f"run {name}=<secret> next"
+
+
+@pytest.mark.parametrize("name", ["first_pass_rate", "passed", "bypass", "compass", "pass", "smtp_passes"])
+def test_a_name_that_only_holds_pass_is_no_hit(name):
+    text = f"{name}={'zq9' * 3}"
+    assert sp.find(text) == [] and sp.mask(text) == text
+
+
+@pytest.mark.parametrize("quote", QUOTES)
+@pytest.mark.parametrize("sep", ["=", ": "])
+@pytest.mark.parametrize("name", [*PASS_NAMES, "MAIL_" + "PASSWORD", "api" + "_key"])
+def test_four_groups_behind_a_name_go_as_a_whole(name, sep, quote):
+    text = f"{name}{sep}{quote}{GROUPS}{quote} next"
+    out = sp.mask(text)
+    assert "secret_assignment" in sp.find(text) and sp.mask(out) == out
+    assert out.endswith(" next") and all(group not in out for group in GROUPS.split()), out
+
+
+def test_four_groups_without_a_name_stay():
+    for text in (GROUPS, f"note: {GROUPS}", f"compass={GROUPS}"):
+        assert sp.find(text) == [] and sp.mask(text) == text
+
+
 # A scan that backtracks quadratically needs far longer than the bound on these.
 LONG_RUNS = {
     "word_run": '"a" * 200_000',
     "keyword_run_without_value": '"KEY" * 70_000 + "= "',
     "keyword_run_already_masked": '"KEY" * 70_000 + "=<secret>"',
+    "pass_run": '"_PASS" * 40_000 + "_"',
 }
 
 

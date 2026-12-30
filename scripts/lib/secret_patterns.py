@@ -131,7 +131,11 @@ PATTERNS: List[SecretPattern] = [
         "secret_assignment",
         # Anchored at the start of a name, with the keyword test in a lookahead (never
         # re-entered): otherwise a long word run backtracks quadratically and hangs callers.
-        r"(?<![\w-])((?=[\w-]*?(?:KEY|TOKEN|SECRET|PASSWORD))[\w-]*=)(?!<secret>)(?=\S)",
+        # Group 2 is an app password (four groups of four letters, "=" or ": "), taken whole:
+        # a shell reading would end at its first space. Without it the value is a shell value.
+        r"(?<![\w-])(?=[\w-]*?(?:KEY|TOKEN|SECRET|PASSWORD|_(?:PASS|PASSWD|PASSPHRASE)(?![\w-])))"
+        r"([\w-]*(?:=|:[ \t]+))(?:((?:(?<!=)[\"'])?(?-i:[a-z]{4}(?: [a-z]{4}){3})(?!\w)[\"']?)"
+        r"|(?<==)(?!<secret>)(?=\S))",
         r"\1" + SECRET,
         re.IGNORECASE,
     ),
