@@ -261,3 +261,15 @@ def test_a_symlink_in_the_checkout_never_opens_a_denied_place(seat):
     (out / "private").rmdir()
     (out / "private").symlink_to(seat)  # a rule on it would blind the seat for the whole checkout
     refuses(rrd.read_deny, out, kind="the working directory is in a denied project folder")
+
+
+def test_project_file_names_of_one_project(seat, monkeypatch):
+    assert rrd.project_file_names(seat / "out") == ()  # no boundary file
+    bound(seat)
+    assert rrd.project_file_names(seat / "out") == ()  # no key
+    bound(seat, review_read_deny=FILES)
+    assert rrd.project_file_names(seat / "out") == ("conf/secret.yaml", "private")
+    assert rrd.project_file_names(seat / "out", "proj-b") == ("other.yaml",)
+    assert rrd.project_file_names(seat / "out", "proj-c") == ()
+    monkeypatch.delenv("VNX_PROJECT_ID")
+    refuses(rrd.project_file_names, seat / "out", kind="the project is unknown")

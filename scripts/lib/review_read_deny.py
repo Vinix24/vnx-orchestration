@@ -136,6 +136,19 @@ def _project(project_id: str | None, checkout: tuple[Path, ...]) -> str:
     return found
 
 
+def project_file_names(cwd: Path, project_id: str | None = None, *,
+                       read: tuple[dict | None, tuple[Path, ...]] | None = None) -> tuple[str, ...]:
+    """The names on the list of the project of ``cwd``, as the boundary file writes them; empty without a list.
+    ``read``: the boundary data and checkout a caller already has."""
+    data, checkout = read or (checked_boundary()[0], None)
+    lists = _file_lists(data)
+    if not any(lists.values()):
+        return ()
+    if checkout is None:
+        checkout = _checkout(Path(os.path.realpath(cwd)))
+    return tuple(lists.get(_project(project_id, checkout), []))
+
+
 def _project_files(cwd: Path, names: list[str], checkout: tuple[Path, ...]) -> tuple[Path, ...]:
     """Each name below the top level, in the spelling of ``cwd`` too, and the real path behind a symlink on the way."""
     if not checkout:
@@ -192,15 +205,14 @@ def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
     """What a review seat in ``cwd`` may not read, and the checkout under review that stays readable.
     Empty, private folders too, when the boundary file denies nothing: codex then starts with its ``--sandbox`` flag."""
     data, client, personal = checked_boundary()
-    lists = _file_lists(data)
-    if not client and not personal and not any(lists.values()):
+    if not any(_file_lists(data).values()) and not client and not personal:
         return ReadDeny()
     here = Path(os.path.realpath(cwd))
     checkout = _checkout(here)
     if any(_within(path, root) for path in (here, *checkout) for root in personal):
         raise ReadDenyUnavailable("the checkout is under a personal root")
     kept = _kept(here, checkout, client, "client root")
-    names = lists.get(_project(project_id, checkout), []) if any(lists.values()) else []
+    names = project_file_names(cwd, project_id, read=(data, checkout))
     files = _project_files(cwd, names, checkout) if names else ()
     private = codex_private_deny(cwd)
     return ReadDeny((*client, *personal, *files),  # absent ones too: a test can make the file after the start

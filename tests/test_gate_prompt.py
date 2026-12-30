@@ -36,6 +36,7 @@ actually absent — the same convention tests/test_dlv1_glm_gate.py documents.
 """
 from __future__ import annotations
 
+from functools import partial
 import sys
 from pathlib import Path
 
@@ -580,3 +581,18 @@ def test_proportionality_skill_is_relative_to_the_module(gate_prompt, tmp_path, 
     prompt = _build(gate_prompt, "")
     assert "T8 — Secrets" in prompt
     assert "O6 — " in prompt
+
+
+@pytest.mark.parametrize("agentic", [True, False])
+def test_read_deny_names_are_one_rule_after_the_no_search_rule(agentic):
+    build = partial(gate_prompt.build_review_prompt, gate_name="reviewer", pr="7", diff_text="+x\n",
+                    verdict_contract="CONTRACT", max_chars=0, agentic=agentic, instruction="LAST-WORD")
+    names = ("conf/invented.yaml", "invented-folder")
+    prompt = build(deny_names=names)
+    assert prompt.count("out of a review:\n  conf/invented.yaml\n  invented-folder\n") == 1
+    assert (prompt.index(gate_prompt._NO_INSTRUCTION_SEARCH_RULE) < prompt.index("out of a review")
+            < prompt.rindex("LAST-WORD"))
+    for command in ("git show", "git log -p", "git diff", "git grep", "git cat-file"):
+        assert f"`{command}`" in prompt
+    assert build(deny_names=()) == build()
+    assert "out of a review" not in build()
