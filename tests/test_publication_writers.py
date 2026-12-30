@@ -187,7 +187,7 @@ def test_the_visibility_is_asked_once_and_only_when_it_decides(box, monkeypatch,
         gate_recorder.close_pr(7, text, repo="acme/tool")
     assert (box.asked(), sum("--comment" in call for call in box.calls)) == (asked, posted)
 
-WRITES = re.compile(r"""["']git["'], [^_]*["']push["']|["']push["'], ["'](?:-u["'], ["']origin|--no-verify|origin)|["'](?:--method|-X)["']"""
+WRITES = re.compile(r"""["']git["'], [^_]*["']push["']|rescue_argv\([^,]+, ["']push["']|["']push["'], ["'](?:-u["'], ["']origin|--no-verify|origin)|["'](?:--method|-X)["']"""
                     r"""|["'](?:pr|issue|release|run|workflow)["'], ["'](?:create|comment|close|merge|edit|ready|review|reopen|rerun|run)["']"""
                     r"""|def _api_request|^\s*(?:git (?:-C \S+ )?push|gh (?:pr|issue) (?:create|comment|close|merge|edit))\b|gh api -X""", re.M)
 GUARDED = {f"scripts/lib/{name}.py" for name in ("chain_origin_anchor", "forge_check_run", "gate_recorder", "gate_request_handler",
