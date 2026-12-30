@@ -105,7 +105,7 @@ def read_worktree(path: Any) -> Optional[str]:
     try:
         where = os.fspath(path)
         top, head = _git(where, "rev-parse", "--show-toplevel", "HEAD").splitlines()
-        status = _git(where, "status", "--porcelain=v2", "-z", "--untracked-files=all")
+        status = _git(where, "status", "--porcelain=v2", "-z", "--untracked-files=all", IGNORE_NESTED)
         seen = hashlib.sha256(head + b"\0" + status)
         for name in _changed_paths(status):
             seen.update(b"\0" + name + b"\0" + _file_mark(os.path.join(top, name)))

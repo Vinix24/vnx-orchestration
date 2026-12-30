@@ -15,6 +15,7 @@ from pathlib import Path
 import dispatch_worktree_isolation as isolation
 from atomic_io import atomic_write_text
 from lane_publication import _read_regular
+from nested_repository import IGNORE_NESTED
 from reproduction_ledger import STORE, valid_id
 
 VERIFIER_ROLE = "finding-verifier"
@@ -35,7 +36,7 @@ def _git(wt_path, *args: str) -> str:
 def _dropped_paths(wt_path, base_sha) -> str:
     """How many other paths differ from the base, committed or not; ``unknown`` when git cannot say."""
     try:
-        names = _git(wt_path, "diff", "--name-only", "--no-renames", "-z", base_sha or "no-base") + _git(
+        names = _git(wt_path, "diff", IGNORE_NESTED, "--name-only", "--no-renames", "-z", base_sha or "no-base") + _git(
             wt_path, "ls-files", "--others", "--exclude-standard", "-z")
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("lane reproduction: dropped paths not counted in %s: %s", wt_path, exc)

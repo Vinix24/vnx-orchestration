@@ -26,6 +26,7 @@ import sys as _sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
+from nested_repository import IGNORE_NESTED
 
 # Import PR-0 contract schemas
 _LIB = str(Path(__file__).resolve().parent)
@@ -129,7 +130,7 @@ def _git_diff_stat(cwd: Optional[str]) -> Tuple[List[str], int, int]:
 
 def _git_is_dirty(cwd: Optional[str]) -> bool:
     """Return True if working tree has uncommitted changes."""
-    rc, stdout, _ = _run_git(["status", "--porcelain"], cwd)
+    rc, stdout, _ = _run_git(["status", "--porcelain", IGNORE_NESTED], cwd)
     return bool(stdout.strip()) if rc == 0 else False
 
 

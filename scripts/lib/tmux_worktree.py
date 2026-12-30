@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from nested_repository import IGNORE_NESTED, find_nested_repository
+
 logger = logging.getLogger(__name__)
 
 # Analogous to pool_worktree_manager._TERMINAL_ID_RE; dispatch IDs are longer.
@@ -299,6 +301,25 @@ def resolve_effective_branch(
     return effective_branch
 
 
+def _held_for_review(wt, current: str, branch: str, dispatch_id: str, is_drift: bool) -> bool:
+    """True when the tree must be preserved before git reads its files; the reason is logged."""
+    if (nested := find_nested_repository(wt)) is not None:  # OI-3819
+        logger.warning("classify_path: nested_repository %r in worktree %s (dispatch %s); classified 'dirty'",
+                       nested, wt, dispatch_id)
+        return True
+    if is_drift:
+        drift_id = _DISPATCH_BRANCH_RE.match(current).group("id")
+        logger.warning(
+            "OI-1124 BRANCH-IDENTITY DRIFT: worktree %s (dispatch %s) is "
+            "checked out on %r, which names a DIFFERENT dispatch (%r); "
+            "expected %r. Classifying 'dirty' so the worktree is preserved "
+            "for identity review instead of reaped or merged under the "
+            "wrong name.",
+            wt, dispatch_id, current, drift_id, branch,
+        )
+    return is_drift
+
+
 def classify_path(
     *,
     wt: "Path | str",
@@ -364,23 +385,14 @@ def classify_path(
     effective_branch, _is_drift = _drift_safe_effective_branch(
         current=current, branch=branch, dispatch_id=dispatch_id,
     )
-    if _is_drift:
-        drift_id = _DISPATCH_BRANCH_RE.match(current).group("id")
-        logger.warning(
-            "OI-1124 BRANCH-IDENTITY DRIFT: worktree %s (dispatch %s) is "
-            "checked out on %r, which names a DIFFERENT dispatch (%r); "
-            "expected %r. Classifying 'dirty' so the worktree is preserved "
-            "for identity review instead of reaped or merged under the "
-            "wrong name.",
-            wt, dispatch_id, current, drift_id, branch,
-        )
+    if _held_for_review(wt, current, branch, dispatch_id, _is_drift):
         return "dirty"
 
     if not ignore_working_tree:
         status_result = _run(
             [
                 "git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input",
-                "-C", str(wt), "status", "--porcelain",
+                "-C", str(wt), "status", "--porcelain", IGNORE_NESTED,
             ]
         )
         if status_result.returncode == 0 and status_result.stdout.strip():
