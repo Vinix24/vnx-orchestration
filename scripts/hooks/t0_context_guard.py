@@ -157,6 +157,72 @@ _GH_PR_CREATE_RE = re.compile(r"(?:^|[\s(`])gh\s+pr\s+create\b")
 _HELP_RE = re.compile(r"(?:^|\s)(?:--help|-h)(?=\s|$)")
 
 
+# A heredoc body is text only for a reader on this short list (OI-3580); every other reader, and
+# every form that cannot be taken apart here, keeps its body as commands. No shell parser: a guard
+# against a mistake, not a lock.
+_MASK_RE = re.compile(r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^\s;&|(])#[^\n]*""", re.S)
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*")  # not <<<, a here-string without a body
+_END_WORD_RE = re.compile(
+    r"""(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\([\w.-]+)|([\w.-]+))(?=[ \t\n;&|<>]|$)""")
+_WORD = r"[^\s()<>|&;`]+"
+_CAT_TO_FILE_RE = re.compile(rf"\s*cat\s*>>?\s*(?!/dev/){_WORD}\s*")
+# These two also write to stdout, so an open group around them could still pipe the body to a shell.
+_TEE_OR_SCRIPT_RE = re.compile(
+    rf"\s*(?:tee(?:\s+{_WORD})+|(?:{_WORD}/)?python[0-9.]*\s+(?!-){_WORD}\.py(?:\s+{_WORD})*)"
+    rf"(?:\s*>>?\s*{_WORD})?\s*")
+_GROUP_RE = re.compile(r"[({]|(?:^|[\s;&|])(?:if|then|else|do|case)\s")
+# What the shell runs inside the body of an unquoted end word, escapes taken out first.
+_SUBSTITUTION_RE = re.compile(r"`|\$\(|\$\{[\s|]")
+
+
+def _mask(command: str) -> str:
+    """``command`` at the same length, with quoted text and escapes as ``Q`` and comments blank."""
+    return _MASK_RE.sub(lambda m: (" " if m[0][0] == "#" else "Q") * len(m[0]), command)
+
+
+def _reads_as_text(before: str, after: str) -> bool:
+    """The command around a heredoc operator is a listed reader. Both sides are masked."""
+    tail = re.split(r"(&&|\|\||[;|])", after, maxsplit=1)
+    if len(tail) > 1 and tail[1] == "|":
+        return False
+    simple = _SEGMENT_SPLIT_RE.split(before)[-1] + " " + tail[0]
+    return bool(_CAT_TO_FILE_RE.fullmatch(simple)
+                or (_TEE_OR_SCRIPT_RE.fullmatch(simple) and not _GROUP_RE.search(before)))
+
+
+def _body_runs(body: str, end_re: "re.Pattern[str]") -> bool:
+    """For an unquoted end word: the shell runs a part of ``body``, or a joined line ends it early."""
+    return bool(_SUBSTITUTION_RE.search(re.sub(r"\\.", "", body, flags=re.S))
+                or end_re.search(body.replace("\\\n", "")))
+
+
+def _without_heredoc_text(command: str) -> str:
+    """``command`` without the heredoc bodies that are text. From the first heredoc that cannot be
+    taken apart the rest stays as it is, so it is read as commands."""
+    kept, code, rest = "", "", command
+    while True:
+        masked = _mask(rest)
+        op = _HEREDOC_RE.search(masked)
+        if op is None:
+            break
+        eol = rest.find("\n", op.start())
+        word = _END_WORD_RE.match(rest, op.end())
+        # A masked newline or a loose quote: the line does not end where it seems to end.
+        if (eol < 0 or word is None or masked[eol] != "\n" or re.search("['\"`]", masked[:eol])
+                or _HEREDOC_RE.search(masked, op.end(), eol)):
+            break
+        end_re = re.compile(("^\\t*" if op[1] else "^") + re.escape(word[word.lastindex]) + "$", re.M)
+        end = end_re.search(rest, eol + 1)
+        if end is None:
+            break
+        text = (_reads_as_text(code + masked[:op.start()], masked[word.end():eol])
+                and not (word.lastindex == 4 and _body_runs(rest[eol + 1:end.start()], end_re)))
+        kept += rest[:eol + 1] if text else rest[:end.end()]
+        code += masked[:eol + 1]
+        rest = rest[end.end():]
+    return kept + rest
+
+
 def _segments(command: str) -> List[str]:
     return [seg.strip() for seg in _SEGMENT_SPLIT_RE.split(command or "") if seg.strip()]
 
@@ -173,7 +239,7 @@ def _stages_via_bridge(command: str) -> bool:
         if _BRIDGE_SCRIPT_RE.search(seg) and not _HELP_RE.search(seg):
             return True
     # python -c / heredoc calling the staging API directly (the whole command, since a heredoc
-    # spans lines). Needs both a python invocation and a call, so grep/cat of the file passes.
+    # that runs spans lines). Needs both a python invocation and a call, so grep/cat of the file passes.
     return bool(_PYTHON_RE.search(command or "") and _BRIDGE_CALL_RE.search(command or ""))
 
 
@@ -202,7 +268,8 @@ class BlockedStart:
 
 
 def _bash(predicate: Callable[[str], bool]) -> Callable[[str, dict], bool]:
-    return lambda tool, tin: tool == "Bash" and predicate(str(tin.get("command") or ""))
+    return lambda tool, tin: tool == "Bash" and predicate(
+        _without_heredoc_text(str(tin.get("command") or "")))
 
 
 BLOCKED_STARTS: List[BlockedStart] = [
@@ -263,9 +330,11 @@ def _force_context(tokens: int, th: budget.Thresholds, level: str) -> str:
     )
 
 
-def _auto_compact_context(tokens: int) -> str:
+def _auto_compact_context(tokens: int, refused: Optional[BlockedStart] = None) -> str:
+    """The one text after an automatic compaction, for every event: it never names a band limit."""
+    refusal = f"Geweigerd: {refused.name} {refused.why}. " if refused else ""
     return (
-        f"[VNX T0 context-guard] Deze T0 is automatisch gecompact in plaats van geroteerd; de "
+        f"[VNX T0 context-guard] {refusal}Deze T0 is automatisch gecompact in plaats van geroteerd; de "
         f"context ({_k(tokens)} tokens) is nu een samenvatting met verlies. Voer de rotatie NU "
         f"uit. Start niets nieuws (geen dispatch, geen staging, geen gh pr create, geen nieuwe "
         f"/goal). {ROTATE_HOW}"
@@ -357,8 +426,10 @@ def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
 
     if event == "UserPromptSubmit":
         if pending and _is_goal_prompt(str(payload.get("prompt") or "")):
+            goal = BLOCKED_STARTS[-1]
             return {"decision": "block",
-                    "reason": _deny_reason(BLOCKED_STARTS[-1], tokens, th)}
+                    "reason": (_auto_compact_context(tokens, goal) if auto_compacted
+                               else _deny_reason(goal, tokens, th))}
         if auto_compacted:
             text = _auto_compact_context(tokens)
         else:
@@ -375,14 +446,17 @@ def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
                              tool_input if isinstance(tool_input, dict) else {})
         if rule is None:
             return None
+        reason = (_auto_compact_context(tokens, rule) if auto_compacted
+                  else _deny_reason(rule, tokens, th))
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                        "permissionDecision": "deny",
-                                       "permissionDecisionReason": _deny_reason(rule, tokens, th)}}
+                                       "permissionDecisionReason": reason}}
 
     if event == "Stop":
         if latched or payload.get("stop_hook_active"):
             return None
-        return {"decision": "block", "reason": _stop_reason(tokens, th, level)}
+        return {"decision": "block", "reason": (
+            _auto_compact_context(tokens) if auto_compacted else _stop_reason(tokens, th, level))}
 
     return None
 

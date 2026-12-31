@@ -84,6 +84,16 @@ CI, closing open items, reading, `vnx dispatch --dry-run`, and the rotation itse
 UserPromptSubmit refusal of a typed `/goal` only works if Claude Code runs UserPromptSubmit
 hooks for that native command; that was not measured.
 
+**A heredoc that only mentions one of these commands** is no start. Its body is text when the
+command that reads it is on a short list: `cat > file` (or `>>`), `tee file`, and
+`python3 script.py`. The body stays a command, and is refused, for every other reader (`bash`,
+`python3 -`, `ssh host`, a bare `cat`), when the line pipes on (`cat > file <<EOF | bash`), when
+`tee` or the script stands after an opened group or loop (`{ tee file <<EOF`), and for a form the
+guard cannot take apart: no end word, more heredocs on one line, a heredoc inside quotes. With an
+unquoted end word a body that holds `$(...)` or backticks stays a command as a whole, because the
+shell runs that part; quote the end word (`<<'EOF'`) for a handoff. The guard helps against a
+mistake and is no lock: a file written this way and then run is not noticed.
+
 **Loop protection.** The Stop block fires at most once per turn: on the stop that follows a
 Stop-hook continuation Claude Code sets `stop_hook_active`, and the guard lets that one through.
 Once the spawner started the successor it writes a latch for the session (and for the tmux
@@ -723,7 +733,8 @@ Auto-compaction at `autoCompactWindow` stays on as a safety net. If it fires any
 boundary with `compactMetadata.trigger == "auto"` (a manual `/compact` writes `"manual"` and does not
 count). A guarded T0 with such a boundary and no rotation latch for the session is treated as FORCE
 whatever the post-compact count: the prompt context says the session auto-compacted instead of
-rotating, new work is refused as at FORCE, and the pending rotation is marked. The rotation latch
+rotating, new work is refused as at FORCE, and the pending rotation is marked. The refusals and the
+Stop block name the compaction too, and no band limit, because the count is below it. The rotation latch
 ends the rule.
 
 ## The retired worker monitor
