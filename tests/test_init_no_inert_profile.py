@@ -136,6 +136,9 @@ def test_every_other_written_file_matches_origin_main(tmp_path, monkeypatch):
     project.mkdir()
 
     base = _load_init_cmd_at(_BASE_SHA)
+    from vnx_cli.commands.init_cmd import _first_steps  # the templates of today name two values the old module lacks
+    render = base._render_template
+    base._render_template = lambda path, ctx: render(path, {**_first_steps(project), **ctx})
     assert base.vnx_init(_args(project)) == 0
     baseline = _snapshot(project)
     _empty(project)
@@ -143,6 +146,7 @@ def test_every_other_written_file_matches_origin_main(tmp_path, monkeypatch):
     assert vnx_init(_args(project)) == 0
     head = _snapshot(project)
 
+    assert head.pop(".vnx/project.yml")  # the project contract (ADR-131) is the one file that came after it
     assert PROFILE_REL in baseline, f"{_BASE_SHA} did not write {PROFILE_REL}"
     assert PROFILE_REL not in head
     assert set(head) == set(baseline) - {PROFILE_REL}

@@ -318,10 +318,8 @@ def cmd_objective_list(args: argparse.Namespace) -> int:
                   f"({hidden_done} done hidden — --all to show).")
         else:
             print(f"No objectives found for project '{project_id}'.")
-            print(
-                "Import a ROADMAP file: python3 scripts/seed_tracks_from_roadmap.py "
-                "--roadmap <file> --apply"
-            )
+            print(f"Make the first one: {plan_scope.FIRST_TRACK_COMMAND}")
+            print("Import a ROADMAP file: vnx horizon sync --roadmap <file> --apply")
         return 0
 
     _print_objective_list(state_dir, project_id, tracks, review_by_track, scope_by_track, hidden_done)

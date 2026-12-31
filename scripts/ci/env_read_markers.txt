@@ -7,3 +7,5 @@ VNX_SYNTHESIZED_REPORT_BY_GOVERNANCE label written into synthesized reports, nev
 VNX_RECEIPT_EMIT_FAILURE label written into a governance event, never read from the environment
 VNX_CONTRACT_ENFORCE_VIOLATION label written into a governance event, never read from the environment
 VNX_BASE export name in conversation_analyzer.__all__, not an environment variable
+VNX_VENDORS row of project_config, read with read_approved and never from the environment; O3 of ADR-131 registers it
+VNX_SINGLE_VENDOR row of project_config, read with read_approved and never from the environment; O3 of ADR-131 registers it

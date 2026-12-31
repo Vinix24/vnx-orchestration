@@ -12,14 +12,18 @@ writing runtime state into the package or the repo.
 A-11 extension: adds .claude/ skeleton, local .vnx-data/ layout, .vnx-version
 pin and root CLAUDE.md via Jinja2 templates (default/minimal). It writes no
 plan file: the tracks DB is the plan source (ADR-047), so
-``vnx track new ...`` is the first planning step, not a scaffolded document.
+``vnx horizon add ...`` is the first planning step, not a scaffolded document.
 """
 
+import contextlib
 import fcntl
+import io
 import json
+import logging
 import os
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -708,6 +712,40 @@ def _claim_identity(project_dir: Path, option: str | None) -> str:
     )
 
 
+def _write_contract(project_dir: Path) -> bool:
+    """``.vnx/project.yml`` with empty values, once; an existing one stays, also with ``--force`` (ADR-131 decision 2)."""
+    _engine.ensure_engine_on_path()
+    import project_contract
+    try:
+        written = project_contract.write_new(project_dir, {})
+    except project_contract.ContractRefused as exc:
+        raise OSError(str(exc)) from None
+    print(f"  {'created' if written else 'exists '} {project_contract.FILE}" + (" (fill it in)" if written else ""))
+    return written
+
+
+def _first_steps(project_dir: Path) -> dict:
+    from plan_scope import FIRST_TRACK_COMMAND
+    return {"first_track": FIRST_TRACK_COMMAND, "t0_folder": shlex.quote(str(project_dir / ".claude/terminals/T0"))}
+
+
+@contextlib.contextmanager
+def _quiet_tables():
+    """Holds back what the bootstrap says, and the warning that an index waits for its table; a failure shows it all."""
+    log, said, held = logging.getLogger("coordination_db"), io.StringIO(), []
+    waits = ("table does not exist", "missing column(s): %s")
+    through = lambda record: not str(record.msg).endswith(waits) or held.append(record) is not None  # noqa: E731
+    log.addFilter(through)
+    try:
+        with contextlib.redirect_stdout(said):
+            yield
+    except Exception:
+        print(said.getvalue(), *(record.getMessage() for record in held), sep="\n", file=sys.stderr)
+        raise
+    finally:
+        log.removeFilter(through)
+
+
 def vnx_init(args) -> int:
     raw_dir = getattr(args, "project_path", None) or args.project_dir
     project_dir = Path(raw_dir).resolve()
@@ -731,6 +769,14 @@ def vnx_init(args) -> int:
 
     # Safety gate: abort if already initialised and --force not set.
     version_pin = project_dir / ".vnx-version"
+    if version_pin.exists() and not force and not set_version:
+        try:
+            if _write_contract(project_dir):
+                print("\nThis project was already initialised: only the contract is added.")
+                return 0
+        except OSError as exc:
+            print(f"\n  error: scaffold write refused: {exc}", file=sys.stderr)
+            return 1
     if version_pin.exists() and not force:
         print(
             f"\n  error: .vnx-version already exists ({version_pin.read_text().strip()}).\n"
@@ -1108,6 +1154,7 @@ def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) ->
     else:
         print(f"  exists  {config_path.relative_to(project_dir)}")
 
+    _write_contract(project_dir)
     # --- optional agents/ scaffold (tracked, small) -----------------------
     agents_dir = project_dir / "agents"
     agents_dir.mkdir(exist_ok=True)
@@ -1131,7 +1178,7 @@ def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) ->
 
     # --- bootstrap runtime DBs so track/pool/dream work immediately ----------
     try:
-        _bootstrap_runtime_dbs(data_root, project_id=project_id)
+        _quiet_tables()(_bootstrap_runtime_dbs)(data_root, project_id=project_id)
     except Exception as exc:
         print(f"\n  error: DB bootstrap failed: {exc}", file=sys.stderr)
         print(
@@ -1148,7 +1195,7 @@ def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) ->
     tmpl_root = _templates_root(template)
     ctx = {
         "project_name": project_dir.name,
-        "project_id": project_id,
+        "project_id": project_id, **_first_steps(project_dir),
         "vnx_version": __version__,
         "engine_root": str(_engine.engine_root()),
     }
@@ -1241,9 +1288,8 @@ def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) ->
     print("VNX project initialised.")
     print()
     _print_next_steps_header(project_dir)
-    print("  1. Edit .claude/terminals/T0/CLAUDE.md for project-specific T0 instructions")
-    print("  2. Run `vnx doctor` to validate your setup")
-    print(f"  3. `vnx track new <id> --project-id {project_id} --title '...' --goal '...'`")
+    print("  1. Fill in .vnx/project.yml: what this project is for and how you see that it is done\n"
+          f"  2. `vnx doctor` says how far the project is\n  3. `{ctx['first_track']}`")
     print("  4. Provision a signing key — see docs/governance/KEY_PROVISIONING.md")
 
     return 0

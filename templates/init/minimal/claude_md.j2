@@ -3,8 +3,8 @@
 Project: {{ project_name }} ({{ project_id }})
 VNX version: {{ vnx_version }}
 
-Single-terminal setup (T0 only). Start Claude Code in this directory.
+Your orchestrator has its own folder. Start it there: `cd {{ t0_folder }} && claude`. It knows your plan and starts the builders. An agent that you start in the project folder is an ordinary agent: it does not know the plan and starts no builders.
 
 ### Next Steps
 1. `vnx doctor` — validate setup
-2. `vnx track new <id> --project-id {{ project_id }} --title "..." --goal "..."`
+2. Fill in `.vnx/project.yml`, then make the first track: `{{ first_track }}`

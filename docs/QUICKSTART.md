@@ -59,6 +59,11 @@ vnx init
 vnx doctor
 ```
 
+`vnx init` writes `.vnx/project.yml` once, with empty values. Fill it in and commit it, without a secret in it.
+`vnx doctor` starts with four stages (`installed`, `project-ready`, `plan-ready`, `dispatch-ready`): what is missing, and
+the command that goes on. The checks for a maintainer stand below them and hold no stage back. Then make the first track:
+`vnx horizon add first-track 'First track' 'What is true when it is done' --plan-scope light`.
+
 `vnx init` creates the tracked project scaffold (`.vnx/`, `.vnx-project-id`,
 and `agents/`), a resolved runtime state directory and both runtime databases. Both pip and source
 init reuse an existing project marker, otherwise slugify the directory basename
