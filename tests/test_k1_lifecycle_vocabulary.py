@@ -39,7 +39,7 @@ import config_registry  # noqa: E402
 import event_outcome_semantics  # noqa: E402
 import receipt_outcome  # noqa: E402
 import receipt_schema  # noqa: E402
-from append_receipt_internals import outcome_identity  # noqa: E402
+from append_receipt_internals import lifecycle, outcome_identity  # noqa: E402
 from append_receipt_internals.idempotency import _compute_idempotency_key  # noqa: E402
 from append_receipt_internals.outcome_identity import (  # noqa: E402
     compute_correction_key,
@@ -170,6 +170,27 @@ def test_writer_sha_is_the_fabric_head(tmp_path, lifecycle_on):
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert _lines(ledger)[0]["writer_sha"] == head
+
+
+@pytest.mark.parametrize("content", ["c" * 40 + "\n", None, "", "c" * 39, "c" * 41, "g" * 40, b"\xff"])
+@pytest.mark.parametrize("checkout", [False, True])
+def test_writer_sha_of_a_package_is_the_build_commit_and_of_a_checkout_git(tmp_path, monkeypatch, checkout, content):
+    engine = tmp_path / "venv/site-packages/vnx_orchestration"  # in a git project, whose commit is never the answer
+    (engine / "scripts").mkdir(parents=True)
+    for tree in (tmp_path, engine)[:1 + checkout]:
+        git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run([*git, *args], check=True)
+    if content is not None:
+        (engine / "BUILD_COMMIT").write_bytes(content if isinstance(content, bytes) else content.encode())
+    monkeypatch.setattr(lifecycle, "SCRIPTS_DIR", engine / "scripts")
+    if checkout:
+        assert lifecycle.writer_sha.__wrapped__() == subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    elif content == "c" * 40 + "\n":
+        assert lifecycle.writer_sha.__wrapped__() == "c" * 40
+    else:
+        with pytest.raises(AppendReceiptError, check=lambda exc: exc.code == "writer_sha_unresolved"):
+            lifecycle.writer_sha.__wrapped__()
 
 
 def test_the_lifecycle_module_passes_the_central_mode_path_gate():

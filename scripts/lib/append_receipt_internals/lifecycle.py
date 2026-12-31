@@ -41,6 +41,7 @@ from .common import AppendReceiptError, EXIT_IO_ERROR, EXIT_VALIDATION_ERROR, SC
 from .warning_destination import reapply_frozen_classification
 
 from config_registry import get_bool
+from engine_commit import packaged_commit
 from event_outcome_semantics import end_state_status
 from identity_block import UNKNOWN
 from ledger_schema_version import CURRENT_SCHEMA_VERSION, LIFECYCLE_SCHEMA_VERSION
@@ -51,6 +52,7 @@ from receipt_schema import (
     is_lifecycle_event_type,
     lifecycle_end_key,
 )
+from vnx_paths import is_packaged_engine
 
 logger = logging.getLogger(__name__)
 
@@ -90,11 +92,17 @@ def writer_sha() -> str:
     dir>``: git walks up from any directory inside a checkout to that checkout's
     head, which is the dev repo, a dispatch worktree, or
     ``~/.vnx-system/versions/<v>``. ``scripts/check_no_file_derived_data_paths.py``
-    (OI-1145 shape 3a) blocks the resolver route here.
+    (OI-1145 shape 3a) blocks the resolver route here. In a package the build wrote
+    the commit; git is not asked there, it would name the project around the venv.
 
     Fail-closed: an unresolvable sha is an ``AppendReceiptError``, never an empty
     required field — an unknown provenance is worse than no line.
     """
+    if is_packaged_engine(SCRIPTS_DIR.parent):
+        try:
+            return packaged_commit(SCRIPTS_DIR.parent)
+        except ValueError as exc:
+            raise AppendReceiptError("writer_sha_unresolved", EXIT_IO_ERROR, str(exc)) from exc
     try:
         probe = subprocess.run(["git", "-C", str(SCRIPTS_DIR), "rev-parse", "HEAD"],
                                capture_output=True, text=True, timeout=10, check=False)

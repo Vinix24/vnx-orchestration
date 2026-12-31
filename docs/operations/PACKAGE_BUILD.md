@@ -34,6 +34,11 @@ The version string is single-sourced from the root `VERSION` file
 `pyproject.toml`), which `vnx_cli.__version__` also reads back at runtime.
 There is no `setuptools_scm` fallback version.
 
+The build writes its commit into the package (`vnx_orchestration/BUILD_COMMIT`) for `writer_sha`
+and `vnx version`. Build a release with `--wheel` from a clean checkout: outside a git work tree
+(also a wheel from the sdist), or with changed tracked files, the build prints `NO COMMIT in this
+package`, and that package refuses every dispatch with `writer_sha_unresolved`.
+
 ## Editable install (development mode)
 
 ```bash

@@ -146,3 +146,15 @@ def test_version_pin_reflects_vnx_version_file(tmp_path):
     (tmp_path / ".vnx-version").write_text("1.0.0-rc99")
     output, _ = _capture_version(_version_args(tmp_path))
     assert "1.0.0-rc99 (project)" in output
+
+
+@pytest.mark.parametrize("content, shown", [("c" * 40, "c" * 40), (None, "unknown"), ("not a commit", "unknown")])
+def test_version_in_a_package_shows_the_build_commit(tmp_path, monkeypatch, content, shown):
+    from vnx_cli import _engine
+    engine = tmp_path / "site-packages" / "vnx_orchestration"
+    (engine / "scripts").mkdir(parents=True)
+    if content is not None:
+        (engine / "BUILD_COMMIT").write_text(content + "\n", encoding="utf-8")
+    monkeypatch.setattr(_engine, "engine_root", lambda: engine)
+    output, _ = _capture_version(_version_args(tmp_path))
+    assert f"Commit: {shown}" in output.splitlines()
