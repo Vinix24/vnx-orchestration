@@ -25,6 +25,8 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
+import forge
+
 
 class WiringGateError(Exception):
     pass
@@ -90,10 +92,7 @@ def _load_skip_list(state_dir: Optional[Path] = None) -> set:
 
 def _get_pr_diff(pr_number: int) -> str:
     try:
-        proc = subprocess.run(
-            ["gh", "pr", "diff", str(pr_number)],
-            capture_output=True, text=True, timeout=30, check=True,
-        )
+        proc = forge.diff(pr_number, timeout=30, check=True)
     except subprocess.TimeoutExpired as e:
         raise WiringGateError(f"gh pr diff timed out for PR #{pr_number}") from e
     except (subprocess.CalledProcessError, OSError) as e:

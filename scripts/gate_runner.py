@@ -35,6 +35,7 @@ from headless_adapter import gate_timeout, gate_stall_threshold
 from unified_report_schema import SchemaViolation, extract_frontmatter, parse_frontmatter
 import gate_recorder as _rec
 import codex_parser
+import forge
 import gate_calibration
 import gate_status
 import gh_failure
@@ -259,8 +260,8 @@ def _pr_base_and_head(pr_number: int) -> Tuple[str, str]:
     A base name with ``:`` would be a refspec that moves a local branch.
     """
     step = "gh pr view"
-    raw = _diff_step(step, lambda: _refuse_rate_limit(subprocess.run(
-        ["gh", "pr", "view", str(pr_number), "--json", "baseRefName,headRefOid"], **_DIFF_STEP_RUN)))
+    raw = _diff_step(step, lambda: _refuse_rate_limit(
+        forge.base_and_head(pr_number, "baseRefName,headRefOid", timeout=_DIFF_STEP_RUN["timeout"])))
     try:
         data = json.loads(raw)
         base, head = data["baseRefName"], data["headRefOid"]
@@ -1955,10 +1956,7 @@ class GateRunner:
                 "pr_number is required for reviewer gate; "
                 "cannot fetch diff without a PR number"
             )
-        result = subprocess.run(
-            ["gh", "pr", "diff", str(pr_number)],
-            capture_output=True, text=True, timeout=60,
-        )
+        result = forge.diff(pr_number, timeout=60)
         if _refuse_rate_limit(result).returncode != 0:
             if "too_large" in result.stderr or "HTTP 406" in result.stderr:
                 return _local_pr_diff(pr_number)

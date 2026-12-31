@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -42,6 +41,7 @@ from gate_recorder import (
 from gate_executor import _classify_sha_binding
 from gate_identity import REVIEWED_DISPATCH, gate_block
 from gate_lane_rows import GATE_LANE_ROWS
+import forge
 import gate_run_guard
 from gate_obligations import (
     REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP,
@@ -2563,12 +2563,7 @@ class GateRequestHandlerMixin:
         refused, detail = text_refusal((("pr_comment", comment_body),), gh_target_url("."))
         if refused:
             return (STATE_BLOCKED, refused, detail)
-        proc = subprocess.run(
-            ["gh", "pr", "comment", str(pr_number), "--body", comment_body],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        proc = forge.comment(pr_number, comment_body)
         if proc.returncode == 0:
             return (STATE_REQUESTED, None, None)
         return (STATE_BLOCKED, "claude_github_trigger_failed", proc.stderr.strip())
@@ -2928,12 +2923,7 @@ class GateRequestHandlerMixin:
             if refused:
                 payload.update(status="blocked", reason=refused, reason_detail=detail)
                 return
-            proc = subprocess.run(
-                ["gh", "pr", "comment", str(pr_number), "--body", comment],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            proc = forge.comment(pr_number, comment)
             if proc.returncode == 0:
                 payload["status"] = "requested"
             else:

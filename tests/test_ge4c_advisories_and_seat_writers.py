@@ -116,7 +116,7 @@ def _execute(env, gate: str = "ci_gate"):
     """Run ``execute_gate`` with gh faked at the process boundary; returns (payload, subprocess mock)."""
     writers = _Writers(env)
     with mock.patch("gate_executor.shutil.which", return_value="/usr/bin/gh"), \
-            mock.patch("gate_executor.subprocess") as sub:
+            mock.patch("forge.subprocess") as sub:
         sub.TimeoutExpired, sub.run.side_effect = subprocess.TimeoutExpired, lambda *a, **k: _gh_result()
         return writers.execute_gate(gate=gate, pr_number=PR), sub
 

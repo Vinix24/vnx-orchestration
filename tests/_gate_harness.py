@@ -51,6 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 GATE_SH = REPO_ROOT / "scripts" / "commands" / "gate.sh"
 
 GATE_LIB_MODULES = (
+    "forge.py",  # not of that closure: gate.sh asks it for the head branch
     "gate_enforcement_verify.py",
     "review_seat_evaluation.py",
     "gate_status.py",

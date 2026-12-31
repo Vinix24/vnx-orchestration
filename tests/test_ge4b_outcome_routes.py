@@ -74,7 +74,7 @@ def _run_ci(env, head, bucket="pass", seen=None):
         return mock.Mock(returncode=0, stdout=json.dumps([{"name": "ci/t", "bucket": bucket, "state": "X"}]), stderr="")
 
     with mock.patch("gate_executor.shutil.which", return_value="/usr/bin/gh"), \
-            mock.patch("gate_executor.subprocess") as sub:
+            mock.patch("forge.subprocess") as sub:
         sub.TimeoutExpired, sub.run.side_effect = subprocess.TimeoutExpired, gh
         return _Writers(env)._execute_ci_gate(gate="ci_gate", pr_number=PR, pr_id="", request_payload=request)
 

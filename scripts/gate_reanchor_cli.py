@@ -43,6 +43,7 @@ for _p in (str(SCRIPT_DIR / "lib"), str(SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import forge  # noqa: E402
 import gate_depth  # noqa: E402  OI-1618: carry the original run's depth forward, never re-measure
 import gate_reanchor  # noqa: E402
 from gate_artifacts import _compute_contract_hash  # noqa: E402  canonical hasher, never a second one
@@ -74,10 +75,9 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _gh(args, timeout: int = 30) -> str:
-    proc = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout)
+def _stdout(proc: "subprocess.CompletedProcess[str]") -> str:
     if proc.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)} failed: {(proc.stderr or '').strip()[:200]}")
+        raise RuntimeError(f"{' '.join(proc.args)} failed: {(proc.stderr or '').strip()[:200]}")
     return proc.stdout
 
 
@@ -127,7 +127,7 @@ def current_contract_hash(gate: str, pr_number: int) -> str:
     from gate_lane_contract import VERDICT_CONTRACT, max_diff_chars, reviews_with_tools
     from gate_prompt import build_review_prompt
 
-    diff = _gh(["pr", "diff", str(pr_number)])
+    diff = _stdout(forge.diff(pr_number, timeout=30))
     prompt = build_review_prompt(
         gate_name=gate,
         pr=str(pr_number),
@@ -284,7 +284,7 @@ def main(argv: Optional[list] = None) -> int:
 
     try:
         record = load_existing_result(results_dir, args.gate, args.pr)
-        pr_view = json.loads(_gh(["pr", "view", str(args.pr), "--json", "headRefOid,headRefName,files"]))
+        pr_view = json.loads(_stdout(forge.files(args.pr, "headRefOid,headRefName,files", timeout=30)))
         new_sha = pr_view.get("headRefOid") or ""
         new_branch = pr_view.get("headRefName") or ""
         pr_files = [f["path"] for f in (pr_view.get("files") or []) if f.get("path")]
