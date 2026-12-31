@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-12-31 (track `one-worker-daemon`, OD-0, dispatch `dlv-1786f82927d3`). Accepted when it merges.
 **Date:** 2026-12-31
-**Decided by:** the operator, in the plan of track `one-worker-daemon`. Where this ADR fills a gap in that plan, the text says "filled in here".
+**Decided by:** the operator approved the plan of track `one-worker-daemon`. The programme manager chose the small loop on the operator's behalf on 24 December 2026. Where this ADR fills a gap in that plan, the text says "filled in here".
 **Cross-refs:** ADR-005 (append-only ledger), ADR-006 (human gate), ADR-007 (composite keys over `project_id`), ADR-018 (the pool), ADR-042 (names the headless daemon for removal), ADR-062 (slot policy), ADR-063 (unknown is never zero), ADR-087 (configuration), ADR-096 (`select`, the claim section), ADR-106 (the door is the only route).
 
 **Deterministic or model.** Choosing, filtering, the limits, the claim, the ledger, the stale check and liveness are all deterministic: queries, path sets, file formats and fixed reason codes. One model may come later, to rewrite two sections of an old brief (decision 11), because describing what changed in the code is open language. It decides nothing, and code checks what it returns.
@@ -44,28 +44,33 @@ Both removals add their paths to `scripts/ci/retired_paths.d/`. Each build repea
    - The key gets `approval=True`, and the loop reads it with `config_store_db.read_approved`: the project row alone, so an environment variable cannot turn it on.
    - `vnx daemon pause` and `vnx daemon resume` set and clear a marker in the state directory. They work without touching launchd, and a running builder goes on.
 
-**8. The limits of the machine come from one file.** How many builders a project may have, the highest load over five minutes, the least free memory and disk, and the quiet hours with their dates are in one file per machine, owned by its operator. They belong to the machine and must change without a release. The format is the one planned for the slot policy (ADR-062): sections per project with a default section, in INI, because the client also runs on a Python without yaml. ADR-062 itself still describes that policy as JSON (`host.json`); this ADR does not change it. No second copy of a value stands in the code, in the configuration register or in a script. One function reads it, `machine_limits.read(project_id, now)`, and it returns the limits or a refusal with a reason.
+**8. The limits of the machine come from one file.** How many builders a project may have, the highest load over five minutes, the least free memory and disk, and the quiet hours with their dates are in one file per machine, owned by its operator. They belong to the machine and must change without a release. The format is JSON, as ADR-062 has for its slot policy (`host.json`): one format for the operator's files on one machine, and the standard library reads it, so a Python without yaml can too. It is a file of its own beside `host.json` and not a section in it, because the slot store refuses a `host.json` that is not valid JSON (`policy_invalid`), so a missing comma in a new quiet window would refuse slot requests. No second copy of a value stands in the code, in the configuration register or in a script. One function reads it, `machine_limits.read(project_id, now)`, and it returns the limits or a refusal with a reason.
 
-```ini
-[default]
-max_builders = 1
-max_load_5m = 12
-min_free_memory_gb = 4
-min_free_disk_gb = 20
-quiet_hours = 2027-01-04..2027-01-08 09:00-17:00
-
-[project:example]
-max_load_5m = 8
+```json
+{
+  "default": {
+    "max_builders": 1,
+    "max_load_5m": 12,
+    "min_free_memory_gb": 4,
+    "min_free_disk_gb": 20,
+    "quiet_hours": [
+      {"first_day": "2027-01-04", "last_day": "2027-01-08", "start": "09:00", "end": "17:00", "reason": "example: the machine is in use"}
+    ]
+  },
+  "projects": {
+    "example": {"max_load_5m": 8}
+  }
+}
 ```
 
-The numbers are examples. A project section overrides per key. The path is fixed per platform in the module, as `scripts/lib/slot/host_paths.py` does, and no environment variable chooses it. Until decision 15 is built, a value of `max_builders` other than 0 or 1 is refused (filled in here).
+The numbers are examples. `default` is the default section, and each entry of `projects` is the section of one project, which overrides per key; its `quiet_hours` replaces the whole list. `quiet_hours` is a list of windows: each has its first and last date and its start and end time, which hold on each of those days. JSON has no comments, so the operator writes why a window is there in its own field, `reason` (it may be left out, filled in here). The path is fixed per platform in the module, as `scripts/lib/slot/host_paths.py` does, and no environment variable chooses it. Until decision 15 is built, a value of `max_builders` other than 0 or 1 is refused (filled in here).
 
 **9. Not readable is not allowed.** Each of these has its own fixed reason, and with each of them nothing starts (ADR-063):
 
 | Reason | When |
 |---|---|
 | `limits_missing`, `limits_unreadable` | no file, or it cannot be read or parsed |
-| `limits_unknown_key`, `limits_key_missing`, `limits_bad_value` | a key that is not known, a key that no section gives, a value of the wrong type |
+| `limits_unknown_key`, `limits_key_missing`, `limits_bad_value` | a key that is not known, a key that neither `default` nor the project's section gives, a value of the wrong type. `limits_bad_value` also covers `NaN` or `Infinity`, and a key that stands twice in one object: `json` accepts all three without a word, so `read` must refuse them itself |
 | `limits_window_conflict` | a quiet window that contradicts another |
 | `load_unmeasured`, `memory_unmeasured`, `disk_unmeasured` | no measurement |
 | `store_unreadable` | the project database, the switch or the ledger cannot be read |
