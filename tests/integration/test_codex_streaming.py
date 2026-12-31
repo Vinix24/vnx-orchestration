@@ -137,9 +137,7 @@ class TestCodexLiveStreaming:
         list(adapter.stream_events(self.FIXTURE_PROMPT, ctx))
 
         # Archive and verify
+        count = event_store.event_count(terminal_id, dispatch_id)  # the archive step takes them away
         archive_path = event_store.archive(terminal_id, dispatch_id)
-        if event_store.event_count(terminal_id, dispatch_id) > 0:
-            assert archive_path is not None
-            assert archive_path.exists()
-            lines = [l for l in archive_path.read_text().splitlines() if l.strip()]
-            assert len(lines) > 0, "Archive file must be non-empty"
+        assert count > 0 and archive_path is not None
+        assert len(archive_path.read_text().splitlines()) == count, "Archive file must hold every event"

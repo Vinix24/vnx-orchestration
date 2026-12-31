@@ -1,0 +1,1 @@
+- Every attempt of a dispatch has its own event file (`<dispatch_id>.attempt-<k>` above 1) and nothing is renamed; an attempt whose number cannot be stored is refused with `event_stream_attempt_unwritable` (ADR-119 decision 8, V-12).

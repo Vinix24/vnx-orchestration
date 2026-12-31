@@ -13,14 +13,18 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
+import atomic_io  # noqa: E402
 import decision_executor  # noqa: E402
+import dispatch_start  # noqa: E402
 import dispatch_worktree_isolation as dwi  # noqa: E402
+import event_analyzer  # noqa: E402
 import event_store  # noqa: E402
 import plan_gate_panel  # noqa: E402
 import report_assembler  # noqa: E402
 import report_extraction  # noqa: E402
 import t0_decision_summarizer  # noqa: E402
 from event_store import EventStore  # noqa: E402
+from test_k4b_door_hand_over import PROJECT, _hermetic_append  # noqa: E402,F401
 
 A, B = "20261224-job", "20261224-job-extra"  # one id is a prefix of the other
 
@@ -193,7 +197,9 @@ def test_the_size_limits_take_the_whole_shared_file(events, monkeypatch, disk_fu
 
 @pytest.mark.parametrize("terminal", ["T1", "ephemeral"])
 @pytest.mark.parametrize("compressed", [False, True])
-def test_a_second_attempt_writes_behind_the_first(store, events, terminal, compressed):
+def test_a_second_legacy_attempt_writes_behind_the_first(store, events, begin, monkeypatch, terminal, compressed):
+    monkeypatch.setenv("VNX_LEDGER_LIFECYCLE", "0")
+    assert [begin(), begin()] == [1, 1] and not (events / f"{A}.attempt").exists()
     _put(store, A, 1, 2, terminal=terminal)
     _put(store, B, 7, terminal=terminal)
     archive = store.archive(terminal, A)
@@ -280,3 +286,107 @@ def test_a_writer_without_a_teardown_archives_its_own_stream(store, tmp_path, mo
             plan_gate_panel._run_provider_lane_child(["child"], env={}, timeout_seconds=1, dispatch_id=A, data_dir=tmp_path)
     assert ([lane["dispatch_id"] for lane in store.list_lanes()], "disk full" in caplog.text) == ([A] * disk_full, disk_full)
     assert [e["dispatch_id"] for e in _read((store.live_path if disk_full else store.resolve_archive)(terminal, A))] == [A]
+
+
+@pytest.fixture()
+def begin(tmp_path, monkeypatch, _hermetic_append):  # noqa: F811
+    """The hand-over of the next attempt of A; the lane of the one before it is dead."""
+    monkeypatch.setenv("VNX_LEDGER_LIFECYCLE", "1")
+    monkeypatch.setattr(dispatch_start, "_liveness", lambda *a, **kw: None)
+    spec = _put_file(tmp_path / "state" / "spec.json", "{}")
+    return lambda: dispatch_start.begin(project_id=PROJECT, dispatch_id=A, role="backend-developer", base_sha="a1",
+                                        spec_file=spec, target_slot="T1", state_dir=spec.parent).attempt
+
+
+def test_every_attempt_has_its_own_file(store, events, begin, monkeypatch):
+    import retroactive_backfill
+    monkeypatch.setattr(retroactive_backfill, "ARCHIVE_DIR", events / "archive")
+    paths = []
+    for k in (1, 2, 3):
+        assert begin() == k
+        _put(store, A, k, 10 * k)
+        _put(store, B, k)
+        assert (store.run_ids("T1"), len(store.list_lanes()[0]["runs"]), len(list(store.tail_lane("T1")))) == ([A, B], 2, 2 + k)
+        paths.append(store.archive("T1", A))  # what a ledger line holds as events_path
+        assert _numbers(paths[-1]) == _run_numbers(events) == [k, 10 * k]
+        assert store.resolve_archive("T1", A) == paths[-1]
+    assert [path.name for path in paths] == [f"{A}.ndjson", f"{A}.attempt-2.ndjson", f"{A}.attempt-3.ndjson"]
+    assert [event_store.find_archive_file(events, name) for name in (A, f"{A}.attempt-2", f"{A}.attempt-4")] == [paths[2], paths[1], None]
+    assert [(b.dispatch_id, b.total_events) for b in event_analyzer.analyze_all(events / "archive")] == [(A, 6)]
+    assert retroactive_backfill._build_archive_index() == {A: paths}
+    assert [json.loads(line)["data"]["n"] for line in retroactive_backfill._archive_lines(paths)] == [1, 10, 2, 20, 3, 30]
+    for path in paths:
+        Path(f"{path}.gz").write_bytes(gzip.compress(path.read_bytes()))
+        path.unlink()
+    assert [_numbers(path) for path in paths] == [[1, 10], [2, 20], [3, 30]] and _run_numbers(events, B) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_what_attempt_1_left_live_never_mixes_with_attempt_2(store, events, begin, caplog, fails):
+    begin()
+    _put(store, A, 1)
+    _put(store, A, 2, terminal="T2")
+    if fails:
+        _put_file(events / "archive", "a file where the folder must be")
+    assert begin() == 2
+    _put(store, A, 3)
+    first = events if fails else events / "archive"
+    assert [_numbers(first / t / f"{A}.ndjson") for t in ("T1", "T2")] == [[1], [2]]
+    assert _numbers(events / "T1" / f"{A}.attempt-2.ndjson") == [3] and store.run_ids("T1") == [A]
+    assert sum("are not archived" in record.message for record in caplog.records) == fails
+
+
+@pytest.mark.parametrize("write", [Mock(side_effect=OSError("disk full")), lambda path, text: _put_file(path, "x")])
+def test_an_attempt_without_a_readable_number_does_not_start(tmp_path, begin, monkeypatch, write):
+    begin()
+    ledger = tmp_path / "state" / "t0_receipts.ndjson"
+    before = ledger.read_bytes()
+    with monkeypatch.context() as patch, pytest.raises(dispatch_start.StartRefused) as refused:
+        patch.setattr(atomic_io, "atomic_write_text", write)
+        begin()
+    assert refused.value.code == "event_stream_attempt_unwritable" and refused.value.code in dispatch_start.REFUSALS_BEFORE_START_LINE
+    assert ledger.read_bytes() == before and begin() == 2
+
+
+@pytest.mark.parametrize("number", ["x", "0", "1", "-2", "", "2\n"])
+def test_a_bad_number_file_never_gives_the_plain_name(store, events, number):
+    _put_file(events / f"{A}.attempt", number)
+    _put(store, B, 1)
+    for call in (lambda: _put(store, A, 1), lambda: store.run_lines("T1", A), lambda: store.archive("T1", A)):
+        with pytest.raises(OSError, match="no attempt number"):
+            call()
+    assert not (events / "T1" / f"{A}.ndjson").exists() and store.run_ids("T1") == [B]
+
+
+def test_old_shared_lines_belong_to_attempt_1(store, events, begin):
+    _put_file(events / "T1.ndjson", _line(1), _line(2, B))
+    assert begin() == 1 and _run_numbers(events) == [1]
+    assert begin() == 2 and _run_numbers(events) == [] and _run_numbers(events, B) == [2]
+
+
+def test_a_large_attempt_2_rotates_into_its_own_archive(events):
+    store = EventStore(events_dir=events, rotation_threshold_bytes=2000)
+    _put(store, A, 1)
+    first = store.archive("T1", A)
+    before, second = first.read_bytes(), first.with_name(f"{A}.attempt-2.ndjson")
+    _put_file(events / f"{A}.attempt", "2")
+    _put(store, A, *range(2, 40), pad="x" * 100)
+    assert first.read_bytes() == before and second.exists()
+    assert _numbers(second) + _numbers(store.live_path("T1", A)) == list(range(2, 40))
+
+
+def test_a_run_with_a_bad_number_is_named_and_the_others_are_listed(store, events, caplog):
+    _put(store, A, 1), _put(store, B, 1)
+    _put_file(events / f"{A}.attempt", "x")
+    assert store.run_ids("T1") == [B] and f"run {A} of T1" in caplog.text
+
+
+def test_the_readers_of_the_archives_take_attempt_2_alone_and_beside_a_broken_attempt_1(events, capsys):
+    import retroactive_backfill
+    second = _put_file(events / "archive" / "T1" / f"{A}.attempt-2.ndjson", _line(1), _line(2))
+    assert [b.dispatch_id for b in event_analyzer.analyze_all(events / "archive")] == [A]
+    broken = _put_file(second.with_name(f"{A}.ndjson.gz"), "no gzip")
+    assert [(b.dispatch_id, b.total_events) for b in event_analyzer.analyze_all(events / "archive")] == [(A, 2)]
+    assert broken.name in capsys.readouterr().err
+    assert list(retroactive_backfill._archive_lines([broken, second])) == [_line(1), _line(2)]
+    assert broken.name in capsys.readouterr().err

@@ -16,16 +16,18 @@ BILLING SAFETY: No Anthropic SDK. SQLite + subprocess (claude CLI) only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import sqlite3
 import subprocess
 import sys
+import zlib
 from collections import defaultdict
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 # ---------------------------------------------------------------------------
 # Path bootstrap
@@ -34,7 +36,7 @@ from typing import Optional
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
-from event_store import list_archive_files, archive_id, open_archive_text
+from event_store import archives_by_dispatch, list_archive_files, open_archive_text
 from ledger_dispatch_ends import group_by_dispatch, line_outcome
 from ledger_end_line import end_line
 
@@ -151,14 +153,19 @@ def _load_receipts() -> dict[str, dict]:
 # Archive index
 # ---------------------------------------------------------------------------
 
-def _build_archive_index() -> dict[str, Path]:
-    """Map dispatch_id → archive file path."""
-    index: dict[str, Path] = {}
-    if not ARCHIVE_DIR.exists():
-        return index
-    for path in list_archive_files(ARCHIVE_DIR, recursive=True):
-        index[archive_id(path)] = path
-    return index
+def _build_archive_index() -> dict[str, list[Path]]:
+    """Map dispatch_id → archive files, the attempts of one dispatch in order."""
+    return archives_by_dispatch(ARCHIVE_DIR)
+
+
+def _archive_lines(paths: list[Path]) -> Iterator[str]:
+    """The lines of *paths* in turn; a file that cannot be read is named and the rest still counts."""
+    for path in paths:
+        try:
+            with open_archive_text(path) as fh:
+                yield from fh
+        except (OSError, EOFError, zlib.error) as exc:
+            print(f"WARNING: archive {path} is not read to its end: {exc}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -176,15 +183,15 @@ class ArchiveSummary:
     last_timestamp: str = ""
 
 
-def _parse_archive(path: Path) -> ArchiveSummary:
-    """Extract key metrics from a dispatch NDJSON archive."""
+def _parse_archive(paths: list[Path]) -> ArchiveSummary:
+    """Extract key metrics from the NDJSON archives of one dispatch."""
     summary = ArchiveSummary()
     files_seen: set[str] = set()
     timestamps: list[str] = []
 
     try:
-        with open_archive_text(path) as fh:
-            for line in fh:
+        with contextlib.closing(_archive_lines(paths)) as lines:
+            for line in lines:
                 line = line.strip()
                 if not line:
                     continue
@@ -448,7 +455,7 @@ def _experiment_receipt_fallback(
 def _experiment_params(
     row: sqlite3.Row,
     receipts: dict[str, dict],
-    archive_index: dict[str, Path],
+    archive_index: dict[str, list[Path]],
     now_iso: str,
 ) -> tuple:
     """Build the dispatch_experiments INSERT parameters for one metadata row."""

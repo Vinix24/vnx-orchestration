@@ -53,7 +53,7 @@ ATTEMPT_UNREADABLE = "unreadable"
 REFUSALS_BEFORE_START_LINE = frozenset({
     "consumer_root_unresolved", "base_ref_unresolved", "door_identity_unresolved",
     "handover_lock_unavailable", "handover_lock_timeout", "start_attempt_unreadable",
-    "ledger_corrupt", "ledger_unreadable", "spec_unreadable",
+    "ledger_corrupt", "ledger_unreadable", "spec_unreadable", "event_stream_attempt_unwritable",
 })
 REFUSALS_BLOCKING_REFIRE = frozenset({
     "start_line_unconfirmed", "start_line_duplicate", "refire_attempt_live", "refire_liveness_unknown",
@@ -340,6 +340,15 @@ def _plan_attempt(*, state_dir: Path, project_id: str, dispatch_id: str) -> int:
     return max(row_attempt, int(last["attempt"]) + 1)
 
 
+def _start_event_stream(state_dir: Path, dispatch_id: str, attempt: int) -> None:
+    """ADR-119 decision 8: attempt k above 1 has a stream of its own name, or it does not start."""
+    from event_store import EventStore  # noqa: PLC0415
+    try:
+        EventStore(events_dir=state_dir.parent / "events").start_attempt(dispatch_id, attempt)
+    except OSError as exc:
+        raise StartRefused("event_stream_attempt_unwritable", f"attempt {attempt} has no event stream: {exc}") from exc
+
+
 def _record_lifecycle_mode(handover: Handover, *, state_dir: Path, write_attempt: bool) -> str:
     """Step 2: mode (and the attempt, when known) into ``dispatches`` after the line is on
     disk. A failure is logged with key, attempt and exception and is loud (OI-2510 p. 2/7)."""
@@ -476,6 +485,7 @@ def begin(
         with _handover_lock(state_path, project_id, dispatch_id):
             attempt = _plan_attempt(state_dir=state_path, project_id=project_id,
                                     dispatch_id=dispatch_id)
+            if attempt > 1: _start_event_stream(state_path, dispatch_id, attempt)
             handover = Handover(project_id=project_id, dispatch_id=dispatch_id, attempt=attempt,
                                 lifecycle_mode=mode, door_pid=door_pid,
                                 door_started_at=door_started, started_at=_now(), role=role)

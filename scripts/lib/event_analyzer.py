@@ -30,9 +30,10 @@ if _LIB_DIR not in sys.path:
 # Import after the sys.path guard above: event_store lives next to this module.
 from event_store import (  # noqa: E402
     archive_id,
+    archives_by_dispatch,
     find_archive_file,
-    list_archive_files,
     open_archive_text,
+    split_attempt,
 )
 
 # ---------------------------------------------------------------------------
@@ -106,7 +107,7 @@ def _load_events(archive_path: Path) -> list[dict[str, Any]]:
 
 def _init_metadata(events: list[dict[str, Any]], archive_path: Path) -> tuple[str, str]:
     """Return (dispatch_id, terminal), taken from the first init event when present."""
-    dispatch_id = archive_id(archive_path)
+    dispatch_id = split_attempt(archive_id(archive_path))[0]
     terminal = "unknown"
     for ev in events:
         if ev.get("type") == "init":
@@ -276,7 +277,10 @@ def _scan_tool_calls(
 
 def analyze_dispatch(archive_path: Path) -> DispatchBehavior:
     """Parse a single NDJSON archive file and extract behavioral metrics."""
-    events = _load_events(archive_path)
+    return _analyze_events(_load_events(archive_path), archive_path)
+
+
+def _analyze_events(events: list[dict[str, Any]], archive_path: Path) -> DispatchBehavior:
     dispatch_id, terminal = _init_metadata(events, archive_path)
     first_ts, last_ts, duration = _timing(events)
     ordered_uses, results_by_id = _index_tool_events(events)
@@ -333,14 +337,20 @@ def _append_phase(phases: list[str], phase: str) -> None:
 # ---------------------------------------------------------------------------
 
 def analyze_all(archive_dir: Path) -> list[DispatchBehavior]:
-    """Scan all .ndjson and .ndjson.gz archives under archive_dir recursively, return sorted by timestamp."""
+    """Scan all .ndjson and .ndjson.gz archives under archive_dir recursively, one entry per dispatch over all its attempts, sorted by timestamp."""
     behaviors: list[DispatchBehavior] = []
-    for ndjson_path in list_archive_files(archive_dir, recursive=True):
+    for paths in archives_by_dispatch(archive_dir).values():
+        events: list[dict[str, Any]] = []
+        for path in paths:
+            try:
+                events += _load_events(path)
+            except Exception as exc:
+                sys.stderr.write(f"[warn] skipping {path.name}: {exc}\n")
         try:
-            b = analyze_dispatch(ndjson_path)
-            behaviors.append(b)
+            if events:
+                behaviors.append(_analyze_events(events, paths[0]))
         except Exception as exc:
-            sys.stderr.write(f"[warn] skipping {ndjson_path.name}: {exc}\n")
+            sys.stderr.write(f"[warn] skipping {paths[0].name}: {exc}\n")
     # Sort by first_timestamp
     behaviors.sort(key=lambda b: b.first_timestamp or "")
     return behaviors
