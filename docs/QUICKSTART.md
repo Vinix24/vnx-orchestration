@@ -38,10 +38,17 @@ launchd jobs.
 
 ## Step 1: Install
 
+`pip install vnx-orchestration` can start a dispatch from the first version after 1.16.0;
+up to and including 1.16.0 it never does. The route that works today is a checkout:
+
 ```bash
-pip install vnx-orchestration
+git clone https://github.com/Vinix24/vnx-orchestration.git
+pip install -e ./vnx-orchestration
 vnx version
 ```
+
+With a checkout, run `export VNX_PROJECT_ROOT="$PWD"` in your project folder before each
+`vnx dispatch-agent` session. Without it the worker gets a worktree of the VNX checkout.
 
 ## Step 2: Initialize
 

@@ -103,7 +103,14 @@ vnx_orchestration = [
     # role-registry check reads the same dir. Without this glob a pip install
     # fails closed on every role (empty registry → all roles rejected).
     "agents/**/*",
+    # By name, never ``.vnx/*``: the rest of .vnx/ is the maintainer's own project state.
+    ".vnx/governance_enforcement.yaml",
+    ".vnx/governance_profiles.yaml",
+    ".vnx/worker_permissions.yaml",
 ]
+
+[tool.setuptools.cmdclass]  # writes the source commit into the package
+build_py = "scripts.release.build_with_commit.BuildWithCommit"
 
 # ---------------------------------------------------------------------------
 # pytest configuration
@@ -146,7 +153,6 @@ vnx_orchestration = [
     "**/*.egg-info/**",
     ".vnx-data/**",
     "schemas/prep_migrations/**",
-    "scripts/*_prep*",
     # Maintainer tool for exporting the context-rotation plugin to the public
     # toolkit repo; it has no use inside an installed engine.
     "scripts/maintenance/export_toolkit_plugin.sh",

@@ -374,3 +374,39 @@ def test_resolve_paths_end_to_end_central(tmp_path, monkeypatch):
     # Nothing should resolve inside the immutable code tree.
     assert str(install) not in paths["VNX_DATA_DIR"]
     assert str(install) not in paths["VNX_INTELLIGENCE_DIR"]
+
+
+# ── Case 8: a pip install follows the caller, every other layout keeps its root ──
+def _packaged(tmp_path: Path) -> Path:
+    """An engine in a venv inside another git project, where git walks up to the wrong tree."""
+    engine = _git_init(tmp_path / "other") / "venv/lib/python3.12/site-packages/vnx_orchestration"
+    (engine / "scripts" / "lib").mkdir(parents=True)
+    return engine
+
+
+@pytest.mark.parametrize("place", ["project", "project/sub", "plain"])
+@pytest.mark.parametrize("layout", ["embedded", "dev", "central", "packaged"])
+def test_the_root_of_every_layout_from_every_place(tmp_path, monkeypatch, layout, place):
+    tmp_path = tmp_path.resolve()
+    project = _git_init(tmp_path / "project")
+    for folder in ("project/sub", "plain", "host/.claude/vnx-system"):
+        (tmp_path / folder).mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / place)
+    caller = tmp_path / "plain" if place == "plain" else project
+    if layout == "embedded":
+        home = canonical = tmp_path / "host/.claude/vnx-system"
+        root = tmp_path / "host"
+    elif layout == "packaged":
+        home, root, canonical = _packaged(tmp_path), caller, caller
+    else:
+        home = _make_central_install(tmp_path, marker=layout == "central")
+        root = canonical = caller if layout == "central" else home
+    assert (_default_project_root(home), _default_canonical_root(home)) == (root, canonical)
+
+
+def test_packaged_engine_override_wins_and_the_filesystem_root_is_refused(tmp_path, monkeypatch):
+    engine, chosen = _packaged(tmp_path.resolve()), _git_init(tmp_path / "chosen")
+    monkeypatch.setattr(vnx_paths.Path, "cwd", staticmethod(lambda: Path("/")))
+    assert _default_project_root(engine) == engine
+    monkeypatch.setenv("VNX_PROJECT_ROOT", str(chosen))
+    assert (_default_project_root(engine), _default_canonical_root(engine)) == (chosen, chosen)

@@ -181,6 +181,12 @@ def _is_central_install(vnx_home: Path) -> bool:
     return False
 
 
+def is_packaged_engine(engine_root: Path) -> bool:
+    """True when pip installed ``engine_root``: in ``site-packages``, and no checkout of its own."""
+    in_site = any(part in ("site-packages", "dist-packages") for part in engine_root.parts)
+    return in_site and (engine_root / "scripts").is_dir() and not (engine_root / ".git").exists()
+
+
 def _default_project_root(vnx_home: Path) -> Path:
     if _is_embedded_layout(vnx_home):
         return vnx_home.parent.parent.resolve()
@@ -190,9 +196,9 @@ def _default_project_root(vnx_home: Path) -> Path:
     if override is not None:
         return override
 
-    git_root = _checkout_root(vnx_home)
-    if git_root == vnx_home:
-        if _is_central_install(vnx_home):
+    packaged = is_packaged_engine(vnx_home)  # shared code, as a central install: the root is the caller's
+    if packaged or _checkout_root(vnx_home) == vnx_home:
+        if packaged or _is_central_install(vnx_home):
             cwd_git_root = _git_toplevel(Path.cwd())
             resolved = cwd_git_root if cwd_git_root else Path.cwd().resolve()
             # Safety: never collapse PROJECT_ROOT to filesystem root.
@@ -214,9 +220,9 @@ def _default_canonical_root(vnx_home: Path) -> Path:
     if override is not None:
         return _git_toplevel(override) or override
 
-    git_root = _checkout_root(vnx_home)
-    if git_root == vnx_home:
-        if _is_central_install(vnx_home):
+    packaged = is_packaged_engine(vnx_home)  # shared code, as a central install: the root is the caller's
+    if packaged or _checkout_root(vnx_home) == vnx_home:
+        if packaged or _is_central_install(vnx_home):
             project_root = _default_project_root(vnx_home)
             return _git_toplevel(project_root) or project_root
         return _git_common_root(vnx_home) or vnx_home.resolve()

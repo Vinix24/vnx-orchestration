@@ -50,6 +50,20 @@ def _git_commit(repo_dir: Path) -> str:
         return "unknown"
 
 
+def _engine_commit() -> str:
+    """The commit of the running engine: from the build in a package, else from git."""
+    from vnx_cli import _engine
+    root = _engine.ensure_engine_on_path()
+    from engine_commit import packaged_commit  # type: ignore[import]
+    from vnx_paths import is_packaged_engine  # type: ignore[import]
+    if not is_packaged_engine(root):
+        return _git_commit(Path(__file__).resolve().parent.parent.parent)
+    try:
+        return packaged_commit(root)
+    except ValueError:
+        return "unknown"
+
+
 def _resolve_vnx_home() -> str:
     env_val = os.environ.get("VNX_HOME")
     if env_val:
@@ -79,10 +93,7 @@ def _read_pin(project_dir: Path) -> str:
 def vnx_version(args) -> int:
     version = _read_version_file()
 
-    # Resolve project root from module location for git
-    repo_dir = Path(__file__).resolve().parent.parent.parent
-    commit = _git_commit(repo_dir)
-
+    commit = _engine_commit()
     vnx_home = _resolve_vnx_home()
 
     project_dir = Path(getattr(args, "project_dir", ".")).resolve()
