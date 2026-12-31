@@ -90,7 +90,7 @@ _STAMPED_WHEN_SET = (
     "permission_posture", "permission_profile", "permission_allow_pattern_count",
     "model_resolved", "cost_ledger_run_ids", "context_manifest",
     "token_usage_normalized", "start_context_tokens",
-    "longest_silence_seconds", "builder_warnings", "attempt",
+    "longest_silence_seconds", "builder_warnings",
 )
 
 
@@ -239,7 +239,6 @@ class ReceiptV2:
     # ADR-112: what the guard of a claude builder measured. None omits both: not measured is never 0.
     longest_silence_seconds: Optional[float] = None
     builder_warnings: Optional[Dict[str, int]] = None
-    attempt: Optional[int] = None  # of the v3 hand-over, for ``event_store.archive_of_line``; None omits it
 
     def __post_init__(self) -> None:
         # Receipt-quality PR-3: the closed-set lint lives in the contract now

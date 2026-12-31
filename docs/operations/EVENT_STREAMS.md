@@ -17,7 +17,7 @@ Every dispatch writes its own live file, on every terminal:
 At the end of the run that file moves into `.vnx-data/events/archive/{terminal}/{dispatch_id}.ndjson`. A move extends the archive the run already has and never replaces it; the live file goes away in the same locked step. No live file means: look in the archive.
 
 - **Shared file.** Only an event whose dispatch id is empty or not one file name goes to `.vnx-data/events/{terminal}.ndjson`. Lines of dispatches that an older version left there move into the archives of those dispatches at the first append or archive step on that terminal. Lines whose archive cannot be written stay.
-- **Second attempt.** At the hand-over of attempt k above 1 the door renames the archive to `{dispatch_id}.attempt-<k-1>.ndjson[.gz]`, with what was left of the live file. The plain name is always the current attempt. When this fails the run starts, and the mark `state/dispatch_end/{project_id}/{dispatch_id}.<k>.previous_attempt_open` holds the reason.
+- **Second attempt.** A second attempt of a dispatch writes behind the first in the same archive; this is to change, so that each attempt has its own file.
 - **Size.** Above 10 MB the lines move to the end of the run's own archive, in order; those of the shared file go to `size-rotation-<ts>.ndjson`. When that keeps failing up to 50 MB the stream is emptied, and its new first line is an event `stream_truncated` with `bytes_lost`.
 
 An archive file can later be compressed in place to `{dispatch_id}.ndjson.gz`. Every reader resolves either form through the helpers in `scripts/lib/event_store.py` (`resolve_archive_file`, `open_archive_text`, `list_archive_files`, `find_archive_file`). When both exist the plain file wins. The `vnx-data-footprint` effectiveness probe measures archive bytes, plain archive bytes past the retention window, salvage bytes and free disk per store.
@@ -55,13 +55,13 @@ Governed-path receipts (written by `emit_dispatch_receipt`) always carry an `eve
 events_path = .vnx-data/events/archive/{terminal}/{dispatch_id}.ndjson
 ```
 
-Once an archive is compressed, the file at that path is `<events_path>.gz`. Receipts are never rewritten: a consumer resolves the line with `event_store.archive_of_line(line)`, which finds the `.gz` and, by the line's `attempt`, the archive of an earlier attempt.
+Once an archive is compressed, the file at that path is `<events_path>.gz`. Receipts are never rewritten: a consumer that finds no file at `events_path` tries `events_path + ".gz"`.
 
 For multi-provider dispatches, the GOVERN step archives the live stream and records its path on the receipt. The receipt → stream linkage is an explicit data pointer, not a filename convention you have to reconstruct from the `dispatch_id`.
 
 The value is `null` for lanes that produce no per-terminal stream (the tmux adapter, claude headless, claude subprocess) or when the archive step was skipped. Historical: the removed tmux-spawn worker lane's worker-authored completion receipts (written by the worker via the completion command) used to omit `events_path` entirely, the key absent rather than null. Today only the terminal-pinned tmux adapter (T0, unless `VNX_ADAPTER_T0=subprocess`) is left in that no-stream category. For receipts without a stream, the receipt itself, the unified report, and the dispatch register carry the trail.
 
-To walk from a receipt to its events: open the file `archive_of_line` gives for the receipt line. To walk the other way, the archive filename already encodes `{terminal}` and `{dispatch_id}`, which match the receipt's `terminal_id` and `dispatch_id`. See `docs/core/11_RECEIPT_FORMAT.md` for the field and ADR-005 for why the linkage is explicit.
+To walk from a receipt to its events: read `events_path` from the receipt line and open that archive file. To walk the other way, the archive filename already encodes `{terminal}` and `{dispatch_id}`, which match the receipt's `terminal_id` and `dispatch_id`. See `docs/core/11_RECEIPT_FORMAT.md` for the field and ADR-005 for why the linkage is explicit.
 
 ## Historical context
 

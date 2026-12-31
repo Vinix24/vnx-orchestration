@@ -11,22 +11,18 @@ from unittest.mock import Mock
 
 import pytest
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "scripts" / sub) for sub in ("lib", "")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
 import decision_executor  # noqa: E402
-import dispatch_start  # noqa: E402
 import dispatch_worktree_isolation as dwi  # noqa: E402
-import event_analyzer  # noqa: E402
 import event_store  # noqa: E402
 import plan_gate_panel  # noqa: E402
 import report_assembler  # noqa: E402
 import report_extraction  # noqa: E402
-import retroactive_backfill  # noqa: E402
 import t0_decision_summarizer  # noqa: E402
 from event_store import EventStore  # noqa: E402
 
 A, B = "20261224-job", "20261224-job-extra"  # one id is a prefix of the other
-PROJECT = "vnx-dev"
 
 
 @pytest.fixture()
@@ -50,8 +46,7 @@ def _read(path):
 
 
 def _numbers(path):
-    """The numbers in *path*, a file or a ledger line."""
-    return [event["data"].get("n") for event in _read(event_store.archive_of_line(path) if isinstance(path, dict) else path)]
+    return [event["data"].get("n") for event in _read(path)]
 
 
 def _old_shared_file(events, *dispatch_ids):
@@ -103,7 +98,6 @@ def test_an_old_shared_file_is_divided_once(store, events):
         _put(EventStore(events_dir=events), A, 9)
         assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [[0, 2], [1, 4]]
         assert _numbers(events / "T1.ndjson") == [3]
-    store.close_attempt(A, 1)
     assert (events / "decisions.ndjson").read_text() == ledger
 
 
@@ -145,69 +139,19 @@ def test_a_waiter_on_a_divided_shared_file_leaves_the_new_one_right(events, monk
     assert {path.name: _numbers(path) for path in waiter.list_archive_ids("T1")} == {f"{A}.ndjson": [0], f"{B}.ndjson": [1]}
 
 
-@pytest.fixture()
-def second_start(tmp_path, monkeypatch):
-    for name, fake in (("lifecycle_enabled", lambda: True), ("process_started_at", lambda pid: "now"),
-                       ("_plan_attempt", lambda **key: 2), ("_append_start_line", lambda *a, **k: None)):
-        monkeypatch.setattr(dispatch_start, name, fake)
-    state = tmp_path / "state"
-
-    def begin():
-        handover = dispatch_start.begin(project_id=PROJECT, dispatch_id=A, role="r", base_sha="b", spec_file=tmp_path / "spec", target_slot="T1", state_dir=state)
-        assert handover.attempt == 2
-        return dispatch_start.previous_attempt_open_path(state, PROJECT, A, 2)
-    return begin
-
-
-def test_a_line_without_a_number_gets_the_oldest_archive(store, events):
-    for name, n in ((f"{A}.attempt-10", 10), (f"{A}.attempt-2", 2), (f"{B}.attempt-1", 1)):
-        _put(store, name, n)
-        store.archive("T1", name)
-    assert event_store.archive_of_line({"events_path": f"{events}/archive/T1/{A}.ndjson"}) == store.resolve_archive("T1", f"{A}.attempt-2")
-
-
-@pytest.mark.parametrize("compressed, number", [(c, n) for c in (False, True) for n in ({"attempt": 1}, {})])  # {}: from before V-12
-def test_attempt_two_leaves_two_files(store, events, second_start, compressed, number):
-    _put(store, A, 1, 2)
-    plain = store.archive("T1", A)
-    first_line = {"events_path": str(plain), **number}
+@pytest.mark.parametrize("terminal", ["T1", "ephemeral"])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_a_second_attempt_writes_behind_the_first(store, events, terminal, compressed):
+    _put(store, A, 1, 2, terminal=terminal)
+    _put(store, B, 7, terminal=terminal)
+    archive = store.archive(terminal, A)
     if compressed:
-        Path(f"{plain}.gz").write_bytes(gzip.compress(plain.read_bytes()))
+        plain, archive = archive, Path(f"{archive}.gz")
+        archive.write_bytes(gzip.compress(plain.read_bytes()))
         plain.unlink()
-    assert _numbers(first_line) == [1, 2]
-    _put(store, A, 3)  # left in the live file
-    _put(store, B, 7)
-    assert not second_start().exists() and _numbers(first_line) == [1, 2, 3]
-    _put(store, A, 4)
-    assert _numbers({"events_path": str(store.archive("T1", A)), "attempt": 2}) == [4] and _numbers(first_line) == [1, 2, 3]
-    assert [_numbers({**first_line, "attempt": n}) for n in (None, True, "1")] == [[1, 2, 3]] * 3  # no number: the oldest
-    assert not any(map(event_store.archive_of_line, ({}, {"attempt": 1}, {**first_line, "events_path": f"{plain}/absent"})))
-    with pytest.raises(FileExistsError):  # the name of a closed attempt is never replaced
-        store.close_attempt(A, 1)
-    assert (first := store.resolve_archive("T1", f"{A}.attempt-1")).name.endswith(".gz") is compressed and _numbers(first) == [1, 2, 3] and store.event_count("T1", B) == 1
-    assert event_store.find_archive_file(events / "archive", A) == plain
-    rows = event_analyzer.analyze_all(events / "archive")  # both attempts count under the one dispatch
-    assert ([row.dispatch_id for row in rows], event_analyzer.get_summary(rows)["total_dispatches"]) == ([A, A], 1)
-
-
-def test_a_failed_rename_leaves_a_mark_and_the_run_starts(store, second_start, monkeypatch):
-    _put(store, A, 1)
-    with monkeypatch.context() as patch:
-        patch.setattr(event_store.os, "rename", lambda *a: (_ for _ in ()).throw(OSError("disk")))
-        mark = second_start()
-    assert "disk" in mark.read_text() and _numbers(store.resolve_archive("T1", A)) == [1]
-    assert not second_start().exists()  # a later hand-over that succeeds takes the mark away
-
-
-def test_backfill_reads_both_attempts_of_a_dispatch(store, events, monkeypatch):
-    for attempt, command in ((1, "git commit"), (2, "git push")):
-        store.append("T1", {"type": "tool_use", "data": {"name": "Bash", "input": {"command": command}}}, dispatch_id=A)
-        store.close_attempt(A, attempt) if attempt == 1 else store.archive("T1", A)
-    monkeypatch.setattr(retroactive_backfill, "ARCHIVE_DIR", events / "archive")
-    index = retroactive_backfill._build_archive_index()
-    assert [path.name for path in index.pop(A)] == [f"{A}.attempt-1.ndjson", f"{A}.ndjson"] and not index
-    summary = retroactive_backfill._parse_archive(*retroactive_backfill._build_archive_index()[A])
-    assert summary.committed and summary.pushed
+    _put(store, A, 3, 4, terminal=terminal)
+    assert store.archive(terminal, A) == archive and _numbers(archive) == [1, 2, 3, 4]
+    assert store.list_archive_ids(terminal) == [archive] and _numbers(events / terminal / f"{B}.ndjson") == [7]
 
 
 def test_a_run_above_the_threshold_has_one_archive_in_order(events):

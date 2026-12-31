@@ -18,12 +18,11 @@ import gzip
 import json
 import logging
 import os
-import re
 import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Set, Union
+from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Union
 
 if TYPE_CHECKING:
     from canonical_event import CanonicalEvent
@@ -68,20 +67,6 @@ def archive_id(path: Union[str, Path]) -> str:
     return Path(name).stem
 
 
-_ATTEMPT_SUFFIX = re.compile(r"\.attempt-(\d+)$")
-
-
-def archive_dispatch_id(path: Union[str, Path]) -> str:
-    """The dispatch of an archive: ``<id>.attempt-<k>`` is an earlier attempt of ``<id>``."""
-    return _ATTEMPT_SUFFIX.sub("", archive_id(path))
-
-
-def archive_attempt(path: Union[str, Path]) -> float:
-    """The attempt in an archive name; the plain name is the current attempt and sorts last."""
-    match = _ATTEMPT_SUFFIX.search(archive_id(path))
-    return int(match.group(1)) if match else float("inf")
-
-
 def is_archive_file(path: Union[str, Path]) -> bool:
     """True for ``*.ndjson`` and ``*.ndjson.gz``."""
     name = Path(path).name
@@ -96,18 +81,6 @@ def resolve_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optio
         if candidate.is_file():
             return candidate
     return None
-
-
-def archive_of_line(line: Mapping[str, Any]) -> Optional[Path]:
-    """The events of a ledger line's own attempt (ADR-119 decision 9), plain or ``.gz``: ``<id>.attempt-<attempt>``
-    beside ``events_path``, or the oldest one for a line without a number; else the file of ``events_path``, else None."""
-    recorded, attempt = line.get("events_path"), line.get("attempt")
-    if not isinstance(recorded, str) or not recorded:
-        return None
-    directory, name = Path(recorded).parent, archive_id(recorded)
-    own = resolve_archive_file(directory, f"{name}.attempt-{attempt}") if type(attempt) is int else min(
-        ((archive_attempt(path), path) for path in list_archive_files(directory) if archive_dispatch_id(path) == name), default=(0, None))[1]
-    return own or resolve_archive_file(directory, name)
 
 
 def open_archive_text(path: Union[str, Path]) -> IO[str]:
@@ -158,16 +131,12 @@ def list_archive_files(directory: Union[str, Path], recursive: bool = False) -> 
 def find_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optional[Path]:
     """Locate the archive of ``dispatch_id`` anywhere under ``directory``.
 
-    Exact id match wins, then the last closed attempt of that id, then a
-    substring match; plain wins over ``.gz``.
+    Exact id match wins over a substring match; plain wins over ``.gz``.
     """
     files = list_archive_files(directory, recursive=True)
     for path in files:
         if archive_id(path) == dispatch_id:
             return path
-    attempts = [(archive_attempt(path), path) for path in files if archive_dispatch_id(path) == dispatch_id]
-    if attempts:
-        return max(attempts)[1]
     for path in files:
         if dispatch_id in archive_id(path):
             return path
@@ -343,25 +312,6 @@ def _write_archive(directory: Path, name: str, mode: int, content: bytes) -> Pat
             dest = existing or directory / f"{name}{ARCHIVE_SUFFIX}"
             _extend_archive(dest, mode, content)
             return dest
-        finally:
-            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
-
-
-def _rename_archive(directory: Path, name: str, new_name: str) -> None:
-    """Give the archive of *name*, plain and ``.gz``, the name *new_name*, under the archive lock.
-
-    Raises when *new_name* is taken (nothing is replaced) or a rename fails.
-    """
-    if resolve_archive_file(directory, name) is None:
-        return
-    with open(directory / ARCHIVE_LOCK_NAME, "ab") as lock_f:
-        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
-        try:
-            if resolve_archive_file(directory, new_name) is not None:
-                raise FileExistsError(f"{directory / new_name} already exists; {name} keeps its name")
-            for suffix in (ARCHIVE_SUFFIX, ARCHIVE_GZ_SUFFIX):
-                if (directory / f"{name}{suffix}").is_file():
-                    os.rename(directory / f"{name}{suffix}", directory / f"{new_name}{suffix}")
         finally:
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
@@ -817,7 +767,7 @@ class EventStore:
         return None if run_id is None else self._archive_run_stream(terminal, run_id, owned_only=False)
 
     def run_lines(self, terminal: str, dispatch_id: str) -> List[str]:
-        """Every stored line of a run's current attempt, in order: its archive, then its live stream.
+        """Every stored line of a run, in order: its archive, then its live stream.
 
         The live stream is read first, so a move into the archive in between
         shows no gap; a line in both counts once. Raises when a file that
@@ -834,20 +784,6 @@ class EventStore:
             stored = f.read().split("\n")
         held = set(stored)
         return stored + [line for line in live if line not in held]
-
-    def close_attempt(self, dispatch_id: str, attempt: int) -> None:
-        """File all that is stored under *dispatch_id* as attempt *attempt* (ADR-119 decision 8).
-
-        For the hand-over of the next attempt, so the plain name is always the
-        current one. What is left of the live stream moves into the archive,
-        which then becomes ``<dispatch_id>.attempt-<attempt>``. Looks on every
-        terminal: the earlier attempt can have run on another. Raises on a failure.
-        """
-        archives = {path.name for path in (self._events_dir / "archive").glob("*") if path.is_dir()}
-        for terminal in sorted(self._terminals() | archives):
-            self._split_shared(terminal)
-            self._archive_run_stream(terminal, dispatch_id, owned_only=False)
-            _rename_archive(self.archive_dir(terminal), dispatch_id, f"{dispatch_id}.attempt-{attempt}")
 
     def _terminals(self) -> Set[str]:
         """Every name with a live stream: a shared file or a directory of runs."""
