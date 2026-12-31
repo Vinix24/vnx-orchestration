@@ -90,7 +90,8 @@ def _view(point: Dict[str, Any], counts: Mapping[str, int], blocks: Mapping[str,
     shown = point["unknown_reden"] if point["unknown_reden"] and (pid in unknown_ids or point["bron"] in bad_sources) else None
     return {"point_id": pid, "bron": point["bron"], "ref": point["ref"], "vraag": point["vraag"],
             "asked_at": point["asked_at"], "age_seconds": seconds, "age": _age(seconds),
-            "presented": counts.get(pid, 0), "kopieerblok": blocks.get(pid, ""), "unknown_reden": shown}
+            "presented": counts.get(pid, 0), "kopieerblok": blocks.get(pid, ""), "unknown_reden": shown,
+            "question_class": point["question_class"], "advice": point["advice"]}
 
 
 def show(project_id: str, *, limit: int = 5, now: Any = None, state_dir: Optional[Path] = None,

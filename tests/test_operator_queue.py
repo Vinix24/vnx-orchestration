@@ -289,3 +289,41 @@ def test_without_an_end_the_lock_is_asked_for_in_the_old_way(tmp_path, monkeypat
     monkeypatch.setattr(oq.fcntl, "flock", lambda fd, how: (asked.append(how), real(fd, how))[1])
     _open(tmp_path)
     assert asked == [fcntl.LOCK_EX, fcntl.LOCK_UN]
+
+
+def test_old_and_bad_class_or_advice_lines_stay_readable_as_null(tmp_path):
+    for number in range(5):
+        _open(tmp_path, ref=f"oi:OI-{number}")
+    path = tmp_path / oq.LEDGER_FILENAME
+    lines = [json.loads(raw) for raw in path.read_text().splitlines()]
+    lines[1].update(question_class="a_newer_class", advice="kept")
+    lines[2].update(question_class="money", advice="x" * 201)
+    lines[3].update(question_class=["money"], advice=7)
+    lines[4].update(question_class="money", advice="x" * 200)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    state = oq.read_state(P, state_dir=tmp_path)
+    assert state["status"] == "ok"
+    got = {p["ref"]: (p.get("question_class", "absent"), p.get("advice", "absent")) for p in state["points"].values()}
+    assert got == {"oi:OI-0": (None, None), "oi:OI-1": (None, "kept"), "oi:OI-2": ("money", None),
+                   "oi:OI-3": (None, None), "oi:OI-4": ("money", "x" * 200)}
+
+
+@pytest.mark.parametrize("extra", [{"question_class": "other"}, {"question_class": None}, {"advice": ""},
+                                   {"advice": "x" * 201}, {"advice": 7}])
+def test_write_refuses_a_bad_class_or_advice(tmp_path, extra):
+    with pytest.raises(oq.QueueRefused):
+        _open(tmp_path, extra=extra)
+    assert _ledger(tmp_path) == ""
+
+
+def test_class_and_advice_are_no_part_of_the_point_id(tmp_path):
+    assert _open(tmp_path, extra={"question_class": "money", "advice": "yes"}) is not None
+    assert _open(tmp_path, extra={"question_class": "notice", "advice": "no"}) is None
+
+
+def test_the_class_list_is_closed_short_and_holds_the_operator_eight():
+    classes = getattr(oq, "QUESTION_CLASSES", frozenset())
+    eight = {"money", "deletion", "permission", "migration", "client_data", "outbound", "rejected_review",
+             "agent_authority"}
+    assert getattr(oq, "OPERATOR_CLASSES", None) == eight and eight < classes and len(classes) <= 15
+    assert not oq.OPERATOR_CLASSES & oq.OTHER_CLASSES

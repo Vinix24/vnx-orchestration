@@ -50,6 +50,12 @@ _LIMITS = {"vraag": 200, "kopieerblok": 10**6, "citaat": 300}  # the free-text f
 # ADR-088 decision 5: the PR-size exception is a ``grant`` on an ``answer`` line; no other field and no other reason.
 GRANT_FIELDS = frozenset({"ceiling", "reason", "head_sha", "base_ref", "lines", "measured_at"})
 GRANT_REASONS = frozenset({"splitting_removes_tests", "one_working_unit", "generated", "mechanical_rename"})
+# ADR-076 amendment 2026-12-31: the class of a question to the operator, recorded to count answers; nothing decides on it.
+OPERATOR_CLASSES = frozenset({"money", "deletion", "permission", "migration", "client_data", "outbound",
+                              "rejected_review", "agent_authority"})  # always for the operator
+OTHER_CLASSES = frozenset({"pr_size", "planning", "setting", "experiment", "proposal", "notice"})
+QUESTION_CLASSES = OPERATOR_CLASSES | OTHER_CLASSES
+ADVICE_LIMIT = 200  # not in _LIMITS: those are enforced on read too
 _HEX40 = frozenset("0123456789abcdef")
 
 
@@ -158,6 +164,24 @@ def _check_pr_opened(line: Mapping[str, Any]) -> None:
         raise ValueError("opened: a pr: point needs a ceiling above 0 and a reason from the closed set")
 
 
+def _class_ok(value: Any) -> bool:
+    return isinstance(value, str) and value in QUESTION_CLASSES
+
+
+def _advice_ok(value: Any) -> bool:
+    return _text(value) and len(value) <= ADVICE_LIMIT
+
+
+def _check_question_fields(line: Mapping[str, Any]) -> None:
+    """On write only: a newer engine may add a class, so on read a bad value is None and the line stays valid."""
+    if line["kind"] != "opened" and ("question_class" in line or "advice" in line):
+        raise ValueError(f"{line['kind']}: question_class and advice are only on an opened line")
+    if "question_class" in line and not _class_ok(line["question_class"]):
+        raise ValueError("opened: question_class is one of: " + ", ".join(sorted(QUESTION_CLASSES)))
+    if "advice" in line and not _advice_ok(line["advice"]):
+        raise ValueError(f"opened: advice is not text of 1 to {ADVICE_LIMIT} characters")
+
+
 def _check_values(project_id: str, kind: str, line: Mapping[str, Any]) -> None:
     texts = [n for n in KINDS[kind] if n not in ("bron", "revisie", "point_ids", "asked_at")]  # kopieerblok may be empty
     if kind == "opened":
@@ -184,7 +208,7 @@ def _check_values(project_id: str, kind: str, line: Mapping[str, Any]) -> None:
 
 def _secret_names(line: Mapping[str, Any]) -> List[str]:
     found: List[str] = []
-    for name in _LIMITS:
+    for name in (*_LIMITS, "advice"):
         value = line.get(name)
         if isinstance(value, str):
             found += [f"{p} in {name}" for p in secret_patterns.find(value) if p in REFUSED_PATTERNS]
@@ -220,7 +244,9 @@ def _fold(lines: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
                 "revisie": line["revisie"], "vraag": line["vraag"], "sluit_bij": line["sluit_bij"],
                 "asked_at": line["asked_at"], "presented": None, "bewijs": None, "unknown_reden": None,
                 "ceiling": line.get("ceiling") if _int(line.get("ceiling"), 1) else None,
-                "reason": line.get("reason") if line.get("reason") in GRANT_REASONS else None})
+                "reason": line.get("reason") if line.get("reason") in GRANT_REASONS else None,
+                "question_class": line.get("question_class") if _class_ok(line.get("question_class")) else None,
+                "advice": line.get("advice") if _advice_ok(line.get("advice")) else None})
             continue
         point = points.get(line.get("point_id"))  # push_reserved has no point_id: None
         if point is None:
@@ -429,6 +455,7 @@ def append_line(project_id: str, kind: str, fields: Mapping[str, Any], *, now: O
         check_line(project_id, line)
         if kind == "opened":
             _check_pr_opened(line)
+        _check_question_fields(line)
     except ValueError as exc:
         raise QueueRefused(str(exc)) from exc
     hits = _secret_names(line)
