@@ -87,7 +87,7 @@ def _command(vendor: str, model: str, project_id: str, folder: str, drop: frozen
         return [*_headless_head(model, None, PROMPT), "--tools", "", *seat_scope_args()[4:]], env, ""
     return closed_review_argv([*codex_argv(model, folder, project_id), "--skip-git-repo-check"], Path(folder), env), env, PROMPT
 
-def _run(argv: list[str], env: dict, folder: str, stdin: str, limit: int) -> Optional[tuple[int, str, str]]:
+def _start_cli(argv: list[str], env: dict, folder: str, stdin: str, limit: int) -> Optional[tuple[int, str, str]]:
     """(exit code, output, error output), or None after the time limit, which ends the whole process group."""
     pipe = subprocess.PIPE
     with subprocess.Popen(argv, cwd=folder, env=env, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True) as proc:
@@ -140,7 +140,7 @@ def _call(vendor: str, model: str, rows: Mapping[str, Access], project_id: str, 
         try:
             argv, env, stdin = _command(vendor, model, project_id, folder, frozenset(r.secret_name for r in rows.values() if r.secret_name))
             limit = config_registry.get_for_project("VNX_PROVIDER_PROBE_TIMEOUT_SECONDS", project_id, state_dir)
-            done = _run(argv, {**env, **({key_env: secret} if secret else {})}, folder, stdin, int(limit))
+            done = _start_cli(argv, {**env, **({key_env: secret} if secret else {})}, folder, stdin, int(limit))
         except (OSError, RuntimeError) as exc:  # RuntimeError: the closed review argv of codex could not be proven
             return Probe("refused", "cli_missing") if isinstance(exc, FileNotFoundError) else Probe("unreadable", "answer_unreadable", type(exc).__name__)
     return Probe("unreadable", "probe_timeout") if done is None else _judge(vendor, model, secret, *done)
@@ -155,8 +155,7 @@ def probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: dat
         return Probe("refused", "not_used")
     found = _call(vendor, model, rows, project_id, state_dir)
     try:
-        append_locked(Path(state_dir) / LEDGER, {
-            "schema": "provider_probe/1", "ts": now.astimezone(timezone.utc).isoformat(), "project_id": project_id,
+        append_locked(Path(state_dir) / LEDGER, {"schema": "provider_probe/1", "ts": now.astimezone(timezone.utc).isoformat(), "project_id": project_id,
             "vendor": vendor, "access": rows[vendor].access, "lane": _LANES[vendor][0],
             "model": secret_patterns.mask(model), "result": found.result, "reason": found.reason})
     except OSError:

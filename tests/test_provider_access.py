@@ -87,8 +87,7 @@ def test_a_refused_route_a_spent_budget_a_missing_cli_and_a_failed_write_never_a
     assert ask(A).reason == "cli_missing"
     (tmp_path / "provider_probes.ndjson").rename(tmp_path / "old").with_name("provider_probes.ndjson").mkdir()
     assert ask(O).result == "unreadable"
-    monkeypatch.setenv("VNX_PAID_LANE_DAILY_BUDGET_USD", "0")
-    monkeypatch.setattr("paid_lane_budget.is_paid_lane", lambda _: True)
+    monkeypatch.setenv("VNX_PAID_LANE_DAILY_BUDGET_USD", "0"), monkeypatch.setattr("paid_lane_budget.is_paid_lane", lambda _: True)
     (tmp_path / "provider_probes.ndjson").rmdir()
     assert ask(O).reason == "credit_empty"
 
