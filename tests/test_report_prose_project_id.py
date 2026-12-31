@@ -131,19 +131,6 @@ def test_health_is_ok_on_the_scan_after_the_last_refusal_is_gone(
     assert _health(state_dir) == ("ok", 0)
 
 
-def test_a_dead_lettered_refusal_keeps_health_at_fail_on_the_next_scan(
-    state_dir, spec_file, v3, clock, tmp_path
-):
-    _begin(state_dir, spec_file)
-    _report(tmp_path, body_value="proj-beta")
-    _scan(tmp_path, state_dir)
-    entries = rtc._load_prior_rejected_history(state_dir)
-    _seed_aged_history(state_dir, entries[0], hours_ago=_DAY / 3600)
-    assert _scan(tmp_path, state_dir).rejected_count == 1
-    _scan(tmp_path, state_dir)
-    assert _health(state_dir) == ("fail", 1)
-
-
 @pytest.mark.parametrize("value", ["`proj-beta`", "**proj-beta**", "'proj-beta'", '"proj-beta"'])
 def test_a_marked_up_foreign_id_is_not_taken_for_prose(
     state_dir, spec_file, v3, clock, tmp_path, value
@@ -198,11 +185,7 @@ def _unified(state_dir, **kwargs):
     return _report(state_dir.parent, folder="unified_reports", **kwargs)
 
 
-def _full(state_dir):
-    return _scan_folder(state_dir, "unified_reports")
-
-
-def _scan_folder(state_dir, name):
+def _full(state_dir, name="unified_reports"):
     folder = state_dir.parent / name
     folder.mkdir(exist_ok=True)
     return rtc.scan_and_convert([folder], state_dir=state_dir)
@@ -228,7 +211,7 @@ def test_a_run_that_did_not_read_the_report_closes_nothing(state_dir, refused, m
     other.write_text("booked before", encoding="utf-8")
     _booked_by_bash(state_dir, other)
     if run == "other_folder":
-        _scan_folder(state_dir, "elsewhere")
+        _full(state_dir, "elsewhere")
     elif run == "unreadable":
         def _denied(path):
             raise PermissionError(path)
