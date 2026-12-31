@@ -1166,6 +1166,7 @@ EXEMPT: Dict[str, str] = {
         "only for its host-keyed check",
     "scripts/lib/provider_spawns/codex_spawn.py": "codex launch (decision 2b)",
     "scripts/lib/providers/provider_lanes/codex.py": "re-export of the codex lane (decision 2b)",
+    "scripts/lib/provider_access.py:_start_cli": "probe of claude or codex, with every ANTHROPIC_* removed (decision 2b)",
     "scripts/lib/classifier_providers/haiku_provider.py": "claude (haiku) launch (decision 2b)",
     "scripts/lib/classifier_providers/codex_provider.py": "codex launch (decision 2b)",
     "scripts/lib/adapters/codex_adapter.py:CodexAdapter.stream_events": "codex launch (decision 2b)",

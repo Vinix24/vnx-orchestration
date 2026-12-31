@@ -51,12 +51,14 @@ gemini_spawn:_start_gemini_subprocess gemini_wrapper:gemini_exec glm_harness_spa
 harness_sandbox_probe:spawn_held kimi_spawn:_start_kimi_subprocess kimi_wrapper:kimi_exec
 litellm_spawn:_start_litellm_subprocess litellm_spawn:spawn_litellm_agentic llm_benchmark:_ollama_api
 llm_benchmark:_ollama_stream llm_decision_router:_call_ollama_adapter ollama_adapter:_drain_http_stream
+provider_access:_start_cli
 ollama_provider:classify scorer:_judge_kimi spawn:_run_ollama_fallback spawn:spawn_local_gemma""".split()
 LISTED = {
     ENVELOPE + "<module>": "the lane table; only LaneRouter reads it, and that is counted as a start",
     LIB + "provider_dispatch.py:_dispatch_local_gemma": LOCAL + "gemma",
     LIB + "claude_gate_lane.py:run_claude_seat": "it scrubs every ANTHROPIC_* variable, so nothing can redirect it: proved below",
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._ollama_lane": LOCAL + "the nightly analysis on ollama",
+    LIB + "provider_access.py:_call": "the probe of a vendor sends its own fixed sentence, and nothing of a project",
     LIB + "headless_dispatch_daemon.py:_find_capable_terminal": "asks an adapter what it can do and starts nothing",
     **{LIB + f"adapters/{key}Adapter.execute": "an adapter that only the headless daemon starts, after its own check"
        for key in ("codex_adapter.py:Codex", "gemini_adapter.py:Gemini", "litellm_adapter.py:LiteLLM")},

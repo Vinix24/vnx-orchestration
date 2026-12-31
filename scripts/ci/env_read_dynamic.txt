@@ -47,3 +47,4 @@ scripts/lib/vnx_paths.sh:<module> shell indirection over a fixed list of path va
 scripts/check_env_isolation.sh:<module> shell indirection over the names in VNX_VARS
 scripts/lib/routing_preflight.sh:vnx_resolve_terminal_provider composed name: VNX_<terminal>_PROVIDER
 scripts/lib/routing_preflight.sh:vnx_resolve_terminal_model composed name: VNX_<terminal>_MODEL
+scripts/lib/provider_access.py:_call the variable whose name the approved row of VNX_PROVIDER_ACCESS holds (ADR-131)

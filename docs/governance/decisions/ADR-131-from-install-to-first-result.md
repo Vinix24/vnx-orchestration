@@ -215,7 +215,7 @@ setup_engine.run(project_dir, *, face: str, answers: Mapping[str, str], retry: s
 |---|---|
 | `setup_steps.ndjson`, `setup_step/1` | `schema`, `seq`, `ts`, `project_id`, `run_id`, `step`, `state`, `attempt` (1 or 2; back to 1 after `vnx setup --retry <step>`), `face` (`terminal`, `skill`, `screen`), `reason` (a code or `null`), `input_sha256`, `result_ref` (an id or `null`) |
 | `setup.lock` | `run_id`, `face`, `since`, `pid` |
-| `provider_probes.ndjson`, `provider_probe/1` | `schema`, `ts`, `project_id`, `vendor`, `access`, `lane`, `model`, `result` (`answered`, `refused`, `unreadable`), `reason` |
+| `provider_probes.ndjson`, `provider_probe/1` | `schema`, `ts`, `project_id`, `vendor`, `access`, `secret_name` (the name, or `null`), `lane`, `model`, `result` (`answered`, `refused`, `unreadable`), `reason` |
 | `manifest.json`, `plan-bundle/1` | `schema`, `project_id`, `read_digest` (or `null`), `sources` (each `name`, `sha256`), `digest`, `gate_text_sha256` |
 | `plan-approval/1` | `content_schema`, `bundle_digest`, `gate_text_sha256`, `read_digest`, `plan_text`, `findings`, `difference`, `single_vendor` |
 | `second-reading/1` | `content_schema`, `subject_kind`, `subject_sha`, `vendor`, `first`, `second` (each reading as one text) |
