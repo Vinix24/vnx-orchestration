@@ -106,7 +106,7 @@ def _seed_start_line(state_dir: Path, spec_file: Path, door_pid: int) -> None:
         role="backend-developer",
     )
     dispatch_start._append_start_line(
-        handover, role=handover.role, base_sha="live-base", spec_file=spec_file,
+        handover, role=handover.role, base_sha="live-base", spec_bytes=spec_file.read_bytes(),
         target_slot="T0", state_dir=state_dir,
     )
 

@@ -134,7 +134,7 @@ def _started(state, project=PROJECT_A, did=DID):
                                        role="backend-developer")
     spec_file = state.parent / "staged-spec.json"
     spec_file.write_text("{}")
-    dispatch_start._append_start_line(handover, role=handover.role, base_sha="abc1234", spec_file=spec_file,
+    dispatch_start._append_start_line(handover, role=handover.role, base_sha="abc1234", spec_bytes=spec_file.read_bytes(),
                                       target_slot=None, state_dir=state)
 
 

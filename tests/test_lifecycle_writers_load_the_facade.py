@@ -64,7 +64,7 @@ if mode == "start":
         door_started_at="Mon Nov  3 10:00:00 2026", started_at="2026-11-03T10:00:00Z",
         role="backend-developer")
     dispatch_start._append_start_line(
-        handover, role="backend-developer", base_sha="a" * 40, spec_file=spec_file,
+        handover, role="backend-developer", base_sha="a" * 40, spec_bytes=open(spec_file, "rb").read(),
         target_slot="T1", state_dir=state_dir)
 else:
     import dispatch_lifecycle

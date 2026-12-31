@@ -58,6 +58,11 @@ REFUSALS_BEFORE_START_LINE = frozenset({
 REFUSALS_BLOCKING_REFIRE = frozenset({
     "start_line_unconfirmed", "start_line_duplicate", "refire_attempt_live", "refire_liveness_unknown",
 })
+# After these a start line of this attempt may be on disk, or another hand-over owns it.
+REFUSALS_KEEPING_THE_STREAM = frozenset({
+    "start_line_unconfirmed", "start_line_duplicate",
+    "receipt_write_failed", "lock_failed", "internal_null_result",  # the append layer, during or after its write
+})
 
 logger = logging.getLogger(__name__)
 
@@ -340,6 +345,33 @@ def _plan_attempt(*, state_dir: Path, project_id: str, dispatch_id: str) -> int:
     return max(row_attempt, int(last["attempt"]) + 1)
 
 
+@contextmanager
+def _attempt_stream(state_dir: Path, dispatch_id: str, attempt: int) -> Iterator[None]:
+    """The stream of *attempt* for the body; a refusal that leaves no start line puts the marker back."""
+    if attempt <= 1:
+        yield
+        return
+    from event_store import EventStore  # noqa: PLC0415
+    store = EventStore(events_dir=state_dir.parent / "events")
+    try:
+        marker, unread = store.attempt_marker(dispatch_id), None
+    except (OSError, UnicodeDecodeError) as exc:  # vnx-silent-except: logged below if it has to go back
+        marker, unread = None, exc
+    try:
+        _start_event_stream(state_dir, dispatch_id, attempt)
+        yield
+    except StartRefused as refusal:
+        if refusal.code not in REFUSALS_KEEPING_THE_STREAM:
+            try:
+                if unread is not None:
+                    raise OSError(f"it could not be read before the move: {unread}")
+                store.restore_attempt_marker(dispatch_id, marker)
+            except OSError as exc:  # vnx-silent-except: the refusal on its way stays the one raised
+                logger.warning("[dispatch_start] the attempt marker of %s could not be put back after "
+                               "the refused attempt %d: %s", dispatch_id, attempt, exc)
+        raise
+
+
 def _start_event_stream(state_dir: Path, dispatch_id: str, attempt: int) -> None:
     """ADR-119 decision 8: attempt k above 1 has a stream of its own name, or it does not start."""
     from event_store import EventStore  # noqa: PLC0415
@@ -422,7 +454,15 @@ def _start_identity(handover: Handover, identity: Optional[Mapping[str, Any]]) -
             **routing_fields(identity)}
 
 
-def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_file: str | Path,
+def _read_spec(spec_file: str | Path) -> bytes:
+    """The staged spec, read once: these bytes go into the start line's hash."""
+    try:
+        return Path(spec_file).read_bytes()
+    except OSError as exc:
+        raise StartRefused("spec_unreadable", f"cannot read the staged spec {spec_file}: {exc}") from exc
+
+
+def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_bytes: bytes,
                        target_slot: Optional[str], state_dir: Path,
                        identity: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Write the v3 start line and return it; a ``duplicate`` verdict means another hand-over owns the key."""
@@ -432,16 +472,11 @@ def _append_start_line(handover: Handover, *, role: str, base_sha: str, spec_fil
     # line in a real process (K-act regression).
     from governance_receipts import append_receipt_payload  # noqa: PLC0415
     slot = (target_slot or "").strip()
-    try:
-        spec_bytes = Path(spec_file).read_bytes()
-        spec_sha = hashlib.sha256(spec_bytes).hexdigest()
-    except OSError as exc:
-        raise StartRefused("spec_unreadable", f"cannot read the staged spec {spec_file}: {exc}") from exc
     receipt = {
         "timestamp": handover.started_at, "event_type": DISPATCH_STARTED_EVENT_TYPE,
         "project_id": handover.project_id, "dispatch_id": handover.dispatch_id,
         "attempt": handover.attempt, "role": role, "base_sha": str(base_sha or "").strip(),
-        "spec_sha256": spec_sha, "lifecycle_mode": handover.lifecycle_mode,
+        "spec_sha256": hashlib.sha256(spec_bytes).hexdigest(), "lifecycle_mode": handover.lifecycle_mode,
         "door_pid": handover.door_pid, "door_started_at": handover.door_started_at,
         "requested_target": f"terminal:{slot}" if slot else f"door:{handover.door_pid}",
         **_requester(), **_start_identity(handover, identity),
@@ -485,13 +520,14 @@ def begin(
         with _handover_lock(state_path, project_id, dispatch_id):
             attempt = _plan_attempt(state_dir=state_path, project_id=project_id,
                                     dispatch_id=dispatch_id)
-            if attempt > 1: _start_event_stream(state_path, dispatch_id, attempt)
-            handover = Handover(project_id=project_id, dispatch_id=dispatch_id, attempt=attempt,
-                                lifecycle_mode=mode, door_pid=door_pid,
-                                door_started_at=door_started, started_at=_now(), role=role)
-            handover = replace(handover, start_line=_append_start_line(
-                handover, role=role, base_sha=base_sha, spec_file=spec_file,
-                target_slot=target_slot, state_dir=state_path, identity=identity))
+            spec_bytes = _read_spec(spec_file)  # refused before the marker moves
+            with _attempt_stream(state_path, dispatch_id, attempt):
+                handover = Handover(project_id=project_id, dispatch_id=dispatch_id, attempt=attempt,
+                                    lifecycle_mode=mode, door_pid=door_pid,
+                                    door_started_at=door_started, started_at=_now(), role=role)
+                handover = replace(handover, start_line=_append_start_line(
+                    handover, role=role, base_sha=base_sha, spec_bytes=spec_bytes,
+                    target_slot=target_slot, state_dir=state_path, identity=identity))
     else:
         state = read_attempt_state(state_path, project_id, dispatch_id)
         if state.status == ATTEMPT_UNREADABLE:
