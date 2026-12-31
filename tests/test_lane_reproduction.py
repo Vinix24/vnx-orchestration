@@ -86,6 +86,7 @@ def test_a_repair_is_dropped_and_the_test_file_arrives(lane, commit):
     lane.nothing_left()
     assert [(p.name, p.read_bytes()) for p in lane.stored.iterdir()] == [(NAME, BYTES)]
     assert result.status == "success" and "other paths dropped: 2" in result.completion_text
+    assert "publication: not published: publication_skipped_report_only" in result.completion_text
 
 
 @pytest.mark.parametrize("work,reason", [

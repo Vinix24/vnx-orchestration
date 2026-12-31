@@ -1159,7 +1159,7 @@ def remove_dispatch_worktree(
     *,
     project_root: Optional[Path] = None,
     terminal_id: str = "",
-    review_only: bool = False, data_dir: Optional[Path] = None,
+    review_only: bool = False, data_dir: Optional[Path] = None, keep: str = "",
 ) -> Optional[str]:
     """Remove the ephemeral dispatch worktree.  Idempotent.
 
@@ -1283,8 +1283,8 @@ def remove_dispatch_worktree(
     # base: a local commit means the worker produced real work, and teardown
     # degrades to normal classification (which preserves it).  Best-effort:
     # any git failure also degrades to normal classification.
-    keep_reason = (_review_only_reset(wt_path, dispatch_id, _claim_base_sha, root, data_dir)
-                   if review_only and _claim_base_sha else "")
+    keep_reason = keep or (_review_only_reset(wt_path, dispatch_id, _claim_base_sha, root, data_dir)
+                           if review_only and _claim_base_sha else "")
 
     from tmux_worktree import WorktreeHandle, classify, reap  # noqa: PLC0415
 

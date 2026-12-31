@@ -15,6 +15,7 @@ from pathlib import Path
 import dispatch_worktree_isolation as isolation
 from atomic_io import atomic_write_text
 from lane_publication import _read_regular
+import publication_outcome
 from nested_repository import IGNORE_NESTED
 from reproduction_ledger import STORE, valid_id
 
@@ -75,6 +76,8 @@ def take_reproduction(lane_exit, *, result, dispatch_id: str, wt_path, repo_root
     note = f"[lane-reproduction] {error or 'stored ' + TEST_FILE}; other paths dropped: {dropped}"
     logger.warning("%s dispatch=%s", note, dispatch_id)
     result = dataclasses.replace(result, completion_text=f"{result.completion_text}\n{note}")
+    skipped = f"not published: {publication_outcome.SKIPPED_REPORT_ONLY}"
+    result = publication_outcome.note(result, _publish.get("data_dir"), dispatch_id, skipped, attempt_started_at)
     return dataclasses.replace(result, returncode=1, status="failure", error=error) if error and worked else result
 
 

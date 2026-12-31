@@ -281,7 +281,9 @@ def enforce(env, outcome=None, git_error=None):
     (lp.PublishOutcome(False, "lane_push_failed", sha="a" * 40), None, "failure"),
 ])
 def test_no_untrusted_push_after_the_lane_publication(env, outcome, state, status):
-    res, enforce_mock, push_mock = enforce(env, outcome)
+    there = (True, git(env["wt"], "rev-parse", "HEAD"), "")  # the patched publish pushes nothing itself
+    with patch("publication_outcome.remote_head", return_value=there):
+        res, enforce_mock, push_mock = enforce(env, outcome)
     assert res.status == status and push_mock.call_count == 0
     if state:
         assert enforce_mock.call_args.kwargs["worktree_state"] == state
@@ -301,3 +303,139 @@ def test_git_timeout_and_os_error_are_a_failed_publication(env, error, reason):
     res, enforce_mock, push_mock = enforce(env, git_error=error)  # the url is captured before the patch
     assert res.status == "failure" and reason in res.error
     assert enforce_mock.call_count == 0 and push_mock.call_count == 0
+
+
+# ── The outcome of a round: on the remote, or failed with its reason ─────────
+
+
+def finish(env, *, work_ref=None, **kwargs):
+    """Run _enforce_push_pr for real (git, ledger, report); only the claim and `gh` are patched."""
+    from dispatch_envelope import _enforce_push_pr
+    from envelope_types import _AdapterResult
+    report = env["tmp"] / "data" / "unified_reports" / f"{DID}.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("# report")
+    done = _AdapterResult(returncode=0, completion_text="done", status="success")
+    with patch("dispatch_worktree_isolation.read_worktree_base_sha", return_value=(env["base"], None)), \
+         patch("lane_publication.ensure_pr", side_effect=ok_pr), patch("gh_pr_ensure.ensure_pr", side_effect=ok_pr):
+        result = _enforce_push_pr(
+            dispatch_id=DID, branch=f"dispatch/{DID}", wt_path=env["wt"], repo_root=env["repo"],
+            receipts_file=env["tmp"] / "r.ndjson", result=done, work_ref=work_ref,
+            data_dir=env["tmp"] / "data", terminal="T1", remote_url=lp.read_remote_url(env["repo"]), **kwargs)
+    ledger = env["tmp"] / "r.ndjson"
+    receipts = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.exists() else []
+    return result, receipts, report.read_text()
+
+
+def events(env):
+    return "".join(p.read_text() for p in (env["tmp"] / "data" / "events").rglob("*.ndjson"))
+
+
+def test_a_normal_round_is_published_and_says_so(env):
+    result, receipts, report = finish(env)
+    head = git(env["wt"], "rev-parse", "HEAD")
+    assert result.status == "success" and remote_sha(env) == head and receipts == []
+    assert f"publication: published {head[:12]}" in report and f"published {head[:12]}" in result.completion_text
+
+
+def test_a_round_without_a_commit_has_nothing_to_publish(env):
+    git(env["wt"], "reset", "-q", "--soft", env["base"])
+    git(env["wt"], "rm", "-q", "--cached", "b.txt")
+    result, receipts, report = finish(env)
+    assert result.status == "success" and receipts == [] and "publication: nothing to publish" in report
+
+
+def test_a_fix_round_with_a_file_left_behind_is_not_a_success(env):
+    """OI-3722: a delivery branch and a changed file; the lane pushed nothing and booked success."""
+    ref = f"dispatch/{DID}"
+    git(env["wt"], "push", "-q", "origin", f"{env['base']}:refs/heads/{ref}")
+    (env["wt"] / "a.txt").write_text("the builder could not undo this")
+    result, receipts, report = finish(env, work_ref=ref)
+    assert result.status == "failure" and result.error.startswith("lane_not_published: ")
+    assert "uncommitted: a.txt" in result.error and remote_sha(env) == env["base"]
+    assert receipts[-1]["failure_reason"] == result.error and receipts[-1]["status"] == "failed"
+    assert "publication: not published: lane_not_published" in report and "lane_not_published" in events(env)
+
+
+def test_a_publication_step_that_breaks_is_not_a_success(env):
+    """OI-3860: the round is not published and the reason stood nowhere."""
+    with patch("tmux_worktree.classify_path", side_effect=RuntimeError("not allowed")):
+        result, receipts, report = finish(env)
+    assert result.status == "failure" and "lane_not_published" in result.error
+    assert "no such branch" in receipts[-1]["failure_reason"] and "not published" in report
+
+
+def test_a_failed_push_keeps_its_reason(env):
+    hook = env["origin"] / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    result, receipts, report = finish(env)
+    assert result.status == "failure" and result.error.startswith("lane_push_failed")
+    assert receipts[-1]["autopr_kind"] == "lane_push_failed" and "not published: lane_push_failed" in report
+    assert "lane_push_failed" in events(env)
+
+
+def test_an_unreadable_remote_after_the_push_is_an_unknown_outcome(env):
+    real = lp._ls_remote
+
+    def gone_after_the_push(*args):
+        return (None, "ls_remote_timeout") if remote_sha(env) else real(*args)
+
+    with patch("lane_publication._ls_remote", side_effect=gone_after_the_push):
+        result, receipts, report = finish(env)
+    assert result.status == "failure" and result.error.startswith("publication_outcome_unknown: ")
+    assert "ls_remote_timeout" in receipts[-1]["failure_reason"]
+    assert "not published: publication_outcome_unknown" in report
+
+
+@pytest.mark.parametrize("error,kept", [("publication_outcome_unknown: x", True), ("lane_push_failed: x", False)])
+def test_the_lane_exit_keeps_the_tree_of_an_unknown_outcome(env, error, kept):
+    from dispatch_envelope import _LaneExit
+    from envelope_types import _AdapterResult
+    failed = _AdapterResult(returncode=1, completion_text="", status="failure", error=error)
+    lane_exit = _LaneExit(None, state_dir=env["tmp"], wt_path=env["wt"], dispatch_id=DID,
+                          project_root=env["repo"], terminal_id="")
+    with patch("dispatch_worktree_isolation.remove_dispatch_worktree") as remove:
+        lane_exit.close(failed)
+    assert ("keep" in remove.call_args.kwargs) is kept
+
+
+def test_a_kept_tree_is_not_removed(env):
+    import dispatch_worktree_isolation as dwi
+    other = "dlv-test0002"
+    tree = dwi.create_dispatch_worktree(other, project_root=env["repo"], base_ref="origin/main")
+    dwi.remove_dispatch_worktree(other, project_root=env["repo"], keep="publication_outcome_unknown")
+    assert tree.is_dir()
+
+
+def test_inputs_that_cannot_be_read_are_judged_as_unproven(env):
+    with patch("tmux_worktree.resolve_effective_branch", side_effect=RuntimeError("unreadable")):
+        result, _receipts, _report = finish(env)
+    assert result.status == "failure" and "lane_not_published" in result.error
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), subprocess.TimeoutExpired("git", 1)])
+def test_a_git_that_fails_is_an_unknown_outcome(env, error):
+    import publication_outcome as po
+    with patch("lane_publication._git", side_effect=error):
+        assert po.judge(env["wt"], env["base"], str(env["origin"]), "main")[1] == po.OUTCOME_UNKNOWN
+    assert po.remote_head(env["wt"], "--upload-pack=x", "main") == (False, "", "remote_url_unresolved")
+
+
+@pytest.mark.parametrize("pushed,kept", [(None, True), (True, True), (False, False)])
+def test_a_failed_push_that_may_have_landed_keeps_the_tree(env, pushed, kept):
+    import publication_outcome as po
+    from envelope_types import _AdapterResult
+    failed = _AdapterResult(returncode=1, completion_text="", status="failure", error="lane_push_failed", pushed=pushed)
+    with patch("publication_outcome.judge", return_value=("not published", po.OUTCOME_UNKNOWN, "x")):
+        done = po.settle(failed, wt_path=env["wt"], base_sha=env["base"], remote_url="u", ref="r", dispatch_id=DID,
+                         receipts_file=env["tmp"] / "r.ndjson")
+    assert done.error.startswith("lane_push_failed") and po.keeps_tree(done) is kept
+
+
+def test_at_most_five_changed_paths_are_named(env):
+    import publication_outcome as po
+    for i in range(7):
+        (env["wt"] / f"f{i}").write_text("x")
+    git(env["wt"], "add", ".")
+    assert po._left_uncommitted(env["wt"]) == "uncommitted: f0, f1, f2, f3, f4 (+2 more)"

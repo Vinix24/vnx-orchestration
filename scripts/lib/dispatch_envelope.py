@@ -44,7 +44,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -302,6 +302,32 @@ def _commit_builder_work(plan, result, captured, wt_path, project_root):
     return dataclasses.replace(result, completion_text=f"{result.completion_text}\n[lane-commit] {note}") if note else result
 
 
+def _settle_publication(enforce):
+    """Every end of *enforce* is held against the remote (``publication_outcome.settle``)."""
+    @wraps(enforce)
+    def settled(**kwargs):
+        result = enforce(**kwargs)
+        import publication_outcome  # noqa: PLC0415
+        from dispatch_worktree_isolation import read_worktree_base_sha  # noqa: PLC0415
+        from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
+        from tmux_worktree import resolve_effective_branch  # noqa: PLC0415
+        dispatch_id, wt_path, repo_root = kwargs["dispatch_id"], kwargs["wt_path"], kwargs["repo_root"]
+        try:
+            base_sha = read_worktree_base_sha(dispatch_id, project_root=repo_root)[0] or _resolve_base_sha(
+                repo_root=repo_root, base_ref=kwargs.get("base_ref", "origin/main"))
+            ref = _normalize_work_ref(kwargs.get("work_ref")) or resolve_effective_branch(
+                wt=wt_path, expected_branch=kwargs["branch"], dispatch_id=dispatch_id)
+        except Exception as exc:  # no base and no branch read: judged as unproven, never as published
+            logger.warning("envelope: publication check inputs unreadable dispatch=%s: %s", dispatch_id, exc)
+            base_sha, ref = None, kwargs["branch"]
+        return publication_outcome.settle(
+            result, wt_path=wt_path, base_sha=base_sha, remote_url=kwargs.get("remote_url"), ref=ref,
+            **{key: kwargs.get(key) for key in ("dispatch_id", "receipts_file", "data_dir", "provider",
+                                                "terminal", "attempt_started_at")})
+    return settled
+
+
+@_settle_publication
 def _enforce_push_pr(
     *,
     dispatch_id: str,
@@ -881,11 +907,13 @@ class _LaneExit:
             if self.cancel_key:
                 settle(self.cancel_key, stopped=bool(getattr(self.result, "cancelled", None)))
             from dispatch_worktree_isolation import remove_dispatch_worktree  # noqa: PLC0415
+            from publication_outcome import OUTCOME_UNKNOWN, keeps_tree  # noqa: PLC0415
             try:
                 if self.disposable:
                     release_commits(self.dispatch_id, self.wt_path, self.project_root)
                 remove_dispatch_worktree(self.dispatch_id, project_root=self.project_root,
-                                         terminal_id=self.terminal_id, **({"review_only": True} if self.disposable else {}))
+                                         terminal_id=self.terminal_id, **({"review_only": True} if self.disposable else {}),
+                                         **({"keep": OUTCOME_UNKNOWN} if keeps_tree(self.result) else {}))
             finally:
                 # K-5 r3: the teardown event is written AFTER _govern archived
                 # the stream (the teardown releases the occupancy flock, so it
