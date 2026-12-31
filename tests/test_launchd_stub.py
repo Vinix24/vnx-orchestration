@@ -5,6 +5,7 @@ Every start runs the real stub with ``/bin/bash`` under a stand-in ``HOME``.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -24,7 +25,7 @@ SEVEN = BETWEEN + ("VNX_LAUNCHER_EXPLAIN", "VNX_ENGINE_MODE", "VNX_ENGINE_PATH")
 FAKE = (
     'echo "tree=$(cd "$(dirname "$0")/../.." && pwd -P)"\n'
     f"for v in {' '.join(BETWEEN)} VNX_LAUNCHER_EXPLAIN; do echo \"$v=${{!v-unset}}\"; done\n"
-    'echo "args=$*"\n'
+    'printf "args="; printf "<%s>" "$@"\n'
 )
 JOB = (
     "import os, pathlib\n"
@@ -96,21 +97,29 @@ def test_the_stub_starts_the_launcher_of_launcher_tree(tree, tmp_path: Path) -> 
     home = _store(tmp_path, tree)
     got = _handed_over(_start(home, PROJECT, SCRIPT, "--flag", "a b"))
     assert got["tree"] == _release(home, "v1")
-    assert got["args"] == f"{PROJECT} {SCRIPT} --flag a b"
+    assert got["args"] == f"<{PROJECT}><{SCRIPT}><--flag><a b>"
     assert (got["VNX_STORE"], got["VNX_VIA_STUB"]) == (str(home / ".vnx-system"), "1")
 
 
 @pytest.mark.parametrize("tree", [
     None, "", "\n", "v1\nv2\n", "v1\n\n", "..\n", ".\n", "/\n", "v1/../v2\n", "v1\r\n",
-    "absent\n", "out\n",
+    "absent\n", "out\n", "./v2\n", "v1..2\n", "bare\n",
 ])
 def test_an_invalid_launcher_tree_is_refused(tree, tmp_path: Path) -> None:
     home = _store(tmp_path, tree, canary=_canary())
     outside = tmp_path / "outside" / "scripts" / "launchd"
     outside.mkdir(parents=True)
     (outside / "vnx_pinned_launcher.sh").write_text(FAKE, encoding="utf-8")
-    os.symlink(tmp_path / "outside", home / ".vnx-system" / "versions" / "out")
+    versions = home / ".vnx-system" / "versions"
+    os.symlink(tmp_path / "outside", versions / "out")
+    shutil.copytree(versions / "v1", versions / "v1..2")  # a good release, but not a good name
+    (versions / "bare").mkdir()
     assert "launcher-tree" in _refused(_start(home))
+
+
+@pytest.mark.parametrize("folder", ["", "home"])
+def test_a_home_that_is_no_absolute_path_is_refused(folder, tmp_path: Path) -> None:
+    assert "HOME is not an absolute path" in _refused(_start(_store(tmp_path), HOME=folder))
 
 
 @pytest.mark.parametrize("kind", ["release", "migration"])
@@ -129,7 +138,7 @@ def test_the_canary_pair_takes_the_candidate_and_a_job_beside_it_does_not(kind, 
     "", *[_canary(**{key: None}) for key in CANARY], *[_canary(**{key: ""}) for key in CANARY],
     _canary(extra="1"), _canary() + "tree=v2\n", _canary() + "\n", _canary() + "junk\n",
     _canary(kind="other"), _canary(tree=" v2"), _canary().replace("tree=", "tree ="),
-    _canary().replace("\n", "\r\n"), "directory", "dead link",
+    _canary().replace("\n", "\r\n"), _canary(staging_id="s\r1"), _canary(project_id=None) + "tree=v2\n", "directory", "dead link",
 ])
 def test_a_malformed_canary_never_stops_a_job(canary, tmp_path: Path) -> None:
     special = canary in ("directory", "dead link")
@@ -176,6 +185,26 @@ def test_a_pin_resolves_in_the_store_and_the_plist_home_does_not_count(tmp_path:
     result = _start(home, VNX_HOME=str(other / "v2"), VNX_ENGINE_MODE="declared", VNX_ENGINE_PATH="/x")
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [_release(home, "v2"), "[]"]
+
+
+@pytest.mark.parametrize("via_stub", [True, False])
+def test_which_store_answers_a_pin(via_stub, tmp_path: Path) -> None:
+    """Behind the stub its own store, also through a linked ``versions``; without it ``VNX_HOME_ROOT``, as before."""
+    home = _store(tmp_path, real=True)
+    _project(tmp_path, home, pin="2")
+    other = pinned_store(tmp_path / "other", ["v2"], script=JOB)
+    versions = home / ".vnx-system" / "versions"
+    versions.rename(tmp_path / "releases")
+    versions.symlink_to(tmp_path / "releases")
+    env = {"VNX_HOME_ROOT": str(other.parent)}
+    if via_stub:
+        result = _start(home, **env)
+    else:
+        env.update(HOME=str(home), PATH=os.environ.get("PATH", ""), VNX_HOME=str(tmp_path / "releases" / "v1"))
+        result = subprocess.run(["/bin/bash", str(LAUNCHD / "vnx_pinned_launcher.sh"), PROJECT, SCRIPT],
+                                capture_output=True, text=True, env=env, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == str(((tmp_path / "releases" if via_stub else other) / "v2").resolve())
 
 
 @pytest.mark.parametrize("via_stub", [True, False])
