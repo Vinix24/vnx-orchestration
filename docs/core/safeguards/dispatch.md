@@ -202,7 +202,7 @@ Mechanisms without a test that names them:
 - `scripts/lib/orphan_sweep.py::_dispatch_known_inflight`, `scripts/lib/orphan_sweep.py::_guarded_reap` and the current-dispatch fence in `scripts/lib/orphan_sweep.py::sweep` (D-92, D-93, D-95).
 - `scripts/lib/claude_sandbox.py::_entries_except` (D-98).
 - `scripts/lib/cost_ledger.py::reserve_run` codes `budget_override_refused` and `budget_project_unknown`, and `scripts/lib/cost_ledger.py::settle_run` codes `budget_no_open_reservation` and `budget_cost_unusable`: proved only through `tests/test_harness_probe_budget.py` (D-111, D-113).
-- `scripts/lib/dispatch_cli.py::_refire_guard_reject`, `scripts/lib/dispatch_cli.py::_lane_reopened_after`, `scripts/lib/dispatch_cli.py::_is_start_refusal`, `scripts/lib/dispatch_cli.py::_only_start_refusal`: covered only through the `test_k4c_*` re-fire cases (D-47, D-50).
+- `scripts/lib/dispatch_cli.py::_refire_guard_reject`, `scripts/lib/dispatch_cli.py::_lane_reopened_after`, `scripts/lib/dispatch_cli.py::_is_start_refusal`, `scripts/lib/dispatch_cli.py::_refused_before_start`: covered by the `test_k4c_*` re-fire cases (D-47, D-50) and `tests/test_oi2754_door_locked_claim_retry.py`.
 - `scripts/lib/paid_lane_budget.py::_receipt_date_utc` and `scripts/lib/provider_switch.py::check_switchable`: no test names them.
 
 Docstrings and messages that claim more than the code does:

@@ -48,6 +48,16 @@ _HANDOVER_LOCK_POLL_SECONDS = 0.05
 ATTEMPT_STORED = "stored"
 ATTEMPT_NO_ROW = "no_row"
 ATTEMPT_UNREADABLE = "unreadable"
+# OI-3829: every StartRefused code is in exactly one set. Only the first lets the same id
+# fire again without --refire; a code in neither set blocks too.
+REFUSALS_BEFORE_START_LINE = frozenset({
+    "consumer_root_unresolved", "base_ref_unresolved", "door_identity_unresolved",
+    "handover_lock_unavailable", "handover_lock_timeout", "start_attempt_unreadable",
+    "ledger_corrupt", "ledger_unreadable", "spec_unreadable",
+})
+REFUSALS_BLOCKING_REFIRE = frozenset({
+    "start_line_unconfirmed", "start_line_duplicate", "refire_attempt_live", "refire_liveness_unknown",
+})
 
 logger = logging.getLogger(__name__)
 

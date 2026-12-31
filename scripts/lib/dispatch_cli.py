@@ -1701,7 +1701,13 @@ def _persist_dispatch_row(
     retries the whole register-and-claim unit from scratch, at most
     ``_CLAIM_LOCK_ATTEMPTS`` times with ``_CLAIM_LOCK_BACKOFF`` sleeps; the one
     ``door_bookkeeping_failed`` fact after the last failure names the attempt count.
+
+    A row left by a refused start gets the door's own recovery reason (OI-3829, OI-1814).
     """
+    if not (refire_reason or "").strip():
+        code = _refused_before_start(spec.dispatch_id, state_dir=state_dir, project_id=spec.project_id)
+        if code is not None:
+            refire_reason = f"earlier start refused before the start line: {code}"
     for attempt in range(1, _CLAIM_LOCK_ATTEMPTS + 1):
         try:
             return _persist_dispatch_row_once(
@@ -4146,66 +4152,59 @@ def _runtime_end_state(dispatch_id: str, *, state_dir: Path) -> Optional[str]:
     return state if state in _REFIRE_RUNTIME_END_STATES else None
 
 
-def _has_start_refusal_receipt(dispatch_id: str, *, state_dir: Path) -> bool:
-    """True when the receipt ledger carries a refused-start receipt for dispatch_id."""
-    path = state_dir / _RECEIPTS_FILENAME_REFIRE
-    target = f'"dispatch_id":"{dispatch_id}"'
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if target not in line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if rec.get("dispatch_id") == dispatch_id and _is_start_refusal(rec):
-                    return True
-    except OSError:
-        return False
-    return False
-
-
-def _attempt_started(dispatch_id: str, *, state_dir: Path) -> bool:
-    """True when a claim was booked for dispatch_id; True too when that cannot be read (fail closed)."""
+def _refused_before_start(dispatch_id: str, *, state_dir: Path, project_id: Optional[str]) -> Optional[str]:
+    """OI-3829: the code of the latest refused start when the ledger and the store prove that no
+    earlier fire of this id got past the start line, else None. Anything unreadable is None."""
     import sqlite3 as _sqlite3
+    from ndjson_io import NdjsonCorruptionError, read_ndjson_strict
+
+    allowed = dispatch_start.REFUSALS_BEFORE_START_LINE
+    db_path = _tracks_db_path(state_dir)
+    if not project_id or not db_path.is_file():
+        return None
     try:
-        conn = _sqlite3.connect(str(_tracks_db_path(state_dir)), timeout=10.0)
+        if dispatch_start._lifecycle_lines(state_dir, project_id, dispatch_id)[0]:
+            return None
+        records = read_ndjson_strict(state_dir / _RECEIPTS_FILENAME_REFIRE, lambda raw: dispatch_id in raw)
+        codes = []
+        for rec in records:
+            if not isinstance(rec, dict) or rec.get("dispatch_id") != dispatch_id or not _is_start_refusal(rec):
+                continue
+            # The door's refusal receipt carries no project_id; this ledger is the project's own store.
+            if rec.get("project_id") in (None, project_id):
+                codes.append(str(rec["failure_reason"]).partition(":")[2].partition(":")[0].strip())
+        if not codes or not set(codes) <= allowed:
+            return None
+        key = (dispatch_id, project_id)
+        conn = _sqlite3.connect(str(db_path), timeout=10.0)
         try:
-            counted = conn.execute(
-                "SELECT COALESCE(MAX(attempt_count), 0) FROM dispatches WHERE dispatch_id = ?",
-                (dispatch_id,),
-            ).fetchone()[0]
-            rows = conn.execute(
-                "SELECT COUNT(*) FROM dispatch_attempts WHERE dispatch_id = ?", (dispatch_id,),
-            ).fetchone()[0]
+            row = conn.execute("SELECT state, attempt_count FROM dispatches "
+                               "WHERE dispatch_id = ? AND project_id = ?", key).fetchone()
+            attempts = conn.execute("SELECT state, failure_reason FROM dispatch_attempts "
+                                    "WHERE dispatch_id = ? AND project_id = ?", key).fetchall()
         finally:
             conn.close()
-        return counted > 0 or rows > 0
-    except (_sqlite3.Error, TypeError):
-        return True
-
-
-def _only_start_refusal(dispatch_id: str, *, state_dir: Path) -> bool:
-    """True when the only evidence of a fire is a refused start: no run receipt, a
-    start-refusal receipt, and no attempt booked (OI-2754). Anything unreadable is False."""
-    return (
-        _find_terminal_receipt_status(dispatch_id, state_dir=state_dir) is None
-        and _has_start_refusal_receipt(dispatch_id, state_dir=state_dir)
-        and not _attempt_started(dispatch_id, state_dir=state_dir)
-    )
+    except (dispatch_start.StartRefused, NdjsonCorruptionError, OSError, _sqlite3.Error):
+        return None  # vnx-silent-except: unreadable is no proof; the guard stays blocking
+    state, counted = row if row is not None else (None, 0)
+    if state not in (None, "failed_delivery") or counted != len(attempts):
+        return None
+    if any(status != "failed" or reason not in allowed for status, reason in attempts):
+        return None
+    return codes[-1]
 
 
 def _refire_guard_verdict(
     dispatch_id: str, *, state_dir: Path, refire_reason: Optional[str],
+    project_id: Optional[str] = None,
 ) -> Optional[str]:
     """Return a block reason when dispatch_id already carries prior evidence
     and no explicit --refire reason was supplied. None means clear to fire.
 
     Evidence, checked in order (cheapest/most-conclusive first): a terminal
-    receipt, a route decision, a runtime end-state. Any one hit blocks, except a
-    route decision whose only terminal evidence is a refused start with no attempt
-    booked (OI-2754): that start never ran, so a plain refire may go.
+    receipt, a route decision, a runtime end-state. Any one hit blocks, except that a
+    route decision or end state does not when ``_refused_before_start`` proves that no
+    earlier fire got past the start line (OI-3829).
     """
     if refire_reason and refire_reason.strip():
         return None
@@ -4217,15 +4216,15 @@ def _refire_guard_verdict(
             f"(status={receipt_status!r})"
         )
 
-    if (_route_decision_exists(dispatch_id, state_dir=state_dir)
-            and not _only_start_refusal(dispatch_id, state_dir=state_dir)):
+    never_ran = _refused_before_start(dispatch_id, state_dir=state_dir, project_id=project_id)
+    if never_ran is None and _route_decision_exists(dispatch_id, state_dir=state_dir):
         return (
             f"dispatch_id={dispatch_id!r} already carries a route decision "
             f"(the door already fired it for real at least once)"
         )
 
     end_state = _runtime_end_state(dispatch_id, state_dir=state_dir)
-    if end_state is not None:
+    if end_state is not None and never_ran is None:
         return (
             f"dispatch_id={dispatch_id!r} already reached runtime end-state "
             f"{end_state!r} (runtime-queue cutover: {_RUNTIME_QUEUE_CUTOVER})"
@@ -4728,6 +4727,7 @@ def _refire_guard_reject(
     """
     refire_block = _refire_guard_verdict(
         spec.dispatch_id, state_dir=state_dir, refire_reason=refire_reason,
+        project_id=spec.project_id,
     )
     if refire_block:
         return Reject(
@@ -4735,6 +4735,11 @@ def _refire_guard_reject(
             f"{refire_block}; pass --refire REASON to override",
         )
     _warn_refire(refire_reason, spec.dispatch_id)
+    if not (refire_reason or "").strip():
+        code = _refused_before_start(spec.dispatch_id, state_dir=state_dir, project_id=spec.project_id)
+        if code is not None:
+            print(f"[dispatch_cli] earlier start of {spec.dispatch_id} was refused ({code}); firing again",
+                  file=sys.stderr)
     return None
 
 
