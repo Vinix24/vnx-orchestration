@@ -19,7 +19,7 @@ VNX once ran workers in tmux panes. A markdown dispatcher scanned `dispatches/pe
 - `scripts/commands/start.sh`: `vnx start` opens the tmux session with the T0 pane only.
 - `scripts/commands/stop.sh`: `vnx stop` ends that session and the processes `vnx start` started.
 - The T0 rotation (`scripts/t0_rotate_spawn.sh`): it hands the T0 over to a new tmux window.
-- `scripts/queue_auto_accept.sh`: started by hand only; its register row is parked.
+- The count of `dispatches/queue/` in `scripts/generate_valid_dashboard.sh` and `scripts/generate_t0_brief.sh`: nothing writes to or reads work from that folder any more (the queue watcher script and its register row are removed), so a file dropped there by hand stays visible.
 - `scripts/lib/tmux_session_profile.py`: `start.sh` saves the session profile with it and `vnx recover` reads it (`scripts/lib/vnx_recovery_phases.py`).
 
 ## Pull requests and proof
