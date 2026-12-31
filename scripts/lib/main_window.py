@@ -287,16 +287,25 @@ def _receipt_only_entry(
     )
 
 
+def _names_other_branch(receipt: Dict[str, Any], branch: str) -> bool:
+    """True only when the receipt positively names another base branch than ``branch``.
+    A missing, empty or non-text base is not known, and not known is not elsewhere."""
+    seats = receipt.get("review_seats")
+    base = seats.get("base_branch") if isinstance(seats, dict) else None
+    return isinstance(base, str) and base != "" and base != branch
+
+
 def _receipt_only_entries(
     commits: List[str], receipt_by_sha: Dict[str, Dict[str, Any]], base_time: Any,
-    *, now: datetime, max_age_min: int,
+    *, now: datetime, max_age_min: int, branch: str,
 ) -> Tuple[Optional[Tuple[WindowEntry, ...]], Optional[str]]:
     """``(entries, failure)``: merges known only from their ``pr_merged`` receipt,
-    newer than the base, oldest receipt first. Without such a merge nothing is
+    newer than the base and not into another branch, oldest receipt first. Without such a merge nothing is
     asked of the base time; with one and no readable base time the window cannot
     place the receipt, so ``failure`` names it."""
     known = set(commits)
-    only = [r for sha, r in receipt_by_sha.items() if sha not in known]
+    only = [r for sha, r in receipt_by_sha.items()
+            if sha not in known and not _names_other_branch(r, branch)]
     if not only:
         return (), None
     base_moment = _parse_time(base_time)
@@ -325,6 +334,7 @@ def compute_window(
     now: datetime,
     max_age_min: int = DEFAULT_RUN_MAX_AGE_MIN,
     commit_times: Optional[Dict[str, str]] = None,
+    branch: str = DEFAULT_MAIN_BRANCH,
 ) -> MainWindow:
     """Commits (newest first) + VNX CI push runs + pr_merged receipts -> window.
 
@@ -354,7 +364,7 @@ def compute_window(
         for sha in reversed(commits[:base_idx])
     )
     extra, failure = _receipt_only_entries(
-        commits, receipt_by_sha, times.get(base_sha), now=now, max_age_min=max_age_min)
+        commits, receipt_by_sha, times.get(base_sha), now=now, max_age_min=max_age_min, branch=branch)
     if extra is None:
         return _unmeasurable(failure or UNMEASURABLE_REASON_BASE_TIME_UNKNOWN, len(commits))
     entries = entries + extra
@@ -457,8 +467,9 @@ def _read_runs(
 def _read_merge_receipts(state_dir: Optional[Path]) -> List[Dict[str, Any]]:
     """pr_merged receipts with a merge_sha from the last RECEIPT_TAIL_LINES
     lines. A receipt whose SHA GitHub does not list yet still counts as a merge
-    (the read-after-write gap). Unreadable or missing: an empty list (mappings
-    become no_receipt)."""
+    (the read-after-write gap), except one whose ``review_seats.base_branch``
+    names another branch than the window's: ``compute_window`` leaves it out.
+    Unreadable or missing: an empty list (mappings become no_receipt)."""
     if state_dir is None:
         return []
     path = Path(state_dir) / "t0_receipts.ndjson"
@@ -502,7 +513,7 @@ def read_window(
     return compute_window(
         commits, runs, _read_merge_receipts(state_dir),
         profile_of=make_profile_reader(run, root, gh_bin),
-        now=now or datetime.now(timezone.utc), max_age_min=max_age_min, commit_times=times,
+        now=now or datetime.now(timezone.utc), max_age_min=max_age_min, commit_times=times, branch=branch,
     )
 
 

@@ -427,3 +427,72 @@ def test_adapter_counts_a_merge_github_does_not_list_yet(tmp_path):
                             runner=FakeRunner(commits=commits, runs=runs), now=NOW)
     assert window.verdict == mw.VERDICT_RUNNING
     assert M9 in _by_sha(window)
+
+
+# ── a merge into another branch is no part of the window (OI-3496) ────────────
+
+_EARLY = {BASE: "2026-11-13T07:00:00Z", M1: "2026-11-13T07:01:00Z"}
+_STALE = "2026-11-13T07:20:00Z"  # 50 min before NOW, after the base
+
+
+def _based(base, sha=M9, stamp=_STALE):
+    return _late_receipt(sha=sha, timestamp=stamp, review_seats={"base_branch": base})
+
+
+def test_a_stale_merge_into_a_release_branch_leaves_the_window_green():
+    window = _cwo([_based("release/1.16")], commit_times=_EARLY)
+    assert window.verdict == mw.VERDICT_GREEN
+    assert [e.sha for e in window.entries] == [M1]
+    assert mw.admit(window, max_unverified=1).verdict == mw.GO
+
+
+def test_a_stale_merge_into_main_is_still_receipt_only_stale():
+    window = _cwo([_based("main")], commit_times=_EARLY)
+    assert mw.admit(window, max_unverified=3).reason == f"receipt_only_stale: {M9}"
+
+
+def test_a_young_merge_into_a_release_branch_does_not_count_as_running():
+    window = _cwo([_based("release/1.16", stamp=FRESH)], commit_times=_TIMES)
+    assert mw.admit(window, max_unverified=1).verdict == mw.GO
+    assert M9 not in _by_sha(window)
+
+
+@pytest.mark.parametrize("extra", [
+    {}, {"review_seats": None}, {"review_seats": "release/1.16"}, {"review_seats": ["release/1.16"]},
+    {"review_seats": {}}, {"review_seats": {"base_branch": None}}, {"review_seats": {"base_branch": ""}},
+    {"review_seats": {"base_branch": 116}},
+])
+@pytest.mark.parametrize("stamp,state,reason", [
+    (_STALE, mw.RUN_NOGO, mw.NOGO_REASON_RECEIPT_ONLY_STALE), (FRESH, mw.RUN_RUNNING, None),
+])
+def test_an_unknown_base_counts_as_before(extra, stamp, state, reason):
+    entry = _by_sha(_cwo([_late_receipt(timestamp=stamp, **extra)], commit_times=_EARLY))[M9]
+    assert (entry.state, entry.reason) == (state, reason)
+
+
+def test_only_the_stale_merge_into_main_is_named():
+    window = _cwo([_based("release/1.16", sha="8" * 40), _based("main")], commit_times=_EARLY)
+    assert [e.sha for e in window.entries] == [M1, M9]
+    assert mw.admit(window, max_unverified=3).reason == f"receipt_only_stale: {M9}"
+
+
+def test_a_listed_commit_keeps_its_entry_whatever_base_its_receipt_names():
+    entry = _by_sha(_cwo([_based("release/1.16", sha=M1)], commit_times=_EARLY))[M1]
+    assert (entry.pr_number, entry.dispatch_id, entry.mapping) == (109, "d-nine", mw.MAPPING_RECEIPT)
+
+
+@pytest.mark.parametrize("base,listed", [("main", False), ("release/1.16", True)])
+def test_a_window_of_another_branch_compares_with_that_branch(tmp_path, base, listed):
+    _write_receipts(tmp_path / "state", [_based(base)])
+    runner = FakeRunner(commits=_proc(f"{BASE}\t{_EARLY[BASE]}\n"), runs=_proc(json.dumps(_RUNS_TWO)))
+    window = mw.read_window(tmp_path, state_dir=tmp_path / "state", runner=runner,
+                            branch="release/1.16", now=NOW)
+    assert (M9 in _by_sha(window)) is listed
+
+
+def test_adapter_leaves_out_a_release_merge_without_an_extra_call(tmp_path):
+    _write_receipts(tmp_path / "state", [_based("release/1.16")])
+    runner = FakeRunner(commits=_proc(f"{BASE}\t{_EARLY[BASE]}\n"), runs=_proc(json.dumps(_RUNS_TWO)))
+    window = mw.read_window(tmp_path, state_dir=tmp_path / "state", runner=runner, now=NOW)
+    assert (window.verdict, window.entries) == (mw.VERDICT_GREEN, ())
+    assert len(runner.calls) == 3  # commits, runs, one profile lookup: the receipt asks nothing

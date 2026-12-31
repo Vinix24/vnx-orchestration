@@ -1,0 +1,1 @@
+- A merge into another branch, such as a release branch, no longer counts in the main window while GitHub does not list it there (OI-3496).
