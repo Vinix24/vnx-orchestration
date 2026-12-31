@@ -9,7 +9,6 @@
 #   bash scripts/ci/pip_install_smoke.sh           # build wheel first
 #   bash scripts/ci/pip_install_smoke.sh WHEEL.whl # skip build
 #
-# Build from a checkout without changed tracked files: else step 6 fails (no commit in the wheel).
 # Exit 0 = all checks passed. Exit 1 = one or more failed.
 set -euo pipefail
 
@@ -30,7 +29,6 @@ VENV_DIR="$WORK_DIR/venv"
 WHEEL_DIR="$WORK_DIR/wheel"
 RUN_DIR="$WORK_DIR/project"
 mkdir -p "$WHEEL_DIR" "$RUN_DIR"
-# The state refresh a dispatch leaves behind can still write here; that never turns the result.
 trap 'rm -rf "$WORK_DIR" 2>/dev/null || { sleep 5; rm -rf "$WORK_DIR"; } || true' EXIT
 
 _sep
@@ -178,8 +176,8 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 git init -q -b main . && git add -A
 git -c user.name=smoke -c user.email=smoke@example.com commit -q -m "initial scaffold"
-git init -q --bare "$WORK_DIR/origin.git" && git remote add origin "$WORK_DIR/origin.git"
-git push -q -u origin main
+git clone -q --bare . "$WORK_DIR/origin.git"
+git remote add origin "$WORK_DIR/origin.git" && git fetch -q origin
 # env -i: only what a new user has. The dispatch may fail (no GitHub); the worker must start.
 DISPATCH_OUT="$(env -i HOME="$HOME" PATH="$STUB_DIR:$VENV_DIR/bin:$PATH" TMPDIR="$WORK_DIR" \
     "$VNX" dispatch-agent --agent research-analyst --instruction "Name three points." 2>&1)" || true

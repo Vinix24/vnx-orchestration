@@ -64,7 +64,6 @@ root if no wheel path is supplied:
 ```bash
 # Profile D (CI): wheel hygiene (no __pycache__/.pyc), pip-install-mode
 # path resolution (catches hardcoded Path(__file__).parents[N] regressions)
-# and a first dispatch that starts a stand-in for claude
 bash scripts/ci/pip_install_smoke.sh
 
 # Fresh-venv functional smoke: vnx --version, vnx doctor, VNX_HOME

@@ -131,7 +131,7 @@ def test_ag2a1_default_is_package_data():
 @pytest.mark.parametrize(("relative", "included", "excluded"), [
     ("scripts/lib/defaults/vnx_workers.default.yaml", True, False),
     ("scripts/maintenance/export_toolkit_plugin.sh", True, True),
-    ("scripts/lib/schema_prep.py", True, True),
+    ("scripts/lib/schema_prep.py", True, False),
     ("README.md", False, False),
 ])
 def test_ag2a1_package_data_pattern_membership(relative, included, excluded):
@@ -155,8 +155,6 @@ def test_ag2a1_package_data_pattern_membership(relative, included, excluded):
     ("**/__pycache__/**", "__pycache__/worker_registry.pyc", True),
     ("**/__pycache__/**", "scripts/lib/__pycache__/worker_registry.pyc", True),
     ("**/__pycache__/**", "scripts/lib/worker_registry.py", False),
-    ("scripts/*_prep*", "scripts/schema_prep.py", True),
-    ("scripts/*_prep*", "scripts/lib/schema_prep.py", False),
     (".vnx-data/**", ".vnx-data/worktrees/dispatch/scripts/lib/worker_registry.py", True),
     ("scripts/maintenance/export_toolkit_plugin.sh", "scripts/maintenance/export_toolkit_plugin.sh.bak", False),
 ])
@@ -179,7 +177,7 @@ def test_ag2a1_exclusion_matches_setuptools(relative, excluded):
 
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]
     pattern = "scripts/*_prep*"
-    assert pattern in config["exclude-package-data"]["vnx_orchestration"]
+    assert pattern not in config["exclude-package-data"]["vnx_orchestration"]  # its star crosses folders: O1a
     command = build_py(Distribution())
     command.exclude_package_data = {"vnx_orchestration": [pattern]}
     files = [str(ROOT / relative)]
