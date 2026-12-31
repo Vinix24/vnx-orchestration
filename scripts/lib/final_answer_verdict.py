@@ -11,7 +11,7 @@ lost: it is the ``result`` event of the run's archived event stream,
 the verdict block.
 
 Each run writes its own live stream, ``events/plan-gate/<dispatch_id>.ndjson``
-(``event_store.PER_RUN_TERMINALS``, OI-2115), and its teardown moves that
+(ADR-119 decision 8, OI-2115), and its teardown moves that
 stream into the same archive path as before. Seats that run at the same time
 therefore each keep their own final answer, and an archive written before that
 change is read exactly as one written after it.

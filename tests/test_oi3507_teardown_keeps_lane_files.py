@@ -51,7 +51,7 @@ class _Tree:
         assert result == "dirty" and self.wt.exists() and self.claim.exists()
         warns = [r.getMessage() for r in caplog.records if "OI-3507" in r.getMessage()]
         assert len(warns) == 1 and ID in warns[0] and str(self.wt) in warns[0] and reason in warns[0]
-        events = [json.loads(x) for x in (self.data / "events" / "T1.ndjson").read_text().splitlines()]
+        events = [json.loads(x) for x in (self.data / "events" / "T1" / f"{ID}.ndjson").read_text().splitlines()]
         assert [reason in e["data"]["preserved_reason"] for e in events] == [True, True]
 
 

@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "scripts" / "lib"))
 
 from t0_decision_summarizer import (
     DEFAULT_DECISION_LOG,
-    DEFAULT_EVENTS_FILE,
     _ROTATION_BYTES,
     _build_fallback,
     _parse_haiku_output,

@@ -41,45 +41,37 @@ def test_teardown_event_after_final_archive_is_added_not_replacing(store):
     lines = _archive_lines(store)
     assert len(lines) == 51
     assert json.loads(lines[-1])["type"] == "provider_teardown_worktree"
-    assert store._terminal_path("T1").read_text() == ""
+    assert not store.live_path("T1", DISPATCH).exists()
 
 
 def test_locked_mover_finishing_before_the_copy_keeps_the_archive(store, monkeypatch):
     for i in range(21):
         store.append("T1", {"type": "text", "data": {"n": i}}, dispatch_id=DISPATCH)
-    live = store._terminal_path("T1")
+    live = store.live_path("T1", DISPATCH)
     dest = store.archive_dir("T1") / f"{DISPATCH}.ndjson"
 
     mover_done = threading.Event()
     copy_started = threading.Event()
     real_replace = es._replace_from_scratch
-    real_copy2 = es.shutil.copy2
 
     def mover_replace(*args, **kwargs):
         real_replace(*args, **kwargs)
-        # Let a copier that is not held off by the lock run its size check first.
-        copy_started.wait(timeout=0.5)
-
-    def copier_copy2(src, dst, *args, **kwargs):
-        # Only a copier that does not take the lock gets here: it has done its
-        # size check and now waits until the mover has truncated the live file.
         copy_started.set()
-        mover_done.wait(timeout=5)
-        return real_copy2(src, dst, *args, **kwargs)
+        mover_done.wait(timeout=0.5)  # the second mover meets the lock here
 
     monkeypatch.setattr(es, "_replace_from_scratch", mover_replace)
-    monkeypatch.setattr(es.shutil, "copy2", copier_copy2)
 
     def mover():
         try:
             EventStore._move_to_archive(
-                live, dest, DISPATCH, owned_only=False, remove_live=False
+                live, dest, DISPATCH, owned_only=False
             )
         finally:
             mover_done.set()
 
     thread = threading.Thread(target=mover)
     thread.start()
+    assert copy_started.wait(timeout=10)
     store.clear("T1", archive_dispatch_id=DISPATCH)
     thread.join(timeout=10)
 

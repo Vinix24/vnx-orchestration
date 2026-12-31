@@ -264,7 +264,7 @@ class TestStreamingWithFakeSubprocess:
             "total_deadline": 30.0,
         }
         list(adapter.stream_events("test prompt", ctx))
-        count = event_store.event_count(terminal_id)
+        count = event_store.event_count(terminal_id, dispatch_id)
         assert count > 0, (
             f"EventStore must contain events after streaming run, got count={count}"
         )

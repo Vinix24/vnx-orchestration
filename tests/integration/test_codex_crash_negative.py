@@ -146,7 +146,7 @@ class TestCodexCrashNegative:
         killer.join(timeout=2)
 
         # EventStore should contain events written before the kill
-        count = event_store.event_count(terminal_id)
+        count = event_store.event_count(terminal_id, dispatch_id)
         assert count > 0, "EventStore must contain events written before kill -9"
 
     def test_nonzero_exit_without_complete_emits_error(self, event_store: EventStore):
@@ -217,7 +217,7 @@ class TestCodexCrashNegative:
                                    chunk_timeout=5.0, total_deadline=10.0))
 
         # EventStore file must be valid NDJSON (all lines parseable)
-        event_file = event_store._terminal_path(terminal_id)
+        event_file = event_store.live_path(terminal_id, dispatch_id)
         if event_file.exists():
             for line in event_file.read_text().splitlines():
                 if line.strip():

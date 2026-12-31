@@ -63,7 +63,7 @@ def _build_args(**overrides) -> argparse.Namespace:
 
 def _seed_live_events(events_dir: Path, terminal_id: str, dispatch_id: str, n: int = 3) -> None:
     """Write n synthetic events to the live NDJSON so clear() has content to archive."""
-    live = events_dir / f"{terminal_id}.ndjson"
+    live = events_dir / terminal_id / f"{dispatch_id}.ndjson"
     live.parent.mkdir(parents=True, exist_ok=True)
     with open(live, "w") as f:
         for i in range(n):
@@ -134,7 +134,7 @@ class TestCodexEventRotation:
             rc = provider_dispatch._dispatch_codex(args)
 
         assert rc == 0
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0, "live file must be empty after dispatch"
         archive = tmp_events / "archive" / terminal_id / f"{dispatch_id}.ndjson"
         assert archive.exists() and archive.stat().st_size > 0, "archive must have content"
@@ -161,7 +161,7 @@ class TestCodexEventRotation:
             rc = provider_dispatch._dispatch_codex(args)
 
         assert rc == 1
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0
 
 
@@ -193,7 +193,7 @@ class TestGeminiEventRotation:
             rc = provider_dispatch._dispatch_gemini(args)
 
         assert rc == 0
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0
         archive = tmp_events / "archive" / terminal_id / f"{dispatch_id}.ndjson"
         assert archive.exists() and archive.stat().st_size > 0
@@ -220,7 +220,7 @@ class TestGeminiEventRotation:
             rc = provider_dispatch._dispatch_gemini(args)
 
         assert rc == 1
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0
 
 
@@ -252,7 +252,7 @@ class TestKimiEventRotation:
             rc = provider_dispatch._dispatch_kimi(args)
 
         assert rc == 0
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0
         archive = tmp_events / "archive" / terminal_id / f"{dispatch_id}.ndjson"
         assert archive.exists() and archive.stat().st_size > 0
@@ -279,7 +279,7 @@ class TestKimiEventRotation:
             rc = provider_dispatch._dispatch_kimi(args)
 
         assert rc == 1
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0
 
 
@@ -322,7 +322,7 @@ class TestLitellmEventRotation:
             rc = provider_dispatch._dispatch_litellm(args)
 
         assert rc == 0
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0
         archive = tmp_events / "archive" / terminal_id / f"{dispatch_id}.ndjson"
         assert archive.exists() and archive.stat().st_size > 0
@@ -346,5 +346,5 @@ class TestLitellmEventRotation:
             rc = provider_dispatch._dispatch_litellm(args)
 
         assert rc == 1
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0

@@ -65,7 +65,7 @@ class TestDispatchBoundaryRotation:
         # Dispatch A writes a full event stream. Its end-teardown never runs —
         # exactly the door's provider-lane envelope path.
         _append(store, terminal, dispatch_a, n=50)
-        live = tmp_path / "events" / f"{terminal}.ndjson"
+        live = store.live_path(terminal, dispatch_a)
         before = live.stat().st_size
         assert before > 0
 
@@ -76,7 +76,8 @@ class TestDispatchBoundaryRotation:
             "dispatch_id": dispatch_b,
         }, dispatch_id=dispatch_b)
 
-        archive_path = tmp_path / "events" / "archive" / terminal / f"{dispatch_a}.ndjson"
+        archive_path = store.archive(terminal, dispatch_a)  # what B wrote left A whole
+        live = store.live_path(terminal, dispatch_b)
         assert archive_path.exists(), (
             f"GAP: dispatch A's events were never archived under {dispatch_a}. "
             f"On origin/main the write side does not enforce the boundary, so "
@@ -109,7 +110,7 @@ class TestDispatchBoundaryRotation:
         _append(store, terminal, "20260731-dispatch-A", n=10)
         _append(store, terminal, "20260731-dispatch-A", n=5)
 
-        live = tmp_path / "events" / f"{terminal}.ndjson"
+        live = store.live_path(terminal, "20260731-dispatch-A")
         lines = [l for l in live.read_text().strip().split("\n") if l]
         assert len(lines) == 15
         assert not (tmp_path / "events" / "archive" / terminal).exists(), (
@@ -122,12 +123,12 @@ class TestDispatchBoundaryRotation:
         # Two appends without dispatch_id must just accumulate.
         store.append(terminal, {"type": "system", "data": {"i": 0}})
         store.append(terminal, {"type": "system", "data": {"i": 1}})
-        # Then a dispatch_id'd event appends into the same stream.
+        # Then a dispatch_id'd event goes to a stream of its own.
         store.append(terminal, {"type": "system", "data": {}}, dispatch_id="20260731-dispatch-B")
 
         live = tmp_path / "events" / f"{terminal}.ndjson"
         lines = [l for l in live.read_text().strip().split("\n") if l]
-        assert len(lines) == 3
+        assert len(lines) == 2
         assert not (tmp_path / "events" / "archive" / terminal).exists(), (
             "Empty dispatch_id must not trigger a boundary rotation."
         )
@@ -140,7 +141,7 @@ class TestDispatchBoundaryRotation:
         dispatch_b = "20260731-dispatch-B"
 
         _append(store, terminal, dispatch_a, n=100)
-        live = tmp_path / "events" / f"{terminal}.ndjson"
+        live = store.live_path(terminal, dispatch_a)
         before = live.stat().st_size
 
         store.append(terminal, {
@@ -149,7 +150,8 @@ class TestDispatchBoundaryRotation:
             "dispatch_id": dispatch_b,
         }, dispatch_id=dispatch_b)
 
-        archive_path = tmp_path / "events" / "archive" / terminal / f"{dispatch_a}.ndjson"
+        archive_path = store.archive(terminal, dispatch_a)  # what B wrote left A whole
+        live = store.live_path(terminal, dispatch_b)
         after = live.stat().st_size
 
         assert before > 0, "live file must hold dispatch A's events before teardown"
@@ -168,7 +170,7 @@ class TestDispatchBoundaryRotation:
         terminal = "T2"
         _append(store, terminal, "20260731-dispatch-A", n=10)
         store.clear(terminal, archive_dispatch_id="20260731-dispatch-A")
-        assert store.event_count(terminal) == 0
+        assert store.event_count(terminal, "20260731-dispatch-A") == 0
         archive_path = tmp_path / "events" / "archive" / terminal / "20260731-dispatch-A.ndjson"
         assert archive_path.exists()
         lines = [l for l in archive_path.read_text().strip().split("\n") if l]

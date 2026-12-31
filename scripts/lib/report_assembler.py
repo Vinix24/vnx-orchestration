@@ -47,7 +47,7 @@ from auto_report_contract import (  # noqa: E402  # sys.path adjusted above
     render_markdown,
     validate_auto_report,
 )
-from report_extraction import run_extraction  # noqa: E402
+from report_extraction import EventSource, dispatch_events, run_extraction  # noqa: E402
 from report_classifier import classify_report  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -190,7 +190,7 @@ def assemble(
     gate: str,
     pr_id: str,
     repo_path: Optional[Path] = None,
-    events_path: Optional[Path] = None,
+    events_path: Optional[EventSource] = None,
     exit_summary: str = "",
     status_override: str = "",
     vnx_data_dir: Optional[Path] = None,
@@ -332,11 +332,9 @@ def assemble_from_trigger(trigger_path: Path, repo_path: Optional[Path] = None) 
     elif project_root:
         vnx_data_dir = Path(project_root) / ".vnx-data"
 
-    events_path: Optional[Path] = None
+    events_path: Optional[EventSource] = None
     if vnx_data_dir and terminal:
-        candidate = vnx_data_dir / "events" / f"{terminal}.ndjson"
-        if candidate.exists():
-            events_path = candidate
+        events_path = dispatch_events(vnx_data_dir / "events", terminal, dispatch_id)
 
     return assemble(
         dispatch_id=dispatch_id,

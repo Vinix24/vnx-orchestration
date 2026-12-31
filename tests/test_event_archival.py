@@ -65,13 +65,12 @@ class TestEventsArchivedOnDispatchComplete:
         """clear(archive_dispatch_id=X) archives AND truncates the live file."""
         _write_events(event_store, "T1", "dispatch-002", count=5)
 
-        live_path = tmp_events_dir / "T1.ndjson"
+        live_path = tmp_events_dir / "T1" / "dispatch-002.ndjson"
         assert live_path.stat().st_size > 0
 
         event_store.clear("T1", archive_dispatch_id="dispatch-002")
 
-        # Live file should be empty (truncated)
-        assert live_path.stat().st_size == 0
+        assert not live_path.exists()
 
         # Archive should exist
         archive = tmp_events_dir / "archive" / "T1" / "dispatch-002.ndjson"
@@ -127,18 +126,17 @@ class TestLiveEventsClearedAfterArchive:
         """Live event file is empty after clear()."""
         _write_events(event_store, "T1", "dispatch-003", count=10)
 
-        live_path = tmp_events_dir / "T1.ndjson"
-        assert event_store.event_count("T1") == 10
+        assert event_store.event_count("T1", "dispatch-003") == 10
 
         event_store.clear("T1", archive_dispatch_id="dispatch-003")
 
-        assert event_store.event_count("T1") == 0
+        assert event_store.event_count("T1", "dispatch-003") == 0
 
     def test_archive_content_matches_live_events(self, event_store, tmp_events_dir):
         """Archived file contains the same events that were in the live file."""
         _write_events(event_store, "T1", "dispatch-004", count=4)
 
-        live_path = tmp_events_dir / "T1.ndjson"
+        live_path = tmp_events_dir / "T1" / "dispatch-004.ndjson"
         live_content_before = live_path.read_text()
 
         event_store.clear("T1", archive_dispatch_id="dispatch-004")
@@ -156,7 +154,7 @@ class TestLiveEventsClearedAfterArchive:
         # Start new dispatch
         _write_events(event_store, "T1", "dispatch-006", count=2)
 
-        assert event_store.event_count("T1") == 2
+        assert event_store.event_count("T1", "dispatch-006") == 2
 
     def test_subprocess_dispatch_uses_clear_not_archive_only(self, tmp_events_dir):
         """subprocess_dispatch.py finally block calls clear() not archive()."""

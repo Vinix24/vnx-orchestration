@@ -797,8 +797,7 @@ def test_the_governed_table_keys_the_envelope_receipt_missing_status():
 # ``provider_teardown_worktree`` event AFTER the archive step. The lane's one
 # late pass (``_LaneExit.close()``, after the teardown) appends it to the
 # dispatch's archive: on a per-run terminal by moving the run's own stream into
-# the archive it already has, on a terminal-pinned stream by appending only
-# this dispatch's lines — never the replacing copy the archive step uses, which
+# the archive it already has, on every terminal — never the replacing copy the archive step uses, which
 # would drop everything already filed.
 # ---------------------------------------------------------------------------
 
@@ -879,19 +878,18 @@ def test_a_pinned_archive_keeps_its_events_and_gains_the_teardown(store_data_dir
     events = _archived(PINNED_TERMINAL, dispatch_id)
     assert events[: len(filed)] == filed, "the late pass replaced what _govern archived"
     assert [event["type"] for event in events] == ["init", "result", "provider_teardown_worktree"]
-    live = store_data_dir / "events" / f"{PINNED_TERMINAL}.ndjson"
-    assert live.exists() and live.stat().st_size == 0
+    assert not (store_data_dir / "events" / PINNED_TERMINAL / f"{dispatch_id}.ndjson").exists()
 
 
 def test_a_pinned_stream_holding_another_dispatch_is_never_touched(store_data_dir):
-    """A shared ring buffer that moved on: no truncate, no archive created for the other run."""
+    """Another run on the same terminal: no truncate, no archive created for the other run."""
     dispatch_id, other = "20261104-k5-r3-pinned-own", "20261104-k5-r3-pinned-other"
     _append_event(PINNED_TERMINAL, dispatch_id, "init")
     _govern_archives(PINNED_TERMINAL, dispatch_id)
     filed = _archived(PINNED_TERMINAL, dispatch_id)
 
     _append_event(PINNED_TERMINAL, other, "init")
-    live = store_data_dir / "events" / f"{PINNED_TERMINAL}.ndjson"
+    live = store_data_dir / "events" / PINNED_TERMINAL / f"{other}.ndjson"
     before = live.read_bytes()
 
     envelope_govern_support._archive_late_dispatch_events(PINNED_TERMINAL, dispatch_id)

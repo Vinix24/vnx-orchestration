@@ -1735,3 +1735,5 @@ def reap_child_worktree_on_exit(
                 dispatch_id, project_root=root, review_only=review_only,
                 data_dir=data_dir, terminal_id=terminal_id, on_reaped=on_reaped,
             )
+            from event_store import EventStore  # noqa: PLC0415 -- no later step archives; never raises
+            EventStore(events_dir=Path(data_dir) / "events").archive_completed_stream(terminal_id, dispatch_id)

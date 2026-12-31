@@ -154,7 +154,7 @@ def test_teardown_removes_the_tree_the_claim_names(env, monkeypatch, setting):
         DISPATCH, project_root=env["repo"], terminal_id="T1", data_dir=data) == "clean"
     assert not wt.exists()
     assert dwi._read_claim(DISPATCH, env["repo"]) is None
-    assert str(wt) in (data / "events" / "T1.ndjson").read_text(encoding="utf-8")
+    assert str(wt) in (data / "events" / "T1" / f"{DISPATCH}.ndjson").read_text(encoding="utf-8")
 
 
 def test_dirty_tree_under_the_old_root_is_kept_with_its_claim(env, monkeypatch):

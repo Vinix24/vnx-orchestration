@@ -327,9 +327,8 @@ staged bundle → validate + snapshot → compile plan + permit
 
 Reports live under `$VNX_DATA_DIR/unified_reports/`; the receipt ledger is
 `state/t0_receipts.ndjson` (`scripts/lib/dispatch_govern.py` (`ensure_receipt`)).
-The event store keeps a separate stream for each run on its per-run terminals,
-including harness review seats and the headless lane
-(`scripts/lib/event_store.py` (`PER_RUN_TERMINALS`), `scripts/lib/event_store.py` (`EventStore`)).
+The event store keeps a separate stream for each dispatch on every terminal
+(ADR-119 decision 8; `scripts/lib/event_store.py` (`EventStore`)).
 See [Receipt Format](11_RECEIPT_FORMAT.md) and [Event Streams](../operations/EVENT_STREAMS.md)
 for their schemas and lifecycle.
 

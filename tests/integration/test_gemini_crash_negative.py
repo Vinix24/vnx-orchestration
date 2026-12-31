@@ -210,7 +210,7 @@ class TestGeminiCrashNegative:
         ))
         _join_kill_when_ready(killer, kill_errors)
 
-        count = event_store.event_count(terminal_id)
+        count = event_store.event_count(terminal_id, dispatch_id)
         assert count > 0, (
             f"EventStore must contain events written before kill -9, got count={count}"
         )
@@ -268,7 +268,7 @@ class TestGeminiCrashNegative:
                                    chunk_timeout=5.0, total_deadline=10.0))
         _join_kill_when_ready(killer, kill_errors)
 
-        event_file = event_store._terminal_path(terminal_id)
+        event_file = event_store.live_path(terminal_id, dispatch_id)
         if event_file.exists():
             for line in event_file.read_text().splitlines():
                 if line.strip():

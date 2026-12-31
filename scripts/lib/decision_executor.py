@@ -98,6 +98,12 @@ def _get_event_store(state_dir: Path) -> Any | None:
         return None
 
 
+def _append_and_archive(event_store: Any, event: dict[str, Any], dispatch_id: str) -> None:
+    """Write the one T0 event of this dispatch and archive its stream: no teardown follows on T0."""
+    event_store.append("T0", event, dispatch_id=dispatch_id)
+    event_store.archive_completed_stream("T0", dispatch_id)  # logs its own failure, never raises
+
+
 def _log_event_store_failure(dispatch_id: str, exc: Exception) -> None:
     """Log event-store append failure without raising."""
     _LOG.debug("Failed to append dispatch event to event store (dispatch=%s): %s", dispatch_id, exc)
@@ -212,7 +218,7 @@ def _handle_dispatch(
         }
         if event_store:
             try:
-                event_store.append("T0", event, dispatch_id=dispatch_id)
+                _append_and_archive(event_store, event, dispatch_id)
             except (OSError, ValueError) as e:
                 _log_event_store_failure(dispatch_id, e)
         _log_decision_event(state_dir, event)

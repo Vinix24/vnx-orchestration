@@ -113,7 +113,7 @@ class TestGovernEndTeardown:
                 spec, _AdapterResult(returncode=0, completion_text="done", status="success"), start, end,
             )
 
-        live = events_dir / "T2.ndjson"
+        live = events_dir / "T2" / f"{dispatch_id}.ndjson"
         archive = events_dir / "archive" / "T2" / f"{dispatch_id}.ndjson"
         assert archive.exists(), (
             f"GAP: no archive entry for {dispatch_id}. On origin/main the envelope "
@@ -149,7 +149,7 @@ class TestGovernEndTeardown:
             )
 
         archive = events_dir / "archive" / "T2" / f"{dispatch_id}.ndjson"
-        live = events_dir / "T2.ndjson"
+        live = events_dir / "T2" / f"{dispatch_id}.ndjson"
         assert archive.exists() and archive.stat().st_size > 0
         assert not live.exists() or live.stat().st_size == 0
 
@@ -179,7 +179,7 @@ class TestGovernEndTeardown:
         # OI-1179: no raise — the gap is recorded, the receipt path is None.
         assert receipt_path is None
 
-        live = events_dir / "T2.ndjson"
+        live = events_dir / "T2" / f"{dispatch_id}.ndjson"
         archive = events_dir / "archive" / "T2" / f"{dispatch_id}.ndjson"
         # Archive happened before the receipt emit (top of _govern).
         assert archive.exists() and archive.stat().st_size > 0
@@ -210,7 +210,7 @@ class TestGovernEndTeardown:
             "GAP: previous dispatch's events must never be archived under the "
             "current dispatch's id."
         )
-        live = events_dir / "T2.ndjson"
+        live = events_dir / "T2" / f"{prev_dispatch}.ndjson"
         assert live.exists() and live.stat().st_size > 0, (
             "GAP: a different dispatch's stream must not be cleared by our teardown."
         )
@@ -249,7 +249,7 @@ class TestEnvelopePlanEndTeardown:
             result = run_envelope_plan(plan, permit, state_dir=state_dir, data_dir=data_dir)
 
         assert result.status == "success"
-        live = events_dir / "T2.ndjson"
+        live = events_dir / "T2" / f"{dispatch_id}.ndjson"
         archive = events_dir / "archive" / "T2" / f"{dispatch_id}.ndjson"
         assert archive.exists(), (
             "GAP: run_envelope_plan (the door's deepseek-harness lane) produced "

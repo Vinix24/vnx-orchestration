@@ -167,6 +167,7 @@ def test_deliver_side_effect_order(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     adapter = _adapter(tmp_path)
     adapter._event_store.append("T1", {"type": "text", "dispatch_id": "prev-d"}, dispatch_id="prev-d")
+    prev_bytes = (prev_live := adapter._event_store.live_path("T1", "prev-d")).read_bytes()
     old, new = _proc(4200111), _proc(4200222)
     old.wait.side_effect = [subprocess.TimeoutExpired("c", 5), subprocess.TimeoutExpired("c", 5)]
     adapter._processes["T1"] = old
@@ -187,7 +188,7 @@ def test_deliver_side_effect_order(tmp_path, monkeypatch):
     assert (res.success, res.terminal_id, res.dispatch_id, res.pane_id, res.path_used) == \
         (True, "T1", "new-d", None, "subprocess")
     assert adapter._processes["T1"] is new and adapter._dispatch_ids["T1"] == "new-d"
-    assert (tmp_path / "events" / "archive" / "T1" / "prev-d.ndjson").exists()
+    assert (prev_live.read_bytes(), adapter._event_store.resolve_archive("T1", "prev-d")) == (prev_bytes, None)
     assert adapter.get_stderr_log_path("T1") == adapter._resolve_stderr_log_path("T1", "new-d")
 
 

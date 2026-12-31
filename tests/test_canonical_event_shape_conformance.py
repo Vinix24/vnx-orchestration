@@ -289,7 +289,7 @@ class TestEventShapeEnforcement:
             event_type="text", data={"text": "ok"}, observability_tier=1,
         )
         store.append("T1", ev)  # must not raise
-        assert store.event_count("T1") == 1
+        assert store.event_count("T1", "d") == 1
 
 
 # ---------------------------------------------------------------------------
