@@ -13,6 +13,8 @@ Without the panel a plan could be certified by an empty panel, by one seat when 
 - [`scripts/lib/plan_gate_panel.py::compose_panel`](../../scripts/lib/plan_gate_panel.py)
 - [`scripts/lib/plan_gate_panel.py::run_panel`](../../scripts/lib/plan_gate_panel.py)
 
+`VNX_VENDORS` and `VNX_SINGLE_VENDOR` (ADR-131) are read by [`vendor_policy.py`](../../scripts/lib/vendor_policy.py); the panel does not apply them yet.
+
 ## Tests
 
 - [tests/test_plan_gate_one_seat.py](../../tests/test_plan_gate_one_seat.py)
