@@ -49,6 +49,7 @@ class ReportPathRefused(RuntimeError):
 
     def __init__(self, dispatch_id: str, code: str, detail: str):
         self.dispatch_id, self.code, self.detail = dispatch_id, code, detail
+        self.tenant_from_report = False  # set by the caller that took the tenant from the report
         super().__init__(f"report path refused for dispatch {dispatch_id!r}: {code}: {detail}")
 
 

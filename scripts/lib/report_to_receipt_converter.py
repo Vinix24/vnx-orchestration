@@ -62,6 +62,7 @@ from event_outcome_semantics import UnknownStatusError, resolve_status_category
 # Identity-block windows, value cleaning and the undeclared-status rule live
 # with the report body contract so the converter and report_parser.py share one
 # definition of each.
+from vnx_ids import PROJECT_ID_RE
 from report_body_contract import (
     DERIVED_STATUS_SOURCE,
     clean_identity_value,
@@ -653,6 +654,13 @@ def _extract_route_identity(
     return _ROUTE_SOURCE_BODY, None, None
 
 
+def _named_project_id(merged: Dict[str, Any]) -> Optional[str]:
+    """The project id the report names, else None: any other value is prose (OI-3840)."""
+    raw = str(merged.get("project_id") or "").strip().strip("*`").strip()
+    value = re.sub(r"^(['\"])(.*)\1$", r"\2", raw).strip()
+    return value if PROJECT_ID_RE.fullmatch(value) else None
+
+
 def _resolve_report_role(
     dispatch_id: str, merged: Dict[str, Any], state_dir: Optional[Path]
 ) -> str:
@@ -671,7 +679,7 @@ def _resolve_report_role(
     role: Optional[str] = None
     try:
         from dispatch_identity import resolve_effective_role  # noqa: PLC0415
-        project_id = str(merged.get("project_id") or "").strip() or None
+        project_id = _named_project_id(merged)
         if not project_id:
             # The report's role join still needs a tenant; reuse the door's
             # canonical resolver rather than the door's private wrapper.
@@ -1026,8 +1034,7 @@ def report_hint_fields(text: str, receipt: Dict[str, Any]) -> Dict[str, Any]:
     """The hint fields the REPORT itself names — THE one hint builder (K-8b round 4)."""
     merged: Dict[str, Any] = {**_extract_body_fields(text), **parse_frontmatter(text)}
     named: Dict[str, Any] = {}
-    tenant = re.sub(r"^(['\"])(.*)\1$", r"\2",
-                    str(merged.get("project_id") or "").strip()).strip()
+    tenant = _named_project_id(merged)
     if tenant and not receipt.get("project_id"):
         named["project_id"] = tenant
     attempt = _named_attempt(merged)
@@ -1055,19 +1062,23 @@ def _lifecycle_refusal_outcome(exc: "report_lifecycle_mode.ReportPathRefused",
     as ``kind="lifecycle_refusal"`` either way.
     """
     reason = f"ledger lifecycle {exc.code}: {exc.detail}"
+    entry = {"dispatch_id": str(exc.dispatch_id or ""), "file": report_path.name, "reason": reason,
+             "kind": "lifecycle_refusal", "retried": True,
+             "rejected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if rejected_detail_sink is not None:
-        rejected_detail_sink.append({
-            "dispatch_id": str(exc.dispatch_id or ""), "file": report_path.name, "reason": reason,
-            "kind": "lifecycle_refusal",
-            "rejected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        rejected_detail_sink.append(entry)
     # Deadline on the REFUSAL (r3), not the report's mtime: an outage-returnee still waits a day.
     did, file_name = str(exc.dispatch_id or ""), report_path.name
     history = _load_prior_rejected_history(state_dir) if state_dir is not None else []
     alarm = alarm_after_sighting(latest_rejected_entry(history, did, file_name, reason),
                                  time.time(), _REJECTION_CONTINUITY_GAP_SECONDS)
-    if not (exc.code in PERMANENT_LIFECYCLE_REFUSALS and alarm > LIFECYCLE_REFUSAL_DEADLETTER_SECONDS):
+    # A tenant mismatch against the report's own bytes can never change (OI-3840).
+    final = exc.code in PERMANENT_LIFECYCLE_REFUSALS or (
+        exc.code == "project_mismatch" and exc.tenant_from_report)
+    if not (final and alarm > LIFECYCLE_REFUSAL_DEADLETTER_SECONDS):
         _log_refusal(exc, report_path)
         return "error"
+    entry["retried"] = False  # quarantined: the alarm has to outlive the next scan
     logger.warning("report_to_receipt_converter: %sREJECTED (fail-closed) dispatch=%s file=%s reason=%s",
                    "[dry-run] " if dry_run else "", exc.dispatch_id, report_path.name, reason)
     if not dry_run and state_dir is not None:
@@ -1108,12 +1119,16 @@ def _lifecycle_report_line(
     """
     named = report_hint_fields(text, receipt)
     hint = {**receipt, **named} if named else receipt
-    line = report_lifecycle_mode.report_line(
-        hint,
-        state_dir=(state_dir if state_dir is not None
-                   else report_lifecycle_mode.append_destination_state_dir()),
-        report_written_at=_read_report_mtime(report_path),
-    )
+    try:
+        line = report_lifecycle_mode.report_line(
+            hint,
+            state_dir=(state_dir if state_dir is not None
+                       else report_lifecycle_mode.append_destination_state_dir()),
+            report_written_at=_read_report_mtime(report_path),
+        )
+    except report_lifecycle_mode.ReportPathRefused as exc:
+        exc.tenant_from_report = "project_id" in named
+        raise
     return receipt if line is hint else line
 
 
@@ -1816,6 +1831,7 @@ MODEL_REFUSAL_CODES = frozenset({"missing_model", "invalid_model_shape"})
 # dead-lettered, once the refusal itself has lasted LIFECYCLE_REFUSAL_DEADLETTER_SECONDS.
 PERMANENT_LIFECYCLE_REFUSALS = frozenset({"attempt_unknown", "attempt_ambiguous", "project_ambiguous",
                                           "missing_dispatch_id"})
+# One exception: project_mismatch against a tenant the report's own text names ends like the above.
 # Never dead-lettered: a readable ledger, a decidable mode or a later dispatch_finished for the
 # same key resolves each; project_mismatch/project_unknown also hinge on resolve_project_id() (the
 # env fallback in _resolve_tenant), so a misconfigured tenant must never move a report.
@@ -2284,11 +2300,20 @@ def _note_unreadable(details: List[Dict[str, str]], report_path: Path, base: Pat
     return 1
 
 
+def _booked_before(report_path: Path, file_hash: str, read: List[str], *watermarks: set) -> bool:
+    """True when a watermark holds *file_hash*; a booked report counts as *read* by this run."""
+    booked = any(file_hash in watermark for watermark in watermarks)
+    if booked:
+        read.append(report_path.name)
+    return booked
+
+
 def _convert_noting_errors(report_path: Path, base: Optional[Path], error_details: List[Dict[str, str]],
-                           stuck: List[str], **kwargs: Any) -> Tuple[Optional[Any], str]:
+                           stuck: List[str], read: List[str], **kwargs: Any) -> Tuple[Optional[Any], str]:
     """``_convert_one_detailed`` that names every errored report in *error_details*.
 
-    *stuck* collects the malformed reports left in place (see ``retried_malformed_count``).
+    *stuck* collects the malformed reports left in place (see ``retried_malformed_count``),
+    *read* the names of the reports that were judged and not refused.
 
     An unhandled exception is named and re-raised for the caller's own handler. An
     outcome tag the callers do not book as appended/duplicate/skipped/rejected/malformed
@@ -2308,6 +2333,8 @@ def _convert_noting_errors(report_path: Path, base: Optional[Path], error_detail
         _note_error(error_details, report_path, base, reasons, f"outcome: {outcome}")
     if outcome == "malformed" and report_path.is_file():
         stuck.append(report_path.name)
+    if outcome in ("appended", "duplicate", "skipped_non_dispatch"):
+        read.append(report_path.name)
     return result, outcome
 
 
@@ -2353,6 +2380,8 @@ class ScanStats:
     # Of malformed_count: reports still in the scanned directory, so without a
     # receipt and retried every scan (a dead-lettered one is gone and recorded).
     retried_malformed_count: int = 0
+    # File names of the reports this scan read and did not refuse, or found booked.
+    read: Tuple[str, ...] = ()
 
     @property
     def attempted_count(self) -> int:
@@ -2406,7 +2435,17 @@ def _merge_rejected_history(prior: List[Dict[str, Any]],
                     entry.get("first_rejected_at") or entry.get("rejected_at"),
                     key=lambda stamp: stamp or "")
         merged[key] = {**newest, "first_rejected_at": first, "alarm_seconds": alarm}
+        if "retried" in entry:  # the later sighting decides, also within one second
+            merged[key]["retried"] = entry["retried"]
+            merged[key]["resolved"] = entry.get("resolved", False)  # a new sighting reopens
     return sorted(merged.values(), key=lambda entry: entry.get("rejected_at") or "")
+
+
+def _resolve_proven(entries: List[Dict[str, Any]], read: set) -> None:
+    """Mark a retried refusal ``resolved`` when this run read its report; *entries* are unsighted."""
+    for entry in entries:
+        if entry.get("retried") is True and entry.get("file") in read:
+            entry["resolved"] = True
 
 
 def _scan_status(stats: ScanStats, recent_rejected: List[Dict[str, Any]]) -> str:
@@ -2441,7 +2480,8 @@ def _write_scan_heartbeat(state_dir: Path, stats: ScanStats) -> None:
     (attempted_count > 0) but NONE resulted in a receipt landing (OI-998).
     (2) The rejection history holds a refusal younger than
     REJECTION_ALARM_WINDOW_SECONDS: a refused report is quarantined on the
-    spot, so without this the alarm would clear one scan later. (3) A report
+    spot, so without this the alarm would clear one scan later. A refusal that
+    is retried is closed early only by a run that read its report and did not refuse it for that reason. (3) A report
     errored (error_count > 0): it has no receipt, whatever landed beside it.
     (4) A malformed report stayed in the scanned directory
     (retried_malformed_count > 0). Cases 3 and 4 follow the current scan,
@@ -2467,6 +2507,7 @@ def _write_scan_heartbeat(state_dir: Path, stats: ScanStats) -> None:
             if (e.get("dispatch_id"), e.get("file"), e.get("reason")) in sighted]
     rest = [e for e in rejected_history
             if (e.get("dispatch_id"), e.get("file"), e.get("reason")) not in sighted]
+    _resolve_proven(rest, {*stats.read, *(e.get("file") for e in stats.rejected)})
     rejected_history = kept + rest[-_HEALTH_REJECTED_HISTORY_MAX:]
 
     recent_rejected = recent_rejections(rejected_history)
@@ -2546,7 +2587,7 @@ def scan_and_convert(
     error_count = 0
     skipped_non_dispatch_count = 0
     would_append_count = 0
-    rejected_details, error_details, stuck = [], [], []
+    rejected_details, error_details, stuck, read = [], [], [], []
 
     for reports_dir in reports_dirs:
         reports_dir = Path(reports_dir)
@@ -2562,12 +2603,12 @@ def scan_and_convert(
                 continue
 
             # Skip if already in either watermark (cross-processor dedup: OI-1102).
-            if file_hash in watermark or file_hash in bash_watermark:
+            if _booked_before(report_path, file_hash, read, watermark, bash_watermark):
                 continue
 
             try:
                 result, outcome = _convert_noting_errors(
-                    report_path, reports_dir, error_details, stuck,
+                    report_path, reports_dir, error_details, stuck, read,
                     receipts_file=receipts_file,
                     cache_window_seconds=cache_window_seconds,
                     dry_run=dry_run,
@@ -2652,7 +2693,7 @@ def scan_and_convert(
         error_count=error_count,
         skipped_non_dispatch_count=skipped_non_dispatch_count,
         would_append_count=would_append_count,
-        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck),
+        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck), read=tuple(read),
     )
     # dry_run: no write happened, so no heartbeat about a scan cycle either —
     # a dry-run must leave zero observable state behind.
@@ -2738,7 +2779,7 @@ def convert_dispatch_ids(
     error_count = 0
     skipped_non_dispatch_count = 0
     would_append_count = 0
-    rejected_details, error_details, stuck = [], [], []
+    rejected_details, error_details, stuck, read = [], [], [], []
 
     for dispatch_id in ids:
         located = _locate_dispatch_report(dispatch_id, data_dir, _ID_RE, resolve_report_path)
@@ -2750,12 +2791,12 @@ def convert_dispatch_ids(
         # Same cross-processor dedup as scan_and_convert(): already-processed
         # reports are silently skipped, not counted — in BOTH modes, so a
         # dry-run accurately reflects what a real run would (not) do.
-        if file_hash in watermark or file_hash in bash_watermark:
+        if _booked_before(report_path, file_hash, read, watermark, bash_watermark):
             continue
 
         try:
             result, outcome = _convert_noting_errors(
-                report_path, None, error_details, stuck,
+                report_path, None, error_details, stuck, read,
                 receipts_file=receipts_file,
                 cache_window_seconds=cache_window_seconds,
                 dry_run=dry_run,
@@ -2823,7 +2864,7 @@ def convert_dispatch_ids(
         error_count=error_count,
         skipped_non_dispatch_count=skipped_non_dispatch_count,
         would_append_count=would_append_count,
-        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck),
+        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck), read=tuple(read),
     )
     if not dry_run:
         _write_scan_heartbeat(state_dir, stats)
