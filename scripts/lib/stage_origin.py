@@ -7,6 +7,8 @@ best-effort: a missing store or a SQLite error is logged and never blocks stagin
 
 from __future__ import annotations
 
+import subprocess
+import re
 import importlib
 import logging
 import sqlite3
@@ -86,6 +88,17 @@ def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: 
         print(f"[stage] work_ref {head}: this round is delivered on the branch of PR {pr_id.strip()}", file=sys.stderr)
         work_ref = head
     return given or (f"origin/{head}" if head else "origin/main"), work_ref
+
+
+def origin_main_sha(project_root: Optional[Path] = None) -> str:
+    """The commit of ``origin/main`` in the project's repository as the refs say now (no fetch), else ""."""
+    try:
+        root = project_root or resolve_consumer_project_root()
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet",
+                               "refs/remotes/origin/main^{commit}"], capture_output=True, text=True, timeout=30)  # no fetch
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError, subprocess.SubprocessError):
+        return ""  # vnx-silent-except: an empty field is stale (brief_base_missing), and staging must not stop on it
+    return done.stdout.strip() if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}\n", done.stdout) else ""
 
 
 def _origin_from_oi(origin_oi: str, state_dir: Path) -> str:

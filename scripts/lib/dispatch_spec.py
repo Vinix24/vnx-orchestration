@@ -296,6 +296,7 @@ class DispatchSpec:
     target_id_override: Optional[str] = None
     tags: tuple[str, ...] = ()
     instruction_sha256: Optional[str] = None  # P0-3: caller may pre-bind hash; validate() verifies
+    brief_base_sha: Optional[str] = None  # ADR-130 d.11: origin/main at staging; never in the plan or permit
     # claude_headless is the ONLY claude lane (see dispatch_plan.resolve_claude_lane).
     # allow_headless=True is therefore redundant with the default, but it stays a
     # meaningful explicit statement: validate() Rule 12 requires a reason for it, and

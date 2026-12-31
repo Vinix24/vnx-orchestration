@@ -278,6 +278,7 @@ def load_spec(spec_file: Path) -> DispatchSpec:
         target_id_override=(raw.get("target_id_override") or None),
         tags=tuple(str(t) for t in (raw.get("tags") or [])),
         instruction_sha256=(raw.get("instruction_sha256") or None),
+        brief_base_sha=(raw.get("brief_base_sha") or None),
         allow_headless=raw.get("allow_headless") is True,
         headless_reason=_sanitize_headless_reason(raw.get("headless_reason")),
         post_merge_verification=raw.get("post_merge_verification") is True,

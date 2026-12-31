@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,6 +24,7 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 import dispatch_bridge  # noqa: E402
+import stage_origin  # noqa: E402
 
 _GOOD_ID = "20260101-120000-feat"
 
@@ -374,3 +376,25 @@ def test_stage_refuses_bad_difficulty_and_writes_no_bundle(tmp_path, bad):
     with pytest.raises(ValueError, match="difficulty"):
         _stage(tmp_path, difficulty=bad)
     assert not (tmp_path / "dispatches" / "pending" / _GOOD_ID).exists()
+
+
+# --- brief_base_sha (ADR-130 decision 11): origin/main at staging, from the refs that are there ---
+
+@pytest.mark.parametrize("has_ref", [True, False])
+def test_stage_records_origin_main_without_a_fetch(tmp_path, monkeypatch, has_ref):
+    repo, run, sha, calls = tmp_path / "repo", subprocess.run, "", []
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    run(["git", "init", "-q", str(repo)], check=True)
+    if has_ref:
+        run([*git, "commit", "-q", "--allow-empty", "-m", "c"], check=True)
+        run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        sha = run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    def counting(argv, *args, **kwargs):
+        if argv[0] == "git":
+            calls.append(argv)
+        return run(argv, *args, **kwargs)
+    monkeypatch.setattr(stage_origin, "resolve_consumer_project_root", lambda: repo)
+    monkeypatch.setattr(subprocess, "run", counting)
+    spec = _stage(tmp_path / "data")
+    assert json.loads(spec.read_text(encoding="utf-8"))["brief_base_sha"] == sha
+    assert [argv[3] for argv in calls if str(repo) in argv] == ["rev-parse"] and not any("fetch" in a for a in calls)

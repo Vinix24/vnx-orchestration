@@ -65,7 +65,7 @@ from dispatch_spec import (  # noqa: E402
     retired_gate_hint,
 )
 from skill_prefix import resolve_skill_dir, skill_search_paths  # noqa: E402
-from stage_origin import record_declared_edge, resolve_round_base  # noqa: E402
+from stage_origin import origin_main_sha, record_declared_edge, resolve_round_base  # noqa: E402
 from rework_attribution import ROUND_CAUSES  # noqa: E402
 
 # Legacy provider/mode strings → the closed Provider enum value. Legacy callers
@@ -904,7 +904,7 @@ def stage_spec_bundle(
         "irreversible": bool(irreversible),
         "permission_policy_digest": permission_policy_digest,
         **_spec_origin_fields(origin_oi, origin_pr, edge_evidence.get("round_cause"), difficulty_block),
-        **style_fields,
+        **style_fields, "brief_base_sha": origin_main_sha(),  # ADR-130 decision 11
     }
     spec_file = bundle_dir / "dispatch-spec.json"
     atomic_write_json(spec_file, spec_payload)
