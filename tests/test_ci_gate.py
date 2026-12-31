@@ -152,7 +152,7 @@ def test_case_a_all_checks_pass(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -195,7 +195,7 @@ def test_case_b_one_failed_check(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -237,7 +237,7 @@ def test_case_c_checks_running(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -271,7 +271,7 @@ def test_case_d_no_checks_vacuous_pass(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         # gh returns empty array — no checks
         mock_sub.run.side_effect = _make_subprocess_run("[]")
@@ -303,7 +303,7 @@ def test_case_d_no_checks_gh_returncode_nonzero_no_checks_message(gate_env):
             return MagicMock(returncode=1, stdout="", stderr="no checks reported")
         return MagicMock(returncode=0, stdout=json.dumps({"headRefOid": "abc123"}), stderr="")
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _run
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -333,7 +333,7 @@ def test_running_recheck_never_overwrites_a_decided_pass(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         checks = [{"name": "ci/test", "bucket": "pass", "state": "SUCCESS"}]
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
@@ -346,7 +346,7 @@ def test_running_recheck_never_overwrites_a_decided_pass(gate_env):
     result_file = gate_env["results_dir"] / f"pr-{pr_number}-ci_gate.json"
     assert json.loads(result_file.read_text())["status"] == "pass"
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         pending_checks = [{"name": "ci/test", "bucket": "pending", "state": "IN_PROGRESS"}]
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(pending_checks))
@@ -669,7 +669,7 @@ def test_contract_hash_determinism(gate_env):
             pr_number=pr_number,
             headless_reports_dir=gate_env["headless_reports_dir"],
         )
-        with patch("gate_executor.subprocess") as mock_sub, \
+        with patch("forge.subprocess") as mock_sub, \
              patch("gate_executor.shutil.which", return_value="/usr/bin/gh"), \
              patch("gate_recorder.get_pr_head_sha", return_value=head_sha):
             mock_sub.run.side_effect = _run
@@ -857,7 +857,7 @@ def test_contract_mode_uses_request_contract_hash(gate_env):
         contract_hash=contract_content_hash,
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -885,7 +885,7 @@ def test_legacy_mode_contract_hash_is_sha256_of_execution_params(gate_env):
         # No contract_hash key → legacy mode
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"), \
          patch("gate_recorder.get_pr_head_sha", return_value=head_sha):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks), head_sha=head_sha)
@@ -1130,7 +1130,7 @@ def test_running_verdict_resets_request_to_requested(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -1164,7 +1164,7 @@ def test_completed_verdict_marks_request_completed(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(json.dumps(checks))
         mock_sub.TimeoutExpired = subprocess.TimeoutExpired
@@ -1326,7 +1326,7 @@ def test_golden_gh_2_76_2_fully_green_pr_gives_pass_with_evidence(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(
             json.dumps(_GH_2_76_2_GOLDEN_ALL_PASS)
@@ -1355,7 +1355,7 @@ def test_golden_gh_2_76_2_one_failed_check_gives_fail(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(
             json.dumps(_GH_2_76_2_GOLDEN_ONE_FAIL)
@@ -1389,7 +1389,7 @@ def test_golden_gh_2_76_2_pending_check_gives_running_and_no_report(gate_env):
         headless_reports_dir=gate_env["headless_reports_dir"],
     )
 
-    with patch("gate_executor.subprocess") as mock_sub, \
+    with patch("forge.subprocess") as mock_sub, \
          patch("gate_executor.shutil.which", return_value="/usr/bin/gh"):
         mock_sub.run.side_effect = _make_subprocess_run(
             json.dumps(_GH_2_76_2_GOLDEN_STILL_RUNNING)

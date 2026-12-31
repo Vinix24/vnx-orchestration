@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 import deterministic_gate
+import forge
 from gate_status import REQUEST_TERMINAL_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -183,10 +184,7 @@ class GateExecutorMixin:
 
         start = time.monotonic()
         try:
-            proc = subprocess.run(
-                ["gh", "pr", "checks", str(pr_number), "--json", "name,bucket,state"],
-                capture_output=True, text=True, timeout=60, check=False,
-            )
+            proc = forge.checks(pr_number, "name,bucket,state", timeout=60)
         except subprocess.TimeoutExpired:
             return _rec.record_failure_simple(
                 gate=gate, pr_number=pr_number, pr_id=pr_id,

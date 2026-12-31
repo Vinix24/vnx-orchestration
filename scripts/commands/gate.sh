@@ -22,7 +22,7 @@ _g_pr_head_branch() {
   local pr="$1"
   [ -n "$pr" ] || return 1
   local head_ref
-  head_ref="$(gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null || true)"
+  head_ref="$(python3 "${VNX_HOME}/scripts/lib/forge.py" head-branch "$pr" 2>/dev/null || true)"
   if [ -n "$head_ref" ]; then
     printf '%s' "$head_ref"
     return 0

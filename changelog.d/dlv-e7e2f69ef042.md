@@ -1,0 +1,1 @@
+- refactor(forge): `scripts/lib/forge.py` answers about a change, and the review chain asks it instead of starting `gh` itself; no change in behaviour (ADR-124, LF-2).

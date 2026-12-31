@@ -34,13 +34,13 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
+import forge
 import gate_status  # K3-2b: the ONE execution-id minter and format check
 import plan_gate_panel as pgp
 import plan_gate_tiebreaker as pgt
@@ -320,10 +320,7 @@ def ask(
 
 def pr_diff_stat(pr_number: int) -> str:
     """The PR's diff stat from GitHub (``gh pr view``): totals and one line per file."""
-    proc = subprocess.run(
-        ["gh", "pr", "view", str(pr_number), "--json", "additions,deletions,changedFiles,files"],
-        capture_output=True, text=True, timeout=60, check=False,
-    )
+    proc = forge.files(pr_number, "additions,deletions,changedFiles,files", timeout=60)
     if proc.returncode != 0:
         raise CapTiebreakerError(f"the diff stat of PR #{pr_number} is unavailable: {proc.stderr.strip()[:200]}")
     data = json.loads(proc.stdout)

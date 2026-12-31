@@ -74,6 +74,7 @@ if _LIB not in sys.path:
     sys.path.insert(0, _LIB)
 
 import gate_depth  # after the scripts/lib path guard
+import forge
 import gate_status  # K3-2a: the run's execution_id, minted once per run
 import harness_run_cost  # K2b: the gate run's own cost-ledger line
 import provider_costs  # K2b: the ledger of the store the gate itself resolved
@@ -489,7 +490,7 @@ def get_diff(pr: str, diff_file: "Optional[str]") -> "Optional[str]":
         p = Path(diff_file)
         return p.read_text(encoding="utf-8") if p.is_file() else None
     try:
-        res = subprocess.run(["gh", "pr", "diff", pr], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+        res = forge.diff(pr, timeout=60)
         return res.stdout if res.returncode == 0 and res.stdout.strip() else None
     except (subprocess.SubprocessError, OSError):
         return None

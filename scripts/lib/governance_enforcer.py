@@ -46,6 +46,7 @@ except ImportError:  # pragma: no cover — audit module optional at import time
 # same way everywhere, and a takeover record never also fills its own gate's
 # seat (OI-2107).
 from review_seat_evaluation import seat_for, stated_seat
+import forge
 
 # The fabric's single source of truth for "is this gate result a PASS?"
 # (CFX-3). The review-gate checks must not apply a weaker rule of their own:
@@ -167,10 +168,7 @@ def _resolve_pr_head_sha(pr_number: Any, ctx: Dict[str, Any]) -> Optional[str]:
         if val:
             return str(val)
     try:
-        proc = subprocess.run(
-            ["gh", "pr", "view", str(pr_number), "--json", "headRefOid"],
-            capture_output=True, text=True, timeout=30,
-        )
+        proc = forge.base_and_head(pr_number, "headRefOid", timeout=30)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if proc.returncode != 0:
@@ -629,10 +627,7 @@ class GovernanceEnforcer:
                 override_key=f"VNX_OVERRIDE_{cfg.name.upper()}",
             )
         try:
-            proc = subprocess.run(
-                ["gh", "pr", "checks", str(pr_number), "--json", "name,state,status"],
-                capture_output=True, text=True, timeout=30,
-            )
+            proc = forge.checks(pr_number, "name,state,status", timeout=30)
         except FileNotFoundError:
             return EnforcementResult(
                 check_name=cfg.name, level=cfg.level, passed=True,
@@ -717,10 +712,7 @@ class GovernanceEnforcer:
                 override_key=f"VNX_OVERRIDE_{cfg.name.upper()}",
             )
         try:
-            proc = subprocess.run(
-                ["gh", "pr", "list", "--head", branch, "--json", "number,state"],
-                capture_output=True, text=True, timeout=20,
-            )
+            proc = forge.for_branch(branch, timeout=20)
         except FileNotFoundError:
             return EnforcementResult(
                 check_name=cfg.name, level=cfg.level, passed=True,

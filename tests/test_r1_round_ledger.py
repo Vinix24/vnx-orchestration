@@ -1435,7 +1435,7 @@ def _reanchor(env, monkeypatch, gate: str, *, new_head: str) -> int:
 
     record = json.loads((env["results_dir"] / f"pr-{PR}-{gate}.json").read_text(encoding="utf-8"))
     view = {"headRefOid": new_head, "headRefName": BRANCH, "files": [{"path": "scripts/lib/example.py"}]}
-    monkeypatch.setattr(gate_reanchor_cli, "_gh", lambda args, timeout=30: json.dumps(view))
+    monkeypatch.setattr(gate_reanchor_cli.forge, "files", lambda *_a, **_k: subprocess.CompletedProcess([], 0, json.dumps(view)))
     monkeypatch.setattr(gate_reanchor_cli, "current_contract_hash", lambda _gate, _pr: record["contract_hash"])
     monkeypatch.setattr(gate_reanchor, "can_reanchor", lambda _root, **kw: gate_reanchor.ReanchorDecision(
         allowed=True, reason="identical diff on a moved base", contract_hash_matches=True,
