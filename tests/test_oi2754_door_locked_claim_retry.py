@@ -189,8 +189,11 @@ _OUTSIDE = sorted(dispatch_start.REFUSALS_BLOCKING_REFIRE) + ["a_code_nobody_kno
 
 @pytest.mark.parametrize("breaker", [
     lambda s: _append(s, _START),
+    lambda s: (s / "t0_receipts.ndjson").write_text(""),
     *[lambda s, c=c: _append(s, {**REFUSAL, "failure_reason": f"start-line-refused: {c}: x"})
       for c in _OUTSIDE],
+    lambda s: [_append(s, {**REFUSAL, "failure_reason": f"start-line-refused: {c}: x"})
+               for c in ("refire_attempt_live", "base_ref_unresolved")],
     lambda s: _sql(s, "UPDATE dispatch_attempts SET state = 'pending', failure_reason = NULL"),
     lambda s: _sql(s, "UPDATE dispatch_attempts SET failure_reason = 'lane execution failed'"),
     lambda s: _sql(s, "UPDATE dispatches SET attempt_count = 2"),
@@ -204,6 +207,12 @@ def test_one_broken_condition_blocks(state_dir, breaker):
     _refused_store(state_dir)
     assert _verdict(state_dir) is None
     breaker(state_dir)
+    assert _verdict(state_dir) is not None
+
+
+def test_without_start_lines_a_refused_start_proves_nothing(state_dir, monkeypatch):
+    _refused_store(state_dir)
+    monkeypatch.setenv("VNX_LEDGER_LIFECYCLE", "0")
     assert _verdict(state_dir) is not None
 
 
@@ -227,6 +236,8 @@ def test_every_refusal_code_has_a_choice():
     before, blocking = dispatch_start.REFUSALS_BEFORE_START_LINE, dispatch_start.REFUSALS_BLOCKING_REFIRE
     assert raised == before | blocking
     assert not before & blocking
+    assert blocking == {"start_line_unconfirmed", "start_line_duplicate",
+                        "refire_attempt_live", "refire_liveness_unknown"}
 
 
 @pytest.mark.usefixtures("harness_builder_admitted", "_hermetic_append")

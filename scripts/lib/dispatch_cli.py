@@ -4160,7 +4160,8 @@ def _refused_before_start(dispatch_id: str, *, state_dir: Path, project_id: Opti
 
     allowed = dispatch_start.REFUSALS_BEFORE_START_LINE
     db_path = _tracks_db_path(state_dir)
-    if not project_id or not db_path.is_file():
+    # Without start lines (ledger_lifecycle off) their absence proves nothing.
+    if not project_id or not dispatch_start.lifecycle_enabled() or not db_path.is_file():
         return None
     try:
         if dispatch_start._lifecycle_lines(state_dir, project_id, dispatch_id)[0]:
