@@ -1,1 +1,0 @@
-- fix(panel): a deliberation seat without a report path answers in its final message and no longer reports `blocked` for the missing path (OI-3689).

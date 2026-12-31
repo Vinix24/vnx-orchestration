@@ -1,1 +1,0 @@
-- The codex review prompt names the project's `review_read_deny` files and asks the seat not to read them from git (a request, not a lock); a list that cannot be read stops the seat with `read_deny_unavailable`.

@@ -1,1 +1,0 @@
-- The boundary of a codex builder exists and is proven before a start (`scripts/lib/codex_builder_argv.py`); nothing uses it yet, codex stays refused as a builder (ADR-100).

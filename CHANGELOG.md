@@ -6,6 +6,494 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.16.0] - 2027-01-02
+
+**What's new**
+
+What VNX sends to GitHub is read before it goes out. The commits, the branch name, the title and text of a pull request, comments and checks are read for secrets, for private names and client domains from your own lists, and for paths that a project never publishes. A hit stops it, and the reason never shows the name or the secret itself. `vnx config get VNX_PUBLICATION_NAME_CHECK` shows when names and paths are read; it starts at `public`, and the list of paths is empty until you fill `VNX_PUBLICATION_FORBIDDEN_PATHS`.
+
+A new project can start its first job right after `vnx init`. The command gives the project one name and one store, and makes the database that a dispatch needs.
+
+A Claude builder may take as long as it works. The lane stops it only when it has been silent for half an hour and nothing below it runs, nothing in its worktree changes and it waits for nothing, or when you type `vnx dispatch cancel <id> --reason "<text>"`. `vnx status` shows a builder that waits long. The half hour is `VNX_BUILDER_STALL_SECONDS`.
+
+An accepted pull request can go on by itself. `vnx pr-carry start <pr> --dispatch-id <id> --head <commit>` waits for CI, asks the reviewers that are needed and ends in `ready` or in a stop with a reason; `vnx pr-carry status <pr>` shows where it is. It does not merge by itself: that is off, and `VNX_PR_CARRY_MERGE` turns it on for small changes of low or medium risk.
+
+The merge door can ask for a green test of your change together with the newest main. `vnx merge-result run <pr>` runs that test and `vnx merge-result status <pr>` shows it. The door asks for it only after you set `VNX_MERGE_RESULT_MODE` to `enforce`; it is off by default.
+
+You hear at once when an agent cannot read your message. `vnx msg send` then refuses with the reason and writes nothing, and a new session is told which requests its predecessor left open. The mailbox itself is off until you turn on `VNX_MSG_ENABLED`.
+
+You can get an alarm when the login of an agent has ended or when a T0 stands still. `vnx msg sweep` looks for both and starts a program of your choice. It is off until you set `VNX_STANDSTILL_AFTER_MIN`, and you schedule the sweep yourself.
+
+Unstable tests come to light. `vnx daily-metrics red-main --dry-run` lists the tests of your main branch that failed and then passed on the same commit; the daily job follows them once you set `VNX_RED_MAIN_FOLLOW_SINCE`, which is empty by default. In the repository of VNX itself a CI job repeats changed tests and goes red on an unstable one.
+
+**For who updates**
+
+You come from 1.15.1, and "new" below is measured against that release. It was cut on a branch of its own, so its section is not in this file on main; 1.15.0 was never released on its own, and its section below is part of both. The range on main holds 172 commits: 74 fix, 57 feat, 31 test, 4 ci, 4 docs, 1 refactor and 1 perf. Ten of them are in 1.15.1 already. Their entries stand below once more, because the entries are made from the files on main; the last theme names them.
+
+**What you may have to do**
+
+Decide what may not go out. `VNX_PUBLICATION_NAME_CHECK` is `public` by default and acts by itself. It reads every push and every text that VNX sends to a repository, unless GitHub says clearly that the repository is private. Private names stand in `~/.config/vnx/private-names.txt`, one per line, and in any `*.txt` in `~/.config/vnx/private-names.d/`; with the environment variable `VNX_PRIVATE_NAMES_FILE` only that file counts for names. Client domains stand in the YAML files that `client_name_lists` in `~/.vnx/content_boundary.json` names. When this machine has a list already, it counts from the first push.
+
+On a machine without any list the push goes on with one notice, and secrets and forbidden paths are read all the same. A list that is there and cannot be used stops the push with `publication_names_unavailable`. To stop also when there is no list, and to read pushes to private repositories too: `vnx config set VNX_PUBLICATION_NAME_CHECK refuse --project-id <project-id> --approval-id <id> --reason "<why>"`. The value `off` in the same command turns the reading of names and paths off; secrets are always read. After a stop, take the name out of the commit that holds it: every commit that the remote does not hold is read, not only the last one.
+
+Look at your reviewers when a project has only one. `VNX_REVIEW_SAME_MODEL_GATES` is empty by default now, where 1.15.1 had `codex_gate`: no reviewer reads a build of its own model. Codex reads no pull request in which codex built, and none whose builds cannot all be read, for example one with more than 100 commits. The next reviewer in `VNX_REVIEW_GATE_TAKEOVER_CHAIN` takes the seat. Without one the seat stays empty and the merge door holds the pull request. To go back to the old default: `vnx config set VNX_REVIEW_SAME_MODEL_GATES codex_gate --project-id <project-id> --approval-id <id> --reason "<why>"`.
+
+Load the receipt processor again, per project, after you raised the pin: `VNX_HOME="$HOME/.vnx-system/versions/v1.16.0" bash "$HOME/.vnx-system/versions/v1.16.0/scripts/launchd/reload_plist.sh" com.vnx.receipt-processor <project-id>`. A running job keeps the code it started with. From then on launchd starts it again after a stop from outside. To stop it on purpose: `launchctl bootout gui/$(id -u)/com.vnx.receipt-processor.<project-id>`.
+
+Declare Codex or Gemini when you open interactive sessions of them in a project: `vnx config set VNX_PROJECT_HARNESSES claude,codex --project-id <project-id> --reason "<why>"`. Do it before the next `vnx skills sync --apply`. Until then the skill folder of that program stays as it is and is not refreshed. A dispatch does not need it.
+
+Promote what is still a proposal. The dispatch door refuses a deliverable that stands at `proposed` with `deliverable-not-promoted`, in a dry run too. `vnx deliverable promote <id>` promotes one, and `vnx deliverable promote --track <track>` all of a track.
+
+Do not count on a time limit to end a Claude builder. `VNX_TOTAL_DEADLINE` and the deadline of a dispatch now give a warning. End a builder with `vnx dispatch cancel <id> --reason "<text>"`.
+
+Check your own scripts in two places. A receipt made from a report no longer has the field `track`; the track of the plan is in `track_id`. `vnx daily-metrics daily` ends with 1 when it could not read the CI runs, and names the reader and the reason.
+
+Give a new project another name when `vnx init` says that its folder name is in use: `VNX_PROJECT_ID=<id> vnx init`.
+
+End with two checks per project: `vnx preflight` says whether the pin, the jobs and the hooks are right, and `vnx align check` compares the skills of the project with the release it pins. Both change nothing. `vnx skills sync --apply` refreshes the skills.
+
+**Configuration keys that are new or have another default**
+
+I loaded `CONFIG_REGISTRY` from `v1.15.1` and from `HEAD`: 153 keys became 175, with 22 new, one other default and none gone. `git grep` finds code that reads each new key. "Yes" in the third column means that the key acts without a step of yours.
+
+| Key | Default | By itself | What it does |
+|---|---|---|---|
+| `VNX_REVIEW_SAME_MODEL_GATES` | empty, was `codex_gate` | yes | The reviewers that may read a build of their own model. |
+| `VNX_PUBLICATION_NAME_CHECK` | `public` | yes | When names, client domains and forbidden paths are read before a publication: `public`, `refuse` or `off`. |
+| `VNX_PUBLICATION_FORBIDDEN_PATHS` | empty | no | Paths, by commas, that the lane never publishes. |
+| `VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS` | `0` | no | Above 0, a list in `private-names.d` older than this many days stops the publication. |
+| `VNX_BUILDER_STALL_SECONDS` | `1800` | yes | The silence after which a builder that proves to hang is stopped, from 600 to 14400. `VNX_CHUNK_TIMEOUT` in that range goes before it. |
+| `VNX_BUILDER_WAIT_WARN_SECONDS` | `3600` | yes | The silence after which a waiting builder gives a warning, never a stop. |
+| `VNX_PROJECT_HARNESSES` | `claude` | yes | The programs with interactive sessions in this project; their skill folders follow it. |
+| `VNX_PROJECT_ROLE_TEXT` | `0` | no | Puts the project's own `agents/<role>/CLAUDE.md` beside the central role text of a builder. |
+| `VNX_CODEX_BUILDER` | `0` | no | Lets a dispatch with `provider=codex` build in its own sandbox. Counts only in the project with an approval id. |
+| `VNX_PR_CARRY_MERGE` | `0` | no | Lets `vnx pr-carry` merge a small pull request of low or medium risk through the merge door. |
+| `VNX_MERGE_RESULT_MODE` | `off` | no | `enforce` refuses a merge without a green test on the merge with the newest base. |
+| `VNX_MERGE_RESULT_COMMAND` | empty | no | The command of that test; empty uses `pre_push_command` of the project. |
+| `VNX_MERGE_RESULT_TIMEOUT_S`, `VNX_MERGE_RESULT_HEARTBEAT_S`, `VNX_MERGE_RESULT_HEARTBEAT_TTL_S` | `3600`, `30`, `120` | no | The time limit and the sign of life of that test, in seconds. They count only when you run one. |
+| `VNX_TEST_STABILITY_MODE` | `off` | no | `warn` or `require` looks at the CI job `Test stability` on the exact head. A repository without a job of that name is refused under `require`. |
+| `VNX_REVIEW_HIGH_RISK_PATHS` | empty | no | Paths of your project that make a review high risk, so it gets every seat. |
+| `VNX_REVIEW_SIGNALS_OFF` | empty | no | Switches the signals `sample` and `real_warning` off, so they no longer ask the second seat. |
+| `VNX_GATE_OBLIGATION_SKIP_DRAFTS` | `0` | no | `1` leaves a draft pull request without a review until it is ready. |
+| `VNX_RED_MAIN_FOLLOW_SINCE` | empty | no | The first day whose red runs of main the daily job follows. |
+| `VNX_RED_MAIN_RERUN_WORKFLOWS` | empty | no | The workflows whose old red runs may start again. Never name one that deploys. |
+| `VNX_STANDSTILL_AFTER_MIN` | `0` | no | After this many quiet minutes without live work `vnx msg sweep` raises an alarm. |
+| `VNX_ALARM_COMMAND` | empty | no | The absolute path of the program that gets the alarm; empty only prints and records it. |
+
+**Behaviour that changes without a key of its own**
+
+Publication. A name that ends in `_PASS`, `_PASSWD` or `_PASSPHRASE` with a value behind it counts as a secret. When the lane cannot prove which commits are new to the remote, nothing goes out. The seal of the chain, the rescue of a locked worktree and a later push of a builder's branch need a branch `main` on the remote; a rescue that is refused keeps its worktree.
+
+Builders. A Claude builder starts only when its guard against hand-started provider programs works; otherwise the dispatch ends with `builder_guard_missing`. A builder no longer takes over the role of the T0 that started it, and its shell commands have a temporary folder of their own. A run that leaves a repository inside its worktree fails with `nested_repository`, publishes nothing and keeps the worktree; `vnx merge-preflight` and `vnx finish-worktree` stop there too. A builder that reports `blocked` or `failed` is not booked as a phantom. A repair round finds every red run of the newest commit in its inputs.
+
+Reviews. A pull request without a change starts no reviewer. One reviewer takes one seat per head. A rate limit of GitHub and a full codex model are booked as `unavailable` with that reason, not as a verdict. When `client_name_lists` is set, a review request that holds a client domain does not go to an outside reviewer. When the content boundary file has a `review_read_deny` list, the codex prompt names those files and asks the seat to leave them alone.
+
+GitHub limits. In the pull request step the lane waits for a rate limit to reset, at most 15 minutes, and otherwise reports `rate_limited` with the pushed commit.
+
+The T0. A T0 that `vnx start` or a rotation opens is not summarised while it waits. A rotation closes the old window before it hands the goal over, and uses the window and effort of its own project. The start state names each `pr-carry` chain that stopped or died. `vnx inbox answer` writes the decision in the `daily-log` of the project that asked.
+
+The merge door takes `--head <commit>` and refuses with `head_moved` when the pull request has another head.
+
+Settings. `vnx config set` refuses a value, a reason or an approval id that looks like a secret. `vnx regen-settings --merge` keeps a hook that is the project's own.
+
+Cleaning up. The nightly sweep leaves feature worktrees alone and removes the worktree and the temporary folder of a crashed dispatch in one run.
+
+The ledger. The start and end line of a dispatch name its track, parent, role, provider and model, and the end line says whether the push landed. The merge line names the track, parent and role.
+
+Standing grants can be used now, behind the same switch `VNX_STANDING_GRANTS_ENABLED`, which stays off: `vnx grant run`, `sync` and `report` are new.
+
+**On main, called by nothing yet**
+
+The functions with which the operator approves, rejects or takes back a proposal in the approval box: `git grep -n -E 'action_decide|vnx action (decide|withdraw|approve)' -- scripts bin vnx_cli` prints nothing. The box stays off.
+
+The program that runs the test of a second agent on the old and the new commit, `scripts/reproduce_finding.py`: `git grep -n 'reproduce_finding' -- scripts bin vnx_cli` prints a line of the program itself and one of a test list. You can start it by hand. With `--dispatch-id` every verdict is `unusable` until the check on independence exists.
+
+**Migrations and going back**
+
+There is no migration to run. `git diff --stat v1.15.1..HEAD -- schemas scripts/lib/migrations` prints nothing, and `HIGHEST_QI_VERSION` is 37 in both. `scripts/quality_db_init.py` changed in how it finds its paths, not in the tables it makes. One table is new, `merge_result_runs` in `runtime_coordination.db`. The first `vnx merge-result run` makes it, without a step in the version number.
+
+Going back to 1.15.1 is a reading of the 1.15.1 code, not a run. Let running builds and `pr-carry` chains end first, because they go on with the code they started with. Then set the pin back and load the receipt processor again from `versions/v1.15.1`.
+
+Nothing in the 1.15.1 code names these, so they stay as they are and count again when you return: the table `merge_result_runs`, the ledgers `merge_result_runs.ndjson`, `red_main_followups.ndjson`, `reproductions.ndjson`, `calibration_unavailable.ndjson` and `standstill_alarm.ndjson`, and the folders `pr_carry`, `reproductions` and `claude_env`. The warnings of a builder stand in `dispatch_end` under a name that 1.15.1 passes over. The `pr_carry_step` lines and the extra fields in `t0_receipts.ndjson` stay in the ledger and are no outcome there. The ledger of standing grants has the same form in both; 1.15.1 has no `vnx grant sync`, so settle an open claim first.
+
+The new keys are ignored in 1.15.1, and setting one there answers `unknown config key`. Without a value of your own `VNX_REVIEW_SAME_MODEL_GATES` is `codex_gate` there again, and the stop of a builder follows its time limits again.
+
+**Themes with their pull requests**
+
+Reading what goes out: #3734, #3752, #3757, #3839, #3844, #3850, #3851, #3875, #3877, #3881, #3882, #3883, #3886.
+
+New projects, install, update and settings: #3715, #3720, #3722, #3732, #3744, #3746, #3760, #3766, #3768, #3769, #3817, #3859, #3860, #3878, #3885.
+
+Claude builders and their worktrees: #3703, #3714, #3736, #3739, #3741, #3742, #3748, #3750, #3753, #3785, #3791, #3796, #3797, #3799, #3812, #3825, #3831, #3848, #3853, #3856, #3861, #3865, #3866, #3869, #3870, #3876, #3879.
+
+Codex as a builder, off by default: #3721, #3728, #3729, #3737, #3749, #3774.
+
+Carrying a pull request: #3782, #3792, #3819, #3824, #3828, #3832, #3852.
+
+The merge door and the merge result: #3731, #3738, #3754, #3773, #3778, #3784, #3789, #3809, #3820, #3826, #3854.
+
+Reviews: #3705, #3712, #3745, #3765, #3777, #3779, #3780, #3788, #3800, #3833, #3837, #3838, #3841, #3845, #3880.
+
+A second agent that reproduces a finding: #3762, #3794, #3801, #3821.
+
+Messages, alarm and rotation: #3710, #3743, #3808, #3836, #3842, #3855, #3857, #3863, #3868, #3873.
+
+Standing grants and the approval box: #3716, #3730, #3740, #3747, #3758, #3764, #3884.
+
+Plan, receipts, metrics and inbox: #3707, #3709, #3711, #3713, #3724, #3751, #3755, #3770, #3771, #3795, #3802, #3806, #3830, #3834, #3840, #3843, #3846, #3847, #3849.
+
+Unstable, red and excluded tests: #3756, #3772, #3776, #3783, #3807, #3810, #3815, #3816, #3818, #3829, #3835, #3858, #3862, #3864.
+
+Tests only: #3733, #3775, #3781, #3786, #3798, #3803, #3804, #3805, #3811, #3813, #3814, #3822, #3823, #3827.
+
+Already in 1.15.1: #3719, #3723, #3727, #3735, #3759, #3761, #3763, #3767, #3867, #3872.
+
+The entries below were written per pull request, each at its own moment. Where one says that nothing calls a part yet, or that a door still refuses, a later one in this release can have changed that; the text above says what holds now.
+
+- A project's own role text (`agents/<role>/CLAUDE.md`) can now reach its builder beside the central role text, behind `VNX_PROJECT_ROLE_TEXT` (default off); an unusable file refuses the dispatch (OI-3690).
+
+- A T0 rotation closes the old window before it sends the running `/goal` to the successor, and says so when tmux fails to close it (OI-3680).
+
+- The proportionality rubric and the planner questions now ask who sees what stopped, what happens after the last retry, and whether the user's literal action works; the T0 runbook says to repair a mistake as a class.
+
+- Hooks know a builder by the marker its lane sets (`VNX_CURRENT_DISPATCH_ID`): no reconcile on a builder start, no push to main, no doorbell, no T0 guard (OI-3697).
+
+- `vnx grant show <proposal_sha256>` prints a proposal with every item, and `vnx grant revoke` also works in starter mode (ADR-116, decisions 1 and 5).
+
+- `receipt_query.py by-pr` and `since` also read the gate stream, so a review verdict without a dispatch id is found (OI-3681).
+
+- A refused `deliverable promote` names the way out, and the operator promotes a whole track with `deliverable promote --track <track>` (OI-3679).
+
+- `vnx daily-metrics lead-time` shows where the hours of a project went: builder, review, silent gaps and short gaps (OI-3684).
+
+- `vnx doctor` in a pip install no longer prints `VNXDataDirMismatchWarning`: the account folders are read without a project store.
+
+- The review report and result record keep the pre-scan notices apart from the real advisories: one summary bullet with files and lines, and a `prescan_notices` field (OI-3683).
+
+- The mailbox bell is watched again after a `cd` (new `CwdChanged` hook) and rings from any directory (OI-3707).
+
+- The status line of the voortgang mod names which source could not be read (OI-3682).
+
+- The boundary of a codex builder exists and is proven before a start (`scripts/lib/codex_builder_argv.py`); nothing uses it yet, codex stays refused as a builder (ADR-100).
+
+- A builder whose report declares `blocked` or `failed` is no longer booked as a phantom, so its track gets no `gate:phantom_guard` block (OI-3625).
+
+- `vnx config set` and `unset` refuse a value, reason or approval id that looks like a secret, before anything is written, and their error lines mask it (OI-3606).
+
+- test(cli): the re-exec tests give `VNX_PIN_REEXECED`, `PYTHONPATH` and `PYTHONSAFEPATH` back, so they no longer break later tests in the same worker (OI-3711).
+
+- CI: a version PR now upgrades the last two published versions to the candidate wheel, on Linux and macOS (WV-4).
+
+- Lane: new module `lane_commit.py` commits what a codex builder left in its worktree, with a git of its own that runs no hook, filter or setting of the checkout. A tracked change outside the dispatch paths, a nested repository, a moved HEAD or an empty result is refused with its reason. Nothing calls it yet (part 3 of 4).
+
+- Governance: ADR-125 decides how a project carries the skills, hooks and permission rules of the release it pins: declared harnesses, ownership by two lists, seven states, and what a check and an apply may do.
+
+- Merge-result evidence store (ADR-109, MR-2a): `scripts/lib/merge_result_store.py` binds a test run to one head and one base; nothing calls it yet.
+
+- A codex build starts inside its proven boundary or not at all, and git can read what it needs in a linked worktree (part 2 of 4); the door still refuses codex as a builder (ADR-100).
+
+- `vnx grant run <grant_id> --item <id>` runs the next plan task under a standing grant once (ADR-116); the switch stays off.
+
+- Added the judgement of a builder's state as a pure function (ADR-112, BS-1 part 1); nothing calls it yet.
+
+- Tests: the kimi heartbeat tests for active and concurrent workers set their own clock, so a loaded runner can no longer fake a silence (OI-3708).
+
+- Content check (ADR-117) now stands before the scout, receipt classifier, tagger, headless daemon and T1-T3 starts (OI-3703).
+
+- ADR-124 (LF-1): how a project builds, reviews, tests and merges without GitHub and comes back with the proof, with the table of every caller of `gh`. ADR-109 now accepts a change number, and its table no longer comes from a numbered schema file.
+
+- agent-messages: `VNX_MSG_REFUSE_SENDMESSAGE` (off by default) refuses a `SendMessage` to a role that the mailbox takes now, and names the `vnx msg send` command (ADR-115).
+
+- A runner tests the merge result of a PR head and main and stores the outcome for that pair; nothing calls it yet. `pre_push_check.py` takes `--command` (ADR-109, MR-2b).
+
+- `vnx grant sync` opens the points that a broken `propose` left out and settles the claims of a `run` that is gone when a whole receipt proves the dispatch; `propose` refuses the ids `stage` and `cancel` for a plan task (ADR-116); the switch stays off.
+
+- The sampler of processes and worktree below a silent builder (BS-1, part 2, ADR-112): `scripts/lib/builder_sampler.py`, called by nothing yet.
+
+- The lane commits what a codex builder left, held to the dispatch paths and, only while the write hook is on, to the role scope; a file with a git filter is refused and newly ignored files are named. The door still refuses codex.
+
+- fix(t0): a T0 started by `vnx start` or by a rotation also gets `idleCompaction: false`, so a T0 that waits for builds is no longer summarised after about an hour of standing still (OI-3585).
+
+- fix(panel): a deliberation seat without a report path answers in its final message and no longer reports `blocked` for the missing path (OI-3689).
+
+- The read loop of the claude lane can run under a guard instead of its two clocks (ADR-112, BS-1 part 3c), with the keys `VNX_BUILDER_STALL_SECONDS` and `VNX_BUILDER_WAIT_WARN_SECONDS`; nothing passes a guard yet.
+
+- A first `vnx init` of an installed package no longer warns about a data directory inside the package.
+
+- The backend-developer rules about VNX's own code (checklist and footer helper name) now reach only builders of VNX; every project gets a short general checklist (OI-3690).
+
+- `vnx grant run <grant_id> --item <id> [--seq <n>]` also starts an approved read-only measurement: literally, without a shell, with a time limit, and with its masked output in a private file (ADR-116); the switch stays off.
+
+- The upgrade trial now fails when the SQLite store of an upgraded project does not survive, when a fresh install prints a bad marker, or when `dispatch-agent` does not load.
+
+- Add `builder_watch.py` (BS-1 part 3a): the watch that decides to go on, warn or stop a builder; nothing calls it yet.
+
+- fix(state): the ledger rotations cut at the newline only, so a record with a raw U+0085, U+2028 or U+2029 stays whole (OI-3602).
+
+- A GitHub rate limit in the pull request step is no longer booked as a missing pull request: the lane waits for the reset (at most 15 minutes) and otherwise reports `rate_limited` with the pushed commit (OI-2658).
+
+- test(merge-result): the clock of the early-end test goes on with each failed heartbeat, so a beat that ends as the sleeper starts no longer hangs the run.
+
+- `daily_metrics.py daily` now exits 1 when a CI reader (GitHub or local gate) returns a reason, and names the reader, the reason and the number of skipped attempts on stderr (OI-3654).
+
+- Secrets: `secret_patterns.mask` and `find` take time in proportion to the text, also on a hostile one, and no nesting of quotes and substitutions makes `mask` fail with a `RecursionError`; what is masked stays the same.
+
+- The weekly burn-in judges only `dispatch_bundle_*.json` as dispatch fixtures, and fails when it finds none (OI-3693).
+
+- The operator-name guard no longer holds the private name; the private-name list covers it (public-repo-names).
+
+- A held inbox lock no longer hangs the T0 state build on the review-silence point (OI-3667), and one unreadable event archive no longer stops the daily compression round (OI-3632).
+
+- `vnx grant report --since <date>` shows what the standing grants were used for and every open claim; a report that cannot be made says `not readable` and exits 5 (ADR-116, decision 7).
+
+- docs(adr): ADR-126 decides how a second agent reproduces a finding from its text and the old commit, and how a program gives the verdict (WV-2).
+
+- fix(doctor): the hook check reads `git -C <project> rev-parse --show-toplevel` as the project root and leaves an unknown command substitution unresolved instead of reporting a dead absolute pin.
+
+- `VNX_CODEX_BUILDER` (off by default, approval needed) lets a `provider=codex` dispatch build in its own sandbox; codex no longer reviews a build of its own model (`VNX_REVIEW_SAME_MODEL_GATES` is empty by default).
+
+- With `VNX_MSG_REFUSE_SENDMESSAGE` on, every refused `SendMessage` leaves a line in `sendmessage-refusals.ndjson`, and `vnx msg status` counts those of the last 24 hours (OI-3723).
+
+- The login notice in the T0 state build waits at most two seconds for the lock of the inbox and then says the inbox is not up to date (OI-3667).
+
+- The skill mirrors `.agents/skills` (codex) and `.gemini/skills` (gemini) follow the new project key `VNX_PROJECT_HARNESSES` (default `claude`, ADR-125) and no longer the CLI on `PATH`; a project with interactive codex or gemini sessions declares them once after the upgrade, before the next `vnx skills sync`, for example `vnx config set VNX_PROJECT_HARNESSES claude,codex --reason "interactive codex sessions"` (operator mode); until then an existing mirror stays but is not refreshed.
+
+- `vnx msg`: the first planned rotation of a role that never had a listener is accepted, and a text field that is too long is refused with its size and limit (OI-3704, OI-3706).
+
+- Live work, `vnx status` and `PROJECT_STATUS.md` show the warnings about a waiting builder (nothing writes one yet); of a command only the words that cannot be a secret are shown.
+
+- A review whose diff GitHub's rate limit refuses is booked `unavailable` / `github_rate_limited` with the reset time instead of raising; no other reviewer takes the seat (OI-3733).
+
+- fix(install): the schema check of a central install can pass, and its warning names the error (OI-3727).
+
+- `vnx align check` compares the skills of a project with the release it pins and names every deviation; it changes nothing (FC-1b, ADR-125).
+
+- An end-to-end test runs the whole chain of a standing grant through `bin/vnx`, once per action, with only `claude` and `gh` replaced (ADR-116, SG-3).
+
+- `vnx deliverable end-attempt <dispatch-id> --reason TEXT` ends a `failed_delivery` or `timed_out` round as `expired`, so it no longer holds its track on `queued` (OI-3375).
+
+- `vnx objective closeout` judges a linked `gate:phantom_guard:<dispatch-id>` finding from its `blocks` link row, so a resolved finding passes (OI-3734).
+
+- ci: every excluded test now has an owner and an end: named tests moved from the Profile A script into `scripts/ci/test_exclusions.txt`, each row carries `oi=`/`until=` or `runs-in=`, and the CI summary shows expired rows (FQ-2, part a).
+
+- `vnx merge-result run` and `status` start and show merge-result runs; the reason of a red run names the line before the fixed text of the check (ADR-109, MR-2c).
+
+- `codex_gate` never reads a pull request in which codex built, on any model or in any round, and the router can no longer start a codex build from a `provider=auto` spec.
+
+- Excluded tests run every night in their own CI job, and T0 sees at session start which exclusions have passed their end.
+
+- The weekly calibration report now counts a re-ask that failed or was refused, recorded in `review_gates/calibration_unavailable.ndjson` (ADR-102).
+
+- New gate module and key `VNX_MERGE_RESULT_MODE` (`off` or `enforce`, default `off`) for a green test on the merge with the base of now (ADR-109). The merge door does not call it yet, so `enforce` changes no merge.
+
+- A reviewer's calibration answer that leaves a severity out is refused instead of read as a warning, the re-ask of a harness lane falls under the main-checkout guard, and the codex re-ask books its own cost line (ADR-102).
+
+- The gate obligation runner can leave a draft PR unreviewed until it is marked ready: `VNX_GATE_OBLIGATION_SKIP_DRAFTS` (per project, default off).
+
+- test(isolation): a child pytest of this checkout keeps PYTEST_XDIST_WORKER, so it is not failed on the entry of a neighbour; the DeepSeek dispatch test no longer makes a worktree in the checkout.
+
+- `vnx pr-carry start|wait|status` (ADR-127, first part): after the accept a chain waits for the CI of the pinned head by itself and ends in `ready_for_review` or a named stop.
+
+- test(guard): a test file that leaves an environment variable behind is named in the section `environment left behind` and the environment is put back (report only; `FAILS` is off).
+
+- The nightly serial truth has room for its measured time (300 and 70 minutes), warns above 75% of a limit, and a red night opens its issue even when the `xdist-parity` label is missing (OI-3534).
+
+- The shell commands of a claude builder and a claude gate seat get the TMPDIR of their own dispatch instead of the folder all Claude sessions share, and an inherited `CLAUDE_ENV_FILE` no longer reaches a worker (OI-3506).
+
+- The merge door calls the gate of `VNX_MERGE_RESULT_MODE` (default `off`): with `enforce` it refuses a PR without a green test on its merge with the base of now, looks again under the main lock, and asks for the test again, never for a review (ADR-109).
+
+- The weekly calibration report counts every contradiction once: re-anchored rounds are skipped, refused runs after a re-ask are counted, lost lines are named (OI-3757).
+
+- A test file that leaves an environment variable behind now fails; what the product writes for its worker is put back after each test.
+
+- A claude builder now stops on a proven stall or on a cancel, never on a clock; its receipt carries the longest silence and the warnings (ADR-112, BS-1 part 3d).
+
+- tests: no test file reads the clock at import any more (new guard `tests/test_no_clock_at_import.py`), and four tests stop writing in the checkout (#3793).
+
+- `vnx pr-carry`: every step writes its own ledger line, also an unexpected fault, and `start` needs `--head` with the commit that was read.
+
+- After a merge with a green merge-result test the door writes on the receipt whether the tested tree landed (`merge_result.landed`), opens a blocker when another tree landed, and says when a PR changes its own test (ADR-109, MR-3b).
+
+- The orphan sweep now removes the worktree and the temporary folder of a crashed dispatch without a receipt in one run (OI-3740).
+
+- Worktree teardown follows the path in the dispatch claim after `VNX_WORKTREE_ROOT` changed, and the pool reaper can clean up under a root outside the repository (OI-3738, OI-3739).
+
+- test(pr-carry): the killed-chain test waits until the chain stands in step 1 before the kill, so a slow runner no longer fails it.
+
+- A direct `provider_dispatch.py` run now removes its dispatch TMPDIR once its receipt and report are written; without both the folder stays.
+
+- `vnx inbox answer` writes the decision to `daily-log/` of the project that asked, never to the folder of the code, and only when git ignores the register file (OI-3482).
+
+- New `scripts/reproduce_finding.py` runs one reproduction test in a sandbox on the old and the new commit and prints the verdict (ADR-126, RP-2).
+
+- `vnx providers usage` takes the codex week from the newest session that has a reading (at most ten files, an older one only while its week runs), so one session without `rate_limits` no longer hides it (OI-3770).
+
+- A review whose codex model is full ends after 60 seconds of silence as `unavailable` / `model_at_capacity` instead of running into a stall; it does not count toward the E6 stop (OI-3736).
+
+- test(receipts): the stop test sends a SIGINT that bash dropped without a trace once more and warns, so each loss stays countable (OI-3461, cause not proven).
+
+- The nightly CI reader asks for the PR of a commit once per night instead of once per attempt (OI-3771).
+
+- The child pytest of the environment-left-behind test on the real checkout keeps its xdist worker id, so the checkout guard no longer fails it on a file of a neighbouring worker.
+
+- `vnx merge-result cancel <run_id> --reason "<why>"` ends an open merge-result run (OI-3753, ADR-109).
+
+- `vnx msg`: a `class_unknown` refusal names the words that caused it, on the sender's terminal only.
+
+- New role `finding-verifier`: the lane takes one test file and the report from it, and publishes nothing (ADR-126, RP-1).
+
+- test(guard): a path default that `ensure_env` adds is no longer reported as environment left behind, and is still put back at the end of the file (OI-3776).
+
+- CI: an unstable or broken changed test now makes the `Test stability` job red (exit 4); a failure under load alone only warns.
+
+- A repair round's `ci-failure.txt` now holds every red run of the newest commit and puts the names of the red tests first (OI-3775).
+
+- test(guard): every fake process in the tests has a pid that cannot exist, and a new guard keeps it so (OI-3780).
+
+- `vnx daily-metrics red-main`: a test that failed and then passed on the same commit of the default branch gets an open item and a staged brief (FQ-6a).
+
+- The fake pid guard now follows a number through a test helper and a `Mock(pid=...)` constructor, and the pids it found are moved above the highest real pid (OI-3782).
+
+- `vnx daily-metrics red-main --rerun` starts an old red run of main once more, at most 5 per call (FQ-6b).
+
+- The stability job has a program that remembers an unstable test and repeats it thirty times (`scripts/ci/test_stability_memory.py`); the workflow does not call it yet.
+
+- A `scripts/` wrapper that shares its name with a `scripts/lib` module no longer imports itself when `scripts/` comes first on `sys.path` (OI-3097).
+
+- `vnx pr-carry` (ADR-128): after a green CI the chain waits for the verdicts of the required review seats, reads their warnings and ends in `ready` or in a stop with a code; it asks no reviewer itself.
+
+- Fourteen tests no longer write in `.vnx-attest` of the checkout, and the checkout guard names a test that changes or adds a file there (OI-3534).
+
+- The daily job can follow red runs of main (VNX_RED_MAIN_FOLLOW_SINCE, VNX_RED_MAIN_RERUN_WORKFLOWS, both off by default); a test file changed since gets no item, and --rerun starts only named workflows.
+
+- The job `Test stability` now repeats the unstable tests that earlier heads of a PR left open, and stays red until they hold, are excluded or are removed.
+
+- The start state of T0 shows each `vnx pr-carry` chain that stopped or died (`pr_chains`, schema `t0_index/1.8`; ADR-128).
+
+- ci: one job chooses the duration source per run and the four Profile A shards download that run, so an old list from GitHub can no longer split them differently (OI-3788).
+
+- Tests: a review seat whose sandbox denies `~/.config/vnx` now runs them in an empty HOME, so the claude lane tests no longer fail there (OI-3784).
+
+- `Test stability` reads an earlier job log with colours again, with gh 2.97 and later as well as with an older gh (OI-3791).
+
+- `vnx pr-carry` carries a PR whose later round has its own dispatch id on the branch of the first round (OI-3789).
+
+- `scripts/reproduce_finding.py --dispatch-id` runs a stored reproduction, keeps its evidence and adds a line to `reproductions.ndjson`; a second attempt of the verifier leaves no old test file in place (ADR-126, RP-2b).
+
+- The merge door gets the gate `test_stability`: with `VNX_TEST_STABILITY_MODE=require` (default `off`) it refuses a PR without a green `Test stability` on its exact head, and `--override-stability "<reason>"` is the only flag that opens it (ADR-129).
+
+- A project can switch the review signals `sample` and `real_warning` off with `VNX_REVIEW_SIGNALS_OFF` (empty by default), so they no longer ask the second seat under the signal rule.
+
+- Worktree cleanup: the nightly sweep releases only trees the fabric named (`dispatch-*`, `gate-*`, `pool-*`, bench); a `wt-<name>` feature worktree in `VNX_WORKTREE_ROOT` stays. A claude panel seat removes its dispatch TMPDIR after the report and the receipt.
+
+- The door refuses a deliverable that is still `proposed` with `deliverable-not-promoted`, in a dry run too (OI-3783).
+
+- ci: Profile A runs its tests in eight shards instead of four, in the PR run and in the nightly serial truth; the required check keeps its name, no test is dropped, and the impact ledger still reads runs with four shards (decision 409).
+
+- The `pr_merged` line names the track, parent and role of its dispatch, read from its start line (ADR-119, V-10).
+
+- `vnx pr-carry` asks the required review seats itself, once per seat and head; `start --wait-only` keeps it to waiting (ADR-128).
+
+- A review or panel attempt on DeepSeek whose whole run is off peak is booked at the off-peak price, no longer at the peak price (OI-3802).
+
+- The daily red-run follow-up and the xdist parity history read job logs with a new `gh` (2.97+, `--allow-escape-sequences`) and with an older one.
+
+- feat(review): a project names its own high-risk paths in `VNX_REVIEW_HIGH_RISK_PATHS`, so a change there gets the second review.
+
+- A review of a pull request with an empty diff starts no reviewer and is booked `unavailable` / `empty_pr_diff`; a measured empty diff is degenerate in every mode (OI-3801).
+
+- The end line of a dispatch names its track, parent, role, provider and model from its own start line, says whether the model was reported and whether the push landed, and the start line names the session and account that asked (ADR-119, V-7 part 1).
+
+- A review request that holds a client domain, also in a diff, does not start an outside reviewer: `client_name_lists` in the content boundary file names the lists (ADR-117, OI-3794 part 1).
+
+- The dispatch door passes track, parent, provider, model, task class and tiers to the start line, so the start and end line of a dispatch name them (ADR-119, V-7 part 2).
+
+- A reviewer that already reads a review seat on a PR head is passed over (`reads_another_seat`) when a later call asks another seat on that head, so its request record and its verdict are no longer overwritten (OI-3808).
+
+- A session with a role is told at its start which requests and blockers to that role are still open, and `vnx msg status` counts them per role in `open_by_role` (OI-3774).
+
+- A `report_ingested` line names its track, parent and role from the start line of its own attempt; provider and model stay what the report says (ADR-119, V-8).
+
+- The lane refuses a publication that holds a private name or a client domain before the push; `VNX_PUBLICATION_NAME_CHECK` (`public`, `refuse`, `off`) decides when it looks (ADR-100 A2).
+
+- A receipt made from a report no longer carries the lane letter `track`; its readers take the horizon track from `track_id`, and an old line without that field has no track (ADR-119, V-11).
+
+- Receipt processor supervisor: a stop by SIGTERM or SIGINT now exits 143 or 130, so launchd starts it again; stop it on purpose with `launchctl bootout` (OI-3811, part 1).
+
+- A claude builder gets the spawn guard from the lane itself (`--settings`), and does not start without a working one (`builder_guard_missing`).
+
+- `scripts/probe_lane_guard.sh` measures with a real claude that the lane's spawn guard in `--settings` refuses a spawn in a project without `.claude` and in one that disables hooks (OI-3810; T0/operator only).
+
+- A T0 rotation receipt lands in the ledger of its own project, also from a shell in another project; `skips` takes `--project-root` (OI-3741).
+
+- Tests for the lane-guard probe now hold three more branches: another refusal, the time limit and a missing Bash call (OI-3813).
+
+- A rotation or start with a project root gives the new T0 that project's compact window and effort, also when run from another folder (OI-3745, OI-3744).
+
+- `tests/test_burnin_certification.py` and `TestFlagGateClaude` run in Profile A again and leave no environment variable behind (OI-3748, OI-3750); a row of the nightly excluded-test run that cannot start pytest gets `not_started` instead of losing the table (OI-3756, one part).
+
+- The fleet pin audit creates no worktree folders, reads `VNX_WORKTREE_ROOT` per project from that project's own store, and still reports the other projects when one cannot be resolved (exit 2, OI-3798).
+
+- `regen-settings --merge` keeps a project's own `scripts/hooks/` hook, and the missing-guard notice names the accounts without the guard (OI-3746, OI-3743).
+
+- CI Profile A runs `test_ensure_receipt_does_not_touch_real_store` again; no test is left out by name (OI-3751).
+
+- fix(lane): a builder no longer inherits CLAUDE_ROLE, VNX_TERMINAL or VNX_TERMINAL_ID of the T0 that fired it, so it counts as a worker (OI-3815).
+
+- A rotated T0 whose conversation is reopened gets its role back: a run id that the same session used itself no longer blocks `vnx msg listen` (OI-3777).
+
+- A DeepSeek or GLM harness run no longer inherits the role and terminal of the T0 that fired it, so it no longer counts as `t0` (OI-3816).
+
+- `ci-failure.txt` names the red runs it left out (OI-3781); the calibration report docstring and the safeguards page are right again (OI-3766, OI-3807).
+
+- The merge door takes `--head <commit>` and refuses with `head_moved` when the head it judges is another one.
+
+- The installer template-leak test runs in CI Profile A again: the Linux-only `/Users/` rule that refused documentation placeholders is gone, and the checker starts far fewer `grep` processes (OI-3749).
+
+- feat(lane): a project names paths that are never published in `VNX_PUBLICATION_FORBIDDEN_PATHS`; the lane refuses a push that adds or changes one.
+
+- When the lane rescues a builder's work, its git commands in that worktree run no client hook.
+
+- The panel that reaps the worktree of a killed provider lane now removes its dispatch TMPDIR too (OI-3796).
+
+- test(ci): the profile comparison starts from the merge base with origin/main, so it holds on a release branch.
+
+- The lane does not enter a repository inside a builder's worktree: a run that leaves one fails with `nested_repository:`, publishes nothing and keeps the worktree (OI-3819).
+
+- The pushes of `pr_enforcement.py` are read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`, ADR-100).
+
+- agent messages: `send` refuses at once when the holder of the receiving role cannot read, a SendMessage is no longer refused when the ledger cannot be written or the receiver may not read, and an unreadable ledger is reported by the bell in a role folder (OI-3709, OI-3823, OI-3824)
+
+- The seal and the rescue of a locked worktree are read before they are pushed, like the pushes of `pr_enforcement.py`; a refused or changed rescue keeps its worktree (ADR-100).
+
+- `vnx pr-carry` books the review obligation before `ready`, and with `VNX_PR_CARRY_MERGE=1` merges a small PR of class low or medium through the merge door, once and pinned with the new `pr_merge.py --head`.
+
+- The T0 rotation messages name the spawn script by the absolute path of the running install, and a dry run warns when the promotion of a deliverable could not be checked (OI-3742, OI-3806).
+
+- `vnx init` from a release or checkout now makes `runtime_coordination.db` through `vnx migrate`, so a new project can fire its first dispatch (OI-3809).
+
+- Every PR title and body, PR comment and check name, title and summary that VNX sends to GitHub is read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`); a seal push that times out fails with `push_timed_out` (ADR-100).
+
+- The lane does not enter a repository inside a builder's worktree in push enforcement, the locked-worktree release, the last status readers and the worktree shell commands (OI-3819). A locked worktree whose status cannot be read is kept.
+
+- `vnx msg sweep` can raise an alarm for a role whose login has expired or that stands still without a live dispatch; off until `VNX_STANDSTILL_AFTER_MIN` is set (OI-3795).
+
+- `vnx merge-preflight` and `vnx finish-worktree` name a repository inside the worktree and stop, because `git status` does not read it.
+
+- codex is passed over on a PR whose builds were not all read (`pr_builders_unknown`); the commit read is tried once more, and the record names an earlier build that decided.
+
+- The publication lane reads every commit that the remote does not hold, and refuses when it cannot prove which ones those are.
+
+- The lane also reads every private-name list in `~/.config/vnx/private-names.d/` before it publishes, refuses on an unusable entry (and on an old one when `VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS` is set), and seats and builders may not read those lists (ADR-100).
+
+- The approval box has the functions with which the operator approves, rejects or takes back a proposal, on exactly what the screen showed; no command uses them yet (ADR-118, AB-5b part 1).
+
+- The shared secret list now knows names that end in _PASS, _PASSWD or _PASSPHRASE, and a value of four groups of four letters behind a secret name.
+
+- `vnx init` gives a new project its `.vnx-project-id` before it resolves a path, so init, stage and dispatch use one id and one store (OI-3828, OI-3830).
+
+- The codex review prompt names the project's `review_read_deny` files and asks the seat not to read them from git (a request, not a lock); a list that cannot be read stops the seat with `read_deny_unavailable`.
+
 ## [1.15.0] - 2026-12-27
 
 This release shows which agents wait for you, gives a project that builds on without a review one inbox point, and warns a week before a Claude login ends. The approval box gets its commands and ships switched off. I counted 74 commits since v1.14.0 (`git log --format='%h %s' v1.14.0..origin/main`: 46 feat, 22 fix, 5 test, 1 docs), #3496 to #3708, and 74 changelog fragments, which the entries below come from. The themes follow, with every pull request in one of them. Three commits typed `test` carry behaviour too: #3648, #3666 and #3700.

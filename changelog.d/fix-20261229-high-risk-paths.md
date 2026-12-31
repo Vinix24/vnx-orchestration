@@ -1,1 +1,0 @@
-- feat(review): a project names its own high-risk paths in `VNX_REVIEW_HIGH_RISK_PATHS`, so a change there gets the second review.

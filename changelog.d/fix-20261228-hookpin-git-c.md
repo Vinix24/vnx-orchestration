@@ -1,1 +1,0 @@
-- fix(doctor): the hook check reads `git -C <project> rev-parse --show-toplevel` as the project root and leaves an unknown command substitution unresolved instead of reporting a dead absolute pin.

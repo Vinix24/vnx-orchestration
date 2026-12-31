@@ -1,1 +1,0 @@
-- A session with a role is told at its start which requests and blockers to that role are still open, and `vnx msg status` counts them per role in `open_by_role` (OI-3774).

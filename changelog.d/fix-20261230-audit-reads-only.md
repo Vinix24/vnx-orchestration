@@ -1,1 +1,0 @@
-- The fleet pin audit creates no worktree folders, reads `VNX_WORKTREE_ROOT` per project from that project's own store, and still reports the other projects when one cannot be resolved (exit 2, OI-3798).

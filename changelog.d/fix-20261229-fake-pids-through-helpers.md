@@ -1,1 +1,0 @@
-- The fake pid guard now follows a number through a test helper and a `Mock(pid=...)` constructor, and the pids it found are moved above the highest real pid (OI-3782).

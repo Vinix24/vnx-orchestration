@@ -328,6 +328,15 @@ Four steps stay operator actions. VNX does not do them for you:
 
 ## Rollback procedure
 
+### Migrations in release v1.16.0
+
+Release 1.16.0 has no migration to run: no new migration file and no `user_version` change
+(`runtime_coordination.db` stays at 39, `quality_intelligence.db` at 37). The first `vnx merge-result run`
+makes one new table, `merge_result_runs`. Release 1.15.1 in between had no migration either. The steps are
+under "What you may have to do" in the [1.16.0 section of the CHANGELOG](../../CHANGELOG.md): the lists of
+names, the reviewers, loading the receipt processor again, Codex and Gemini, proposed deliverables, the end
+of a builder, your own scripts, the name of a new project, and the two checks. Going back is there too.
+
 ### Migrations in release v1.15.0
 
 Release 1.15.0 migrates no store: no new migration file, no `user_version` change

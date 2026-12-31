@@ -1,1 +1,0 @@
-- `vnx pr-carry start|wait|status` (ADR-127, first part): after the accept a chain waits for the CI of the pinned head by itself and ends in `ready_for_review` or a named stop.

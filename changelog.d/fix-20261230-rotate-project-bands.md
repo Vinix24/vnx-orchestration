@@ -1,1 +1,0 @@
-- A rotation or start with a project root gives the new T0 that project's compact window and effort, also when run from another folder (OI-3745, OI-3744).

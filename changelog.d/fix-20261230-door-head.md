@@ -1,1 +1,0 @@
-- The merge door takes `--head <commit>` and refuses with `head_moved` when the head it judges is another one.

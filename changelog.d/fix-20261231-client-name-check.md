@@ -1,1 +1,0 @@
-- A review request that holds a client domain, also in a diff, does not start an outside reviewer: `client_name_lists` in the content boundary file names the lists (ADR-117, OI-3794 part 1).

@@ -1,1 +1,0 @@
-- Every PR title and body, PR comment and check name, title and summary that VNX sends to GitHub is read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`); a seal push that times out fails with `push_timed_out` (ADR-100).

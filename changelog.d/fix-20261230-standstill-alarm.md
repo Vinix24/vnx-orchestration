@@ -1,1 +1,0 @@
-- `vnx msg sweep` can raise an alarm for a role whose login has expired or that stands still without a live dispatch; off until `VNX_STANDSTILL_AFTER_MIN` is set (OI-3795).

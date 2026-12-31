@@ -1,1 +1,0 @@
-- CI: an unstable or broken changed test now makes the `Test stability` job red (exit 4); a failure under load alone only warns.

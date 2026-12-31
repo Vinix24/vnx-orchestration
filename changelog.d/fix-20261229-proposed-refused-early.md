@@ -1,1 +1,0 @@
-- The door refuses a deliverable that is still `proposed` with `deliverable-not-promoted`, in a dry run too (OI-3783).
