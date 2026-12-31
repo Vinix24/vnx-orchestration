@@ -77,6 +77,7 @@ if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
 import forge_credential_file as credential_file  # noqa: E402
+import gh_start  # noqa: E402
 from chain_origin_anchor import _owner_repo_from_remote  # noqa: E402
 from forge_protection_drift import PROTECTION_YAML_RELATIVE_PATH  # noqa: E402
 from publication_guard import text_refusal  # noqa: E402
@@ -512,6 +513,8 @@ def _api_request(
     from the status it actually got. Only a call that never reached GitHub
     raises here, because there is no status to hand back.
     """
+    if gh_start.local_mode():  # over HTTP, so the question is asked here
+        raise ForgeAPIError(f"{method} {url}: {gh_start.LocalMode()}")
     data = payload.encode("utf-8") if payload is not None else None
     request = urllib.request.Request(url, data=data, method=method)
     for key, value in headers.items():

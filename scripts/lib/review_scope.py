@@ -12,10 +12,12 @@ import json
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
 import config_registry
+import gh_start
 
 SCOPE_KEY = "VNX_REVIEW_SCOPE"
 FULL, DELTA_SHADOW, DELTA = "full", "delta_shadow", "delta"
@@ -92,7 +94,8 @@ def measurement_outcome(state_dir: Path, manifest: Path, project_root: Path) -> 
 
 
 def _run(cmd: List[str], cwd: Path) -> str:
-    done = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=60)
+    start = partial(gh_start.run, runner=subprocess.run) if cmd[0] == "gh" else subprocess.run
+    done = start(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=60)
     if done.returncode != 0:
         raise RuntimeError(f"{cmd[0]} exited {done.returncode}")
     return done.stdout

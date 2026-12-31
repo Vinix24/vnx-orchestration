@@ -10,6 +10,7 @@ import os
 import secrets
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +22,7 @@ import dispatch_bridge
 import dispatch_spec
 import event_store
 import gate_lane_rows
+import gh_start
 import project_root
 from gate_enforcement_verify import VerificationError, extract_report
 
@@ -41,9 +43,10 @@ def _stage(text: str, dispatch_id: str, data_dir: Path) -> None:
 def _call(run, cmd: list, env: dict, timeout: int, exits=(0,), empty_ok=False) -> tuple[str, str | None]:
     """(stdout, None) only on an expected exit code and, unless `empty_ok`, non-empty stdout; else (text, reason)."""
     try:
-        done = run(cmd, env=env, capture_output=True, text=True, timeout=timeout, cwd=str(REPO))
+        start = partial(gh_start.run, runner=run) if cmd[0] == "gh" else run
+        done = start(cmd, env=env, capture_output=True, text=True, timeout=timeout, cwd=str(REPO))
     except (subprocess.TimeoutExpired, OSError) as exc:
-        return "", f"{type(exc).__name__}"
+        return "", str(exc) if isinstance(exc, gh_start.LocalMode) else type(exc).__name__
     out, code = done.stdout if isinstance(done.stdout, str) else "", done.returncode
     if type(code) is not int or code not in exits:
         return out, f"exit {code}: {' '.join(str(done.stderr or '').split())[:160]}"

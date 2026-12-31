@@ -10,11 +10,13 @@ import signal
 import subprocess
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import config_registry
 import gate_worktree
+import gh_start
 import secret_patterns
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env
 
@@ -64,7 +66,9 @@ def run_command(command: str, expect: Optional[str], worktree: Path, project_id:
     # Files, not pipes: a child that outlives the command cannot keep the read open.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            proc = subprocess.Popen(shlex.split(command), cwd=str(worktree), env=env,
+            argv = shlex.split(command)
+            start = partial(gh_start.run, runner=subprocess.Popen) if argv[0] == "gh" else subprocess.Popen
+            proc = start(argv, cwd=str(worktree), env=env,
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
         except OSError as exc:
             return {**result, "detail": f"could not start: {exc}: {result['command']}"}

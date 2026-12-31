@@ -31,6 +31,7 @@ _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in _sys.path:
     _sys.path.insert(0, str(_LIB_DIR))
 
+import gh_start  # noqa: E402
 from gh_pr_ensure import ensure_pr  # noqa: E402  (thin PR-creation helper, reused not reinvented)
 from publication_guard import push_read, push_refusal, record_push  # noqa: E402
 from ndjson_hash_chain import (  # noqa: E402
@@ -615,16 +616,16 @@ def check_branch_protection(
             required_check_present=False,
             enforce_admins=False,
             force_pushes_blocked=False,
-            reason="could not resolve owner/repo from git remote 'origin' (not a GitHub remote, or remote missing)",
+            reason="local_mode" if gh_start.local_mode() else "could not resolve owner/repo from git remote 'origin' (not a GitHub remote, or remote missing)",
         )
 
     try:
-        proc = subprocess.run(
+        proc = gh_start.run(
             ["gh", "api", f"repos/{resolved_owner_repo}/branches/{branch}/protection"],
             capture_output=True,
             text=True,
             timeout=timeout,
-            cwd=str(project_root),
+            cwd=str(project_root), runner=subprocess.run,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return BranchProtectionStatus(
@@ -747,12 +748,13 @@ def _closure_record(identity: str, fp: ClosureFingerprint, *, sealed_at: str) ->
 
 
 def _pr_url_for(project_root: Path, pr_number: int) -> str | None:
-    proc = subprocess.run(
+    proc = gh_start.run(
         ["gh", "pr", "view", str(pr_number), "--json", "url", "--jq", ".url"],
         capture_output=True,
         text=True,
         timeout=20,
         cwd=str(project_root),
+        runner=subprocess.run,
     )
     return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
 

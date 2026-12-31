@@ -37,6 +37,11 @@ if [ -z "$REPO" ]; then
     exit 2
 fi
 
+LIB="$(dirname "${BASH_SOURCE[0]}")/../lib"
+MODE="$(PYTHONSAFEPATH=1 PYTHONPATH="$LIB" python3 -c 'import gh_start; print(gh_start.local_mode())')" \
+    || { echo "protect_branch.sh: the mode cannot be read" >&2; exit 1; }
+[ "$MODE" = "False" ] || { echo "protect_branch.sh: local_mode" >&2; exit 1; }
+
 API_PATH="repos/$REPO/branches/$BRANCH/protection"
 
 if [ "$SHOW" -eq 1 ]; then

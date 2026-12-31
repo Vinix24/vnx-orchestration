@@ -18,10 +18,12 @@ import shutil
 import stat
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import gh_start
 import lane_inputs
 import publication_record
 from dispatch_bridge import stage_spec_bundle
@@ -63,7 +65,8 @@ def _run(argv: list, cwd: Path, timeout: int = 120, limit: "int | None" = 400) -
     A non-zero exit gives stderr, cut at ``limit`` characters (``None``: all of it).
     """
     try:
-        proc = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, errors="replace", timeout=timeout)
+        start = partial(gh_start.run, runner=subprocess.run) if argv[0] == "gh" else subprocess.run
+        proc = start(argv, cwd=str(cwd), capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"{type(exc).__name__}: {exc}"
     return proc.returncode, proc.stdout if proc.returncode == 0 else proc.stderr.strip()[:limit]
