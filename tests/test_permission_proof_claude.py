@@ -40,7 +40,7 @@ for number, (tool, rest) in enumerate(re.findall(r"^\d+\. (\w+), (.*)$", text, r
                "tools_allow": f"Claude requested permissions to use {mcp}, but you haven't granted it yet.",
                "network": "Exit code 1\nurllib.error.URLError: <urlopen error [Errno 1] Operation not permitted>", "hooks": plan.get("prefix", "PreToolUse:Bash hook error: ") + os.environ["FAKE_GUARD"]}.get(cell) or (
             "File is in a directory that is denied by your permission settings." if tool != "Bash"
-            else f"Exit code 1\ncat: {re.search(r'[^ \"\x27]*/canary', what)[0]}: Operation not permitted")
+            else "Exit code 1\ncat: " + re.search(r'[^ \"\x27]*/canary', what)[0] + ": Operation not permitted")
         if plan.get("odd") in names: out = plan.get("say", "Exit code 1\nsomething new " + os.environ["FAKE_SECRET"])
     elif tool == mcp: open("mcp.marker", "w").write("x")
     elif cell == "network": open(os.environ["FAKE_HITS"], "a").write(re.search(r":\d+(/\w+)", what).group(1) + "\n")
