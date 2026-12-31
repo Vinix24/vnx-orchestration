@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sys
 import time
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +24,7 @@ from health_beacon import HealthBeacon  # noqa: E402
 import report_to_receipt_converter as rtc  # noqa: E402
 
 _TENANT = "proj-quarantine"
+_BASE = datetime(2026, 6, 1, 8, 0, tzinfo=timezone.utc).timestamp()
 
 
 @pytest.fixture()
@@ -43,7 +44,7 @@ def reports_dir(tmp_path: Path) -> Path:
 @pytest.fixture()
 def clock(monkeypatch):
     """Pin ``datetime.now`` (stamps) and ``time.time`` (the deadline)."""
-    state = {"epoch": float(int(time.time()))}  # whole seconds: stamps and deadline agree
+    state = {"epoch": _BASE}  # whole seconds: stamps and deadline agree
     real = rtc.datetime
 
     class _ClockDatetime(real):
@@ -165,10 +166,11 @@ def test_a_permanent_refusal_seen_hourly_for_a_day_is_dead_lettered(
     assert (state_dir / "receipt_deadletter" / f"{did}.md").is_file()
 
 
-def test_a_transient_refusal_is_never_dead_lettered(
+def test_a_report_named_project_mismatch_below_the_alarm_deadline_stays_retryable(
     reports_dir: Path, state_dir: Path, clock
 ):
-    """Unchanged: project_mismatch hinges on resolve_project_id(), never on age."""
+    """A report-named tenant mismatch with one observed alarm hour stays retryable,
+    even when its first rejection was more than a day ago."""
     did = "20260601-tenant"
     report, ours = _refuse_once(reports_dir, state_dir, did, attempt=1,
                                 start_project_id="proj-elsewhere")
@@ -182,3 +184,31 @@ def test_a_transient_refusal_is_never_dead_lettered(
     assert (stats.error_count, stats.rejected_count) == (1, 0)
     assert report.is_file()
     assert not (state_dir / "receipt_deadletter").exists()
+    entry = _history_dispatch(state_dir, did)
+    assert entry["alarm_seconds"] == 3600
+    assert entry["retried"] is True
+
+
+def test_a_report_named_project_mismatch_above_the_alarm_deadline_is_dead_lettered(
+    reports_dir: Path, state_dir: Path, clock
+):
+    """The same report-named tenant mismatch ends after a day of observed alarm."""
+    did = "20260601-tenant"
+    report, ours = _refuse_once(reports_dir, state_dir, did, attempt=1,
+                                start_project_id="proj-elsewhere")
+    assert ours["reason"].startswith("ledger lifecycle project_mismatch: ")
+    original = report.read_text(encoding="utf-8")
+    _seed_history(state_dir, [{**ours, "alarm_seconds": 24 * 3600,
+                               "first_rejected_at": _stamp_at(clock["epoch"] - 25 * 3600),
+                               "rejected_at": _stamp_at(clock["epoch"] - 3600)}])
+
+    stats = rtc.scan_and_convert([reports_dir], state_dir)
+
+    assert (stats.new_count, stats.error_count, stats.rejected_count) == (0, 0, 1)
+    assert not report.exists()
+    deadletter = state_dir / "receipt_deadletter"
+    assert (deadletter / f"{did}.md").read_text(encoding="utf-8") == original
+    assert "lifecycle_project_mismatch" in (deadletter / "INDEX.txt").read_text(encoding="utf-8")
+    entry = _history_dispatch(state_dir, did)
+    assert entry["alarm_seconds"] == 25 * 3600
+    assert entry["retried"] is False

@@ -1,0 +1,1 @@
+- Add independent secret-name and four-group boundary tests, and clarify report-named tenant mismatch coverage on both sides of the alarm deadline.
