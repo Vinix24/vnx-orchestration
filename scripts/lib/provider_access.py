@@ -141,8 +141,7 @@ def _call(vendor: str, model: str, rows: Mapping[str, Access], project_id: str, 
             limit = config_registry.get_for_project("VNX_PROVIDER_PROBE_TIMEOUT_SECONDS", project_id, state_dir)
             done = _run(argv, {**env, **({key_env: secret} if secret else {})}, folder, stdin, int(limit))
         except (OSError, RuntimeError) as exc:  # RuntimeError: the closed review argv of codex could not be proven
-            missing = isinstance(exc, FileNotFoundError)
-            return Probe("refused", "cli_missing") if missing else Probe("unreadable", "answer_unreadable", type(exc).__name__)
+            return Probe("refused", "cli_missing") if isinstance(exc, FileNotFoundError) else Probe("unreadable", "answer_unreadable", type(exc).__name__)
     return Probe("unreadable", "probe_timeout") if done is None else _judge(vendor, model, secret, *done)
 
 def probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: datetime) -> Probe:
