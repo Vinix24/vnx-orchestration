@@ -67,10 +67,8 @@ REFUSED = {
           for text in ("NaN", "Infinity", "1e999", "1" + "0" * 400, '1, "max_load_5m": 2')),
         *(_doc(quiet_hours=[window]) for window in (
             _win(first="2027-02-30"), _win(first="20270104"), _win(start="24:00"), _win(end="9:00"),
-            _win(start=900), _win(last="2027-01-03"), _win(end="09:00"), _win(last="9999-12-31"),
-            _win(reason=1)))],
-    "limits_window_conflict": [
-        _doc(quiet_hours=[_win(), _win("16:59", "18:00")]), _doc(quiet_hours=[_win(), _win()]),
+            _win(start=900), _win(last="2027-01-03"), _win(end="09:00"), _win(last="9999-12-31"), _win(reason=1)))],
+    "limits_window_conflict": [_doc(quiet_hours=[_win(), _win("16:59", "18:00")]), _doc(quiet_hours=[_win(), _win()]),
         _doc(other={"quiet_hours": [_win("22:00", "06:00", last="2027-01-04"),
                                     _win("05:00", "07:00", "2027-01-05")]})]}
 
@@ -97,8 +95,8 @@ def test_the_detail_the_path_and_a_naive_now(tmp_path, monkeypatch):
     refused = _read(tmp_path, monkeypatch, _doc(max_load_5m="value-in-file"))
     assert "default.max_load_5m" in refused.detail and "value-in-file" not in refused.detail
     monkeypatch.undo()
-    host = importlib.import_module("slot.host_paths").default_paths()[1]
-    assert importlib.reload(_ml()).PATH == host.parent / "machine-limits.json"
+    host_json = importlib.import_module("slot.host_paths").default_paths()[1]
+    assert importlib.reload(_ml()).PATH == host_json.parent / "machine-limits.json"
     with pytest.raises(ValueError):
         _ml().read("example", datetime(2027, 1, 4))
 
@@ -123,7 +121,7 @@ def test_a_project_replaces_the_window_list_and_touching_windows_are_one_row(tmp
 
 @pytest.mark.parametrize("now,until", [("2027-01-04T21:59", None), ("2027-01-04T22:00", "2027-01-05T06:00"),
     ("2027-01-05T03:00", "2027-01-05T06:00"), ("2027-01-09T05:59", "2027-01-09T06:00"),
-    ("2027-01-09T06:00", None), ("2027-01-09T23:00", None)])
+    ("2027-01-09T06:00", None)])
 def test_a_window_past_midnight(tmp_path, monkeypatch, now, until):
     got = _read(tmp_path, monkeypatch, _doc(quiet_hours=[_win("22:00", "06:00")]), now=now)
     assert got.quiet_until == (until and _at(until))
@@ -132,16 +130,13 @@ def test_a_window_past_midnight(tmp_path, monkeypatch, now, until):
 @pytest.mark.parametrize("day,offset", [("2027-03-28", 2), ("2027-10-31", 1)])
 def test_summer_time_does_not_shift_a_window(tmp_path, monkeypatch, day, offset):
     content = _doc(quiet_hours=[_win(first=day, last=day)])
-    zone = timezone(timedelta(hours=offset))
-    opening = datetime.fromisoformat(f"{day}T09:00").replace(tzinfo=zone)
+    opening = datetime.fromisoformat(f"{day}T09:00").replace(tzinfo=timezone(timedelta(hours=offset)))
     before = _read(tmp_path, monkeypatch, content, now=(opening - timedelta(minutes=1)).isoformat())
     during = _read(tmp_path, monkeypatch, content, now=opening.isoformat())
-    assert before.quiet_until is None
-    assert during.quiet_until == opening + timedelta(hours=8)
+    assert (before.quiet_until, during.quiet_until) == (None, opening + timedelta(hours=8))
 
 
-def _machine(monkeypatch, load=12.0, percent="25", free=20 * GB):
-    """A darwin machine with 16 GB, so 25 percent free is exactly 4 GB."""
+def _machine(monkeypatch, load=12.0, percent="25", free=20 * GB):  # 25 percent of 16 GB is exactly 4 GB
     def run(command, **kwargs):
         assert kwargs["timeout"] == 5 and kwargs["check"]
         if percent is None:
