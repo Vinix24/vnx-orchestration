@@ -1,4 +1,4 @@
-"""ADR-124 LF-2: ``forge.py`` answers about a change, and the review chain asks it.
+"""ADR-124 LF-2 and LF-3: ``forge.py`` answers about a change; the review chain and the merge door ask it.
 The rows of CALLERS also hold on the code before the move: no caller asks another question now.
 """
 from __future__ import annotations
@@ -18,7 +18,12 @@ import pytest
 REAL_RUN = subprocess.run  # taken before a fixture of conftest.py answers for ``gh pr view``
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 MOVED = ["gate_runner.py", "gate_reanchor_cli.py", *(f"lib/{name}.py" for name in (
-    "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer"))]
+    "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer")),
+         "pr_merge.py", "pre_merge_gate.py", "closure_verifier.py", *(f"lib/{name}.py" for name in (
+             "pr_readiness", "operator_queue_grant", "pr_queue_state", "forge_gate_publisher"))]
+# What a moved file still says to ``gh`` itself: a runner without a question, and questions about something else.
+KEPT = {"pr_merge.py": ["api", "api repos/{owner}/{repo}/commits/main", "gh"], "closure_verifier.py": ["gh"],
+        "lib/pr_queue_state.py": ["gh"], "pre_merge_gate.py": ["gh run"]}
 STAT = "additions,deletions,changedFiles,files"
 CFG = NS(name="x", level=1)
 DIFF = ["pr", "diff", "7"]
@@ -27,11 +32,12 @@ WAIT = {"timeout": 5}
 
 @pytest.fixture
 def gh(tmp_path, monkeypatch):
-    """A stand-in on PATH: ``started`` is (folder, arguments) per start, ``limits`` is (timeout, check)."""
+    """A stand-in on PATH: ``started`` is (folder, arguments) per start, ``limits`` is (timeout, check).
+    GH_SAYS and GH_EXIT change its answer."""
     monkeypatch.setattr("sys.path", [*sys.path, str(SCRIPTS)])
     log, stub = tmp_path / "gh.log", tmp_path / "gh"
     stub.write_text(f'#!/bin/sh\n{{ pwd -P; printf "%s\\n" "$@"; echo --; }} >> "{log}"\n'
-                    'printf answer; echo reason >&2; exit 3\n', encoding="utf-8")
+                    'printf "%s" "${GH_SAYS-answer}"; echo reason >&2; exit ${GH_EXIT-3}\n', encoding="utf-8")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(stub.parent), prepend=":")
     monkeypatch.chdir(tmp_path)
@@ -39,6 +45,8 @@ def gh(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", spy)
     return NS(folder=str(tmp_path.resolve()), started=lambda: [
         (one.split("\n")[0], one.split("\n")[1:]) for one in log.read_text(encoding="utf-8").split("\n--\n")[:-1]],
+        output=lambda: {(call.kwargs.get("capture_output"), call.kwargs.get("text"))
+                        for call in spy.call_args_list if call.args[0][0] == "gh"},
         limits=lambda: [(call.kwargs.get("timeout"), bool(call.kwargs.get("check")))
                         for call in spy.call_args_list if call.args[0][0] == "gh"])
 
@@ -55,6 +63,21 @@ FUNCTIONS = [
     ("for_branch", ("a/b",), WAIT, ["pr", "list", "--head", "a/b", "--json", "number,state"]),
     ("head_branch", (7,), {}, [*_view("headRefName"), "--jq", ".headRefName"]),
 ]
+AUTO = ["api", "repos/{owner}/{repo}", "--jq", ".allow_auto_merge"]
+MERGE = ["pr", "merge", "7", "--squash", "--match-head-commit", "abc"]
+IN_REPO = ["pr", "view", "7", "--repo", "o/r", "--json", "state"]
+BRANCH = ["pr", "list", "--head", "a/b", "--state", "all", "--json"]
+OPEN = ["pr", "list", "--state", "open", "--json", "number", "--limit", "50"]
+DOOR = [
+    ("change", (7, "state"), {}, _view("state")),
+    ("change", (7, "state"), {"repo": "o/r"}, IN_REPO),
+    ("of_branch", ("a/b", "url"), {}, [*BRANCH, "url"]),
+    ("in_state", ("open", "number", "50"), {}, OPEN),
+    ("auto_merge_allowed", (), {}, AUTO),
+    ("merge", (7, "squash"), {"head": "abc", "auto": False}, MERGE),
+    ("merge", (7, "squash"), {"head": "abc", "auto": True}, [*MERGE, "--auto"]),
+    ("merge", (7, "rebase"), {"head": "", "auto": False}, ["pr", "merge", "7", "--rebase"]),
+]
 
 
 @pytest.mark.parametrize("name,args,limit,argv", FUNCTIONS)
@@ -64,6 +87,22 @@ def test_a_question_starts_gh_once_and_hands_back_what_it_said(gh, name, args, l
     assert gh.started() == [(gh.folder, argv)]
     assert gh.limits() == [(limit.get("timeout"), False)]
     assert (answer.returncode, answer.stdout, answer.stderr) == (3, "answer", "reason\n")
+
+
+@pytest.mark.parametrize("name,args,named,argv", DOOR)
+def test_a_question_of_the_door_goes_through_gh_or_the_runner_of_the_caller(gh, tmp_path, name, args, named, argv):
+    ask = getattr(importlib.import_module("forge"), name, None)
+    assert ask is not None
+    (tmp_path / "there").mkdir()
+    answer = ask(*args, **named, cwd="there", timeout=5)
+    assert (answer.returncode, answer.stdout, answer.stderr) == (3, "answer", "reason\n")
+    assert (gh.started(), gh.limits()) == ([(f"{gh.folder}/there", argv)], [(5, False)])
+    runner = mock.Mock()
+    assert ask(*args, **named, run=runner) is runner.return_value
+    assert runner.call_args_list == [mock.call(argv)]
+    ask(*args, **named, run=runner, timeout=9)  # a limit is never dropped without a word
+    assert runner.call_args == mock.call(argv, timeout=9)
+    assert len(gh.started()) == 1
 
 
 def _reanchor(m, tmp_path):
@@ -98,6 +137,55 @@ def test_a_caller_asks_the_same_question_as_before_the_move(gh, tmp_path, module
     assert gh.limits() == [(timeout, check)]
 
 
+PR_FIELDS = "number,title,state,headRefName,baseRefName,headRefOid,mergedAt,mergeCommit"
+FACTS = "number,state,isDraft,title,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus"
+BRANCH_FIELDS = "number,url,state,mergeStateStatus,mergeCommit,statusCheckRollup,headRefName,baseRefName"
+BUDGET = NS(run=lambda call, args, label: (call(args, timeout=9), ""))
+# (module, question, what gh says with exit 0 or None for a failure, argument lists, timeout, folder of the caller)
+DOOR_CALLERS = [
+    ("pr_merge", lambda m, t: m._query_pr(7), None, [_view(PR_FIELDS)], 30, "there"),
+    ("pr_merge", lambda m, t: m._do_merge(7, "squash", "abc"), None, [AUTO, MERGE], 30, "there"),
+    ("pr_merge", lambda m, t: m._do_merge(7, "squash", "abc"), "false", [AUTO, MERGE, _view(PR_FIELDS)], 30, "there"),
+    ("pr_merge", lambda m, t: m._do_merge(7, "squash", "abc"), "true",
+        [AUTO, [*MERGE, "--auto"], _view(PR_FIELDS)], 30, "there"),
+    ("pr_merge", lambda m, t: m._read_merge_commit(7, m._gh, BUDGET), None, [_view("mergeCommit")], 9, "there"),
+    ("pr_merge", lambda m, t: m._merge_outcome_after_failure(7), None, [_view("state,autoMergeRequest")], 30, "there"),
+    ("pr_readiness", lambda m, t: m.fetch_pr_facts(7, t), None, [_view(FACTS)], 20, "there"),
+    ("operator_queue_grant", lambda m, t: m.pr_head(t, 7), None, [_view("headRefOid,baseRefName,state")], 20, "there"),
+    ("pre_merge_gate", lambda m, t: m.resolve_pr_ref("7", t), None, [_view("headRefName,headRefOid")], 15, "there"),
+    ("closure_verifier", lambda m, t: m._find_branch_pr("a/b"), None, [[*BRANCH, BRANCH_FIELDS]], 20, ""),
+    ("pr_queue_state", lambda m, t: m._list_prs(t, "open", "number", "50"), None, [OPEN], 15, "there"),
+    ("forge_gate_publisher", lambda m, t: m._gh_pr_json(7, "state", "o/r"), None, [IN_REPO], 15, ""),
+]
+
+
+@pytest.mark.parametrize("module,ask,says,argvs,timeout,folder", DOOR_CALLERS)
+def test_the_door_asks_the_same_question_as_before_the_move(
+        gh, tmp_path, monkeypatch, module, ask, says, argvs, timeout, folder):
+    loaded, there = importlib.import_module(module), tmp_path / "there"
+    there.mkdir()
+    if module == "pr_merge":
+        monkeypatch.setattr(loaded, "ENGINE_ROOT", there)
+    if says is not None:
+        monkeypatch.setenv("GH_SAYS", says), monkeypatch.setenv("GH_EXIT", "0")
+    with contextlib.suppress(Exception):  # as above: the start is the subject
+        ask(loaded, there)
+    assert gh.started() == [(str(Path(gh.folder, folder)), argv) for argv in argvs]
+    assert (gh.limits(), gh.output()) == ([(timeout, False)] * len(argvs), {(True, True)})
+
+
+def test_the_command_passes_on_the_exit_code_and_the_reason_of_gh(gh):
+    done = subprocess.run([sys.executable, str(SCRIPTS / "lib" / "forge.py"), "head-branch", "7"],
+                          capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout, done.stderr) == (3, "answer", "reason\n")
+
+
+def test_reanchor_raises_when_gh_fails_with_an_output_that_looks_like_a_diff(gh, monkeypatch):
+    monkeypatch.setenv("GH_SAYS", "diff --git a/x b/x")
+    with pytest.raises(RuntimeError, match="gh pr diff 7 failed: reason"):
+        importlib.import_module("gate_reanchor_cli").current_contract_hash("glm_gate", 7)
+
+
 def test_gate_sh_reads_the_head_branch_and_hides_the_reason(gh):
     """Exit 3 with an answer counts as an answer: the line before the move ended in ``|| true`` too."""
     done = subprocess.run(["bash", "-c", f'VNX_HOME="{SCRIPTS.parent}"; . "{SCRIPTS}/commands/gate.sh"; '
@@ -106,10 +194,18 @@ def test_gate_sh_reads_the_head_branch_and_hides_the_reason(gh):
     assert gh.started() == [(gh.folder, [*_view("headRefName"), "--jq", ".headRefName"])]
 
 
+def _said_to_gh(name):
+    """The first words of each list for ``gh``, and each ``"pr", "<word>"`` among the arguments of a call."""
+    for node in ast.walk(ast.parse((SCRIPTS / name).read_text(encoding="utf-8"))):
+        items = node.elts if isinstance(node, (ast.List, ast.Tuple)) else node.args if isinstance(node, ast.Call) else []
+        words = [item.value if isinstance(item, ast.Constant) else None for item in items]
+        if "pr" in words[:-1] and isinstance(words[words.index("pr") + 1], str):
+            yield " ".join(words[words.index("pr"):][:2])
+        elif not isinstance(node, ast.Call) and words[:1] in (["gh"], ["api"], ["pr"]):
+            yield " ".join(word for word in words[:2] if isinstance(word, str))
+
+
 def test_no_moved_file_starts_gh_itself():
-    found = [f"{name}:{node.lineno}" for name in MOVED
-             for node in ast.walk(ast.parse((SCRIPTS / name).read_text(encoding="utf-8")))
-             if isinstance(node, (ast.List, ast.Tuple)) and node.elts
-             and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == "gh"]
+    assert {name: said for name in MOVED if (said := sorted(_said_to_gh(name)))} == KEPT
     shell = (SCRIPTS / "commands" / "gate.sh").read_text(encoding="utf-8")
-    assert found + re.findall(r"(?m)(?:^|\$\(|[|;&])[ \t]*gh [^\n]*", shell) == []
+    assert re.findall(r"(?m)(?:^|\$\(|[|;&])[ \t]*gh [^\n]*", shell) == []

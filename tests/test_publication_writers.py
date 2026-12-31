@@ -330,7 +330,7 @@ WRITES = re.compile(r"""["']git["'], [^_]*["']push["']|rescue_argv\([^,]+, ["']p
 GUARDED = {f"scripts/lib/{name}.py" for name in ("chain_origin_anchor", "forge_check_run", "gate_recorder", "gate_request_handler",
                                                  "gh_pr_ensure", "lane_publication", "pr_enforcement", "publication_guard", "worktree_release")}
 NO_FREE_TEXT = {"scripts/commands/protect_branch.sh", "scripts/forge/apply_branch_protection.py", "scripts/lib/daily_metrics/github_fetch.py",
-                "scripts/pr_merge.py", "scripts/probes/builder_sandbox_live.py"}
+                "scripts/lib/forge.py", "scripts/probes/builder_sandbox_live.py"}
 
 def test_the_files_that_write_to_github_are_known():
     """A new file here either reads its text with ``publication_guard`` first or sends no free text: say which."""

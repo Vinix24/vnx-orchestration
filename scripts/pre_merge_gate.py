@@ -38,6 +38,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import forge
 from vnx_paths import ensure_env
 from result_contract import EXIT_OK
 from contract_parser import parse_contract_from_file
@@ -126,13 +127,7 @@ def resolve_pr_ref(pr_ref: str, project_root: Path) -> ResolvedPRRef:
     let it propagate — catching it and falling back to HEAD is the bug.
     """
     try:
-        result = subprocess.run(
-            ["gh", "pr", "view", pr_ref, "--json", "headRefName,headRefOid"],
-            cwd=str(project_root),
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+        result = forge.change(pr_ref, "headRefName,headRefOid", cwd=str(project_root), timeout=15)
     except FileNotFoundError:
         raise PRRefResolutionError(
             f"gh CLI not available — cannot resolve --pr {pr_ref} to its head"

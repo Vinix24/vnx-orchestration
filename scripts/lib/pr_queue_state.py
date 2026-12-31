@@ -24,6 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import forge
 from daily_metrics.github_fetch import fetch_merged
 from forge_protection_drift import fetch_ci_workflow_from_main, fetch_yaml_from_ref
 from merge_preflight_ci_check import check_ci_run_for_head
@@ -76,7 +77,7 @@ def _run_gh(project_root: Path, *args: str) -> Tuple[Optional[Any], Optional[str
 
 
 def _list_prs(project_root: Path, state: str, fields: str, limit: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    data, error = _run_gh(project_root, "pr", "list", "--state", state, "--json", fields, "--limit", limit)
+    data, error = forge.in_state(state, fields, limit, run=lambda args: _run_gh(project_root, *args))
     if error:
         return [], error
     if not isinstance(data, list):

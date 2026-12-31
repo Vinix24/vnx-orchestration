@@ -49,6 +49,7 @@ for _p in (str(_LIB_DIR), str(_SCRIPTS_DIR)):
         _sys.path.insert(0, _p)
 
 import ci_contexts  # noqa: E402
+import forge  # noqa: E402
 from dispatch_spec import Gate  # noqa: E402
 
 VERDICT_READY = "READY"
@@ -347,13 +348,7 @@ class PRReadinessError(RuntimeError):
 def fetch_pr_facts(pr_number: int, project_root: Path, timeout: int = 20) -> Dict[str, Any]:
     """``gh pr view`` for the fields the report needs, or raise."""
     try:
-        proc = subprocess.run(
-            ["gh", "pr", "view", str(pr_number), "--json", _PR_FIELDS],
-            cwd=str(project_root),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        proc = forge.change(pr_number, _PR_FIELDS, cwd=str(project_root), timeout=timeout)
     except FileNotFoundError as exc:
         raise PRReadinessError(f"gh CLI not available: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
