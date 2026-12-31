@@ -27,7 +27,7 @@ When the content boundary file names roots, a codex review starts with a permiss
 
 - **Proof before each start.** `codex_review_argv.require_read_deny` does one `codex sandbox` run with that profile, right before the start, with the same cwd and environment. A deny that cannot be built or is not proven starts nothing: the run ends as `read_deny_unavailable`, without a verdict.
 - **Why the profile is on the command line with `-c`.** In codex 0.177.0 `default_permissions` from `-c` wins over a `sandbox_mode` in the user's config file, while a profile in a config file loses to it. Next to `--sandbox` a profile is ignored, so the two are never combined.
-- **Not covered.** Git objects of the checkout itself stay readable. MCP servers and connectors have their own controls.
+- **Not covered.** The project files of `review_read_deny` are denied in the checkout under review, the main checkout and every linked worktree (ADR-100), but git objects of the checkout itself stay readable: a file that must not be read has to leave the repository. MCP servers and connectors have their own controls.
 
 Decision 2 is unchanged.
 
