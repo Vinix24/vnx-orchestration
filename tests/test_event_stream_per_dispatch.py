@@ -6,6 +6,7 @@ import gzip
 import json
 import multiprocessing
 import sys
+import threading
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -101,12 +102,54 @@ def test_an_old_shared_file_is_divided_once(store, events):
     assert (events / "decisions.ndjson").read_text() == ledger
 
 
+def test_a_second_thread_waits_until_the_old_shared_file_is_divided(events, monkeypatch):
+    """Its newer event is rotated at once, so without the wait the archive holds 2 before 1."""
+    _old_shared_file(events, "", A)
+    store = EventStore(events_dir=events, rotation_threshold_bytes=1)
+    dividing, go_on, waits_or_wrote = threading.Event(), threading.Event(), threading.Event()
+    real, lock, waited = event_store._write_archive, threading.Lock(), []
+
+    class SeenLock:
+        def __enter__(self):
+            if not lock.acquire(blocking=False):
+                waited.append(threading.current_thread().name)
+                waits_or_wrote.set()
+                lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+
+    def held_write(*args):
+        if not dividing.is_set():  # the first write is the division's: line 1 on its way to the archive
+            dividing.set()
+            go_on.wait(30)
+        return real(*args)
+
+    def second():
+        _put(store, A, 2)
+        waits_or_wrote.set()
+
+    monkeypatch.setattr(store, "_divide_lock", SeenLock(), raising=False)
+    monkeypatch.setattr(event_store, "_write_archive", held_write)
+    threads = [threading.Thread(target=_put, args=(store, B, 7), daemon=True), threading.Thread(target=second, name="second", daemon=True)]
+    threads[0].start()
+    assert dividing.wait(30)
+    threads[1].start()
+    assert waits_or_wrote.wait(30)
+    go_on.set()
+    for thread in threads:
+        thread.join(30)
+    assert _numbers(store.resolve_archive("T1", A)) == [1, 2]
+    assert waited == ["second"] and _numbers(events / "T1.ndjson") == [0]
+
+
 def test_the_lines_of_an_archive_that_cannot_be_written_stay(store, events, caplog):
     _old_shared_file(events, A, B)
     (events / "archive" / "T1").mkdir(parents=True)
     (events / "archive" / "T1" / f"{A}.ndjson.gz").write_bytes(b"no gzip")
     _put(store, "other", 1)
     assert _numbers(events / "T1.ndjson") == [0] and _numbers(store.resolve_archive("T1", B)) == [1]
+    assert store._divided == {"T1"}  # a failed division ended too: it is not tried again at every event
     assert "old lines left in" in caplog.text and report_extraction.dispatch_events(events, "T1", A) == [] and "cannot read" in caplog.text
 
 

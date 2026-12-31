@@ -20,6 +20,7 @@ import logging
 import os
 import stat
 import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Union
@@ -356,6 +357,7 @@ class EventStore:
         self._sequences: Dict[str, int] = {}
         # Terminals whose old shared file this instance already divided.
         self._divided: Set[str] = set()
+        self._divide_lock = threading.Lock()
 
     def _terminal_path(self, terminal: str) -> Path:
         return self._events_dir / f"{terminal}.ndjson"
@@ -542,14 +544,19 @@ class EventStore:
             raise exc
 
     def _divide_shared_stream(self, terminal: str) -> None:
-        """``_split_shared`` once per store instance; after a failure the lines stay where they are."""
-        if terminal in self._divided:
-            return
-        self._divided.add(terminal)
-        try:
-            self._split_shared(terminal)
-        except Exception as exc:  # vnx-silent-except: old lines must never block a new run; logged, they stay in the shared file
-            logger.error("event_store: old lines left in %s: %s", self._terminal_path(terminal), exc, exc_info=True)
+        """``_split_shared`` once per store instance; after a failure the lines stay where they are.
+
+        Another thread waits here until the division ended: a newer event it writes and rotates would
+        otherwise reach the archive before the older lines. The lock is free again before any event is written.
+        """
+        with self._divide_lock:
+            if terminal in self._divided:
+                return
+            try:
+                self._split_shared(terminal)
+            except Exception as exc:  # vnx-silent-except: old lines must never block a new run; logged, they stay in the shared file
+                logger.error("event_store: old lines left in %s: %s", self._terminal_path(terminal), exc, exc_info=True)
+            self._divided.add(terminal)
 
     def append(
         self,
