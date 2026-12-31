@@ -13,6 +13,7 @@ logdir fallback, or `--mark-ready` (which needs project_id to write the
 
 from __future__ import annotations
 
+import argparse
 import sys
 import types
 from pathlib import Path
@@ -21,6 +22,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from vnx_cli import main as vnx_main  # noqa: E402
 from vnx_cli.commands import handoff as handoff_mod  # noqa: E402
 
 _HANDOFF_MD = """---
@@ -131,3 +133,60 @@ class TestShowStillResolvesProjectIdWhenNeeded:
         assert result == 0
         assert len(calls) == 2  # once for _resolve_project_id, once recording the pid passed to _mark_ready
         assert calls[1] == "fallback-project"
+
+
+def _run_cli(*argv: str) -> int:
+    """`vnx handoff ...` through the real argparse registration and handler."""
+    parser = argparse.ArgumentParser(prog="vnx")
+    vnx_main._register_handoff_subparser(parser.add_subparsers(dest="command"))
+    return handoff_mod.vnx_handoff(parser.parse_args(["handoff", *argv]))
+
+
+_DAMAGED_MD = "---\nproject: some-project\nbranch: main\n\n## State\n\n- Branch: `main`\n\n## Next st"
+
+# Both captured from `python3 -m vnx_cli.main handoff show --logdir <dir>` before the
+# handoff writer and the ready signal were removed.
+_GOOD_OUTPUT = """Context rotation resume — project=some-project branch=main date=2026-07-12T00:00:00Z
+
+## Waar we middenin zitten
+Working tree clean on branch `main`.
+
+## State
+- Branch: `main`
+
+## Next steps
+No pending horizon items detected.
+"""
+_DAMAGED_OUTPUT = """Context rotation resume — project= branch= date=
+
+## Waar we middenin zitten
+(none recorded)
+
+## State
+- Branch: `main`
+
+## Next steps
+(none recorded)
+"""
+
+
+class TestShowWithLogdirKeepsItsOutput:
+    """`show --logdir` is the part a person still uses: its output and exit code
+    are the same, byte for byte, as before the writer was removed."""
+
+    @pytest.mark.parametrize(
+        "text, expected", [(_HANDOFF_MD, _GOOD_OUTPUT), (_DAMAGED_MD, _DAMAGED_OUTPUT)],
+        ids=["good", "damaged"],
+    )
+    def test_a_handoff_prints_the_same_briefing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, expected: str,
+    ) -> None:
+        (tmp_path / "handoff.md").write_text(text, encoding="utf-8")
+        assert _run_cli("show", "--logdir", str(tmp_path)) == 0
+        assert capsys.readouterr() == (expected, "")
+
+    def test_a_missing_handoff_prints_the_same_line(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert _run_cli("show", "--logdir", str(tmp_path)) == 1
+        assert capsys.readouterr() == ("", f"No handoff found at {tmp_path / 'handoff.md'}\n")
