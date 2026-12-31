@@ -45,6 +45,7 @@ def test_ag2a1_consumer_without_validator_rejects_unknown_role(tmp_path, monkeyp
         "pools:\n  - {pool_id: consumer}\n"
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VNX_SKILLS_DIR", str(ROOT / "skills"))  # a fresh checkout has no .claude/skills/skills.yaml
     assert not (tmp_path / "scripts" / "validate_skill.py").exists()
     with pytest.raises(ValueError, match="Invalid role 'backned-developer'"):
         registry._load_registry()

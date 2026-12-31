@@ -187,7 +187,6 @@ else
     _fail "vnx dispatch-agent started no worker in a worktree of the project"
     echo "$DISPATCH_OUT" | tail -40
 fi
-_sep
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 echo "Results: $PASS passed, $FAIL failed"
