@@ -289,7 +289,8 @@ def test_end_line_accessors_fail_closed_on_helper_failure(tmp_path: Path):
     record = _write_record(
         dirs, {"event_type": "dispatch_finished", "end_state": "completed", "dispatch_id": "dlv-stub"})
 
-    result = _run(dirs, f'export PATH="{stub_dir}:$PATH"\n' + _END_LINE_BODY.format(record=record))
+    # An inherited or processor-exported VNX_PYTHON would bypass the stub.
+    result = _run(dirs, f'unset VNX_PYTHON\nexport PATH="{stub_dir}:$PATH"\n' + _END_LINE_BODY.format(record=record))
     assert result.returncode == 0, result.stderr
 
     got = _parse_end_line(result.stdout)

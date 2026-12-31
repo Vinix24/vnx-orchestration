@@ -15,7 +15,7 @@ log_structured_failure() {
     local message="$2"
     local details="${3:-}"
     local payload
-    payload="$(python3 - "$code" "$message" "$details" <<'PY'
+    payload="$("${VNX_PYTHON:-python3}" - "$code" "$message" "$details" <<'PY'
 import json
 import sys
 

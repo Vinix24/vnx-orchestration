@@ -1,1 +1,0 @@
-- A review of a pull request with an empty diff starts no reviewer and is booked `unavailable` / `empty_pr_diff`; a measured empty diff is degenerate in every mode (OI-3801).

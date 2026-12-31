@@ -1,1 +1,0 @@
-- CI Profile A runs `test_ensure_receipt_does_not_touch_real_store` again; no test is left out by name (OI-3751).

@@ -655,8 +655,7 @@ def _seat(state, verdict="pass", change=(), steps=(), project="vnx-dev", pgid=2*
     """One seat run written by the real writer."""
     import harness_sandbox_proof as hsp
     from claude_sandbox import deny_rule_anchors
-    from harness_sandbox_classify import step_table
-    outcomes = {s.step_id: s.required for s in step_table(deny_rule_anchors())} | dict(steps)
+    outcomes = {s.step_id: s.required for s in _ppr().step_table(deny_rule_anchors())} | dict(steps)
     with hsp.locked(state, project) as writer:
         writer.started("r1", pgid, {**hsp.current_values(), **dict(change)}, bound_usd=0.1, release=lambda: None)
         if verdict:

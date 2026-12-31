@@ -80,6 +80,11 @@ def state_dir(tmp_path: Path) -> Path:
     """A real coordination store at the production shape (project_id + composite UNIQUE)."""
     sd = tmp_path / "state"
     sd.mkdir()
+    _init_store(sd)
+    return sd
+
+
+def _init_store(sd: Path) -> None:
     coordination_db.init_schema(sd)
     db_path = coordination_db.db_path_from_state_dir(sd)
     project_id_migration.run_runtime_coordination_migration(db_path, default_project_id=PROJECT)
@@ -90,7 +95,6 @@ def state_dir(tmp_path: Path) -> Path:
         conn.execute("COMMIT")
     finally:
         conn.close()
-    return sd
 
 
 @pytest.fixture()
@@ -999,7 +1003,7 @@ def test_converter_books_the_same_tenant_for_the_quoted_report(
     ("'proj-alpha'", "proj-alpha"),
     ('"proj-alpha"', "proj-alpha"),
     ("  proj-alpha  ", "proj-alpha"),
-    ("'proj-alpha", "'proj-alpha"),
+    ("'proj-alpha", None),  # not the form of a project id: prose (OI-3840)
     ("", None),
 ])
 def test_the_one_hint_builder_reads_the_tenant_table(literal, expected):

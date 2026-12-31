@@ -190,7 +190,7 @@ class TestLaneL4SubprocessAdapter:
 # Functions in scripts/lib whose body builds a claude argv with -p/--print.
 # A NEW lane that forgets the deny must show up here and fail the set equality.
 ARGV_BUILDERS = {
-    ("scripts/lib/subprocess_adapter.py", "deliver"): "worker lane L1/L4 (covered)",
+    ("scripts/lib/subprocess_adapter.py", "_headless_head"): "worker lane L1/L4 (covered)",
     ("scripts/lib/classifier_providers/deepseek_provider.py", "classify"): (
         "read-only classifier; uses bare_harness_cli_args so it inherits the deny"
     ),

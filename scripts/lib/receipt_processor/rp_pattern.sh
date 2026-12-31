@@ -14,7 +14,7 @@ source "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/rp_end_l
 # Usage: _call_progress_update <track> [extra_flags...]
 _call_progress_update() {
     local track="$1"; shift
-    python3 "$SCRIPTS_DIR/update_progress_state.py" \
+    "${VNX_PYTHON:-python3}" "$SCRIPTS_DIR/update_progress_state.py" \
         --track "$track" \
         "$@" \
         --receipt-event "$_rf_event_type" \
@@ -30,7 +30,7 @@ _track_pattern_usage() {
     local used_hashes
     used_hashes=$(echo "$receipt_json" | jq -r '.used_pattern_hashes // empty | join(",")' 2>/dev/null)
     [ -z "$used_hashes" ] && return 0
-    python3 - "$used_hashes" <<'PY'
+    "${VNX_PYTHON:-python3}" - "$used_hashes" <<'PY'
 import os, sys, sqlite3
 from datetime import datetime
 hashes = [h.strip().lower() for h in sys.argv[1].split(",") if h.strip()]
@@ -107,7 +107,7 @@ _track_pattern_success_fallback() {
     [ "$status" != "success" ] && return 0
     [ -n "$used_hashes" ] && return 0
 
-    python3 - <<'PY'
+    "${VNX_PYTHON:-python3}" - <<'PY'
 import os, sys, sqlite3
 from datetime import datetime, timedelta
 state_dir = os.environ.get("VNX_STATE_DIR")
@@ -145,7 +145,7 @@ PY
 _get_active_dispatch() {
     local track="$1"
     [ ! -f "$STATE_DIR/progress_state.yaml" ] && return 0
-    python3 -c "
+    "${VNX_PYTHON:-python3}" -c "
 import yaml
 try:
     with open('$STATE_DIR/progress_state.yaml', 'r') as f:

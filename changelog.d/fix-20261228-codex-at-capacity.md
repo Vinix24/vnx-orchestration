@@ -1,1 +1,0 @@
-- A review whose codex model is full ends after 60 seconds of silence as `unavailable` / `model_at_capacity` instead of running into a stall; it does not count toward the E6 stop (OI-3736).

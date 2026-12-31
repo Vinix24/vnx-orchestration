@@ -297,13 +297,13 @@ def _count_md(directory: Path) -> int:
 
 
 def _count_pending_dispatches(directory: Path) -> int:
-    """Pending dispatches in both forms that still get written, one per id.
+    """Pending dispatches in both forms a store can hold, one per id.
 
     - ``pending/<id>/dispatch-spec.json``: the headless door's staged bundle
       (dispatch_bridge.stage). A gate bundle holding only ``final_prompt.md``
       (provider_dispatch) is not a staged dispatch and does not count.
-    - ``pending/<id>.md``: what queue_auto_accept.sh (parked: nothing
-      starts it) moves over from ``queue/`` when run by hand.
+    - ``pending/<id>.md``: the older form. Nothing writes it any more, but a
+      file left in a store is still work, so it keeps counting.
 
     A missing directory is 0: nothing is demonstrably staged there. Raises
     OSError when the directory exists but cannot be listed.

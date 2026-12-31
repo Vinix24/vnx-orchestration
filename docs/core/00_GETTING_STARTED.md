@@ -33,6 +33,8 @@ For full navigation, start at `../DOCS_INDEX.md`.
 
 ```bash
 # Initialize VNX in a new project with the pip CLI (databases included)
+# A git repository inside another project gets its own id (not the outer marker's).
+# To join the outer project on purpose: VNX_PROJECT_ID=<id> vnx init
 vnx init
 
 # Only after an upgrade, or when init says so

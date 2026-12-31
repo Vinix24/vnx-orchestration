@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|resolve|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|resolve|decide|withdraw|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import action_claim
 import action_classes
 import action_content
+import action_decide
 import action_list
 import action_offer
 import action_operator
@@ -41,6 +42,7 @@ from vnx_ids import PROJECT_ID_RE
 CONTRACT, MAX_STDIN = "vnx-action/1", 1024 * 1024
 RUN_EXIT = {"passed": 0, "partial": 3, "failed": 4}  # decision 11: ``ok`` is true for each, because the run is recorded
 ANSWERED_WAIT_S, SWEEP_WAIT_S = 2.0, 10.0  # for the inbox: a claim needs its exit code within the lease, a timer has time
+_WHOLE_ID = "Type the whole proposal id: "
 
 
 class _Parser(argparse.ArgumentParser):
@@ -113,15 +115,15 @@ def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
                                             now=datetime.now(timezone.utc)).unknown}
 
 
-def _screen(args: argparse.Namespace, root: Path, state_dir: Path, shown: Any) -> str:
-    """The content, then our own words again as the last thing, and no line that the terminal would wrap."""
-    row = action_classes.load().actions.get(shown.offered["action"])  # None shows no content; closed since is no reason
-    lines = action_screen.screen(
-        action_settings.read(args.project, state_dir).content_dir, shown, row=row, project_id=args.project,
-        project_root=root, boundary=content_class.load_boundary())
+def _confirm(lines: Tuple[str, ...], shown: Any, outcome: str, question: str, expected: str) -> datetime:
+    """The content, then our own words again as the last thing, and no line that the terminal would wrap. Then the
+    question, which only ``expected`` answers. It returns the moment just before that question."""
     encoding = getattr(sys.stderr, "encoding", None) or "utf-8"  # what it cannot say becomes a code, and that is wider
-    text = "\n".join((*lines, "", *action_screen.closing(shown, args.outcome))).encode(encoding, "backslashreplace")
-    return "\n".join(action_screen.fold(text.decode(encoding).split("\n"), action_operator.columns()))
+    text = "\n".join((*lines, "", *action_screen.closing(shown, outcome))).encode(encoding, "backslashreplace")
+    folded = action_screen.fold(text.decode(encoding).split("\n"), action_operator.columns())
+    asked_at = datetime.now(timezone.utc)
+    action_operator.need_typed("\n".join((*folded, question)), expected)
+    return asked_at
 
 
 def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
@@ -132,11 +134,44 @@ def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
     ledger = state_dir / "action_proposals.ndjson"
     shown = action_resolve.plan(ledger, args.project, args.proposal_id, outcome=args.outcome, now=datetime.now(timezone.utc))
     if shown.state != args.outcome:  # else it ended this way already, and ``plan`` refused every other end
-        question = _screen(args, root, state_dir, shown) + "\nType the whole proposal id: "
-        action_operator.need_typed(question, args.proposal_id)
+        row = action_classes.load().actions.get(shown.offered["action"])  # None shows no content; closed is no reason
+        lines = action_screen.screen(
+            action_settings.read(args.project, state_dir).content_dir, shown, row=row, project_id=args.project,
+            project_root=root, boundary=content_class.load_boundary())
+        _confirm(lines, shown, args.outcome, _WHOLE_ID, args.proposal_id)
     return dataclasses.asdict(action_resolve.resolve(
         ledger, args.project, args.proposal_id, outcome=args.outcome, reason=args.reason,
         final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
+
+
+def _by_operator(args: argparse.Namespace, decision: Optional[str]) -> Mapping[str, Any]:
+    """The order of ``resolve``: the arguments, the project, the gate, and only then the first read."""
+    action_decide.asked(args.proposal_id, decision, args.reason)
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    action_operator.need_operator()
+    ledger, shown_at = state_dir / "action_proposals.ndjson", datetime.now(timezone.utc)
+    shown = action_decide.plan(ledger, args.project, args.proposal_id, decision=decision, now=shown_at)
+    outcome = "approved" if decision == "approve" else "rejected"
+    if shown.state != outcome:  # else it is the same again: no question, and no content is read
+        question, expected = _WHOLE_ID, args.proposal_id
+        if decision != "withdraw":
+            expected = shown.offered["content_sha256"][:8]
+            question = f"content_sha256 starts with: {expected}\nType these 8 characters: "
+        lines = action_decide.screen(
+            shown, decision=decision, folder=action_settings.read(args.project, state_dir).content_dir,
+            project_id=args.project, project_root=root, boundary=content_class.load_boundary())
+        shown_at = _confirm(lines, shown, outcome, question, expected)
+    return dataclasses.asdict(action_decide.decide(
+        ledger, args.project, args.proposal_id, decision=decision, reason=args.reason, shown=shown, shown_at=shown_at,
+        now=datetime.now(timezone.utc)))
+
+
+def _decide(args: argparse.Namespace) -> Mapping[str, Any]:
+    return _by_operator(args, None if args.decision == "withdraw" else args.decision)  # None is refused as ``decision``
+
+
+def _withdraw(args: argparse.Namespace) -> Mapping[str, Any]:
+    return _by_operator(args, "withdraw")
 
 
 def _open_points(project_id: str, wait_s: float) -> Tuple[str, ...]:
@@ -179,7 +214,7 @@ def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
 
 # name: what gives the answer, whether ``main`` opens the missing points after it (each command that writes, but ``sweep``
 # does it itself), the help line, the required words and flags, and groups of flags that exclude each other
-_VALUED = ("--project", "--observed-account", "--final-sha256")  # the other flags in a group are switches
+_VALUED = ("--project", "--observed-account", "--final-sha256", "--reason")  # the other flags in a group are switches
 _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class and gate of each", ()),
              "offer": (_offer, True, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
              "claim": (_claim, True, "claim an approved proposal once, with its content on stdin; act only on exit 0",
@@ -189,6 +224,10 @@ _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class a
              "list": (_list, False, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
              "resolve": (_resolve, True, "say how a proposal ended; only the operator, at a terminal",
                          ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
+             "decide": (_decide, True, "approve or reject what the screen shows; only the operator, at a terminal",
+                        ("proposal_id", "--project", "--decision"), ("--reason",)),
+             "withdraw": (_withdraw, True, "take a proposal or its approval back; only the operator, at a terminal",
+                          ("proposal_id", "--project", "--reason")),
              "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
              "repair": (_repair, True, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",)),

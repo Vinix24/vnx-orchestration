@@ -66,7 +66,7 @@ def ask(home, monkeypatch, capfdbinary):  # noqa: F811
     for name in MARKS:
         monkeypatch.delenv(name, raising=False)
 
-    def run(own=ID, *argv, typed=None, width=80, encoding="utf-8", tty=True):
+    def run(own=ID, *argv, command="resolve", typed=None, width=80, encoding="utf-8", tty=True):
         err = io.TextIOWrapper(io.BytesIO(), encoding=encoding, errors="backslashreplace")
         keys = io.BytesIO(f"{own}\n".encode() if typed is None else typed)
         with monkeypatch.context() as patch:
@@ -74,7 +74,7 @@ def ask(home, monkeypatch, capfdbinary):  # noqa: F811
             patch.setattr(sys, "stderr", err)
             patch.setattr(action_operator, "_terminal", lambda stream: tty)
             patch.setattr(action_operator, "columns", lambda: width)
-            code = action_cli.main(["resolve", own, "--project", P, *HAND, *argv])
+            code = action_cli.main([command, own, "--project", P, *(HAND if command == "resolve" else ()), *argv])
         err.flush()
         shown = err.buffer.getvalue()
         return *answered(home, code, capfdbinary.readouterr().out, shown), shown.decode()

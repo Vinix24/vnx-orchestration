@@ -1,1 +1,0 @@
-- Worktree cleanup: the nightly sweep releases only trees the fabric named (`dispatch-*`, `gate-*`, `pool-*`, bench); a `wt-<name>` feature worktree in `VNX_WORKTREE_ROOT` stays. A claude panel seat removes its dispatch TMPDIR after the report and the receipt.

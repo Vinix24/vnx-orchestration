@@ -26,6 +26,7 @@ def _env(tmp_path: Path) -> dict:
     state_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
+    env.pop("VNX_PYTHON", None)  # it would bypass a stand-in python3 on PATH
     env["VNX_HOME"] = str(VNX_ROOT)
     env["PROJECT_ROOT"] = str(PROJECT_ROOT)
     env["VNX_DATA_DIR"] = str(data_dir)

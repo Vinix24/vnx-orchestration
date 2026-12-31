@@ -1,1 +1,0 @@
-- Tests for the lane-guard probe now hold three more branches: another refusal, the time limit and a missing Bash call (OI-3813).

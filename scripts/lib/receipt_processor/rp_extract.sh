@@ -74,7 +74,7 @@ _bql_compute_oi_delta() {
     local new_count="${1:-0}"
     local oi_file="$STATE_DIR/open_items.json"
     [ ! -f "$oi_file" ] && return 0
-    python3 -c "
+    "${VNX_PYTHON:-python3}" -c "
 import json, sys
 try:
     with open('$oi_file') as f:

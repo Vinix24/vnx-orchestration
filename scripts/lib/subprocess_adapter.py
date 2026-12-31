@@ -263,6 +263,11 @@ def _sandbox_step(cwd, dispatch_id: str, extra_cli_args, sandbox: bool = False, 
         return [], extra_cli_args, str(exc)
 
 
+def _headless_head(model: str, extra_cli_args, instruction: str, resume_session: Optional[str] = None) -> List[str]:
+    cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model, *(extra_cli_args or [])]
+    return [*cmd, *(["--resume", resume_session] if resume_session else []), instruction]
+
+
 def _refused_delivery(terminal_id: str, dispatch_id: str, failure_reason: str) -> DeliveryResult:
     """A delivery refused before any claude process runs: no pane, no path used."""
     return DeliveryResult(
@@ -666,22 +671,12 @@ class SubprocessAdapter:
         sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, kwargs.get("sandbox", False), extra_env=extra_env, allow_write=kwargs.get("sandbox_allow_write"))
         if refused: return _refused_delivery(terminal_id, dispatch_id, refused)
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.
-        cmd = [
-            "claude",
-            "-p",
-            "--output-format", "stream-json",
-            "--verbose",
-            "--model", effective_model,
-        ]
-        cmd.extend(extra_cli_args or [])
-        if resume_session:
-            cmd.extend(["--resume", resume_session])
         # The prompt MUST precede the capability-scoping flags. --allowedTools /
         # --disallowedTools are variadic (<tools...>); if the instruction is appended
         # AFTER them it is consumed as a tool value, leaving claude with no prompt
         # ("Error: Input must be provided ... when using --print" -> exit 1). Placing
         # the instruction before the scope args keeps it as the -p prompt positional.
-        cmd.append(effective_instruction)
+        cmd = _headless_head(effective_model, extra_cli_args, effective_instruction, resume_session)
         try:
             cmd.extend((policy_env := _scope_with_record(effective_role, requires_mcp, scope_args, terminal_id, dispatch_id, kwargs.get("lane")))[0] + sandbox_deny)  # deny args after the prompt: --disallowedTools is variadic
         except PermissionPolicyRefused as exc:

@@ -1,1 +1,0 @@
-- The operator-name guard no longer holds the private name; the private-name list covers it (public-repo-names).

@@ -695,6 +695,19 @@ def _provision_github_workflow(project_dir: Path) -> None:
     print(f"  created .github/workflows/attestation-gate.yml")
 
 
+def _claim_identity(project_dir: Path, option: str | None) -> str:
+    """The same choice as the source entry (scripts/lib/init_identity.py)."""
+    _engine.ensure_engine_on_path()
+    from init_identity import claim_init_identity, holds_own_store
+
+    claim_store = os.environ.get("VNX_DATA_DIR_EXPLICIT") != "1" and not holds_own_store(project_dir)
+    project_dir.mkdir(parents=True, exist_ok=True)
+    return claim_init_identity(
+        project_dir, option or os.environ.get("VNX_PROJECT_ID") or None,
+        claim_store=claim_store, write_marker=_write_project_id_marker,
+    )
+
+
 def vnx_init(args) -> int:
     raw_dir = getattr(args, "project_path", None) or args.project_dir
     project_dir = Path(raw_dir).resolve()
@@ -728,10 +741,8 @@ def vnx_init(args) -> int:
         return 1
 
     try:
-        project_id = _engine.derive_project_id(
-            project_dir, explicit=getattr(args, "project_id", None)
-        )
-    except ValueError as exc:
+        project_id = _claim_identity(project_dir, getattr(args, "project_id", None))
+    except (OSError, ValueError) as exc:
         print(f"  error: {exc}", file=sys.stderr)
         return 1
 

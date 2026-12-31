@@ -1,1 +1,0 @@
-- The lane does not enter a repository inside a builder's worktree: a run that leaves one fails with `nested_repository:`, publishes nothing and keeps the worktree (OI-3819).

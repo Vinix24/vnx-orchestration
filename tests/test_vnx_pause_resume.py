@@ -395,7 +395,7 @@ _STUB = """#!/usr/bin/env bash
 touch "$(dirname "$0")/$(basename "$0" .sh).ran"
 exec sleep 30
 """
-_LEFT_ALONE = ("queue_auto_accept.sh",)
+_LEFT_ALONE = ("generate_valid_dashboard.sh",)
 
 
 def _stub_home(tmp_path: Path) -> Path:
@@ -463,7 +463,7 @@ def test_resume_without_a_receipt_processor_script_fails_and_keeps_the_marker(tm
 def test_pause_leaves_other_daemons_alone(tmp_path: Path):
     env = _make_dirs(tmp_path)
     pids_dir = env["VNX_PIDS_DIR"]
-    pids = {name: _spawn_orphan() for name in ("receipt_processor", "dashboard", "queue_watcher")}
+    pids = {name: _spawn_orphan() for name in ("receipt_processor", "dashboard")}
     for name, pid in pids.items():
         _write_pid_file(pids_dir, name, pid)
     try:
@@ -471,9 +471,7 @@ def test_pause_leaves_other_daemons_alone(tmp_path: Path):
         assert result.returncode == 0, result.stdout + result.stderr
         assert _gone_within(pids["receipt_processor"])
         assert _is_running(pids["dashboard"])
-        assert _is_running(pids["queue_watcher"])
         assert (Path(pids_dir) / "dashboard.pid").exists()
-        assert (Path(pids_dir) / "queue_watcher.pid").exists()
     finally:
         for pid in pids.values():
             _kill_quietly(pid)

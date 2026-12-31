@@ -1,1 +1,0 @@
-- `vnx grant show <proposal_sha256>` prints a proposal with every item, and `vnx grant revoke` also works in starter mode (ADR-116, decisions 1 and 5).

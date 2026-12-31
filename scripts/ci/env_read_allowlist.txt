@@ -9,6 +9,8 @@ VNX_DB_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_DISPATCH_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_EXECUTABLE intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_HEADLESS_REPORTS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_ENGINE_MODE intern: set per job in a launchd plist, read by scripts/lib/pinned_engine.py for a project without a pin
+VNX_ENGINE_PATH intern: set per job in a launchd plist, read by scripts/lib/pinned_engine.py for a project without a pin
 VNX_HOME intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_HOME_ROOT intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_INTELLIGENCE_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)

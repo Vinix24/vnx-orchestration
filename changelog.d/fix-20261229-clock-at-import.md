@@ -1,1 +1,0 @@
-- tests: no test file reads the clock at import any more (new guard `tests/test_no_clock_at_import.py`), and four tests stop writing in the checkout (#3793).

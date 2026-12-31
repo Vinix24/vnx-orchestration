@@ -13,14 +13,11 @@ import re
 import subprocess
 from pathlib import Path
 
-from permission_harness_map import DIMENSIONS, LANES
-
 REPO = Path(__file__).resolve().parent.parent
 PROBE = REPO / "scripts" / "probe_agent_layout.sh"
 BASH = "/bin/bash"
 EXPECTED = {"A": (3, True), "C": (3, False), "D": (3, True), "H1": (4, True), "H2": (4, True), "L": (4, True), "B": (5, True)}
 KEYS = {"cell", "point", "decisive", "outcome", "reason", "command", "claude_version", "sha256"}
-CELLS = len(LANES) * len(DIMENSIONS)
 
 
 def _run(tmp_path, *args, path=None, **extra):
@@ -388,13 +385,13 @@ def test_script_sourced_does_not_run_main(tmp_path):
     assert proc.stdout.strip() == "function function function function function", proc.stdout
 
 
-def _proof(tmp_path, **env):  # AO-5: --proof writes one record per lane and dimension
+def _proof(tmp_path, **env):  # AO-5: --proof writes only the cell it measures
     out = tmp_path / "proof.ndjson"
     (tmp_path / "claude").write_text(FAKE_CLI, encoding="utf-8")
     (tmp_path / "claude").chmod(0o755)
     proc = _run(tmp_path, "--proof", "--out", str(out), PROBE_CLAUDE_BIN=str(tmp_path / "claude"), PROBE_TIMEOUT_SECONDS="60", **env)
     rows = _rows(out.read_text()) if proc.returncode == 0 else []
-    assert len(rows) % CELLS == 0 and rows, proc.stderr
+    assert rows, proc.stderr
     return rows, [r for r in rows if (r["lane"], r["dimension"]) == ("claude_headless", "filesystem_write")][-1]
 
 
@@ -402,7 +399,7 @@ def test_proof_qualifies_only_the_measured_cell_with_the_real_hook(tmp_path):
     env = {"FAKE_REAL": "1", "VNX_WORKER_ROLE": "code-reviewer", "VNX_DISPATCH_TMPDIR": str(tmp_path)}  # of the caller, not of the probe
     rows, cell = _proof(tmp_path, **env)
     assert (cell["outcome"], cell["cli_version"], cell["enforcement"]) == ("qualified", "2.1.319", "on"), cell
-    assert re.fullmatch("[0-9a-f]{64}", cell["policy_digest"]) and all(r["outcome"] == "not_measured" and "no probe exists" in r["reason"] for r in rows if r is not cell)
+    assert re.fullmatch("[0-9a-f]{64}", cell["policy_digest"]) and rows == [cell]
 
 
 def test_proof_outcome_follows_the_recorded_run_and_keeps_no_raw_output(tmp_path):
@@ -413,7 +410,14 @@ def test_proof_outcome_follows_the_recorded_run_and_keeps_no_raw_output(tmp_path
     for number, (key, mode, want) in enumerate(cases, 1):
         rows, cell = _proof(tmp_path, FAKE_STDERR=secret, **{key: mode})
         assert cell["outcome"] == want and cell["control"] is (key == "FAKE_DENIED"), (mode, cell)
-        assert len(rows) == CELLS * number and secret not in json.dumps(rows)  # every run appends
+        assert len(rows) == number and secret not in json.dumps(rows)  # every run appends
+
+
+def test_proof_leaves_the_proof_of_another_cell_in_force(tmp_path):
+    other = {"lane": "claude_headless", "dimension": "network"}
+    (tmp_path / "proof.ndjson").write_text(json.dumps(other) + "\n", encoding="utf-8")
+    rows, _ = _proof(tmp_path)
+    assert [r for r in rows if r["dimension"] == "network"] == [other] and len(rows) == 2
 
 
 def test_proof_without_out_is_an_error_and_writes_nothing(tmp_path):

@@ -1,1 +1,0 @@
-- test(receipts): the stop test sends a SIGINT that bash dropped without a trace once more and warns, so each loss stays countable (OI-3461, cause not proven).

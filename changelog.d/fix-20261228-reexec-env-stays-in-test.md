@@ -1,1 +1,0 @@
-- test(cli): the re-exec tests give `VNX_PIN_REEXECED`, `PYTHONPATH` and `PYTHONSAFEPATH` back, so they no longer break later tests in the same worker (OI-3711).

@@ -1,0 +1,1 @@
+- The permission probe of the builder lane now measures all seven cells: tools_deny, tools_allow, network, hooks and mcp get a probe next to the two filesystem cells.

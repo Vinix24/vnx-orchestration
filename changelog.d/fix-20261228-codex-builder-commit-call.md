@@ -1,1 +1,0 @@
-- The lane commits what a codex builder left, held to the dispatch paths and, only while the write hook is on, to the role scope; a file with a git filter is refused and newly ignored files are named. The door still refuses codex.

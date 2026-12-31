@@ -14,6 +14,7 @@ from vnx_ids import PROJECT_ID_RE
 
 REASON = "read_deny_unavailable"
 FILES_KEY = "review_read_deny"  # {"<project id>": ["path of a file or folder from the git top level"]}
+_GIT_TIMEOUT = 10
 
 
 class ReadDenyUnavailable(RuntimeError):
@@ -30,6 +31,7 @@ class ReadDeny:
     files: tuple[Path, ...] = ()  # the project files, also absent ones: as named and by their real path
     top: Path | None = None
     private: tuple[Path, ...] = ()  # private folders and the shared temp folder: codex rows, never in ``seat_paths``
+    others: tuple[Path, ...] = ()  # the other checkouts of the repository, as listed and by their real path
 
     def covers(self, path: str, tree: str) -> bool:  # by its real path; free: inside a tree strictly below that root
         real, top = Path(os.path.realpath(path)), Path(tree)
@@ -43,7 +45,9 @@ class ReadDeny:
 
     def seat_paths(self) -> list[str]:
         """What a seat with text rules may not read; a root that holds the checkout as the entries beside the way to it."""
-        found = list(self.files)
+        # A text seat runs with ``--restricted``: another checkout outside its own is refused already, and
+        # sixty of them would not fit in its command line.
+        found = [p for p in self.files if _within(p, self.top) or not any(_within(p, o) for o in self.others)]
         try:  # the way by identity: a root in other capitals is the same folder
             way = [(st.st_dev, st.st_ino) for st in map(os.stat, (self.top, *self.top.parents) if self.top else ())]
             for written, root in zip(self.written, self.denied):
@@ -149,17 +153,46 @@ def project_file_names(cwd: Path, project_id: str | None = None, *,
     return tuple(lists.get(_project(project_id, checkout), []))
 
 
-def _project_files(cwd: Path, names: list[str], checkout: tuple[Path, ...]) -> tuple[Path, ...]:
-    """Each name below the top level, in the spelling of ``cwd`` too, and the real path behind a symlink on the way."""
+def _worktrees(top: Path) -> tuple[Path, ...]:
+    """The main checkout and every linked worktree of the repository of ``top``, also one whose folder is gone.
+    A bare entry has no files. Only a whole listing counts; anything else refuses the start."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        done = subprocess.run(["git", "-C", str(top), "worktree", "list", "--porcelain", "-z"],
+                              capture_output=True, timeout=_GIT_TIMEOUT, env=env)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ReadDenyUnavailable("the worktrees cannot be listed") from None
+    if done.returncode != 0:
+        raise ReadDenyUnavailable("the worktrees cannot be listed")
+    found = []
+    for record in done.stdout.split(b"\0\0")[:-1]:  # -z: a NUL ends a line, an empty line ends a worktree
+        first, *rest = record.split(b"\0")
+        path = Path(os.fsdecode(first.removeprefix(b"worktree ")))
+        bare = b"bare" in rest
+        if not (first.startswith(b"worktree ") and path.is_absolute() and (bare or any(f.startswith(b"HEAD ") for f in rest))):
+            break
+        if not bare:
+            found.append(path)
+    else:
+        if done.stdout.endswith(b"\0\0"):
+            return tuple(found)
+    raise ReadDenyUnavailable("the worktree listing has an unknown shape")
+
+
+def _project_files(cwd: Path, names: list[str], checkout: tuple[Path, ...], trees: tuple[Path, ...]) -> tuple[Path, ...]:
+    """Each name below the top level of the checkout under review, the main checkout and every linked worktree,
+    in the spelling of ``cwd`` too, and the real path behind a symlink on the way."""
     if not checkout:
         raise ReadDenyUnavailable("the working directory is no checkout")
     here = Path(os.path.abspath(cwd))
-    tops = (checkout[0], *(p for p in (here, *here.parents) if os.path.realpath(p) == str(checkout[0])))
+    tops = (checkout[0], *(p for p in (here, *here.parents) if os.path.realpath(p) == str(checkout[0])),
+            *trees)
     places = [top / name for top in tops for name in names]
     places += [Path(os.path.realpath(place)) for place in places]
+    places = list(dict.fromkeys(places))
     if any(_within(Path(os.path.realpath(cwd)), place) for place in places):
         raise ReadDenyUnavailable("the working directory is in a denied project folder")
-    return tuple(dict.fromkeys(places))
+    return tuple(places)
 
 
 def _kept(here: Path, checkout: tuple[Path, ...], roots: Sequence[Path], kind: str) -> tuple[Path, ...]:
@@ -213,9 +246,12 @@ def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
         raise ReadDenyUnavailable("the checkout is under a personal root")
     kept = _kept(here, checkout, client, "client root")
     names = project_file_names(cwd, project_id, read=(data, checkout))
-    files = _project_files(cwd, names, checkout) if names else ()
+    trees = _worktrees(checkout[0]) if names and checkout else ()
+    files = _project_files(cwd, names, checkout, trees) if names else ()
+    others = tuple(p for tree in trees if os.path.realpath(tree) != str(checkout[0])
+                   for p in (tree, Path(os.path.realpath(tree))))
     private = codex_private_deny(cwd)
     return ReadDeny((*client, *personal, *files),  # absent ones too: a test can make the file after the start
         tuple(dict.fromkeys((*kept, *private.kept))),
         tuple(Path(os.path.expanduser(item)) for key in ("client_roots", "personal_roots") for item in data[key]),
-        files, checkout[0] if checkout else None, tuple(dict.fromkeys((*private.denied, *private.written))))
+        files, checkout[0] if checkout else None, tuple(dict.fromkeys((*private.denied, *private.written))), others)

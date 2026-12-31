@@ -533,8 +533,8 @@ def test_index_with_live_work_carries_the_current_schema(tmp_path, monkeypatch):
 
 
 def test_legacy_md_in_pending_counts_as_pending(tmp_path, monkeypatch):
-    """queue_auto_accept.sh (parked, run by hand) moves
-    ``queue/<id>.md`` to ``pending/<id>.md``: that is a pending dispatch too."""
+    """Nothing writes ``pending/<id>.md`` any more, but such a file can still
+    lie in a store: it is a pending dispatch and must not drop out of the count."""
     state_dir, dispatch_dir = _env(tmp_path, monkeypatch)
     pending = dispatch_dir / "pending"
     (pending / "20260929-legacy.md").write_text("x", encoding="utf-8")

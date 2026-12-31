@@ -30,11 +30,11 @@ def alive():
     child.wait()
 
 
-def run(proof, d, run_id="r1", verdict="pass", pgid=DEAD):
+def run(proof, d, run_id="r1", verdict="pass", pgid=DEAD, steps=None):
     with proof.locked(d, "vnx-dev") as w:
         w.started(run_id, pgid, NOW, bound_usd=0.1, release=lambda: None)
         if verdict:
-            w.result(run_id, verdict, steps={"C2": "ok"}, cost_usd=0.01)
+            w.result(run_id, verdict, steps=steps or {"C2": "ok"}, cost_usd=0.01)
 
 
 def cond(proof, d, current=NOW):
@@ -70,6 +70,15 @@ def test_bad_field_is_never_valid(proof, tmp_path, field, index, bad):
     (tmp_path / "sandbox_proof.ndjson").write_text("".join(json.dumps(r) + "\n" for r in rows))
     status = proof.read_status(tmp_path, "vnx-dev", NOW)
     assert status.condition != "valid" and status.detail
+
+
+@pytest.mark.parametrize("older", ["pass", "unknown"])
+def test_steps_belong_to_the_deciding_run(proof, tmp_path, monkeypatch, older):
+    run(proof, tmp_path, "r1", older, steps={"C2": "older"})
+    run(proof, tmp_path, "r2", steps={"C2": "newer"})
+    monkeypatch.setattr(proof, "current_values", lambda: NOW)
+    status, steps = proof.valid_run(tmp_path, "vnx-dev")
+    assert (status.detail, steps) == ("run r2", {"C2": "newer"})
 
 
 def test_result_without_started_and_unreadable_current_are_invalid(proof, tmp_path, monkeypatch):

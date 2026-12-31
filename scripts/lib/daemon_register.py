@@ -102,9 +102,8 @@ def _row(
 # expectation drops it. A parked row has code on disk and nothing that starts it.
 _REGISTER: Tuple[DaemonSpec, ...] = (
     _row("receipt_processor", "receipt_processor.sh"),
-    _row("queue_watcher", "queue_auto_accept.sh", state=STATE_PARKED, expected=False),
-    _row("dashboard", "generate_valid_dashboard.sh", expected=False),
     _row("intelligence_daemon", "intelligence_daemon.py", state=STATE_PARKED, expected=False),
+    _row("dashboard", "generate_valid_dashboard.sh", expected=False),
 )
 
 NOT_EXPECTED_DAEMONS = frozenset(spec.name for spec in _REGISTER if not spec.expected)
