@@ -126,7 +126,9 @@ The command:
    per-table row parity against the source — every step fatal;
 4. publishes with one `rename` to `~/.vnx-data/<project_id>`;
 5. writes `<target>/state/relocate-legacy.json` and books a `state_mutation`
-   receipt (`trigger: migrate_relocate_legacy`) in `<target>/state/t0_receipts.ndjson`.
+   receipt (`trigger: migrate_relocate_legacy`) in `<target>/state/t0_receipts.ndjson`,
+   then writes the project marker when the source is the project's own `.vnx-data`.
+   A receipt or marker that fails un-publishes the store again.
 
 Expected lines at the end of a successful run:
 

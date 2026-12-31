@@ -1,0 +1,1 @@
+- `vnx migrate --relocate-legacy`: when writing the project marker fails, the move is undone, as it already was for a failed ownership receipt.

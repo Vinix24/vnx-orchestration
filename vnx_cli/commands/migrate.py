@@ -601,13 +601,13 @@ def relocate_legacy(args) -> int:
         aside = _swap_in(staged_store, target)  # rule 5: one rename publishes the store
         # The receipt goes to the published ledger: written to the staging path
         # instead, the append writer's central mirror would create the not-yet-
-        # published target as a side effect. No receipt, no store: un-publish.
+        # published target as a side effect. No receipt or no marker, no store: un-publish.
         try:
             _book_ownership_receipt(target, project_id, source, stamps, assume_owner)
+            _mark_own_project(project_dir, source, project_id)
         except Exception:
             _swap_out(staged_store, target, aside)
             raise
-        _mark_own_project(project_dir, source, project_id)
     except Exception as exc:  # every step is fatal; the staging dir is kept
         print(f"\n  error: relocation failed: {exc}", file=sys.stderr)
         print(f"  staging dir kept for inspection: {staging}", file=sys.stderr)
