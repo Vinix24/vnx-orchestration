@@ -24,8 +24,8 @@ declared home": such a project starts only when its job says so itself, with
 ``VNX_ENGINE_MODE`` exactly ``declared`` and ``VNX_ENGINE_PATH`` an absolute path to a
 directory (holding ``relative_script`` when one is asked for). Anything else exits 78. A pin
 always wins: with one present, dead or malformed included, the two variables are not read.
-Without the flag they are never read. Only the frozen launchd stub of a later part will pass
-the flag; no caller does today. It is a usage error with ``--checkout``: ``vnx
+Without the flag they are never read. Only ``vnx_pinned_launcher.sh`` passes the flag, and
+only behind the frozen launchd stub (``VNX_VIA_STUB=1``), which nothing installs yet. It is a usage error with ``--checkout``: ``vnx
 regen-settings`` renders checkouts without a pin on purpose.
 
 Every start and every render resolves again: a run in progress is never switched -- it

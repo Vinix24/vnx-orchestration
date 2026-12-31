@@ -23,6 +23,11 @@
 # (EX_CONFIG) with one stderr line from the resolver. There is no fallback to another
 # tree, ever.
 #
+# Behind the frozen stub (VNX_VIA_STUB=1, ADR-111 decision 2) the declared home is this
+# launcher's own tree, pins resolve under $VNX_STORE/versions, a project without a pin
+# needs VNX_ENGINE_MODE/VNX_ENGINE_PATH, and VNX_LAUNCHER_EXPLAIN=1 prints the choice
+# without starting the script.
+#
 # Undo: revert the commit that pointed a plist at this launcher and run
 # `bash scripts/launchd/reload_plist.sh <template>`, which restores the direct call.
 
@@ -62,7 +67,19 @@ DECLARED_HOME="${VNX_HOME:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 if ! RESOLVER_PYTHON="$(bash "$SCRIPT_DIR/vnx_python.sh" "$(cd "$SCRIPT_DIR/../.." && pwd)")"; then
     exit 78
 fi
-if ! RESOLVED="$("$RESOLVER_PYTHON" "$RESOLVER" --with-checkout "$PROJECT_ID" "$DECLARED_HOME" "$RELATIVE_SCRIPT")"; then
+VIA_STUB=0 REQUIRE_PIN="" STORE_ROOT="${VNX_HOME_ROOT:-}"
+[ "${VNX_VIA_STUB:-}" != 1 ] || VIA_STUB=1
+[ "$VIA_STUB" != 1 ] || REQUIRE_PIN=--require-pin
+if [ "$VIA_STUB" = 1 ]; then
+    # The VNX_HOME of the plist does not count behind the stub.
+    DECLARED_HOME="$(cd "$SCRIPT_DIR/../.." && pwd)"
+    STORE_ROOT="${VNX_STORE:-}"
+    if [ -z "$STORE_ROOT" ]; then
+        echo "ERROR: VNX_VIA_STUB=1 without VNX_STORE; refusing to start $RELATIVE_SCRIPT" >&2
+        exit 78
+    fi
+fi
+if ! RESOLVED="$(VNX_HOME_ROOT="$STORE_ROOT" "$RESOLVER_PYTHON" "$RESOLVER" ${REQUIRE_PIN:+"$REQUIRE_PIN"} --with-checkout "$PROJECT_ID" "$DECLARED_HOME" "$RELATIVE_SCRIPT")"; then
     exit 78
 fi
 ENGINE_ROOT="$(printf '%s\n' "$RESOLVED" | sed -n '1p')"
@@ -93,5 +110,13 @@ if ! VNX_PYTHON="$(bash "$SCRIPT_DIR/vnx_python.sh" "$ENGINE_ROOT")"; then
 fi
 export VNX_PYTHON
 [ "$INTERPRETER" != resolve ] || INTERPRETER="$VNX_PYTHON"
+
+if [ "$VIA_STUB" = 1 ] && [ "${VNX_LAUNCHER_EXPLAIN:-}" = 1 ]; then
+    printf 'tree=%s\nengine=%s\ninterpreter=%s\n' "$DECLARED_HOME" "$ENGINE_ROOT" "$INTERPRETER"
+    exit 0
+fi
+# A job that starts another launcher must not inherit what the stub and the plist said.
+unset VNX_STORE VNX_VIA_STUB VNX_CANARY_STAGING_ID VNX_CANARY_TREE VNX_LAUNCHER_EXPLAIN
+unset VNX_ENGINE_MODE VNX_ENGINE_PATH
 
 exec "$INTERPRETER" "$ENGINE_ROOT/$RELATIVE_SCRIPT" "$@"

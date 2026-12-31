@@ -288,10 +288,14 @@ def test_require_pin_with_a_checkout_is_a_usage_error(tmp_path: Path, home: Path
     assert "[--require-pin] <project_id>" in result.stderr
 
 
-def test_no_caller_passes_the_flag() -> None:
-    """No job that runs today can meet the refusal. L4a, whose stub passes the flag, changes this test."""
+def test_only_the_launcher_passes_the_flag_and_only_behind_the_stub() -> None:
+    """A plist that calls the version launcher directly can never meet the refusal."""
     found = subprocess.run(
-        ["git", "grep", "-lF", "-e", "--require-pin", "-e", "require_pin=True", "--", ".", ":!tests", ":!docs"],
+        ["git", "grep", "-lF", "-e", "--require-pin", "-e", "require_pin=True", "--", ".", ":!tests", ":!docs",
+         ":!changelog.d"],
         cwd=REPO, capture_output=True, text=True, timeout=60,
     )
-    assert found.stdout.splitlines() == ["scripts/lib/pinned_engine.py"], found.stderr
+    launcher = "scripts/launchd/vnx_pinned_launcher.sh"
+    assert found.stdout.splitlines() == [launcher, "scripts/lib/pinned_engine.py"], found.stderr
+    passing = [line for line in (REPO / launcher).read_text().splitlines() if "--require-pin" in line]
+    assert passing == ['[ "$VIA_STUB" != 1 ] || REQUIRE_PIN=--require-pin']

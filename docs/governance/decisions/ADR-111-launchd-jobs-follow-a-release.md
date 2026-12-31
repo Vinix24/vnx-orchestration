@@ -104,7 +104,7 @@ The launcher notes the size of its stdout file before the child starts and reads
 
 The vnx-dev jobs get `declared` with the vnx-dev checkout: the source repo carries no pin. The fleet jobs without a project get `declared` with `~/.vnx-system/current`. Both stand in the plist, with the home directory written out, and preflight shows them.
 
-**Activation is only through the stub.** No caller passes the flag today, and a test guards that. The launcher will pass it only when `VNX_VIA_STUB=1` (L4a), so a plist that calls the version launcher directly keeps the old behaviour. A job becomes a stub job in the same plist write that gives it a pin or `declared`: in the migration (L6b) or in a render by `reload_plist.sh` (L8a) or `vnx init` (L8c), each after the readiness test. A render for a project with neither refuses at install, not at the start of the job. The refusal can therefore never fire for a job that was not yet given one. A migrated project that later loses its `.vnx-version` does refuse.
+**Activation is only through the stub.** The launcher passes the flag only when `VNX_VIA_STUB=1` (L4a), no other caller does, and a test guards that, so a plist that calls the version launcher directly keeps the old behaviour. A job becomes a stub job in the same plist write that gives it a pin or `declared`: in the migration (L6b) or in a render by `reload_plist.sh` (L8a) or `vnx init` (L8c), each after the readiness test. A render for a project with neither refuses at install, not at the start of the job. The refusal can therefore never fire for a job that was not yet given one. A migrated project that later loses its `.vnx-version` does refuse.
 
 ### 6. The VNX Python in every job
 
@@ -210,7 +210,7 @@ All of it: file reads, comparisons, a fixed line form, exit codes. No part needs
 - **The interpreter outside the tree is not in a release.** `vnx_python.sh` prefers Homebrew 3.12 and else searches `PATH`; an upgrade there changes a job without a canary.
 - **A pin is not active at the merge.** A checkout that is not fast-forwarded keeps the old pin, and nothing here reports that.
 - **Other installers.** `reload_conversation_analyzer.sh`, `reload_receipt_classifier.sh`, `install-nightly-pipeline.sh` and `scripts/dream/scheduler.py` write plists themselves and are not covered by decision 8.
-- **A fleet job has no project yet.** `resolve_engine` looks up the project before it reads `declared`, and the launcher needs a checkout, so a job without a registered project refuses. L4a must settle which project those jobs name.
+- **Which project a fleet job names is decided (L4a):** a registered project that the installer chooses and that stands in the plist; the stub and the launcher know no special case, and a job without a registered project refuses with 78. The render (L8a) asks for that project and refuses without one.
 
 ## What goes away
 
