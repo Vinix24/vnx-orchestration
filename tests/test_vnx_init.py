@@ -14,6 +14,7 @@ import sqlite3
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -819,7 +820,7 @@ class _Machine:
     """This checkout's bin/vnx, with home, projects and stores under tmp_path."""
 
     def __init__(self, base: Path):
-        self.base = base
+        self.base = base = Path(tempfile.mkdtemp(dir=base))  # a late write remakes a removed home
         self.home = base / "home"
         self.home.mkdir()
         # A real CLI run, not a test-runner child; HOME under tmp_path keeps it isolated.
