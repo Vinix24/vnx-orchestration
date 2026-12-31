@@ -122,7 +122,8 @@ while True:
 def _build_tree(tmp: Path, script_text: str) -> tuple[Path, Path]:
     scripts = tmp / "scripts"
     scripts.mkdir()
-    (scripts / "lib").symlink_to(_REPO_ROOT / "scripts" / "lib")
+    for folder in ("lib", "hooks"):
+        (scripts / folder).symlink_to(_REPO_ROOT / "scripts" / folder)
     script = scripts / "conversation_analyzer_nightly.sh"
     script.write_text(script_text, encoding="utf-8")
     for phase in _PHASES:

@@ -312,7 +312,8 @@ _STUB_PHASES = (
 def _run_job(tmp_path: Path, **stub_exits: int):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    (scripts / "lib").symlink_to(_REPO_ROOT / "scripts" / "lib")
+    for folder in ("lib", "hooks"):
+        (scripts / folder).symlink_to(_REPO_ROOT / "scripts" / folder)
     shutil.copy(_SCRIPT, scripts / _SCRIPT.name)
     for phase in _STUB_PHASES:
         (scripts / f"{phase}.py").write_text(

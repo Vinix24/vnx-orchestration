@@ -4,6 +4,10 @@
 DASHBOARD_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/vnx_paths.sh
 source "$DASHBOARD_SCRIPT_DIR/lib/vnx_paths.sh"
+# shellcheck source=hooks/lib_hook_python.sh
+source "$DASHBOARD_SCRIPT_DIR/hooks/lib_hook_python.sh"
+VNX_PYTHON="$(vnx_hook_python "$DASHBOARD_SCRIPT_DIR/..")"
+export VNX_PYTHON
 # shellcheck source=singleton_enforcer.sh
 source "$DASHBOARD_SCRIPT_DIR/singleton_enforcer.sh"
 STATE_DIR="$VNX_STATE_DIR"
@@ -23,7 +27,7 @@ count_md() {
 }
 
 get_terminal_status_summary() {
-    python3 "$DASHBOARD_SCRIPT_DIR/lib/canonical_state_views.py" \
+    "$VNX_PYTHON" "$DASHBOARD_SCRIPT_DIR/lib/canonical_state_views.py" \
         --state-dir "$STATE_DIR" \
         dashboard-terminals 2>/dev/null || \
         echo '{"T0":{"status":"unknown","model":"unknown","is_active":false,"current_command":"unknown","directory":"unknown","last_update":"never"},"T1":{"status":"offline","model":"sonnet","is_active":false,"current_command":"claude","directory":"vnx-terminal","last_update":"never"},"T2":{"status":"offline","model":"sonnet","is_active":false,"current_command":"claude","directory":"vnx-terminal","last_update":"never"},"T3":{"status":"offline","model":"opus","is_active":false,"current_command":"claude","directory":"vnx-terminal","last_update":"never"}}'
@@ -67,7 +71,7 @@ get_intelligence_health() {
         return
     fi
 
-    python3 - <<'PY'
+    "$VNX_PYTHON" - <<'PY'
 import json
 import os
 from pathlib import Path
@@ -109,7 +113,7 @@ get_pr_queue_summary() {
         return
     fi
 
-    python3 - <<'PY'
+    "$VNX_PYTHON" - <<'PY'
 import json
 import os
 import re
@@ -283,7 +287,7 @@ PY
 }
 
 get_attention_summary() {
-    python3 "$DASHBOARD_SCRIPT_DIR/lib/canonical_state_views.py" \
+    "$VNX_PYTHON" "$DASHBOARD_SCRIPT_DIR/lib/canonical_state_views.py" \
         --state-dir "$STATE_DIR" \
         attention-summary 2>/dev/null || echo "null"
 }

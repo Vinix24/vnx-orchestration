@@ -56,6 +56,10 @@ done
 # Re-anchor canonical path vars after profile load (ADR-007: VNX_DATA_DIR is authoritative).
 # VNX_STATE_DIR must equal VNX_DATA_DIR/state so all writers and readers use the same db.
 export VNX_STATE_DIR="$VNX_DATA_DIR/state"
+# One interpreter for every phase (OI-2975); a given VNX_PYTHON wins.
+source "$SCRIPT_DIR/hooks/lib_hook_python.sh"
+VNX_PYTHON="$(vnx_hook_python "$SCRIPT_DIR/..")"
+export VNX_PYTHON
 
 # Read configuration before starting phases or acquiring the run lock.
 source "$SCRIPT_DIR/lib/vnx_resolve_root.sh"
@@ -118,7 +122,7 @@ run_phase() {
 }
 
 db_accessible() {
-    python3 - <<'PY' 2>/dev/null
+    "$VNX_PYTHON" - <<'PY' 2>/dev/null
 import sqlite3, os, sys
 db = os.environ.get("VNX_STATE_DIR", "") + "/quality_intelligence.db"
 try:
@@ -146,22 +150,16 @@ cleanup() { rm -f "$LOCK_FILE"; }
 trap cleanup EXIT
 
 # ── Python version guard ──────────────────────────────────────────────────────
-# Warns when python3 resolves to < 3.10 so crontab PATH issues surface clearly.
+# Warns when the chosen interpreter is < 3.10.
 # Does NOT abort: from __future__ import annotations in quality_db_init.py
 # and other pipeline scripts covers the X|Y union-syntax crash on Python 3.9.
-_py3_path="$(command -v python3 2>/dev/null || echo "(not found)")"
-_py3_version="$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "unknown")"
-_py3_major="$(python3 -c 'import sys; print(sys.version_info.major)' 2>/dev/null || echo "0")"
-_py3_minor="$(python3 -c 'import sys; print(sys.version_info.minor)' 2>/dev/null || echo "0")"
-if [ "$_py3_major" -lt 3 ] || { [ "$_py3_major" -eq 3 ] && [ "$_py3_minor" -lt 10 ]; }; then
-    log_msg "WARN: python3 at '$_py3_path' is version $_py3_version (< 3.10)."
-    log_msg "WARN: This is typically /usr/bin/python3 (system Python) because crontab"
-    log_msg "WARN: does not inherit the Homebrew PATH. Scripts use 'from __future__ import"
-    log_msg "WARN: annotations' to avoid X|Y union-syntax crashes on 3.9, but full 3.10+"
-    log_msg "WARN: features are unavailable. Fix: add the following line above your nightly"
-    log_msg "WARN: crontab entry:  PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+_py_version="$("$VNX_PYTHON" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "unknown")"
+if ! "$VNX_PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+    log_msg "WARN: interpreter '$VNX_PYTHON' is version $_py_version; 3.10+ is not confirmed."
+    log_msg "WARN: Scripts use 'from __future__ import annotations' to avoid X|Y union-syntax"
+    log_msg "WARN: crashes on 3.9. Fix: set VNX_PYTHON to a 3.10+ interpreter for this job."
 fi
-unset _py3_path _py3_version _py3_major _py3_minor
+unset _py_version
 
 # ── Start ─────────────────────────────────────────────────────────────────────
 
@@ -169,7 +167,7 @@ log_msg "=== VNX Nightly Intelligence Pipeline starting (PID $$) ==="
 log_msg "State dir: $VNX_STATE_DIR"
 
 # ── Phase 0: DB schema migrations ────────────────────────────────────────────
-run_phase "0-schema-init" python3 "$SCRIPT_DIR/quality_db_init.py"
+run_phase "0-schema-init" "$VNX_PYTHON" "$SCRIPT_DIR/quality_db_init.py"
 
 # ── Health gate after schema init ────────────────────────────────────────────
 if ! db_accessible; then
@@ -177,20 +175,20 @@ if ! db_accessible; then
 fi
 
 # ── Phase 1: Intelligence quality refresh (replaces daemon daily hygiene) ────
-run_phase "1a-quality-scan"    python3 "$SCRIPT_DIR/code_quality_scanner.py"
-run_phase "1b-snippet-extract" python3 "$SCRIPT_DIR/code_snippet_extractor.py"
-run_phase "1c-doc-extract"     python3 "$SCRIPT_DIR/doc_section_extractor.py"
+run_phase "1a-quality-scan"    "$VNX_PYTHON" "$SCRIPT_DIR/code_quality_scanner.py"
+run_phase "1b-snippet-extract" "$VNX_PYTHON" "$SCRIPT_DIR/code_snippet_extractor.py"
+run_phase "1c-doc-extract"     "$VNX_PYTHON" "$SCRIPT_DIR/doc_section_extractor.py"
 
 # ── Phase 2: Conversation analysis ───────────────────────────────────────────
-run_phase "2-conversation-analyze" python3 "$SCRIPT_DIR/conversation_analyzer.py" \
+run_phase "2-conversation-analyze" "$VNX_PYTHON" "$SCRIPT_DIR/conversation_analyzer.py" \
     --max-sessions 50 \
     --deep-budget 20
 
 # ── Phase 3: Session-dispatch linkage ────────────────────────────────────────
-run_phase "3-session-dispatch-link" python3 "$SCRIPT_DIR/link_sessions_dispatches.py"
+run_phase "3-session-dispatch-link" "$VNX_PYTHON" "$SCRIPT_DIR/link_sessions_dispatches.py"
 
 # ── Health gate: session analytics row count ─────────────────────────────────
-SESSION_COUNT="$(python3 - <<'PY' 2>/dev/null || echo "0"
+SESSION_COUNT="$("$VNX_PYTHON" - <<'PY' 2>/dev/null || echo "0"
 import sqlite3, os
 db = os.environ.get("VNX_STATE_DIR","") + "/quality_intelligence.db"
 try:
@@ -204,16 +202,16 @@ log_msg "Health check: session_analytics rows=${SESSION_COUNT}"
 
 # ── Phase 2b: Behavioral analysis ────────────────────────────────────────────
 # Runs after session-dispatch linkage, before learning cycle.
-run_phase "2b-event-analyze" python3 "$SCRIPT_DIR/lib/event_analyzer.py" \
+run_phase "2b-event-analyze" "$VNX_PYTHON" "$SCRIPT_DIR/lib/event_analyzer.py" \
     --all --output "$VNX_DATA_DIR/state/dispatch_behaviors.json"
-run_phase "2c-pattern-extract" python3 "$SCRIPT_DIR/lib/pattern_extractor.py" \
+run_phase "2c-pattern-extract" "$VNX_PYTHON" "$SCRIPT_DIR/lib/pattern_extractor.py" \
     --input "$VNX_DATA_DIR/state/dispatch_behaviors.json"
 
 # ── Phase 4: Learning cycle ───────────────────────────────────────────────────
-run_phase "4-learning-cycle" python3 "$SCRIPT_DIR/learning_loop.py" run
+run_phase "4-learning-cycle" "$VNX_PYTHON" "$SCRIPT_DIR/learning_loop.py" run
 
 # ── Phase 4a: Memory consolidation (extract patterns from dispatch history) ───
-run_phase "4a-memory-consolidation" python3 "$SCRIPT_DIR/memory_consolidator.py" --days 7
+run_phase "4a-memory-consolidation" "$VNX_PYTHON" "$SCRIPT_DIR/memory_consolidator.py" --days 7
 
 # ── Phase 4b: Dream consolidation (ADR-019: auto-dream memory consolidation) ──
 # Produces pending-review proposals for T0 operator review. Never auto-applies.
@@ -222,7 +220,7 @@ run_phase "4a-memory-consolidation" python3 "$SCRIPT_DIR/memory_consolidator.py"
 if [ "${VNX_DREAM_ENABLED:-1}" != "0" ]; then
     _dream_pid="${VNX_PROJECT_ID:-}"
     if [ -z "$_dream_pid" ]; then
-        _dream_pid="$(python3 -c "
+        _dream_pid="$("$VNX_PYTHON" -c "
 import sys, os
 sys.path.insert(0, '$SCRIPT_DIR/lib')
 try:
@@ -233,7 +231,7 @@ except Exception:
 " 2>/dev/null || echo "")"
     fi
     if [ -n "$_dream_pid" ]; then
-        run_phase "4b-dream-consolidation" python3 "$SCRIPT_DIR/dream/consolidator.py" \
+        run_phase "4b-dream-consolidation" "$VNX_PYTHON" "$SCRIPT_DIR/dream/consolidator.py" \
             --project-id "$_dream_pid" \
             --db-path "$DB_PATH"
     else
@@ -244,25 +242,25 @@ except Exception:
 fi
 
 # ── Phase 4c: Weekly digest ───────────────────────────────────────────────────
-run_phase "4c-weekly-digest" python3 "$SCRIPT_DIR/weekly_digest.py"
+run_phase "4c-weekly-digest" "$VNX_PYTHON" "$SCRIPT_DIR/weekly_digest.py"
 
 # ── Phase 5: Mark stale pending edits ────────────────────────────────────────
-run_phase "5-stale-edits" python3 "$SCRIPT_DIR/tag_intelligence.py" stale
+run_phase "5-stale-edits" "$VNX_PYTHON" "$SCRIPT_DIR/tag_intelligence.py" stale
 
 # ── Phase 6: T0 session brief ────────────────────────────────────────────────
-run_phase "6-session-brief" python3 "$SCRIPT_DIR/generate_t0_session_brief.py"
+run_phase "6-session-brief" "$VNX_PYTHON" "$SCRIPT_DIR/generate_t0_session_brief.py"
 
 # ── Phase 7: Governance aggregation ──────────────────────────────────────────
-run_phase "7-governance" python3 "$SCRIPT_DIR/governance_aggregator.py" --backfill
+run_phase "7-governance" "$VNX_PYTHON" "$SCRIPT_DIR/governance_aggregator.py" --backfill
 
 # ── Phase 8: Suggested edits (human-in-the-loop) ─────────────────────────────
-run_phase "8-suggested-edits" python3 "$SCRIPT_DIR/generate_suggested_edits.py"
+run_phase "8-suggested-edits" "$VNX_PYTHON" "$SCRIPT_DIR/generate_suggested_edits.py"
 
 # ── Phase 8b: 14-day effect re-measurement of applied edits (ochtendronde D3d) ─
-run_phase "8b-edit-remeasure" python3 "$SCRIPT_DIR/apply_suggested_edits.py" remeasure
+run_phase "8b-edit-remeasure" "$VNX_PYTHON" "$SCRIPT_DIR/apply_suggested_edits.py" remeasure
 
 # ── Phase 9: Quality digest — 3-section NDJSON format ────────────────────────
-run_phase "9-quality-digest" python3 "$SCRIPT_DIR/build_t0_quality_digest.py"
+run_phase "9-quality-digest" "$VNX_PYTHON" "$SCRIPT_DIR/build_t0_quality_digest.py"
 
 # ── Phase 11: Email digest (optional) ────────────────────────────────────────
 # The sender resolves its own credential (VNX_SMTP_PASS, else the macOS
@@ -272,7 +270,7 @@ if [ "$DIGEST_SNAPSHOT_STATUS" -ne 0 ]; then
     log_msg "Phase 11 (email): skipped — VNX_DIGEST_EMAIL snapshot unavailable"
     log_phase_result "11-email-digest" "skipped" "config_snapshot_unavailable"
 elif [ -n "$DIGEST_EMAIL" ]; then
-    run_phase "11-email-digest" python3 "$SCRIPT_DIR/send_digest_email.py"
+    run_phase "11-email-digest" "$VNX_PYTHON" "$SCRIPT_DIR/send_digest_email.py"
 else
     log_msg "Phase 11 (email): skipped — VNX_DIGEST_EMAIL not set"
     log_phase_result "11-email-digest" "skipped" "no_recipient_configured"
@@ -285,7 +283,7 @@ if [ -n "$FAILED_CSV" ] || [ "$DIGEST_SNAPSHOT_STATUS" -ne 0 ]; then
     OVERALL_STATUS="partial"
 fi
 
-python3 - <<PY 2>/dev/null || true
+"$VNX_PYTHON" - <<PY 2>/dev/null || true
 import json
 from datetime import datetime, timezone
 health = {

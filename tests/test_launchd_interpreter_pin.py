@@ -297,7 +297,7 @@ None
 """
 
 
-def _cycle_world(tmp_path: Path, venv_version: str):
+def _cycle_world(tmp_path: Path, venv_version: str, launcher: bool = True):
     """An engine whose *.sh job runs one cycle of the real processor on a test store."""
     home, engine = _setup(tmp_path)
     data = tmp_path / "data"
@@ -323,10 +323,10 @@ def _cycle_world(tmp_path: Path, venv_version: str):
         "VNX_DATA_DIR_EXPLICIT": "1",
         "VNX_STATE_DIR": str(data / "state"),
     }
-    result = subprocess.run(
-        ["bash", str(LAUNCHER), PROJECT, "scripts/cycle.sh"],
-        capture_output=True, text=True, env=env, timeout=150,
-    )
+    if not launcher:  # the processor picks for itself; a bare Linux has no pinned 3.12
+        env["VNX_HOOK_PINNED_PYTHON"] = sys.executable
+    command = ["bash", str(LAUNCHER), PROJECT, "scripts/cycle.sh"] if launcher else ["bash", "scripts/cycle.sh"]
+    result = subprocess.run(command, capture_output=True, text=True, env=env, cwd=engine, timeout=150)
     return result, report, data / "state" / "t0_receipts.ndjson", bare_log, venv_log
 
 
@@ -341,6 +341,15 @@ def test_a_processor_cycle_delivers_the_receipt_without_bare_python3(tmp_path: P
     picked = venv_log.read_text(encoding="utf-8")
     assert "append_receipt.py" in picked
     assert "canonical_state_views.py" in picked  # a call of the background brief
+
+
+def test_without_the_launcher_the_brief_runs_on_the_processors_pick(tmp_path: Path) -> None:
+    result, _report, ledger, bare_log, _venv_log = _cycle_world(tmp_path, "3.12.9", launcher=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ledger.is_file(), result.stdout + result.stderr
+    assert not bare_log.exists(), bare_log.read_text()
+    assert (ledger.parent / "t0_brief.json").is_file()  # the background brief ran
 
 
 def test_a_refused_interpreter_leaves_the_report_and_the_ledger_untouched(tmp_path: Path) -> None:
@@ -375,9 +384,11 @@ def test_the_supervisor_passes_vnx_python_to_the_processor(tmp_path: Path) -> No
     assert seen.read_text(encoding="utf-8").strip() == "/picked/python"
 
 
-# python3 in command position; L2b can pass more files to the same search
+# python3 in command position, handed on with something to run, or looked up with `command -v`
 _BARE_PYTHON3 = re.compile(
     r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|command)\s|!\s)\s*(?:[A-Z_]+=\S*\s+)*python3(?=\s|$)"
+    r"|\bcommand\s+-v\s+python3(?![\w./-])"
+    r"|(?:^|[\s;&|({])(?:/usr/bin/)?python3\s+(?=[-\"'$/]|\S+\.py\b)"
 )
 
 
@@ -389,8 +400,12 @@ def bare_python3_calls(text: str) -> list[str]:
 
 
 def test_the_search_finds_a_bare_call_and_leaves_the_rest() -> None:
-    calls = ['python3 x.py', 'out=$(python3 -c "1")', 'echo y | python3 -', 'if ! python3 x.py; then']
-    left = ['# python3 x.py', 'log "helper python3 exited"', '"${VNX_PYTHON:-python3}" x.py', '"$VNX_PYTHON" x.py']
+    calls = [
+        'python3 x.py', 'out=$(python3 -c "1")', 'echo y | python3 -', 'if ! python3 x.py; then',
+        'command -v python3 >/dev/null', 'p="$(command -v python3)"', 'run_phase "a" python3 "$X"',
+        'nohup python3 x.py', '/usr/bin/env python3 "$X"', '/usr/bin/python3 -m x',
+    ]
+    left = ['# python3 x.py', 'command -v python3.12', 'log "helper python3 exited"', '"${VNX_PYTHON:-python3}" x.py', '"$VNX_PYTHON" x.py', 'log "needs python3 on PATH"', '[ "$PY" = python3 ]; then']
 
     assert bare_python3_calls("\n".join(calls + left)) == calls
 
