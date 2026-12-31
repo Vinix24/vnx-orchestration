@@ -261,3 +261,10 @@ Het activeert `light` niet (dat is P5), het zet `VNX_REVIEW_SEAT_RULE` niet (de 
 - **What the key does.** `VNX_REVIEW_SIGNALS_OFF` (project scope, approval required, empty by default) names signals of the 2026-10-30 rule that no longer ask the second seat. Only `sample` and `real_warning` can be named; `security_path`, `schema`, `irreversible` and `caller_escalation` cannot. The fail-closed cases are unchanged and a FAIL of the second seat still blocks. A switched-off signal that fired is recorded as `signals_switched_off`.
 - **What it costs.** In 30 days the second seat rejected 13 heads that seat 1 had passed, and five of those PRs had no other signal at the merge. Of those five, one (#3540) was a real error, two were partly right, one was wrong and one was not read.
 - **A project's own high-risk paths.** `VNX_REVIEW_HIGH_RISK_PATHS` (project scope, approval required, empty by default) adds paths, such as money or customer data, that make the class `high` and fire `security_path`. It only adds: the fabric's tables go first. An unreadable or impossible value fails closed to `high`.
+
+## Amendment (2026-12-31): the second reviewer in a project with one vendor (ADR-131)
+
+ADR-131 decisions 7 and 8 change this ADR for a project whose approved key `VNX_VENDORS` is `single`. For every other project nothing changes.
+
+- **What changes.** The second reading may come from the same vendor: its other model, or the same model with the approved key, in a fresh context. Each record says `single_vendor`.
+- **What stays.** `contract_hash`, the three evidence surfaces and the signal rule. A missing result is `no-verdict` and never a pass. Below the bar of ADR-131, every merge on a security path asks the operator.

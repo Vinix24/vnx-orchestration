@@ -1,0 +1,1 @@
+- ADR-131 settles the road from an install to a first result: the setup engine, the project contract, four stages, an intake that publishes exactly what was approved, and projects with one vendor.
