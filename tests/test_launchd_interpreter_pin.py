@@ -384,10 +384,11 @@ def test_the_supervisor_passes_vnx_python_to_the_processor(tmp_path: Path) -> No
     assert seen.read_text(encoding="utf-8").strip() == "/picked/python"
 
 
-# python3 in command position, or looked up with `command -v`
+# python3 in command position, handed on with something to run, or looked up with `command -v`
 _BARE_PYTHON3 = re.compile(
     r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|command)\s|!\s)\s*(?:[A-Z_]+=\S*\s+)*python3(?=\s|$)"
     r"|\bcommand\s+-v\s+python3(?![\w./-])"
+    r"|(?:^|[\s;&|({])(?:/usr/bin/)?python3\s+(?=[-\"'$/]|\S+\.py\b)"
 )
 
 
@@ -401,9 +402,10 @@ def bare_python3_calls(text: str) -> list[str]:
 def test_the_search_finds_a_bare_call_and_leaves_the_rest() -> None:
     calls = [
         'python3 x.py', 'out=$(python3 -c "1")', 'echo y | python3 -', 'if ! python3 x.py; then',
-        'command -v python3 >/dev/null', 'p="$(command -v python3)"',
+        'command -v python3 >/dev/null', 'p="$(command -v python3)"', 'run_phase "a" python3 "$X"',
+        'nohup python3 x.py', '/usr/bin/env python3 "$X"', '/usr/bin/python3 -m x',
     ]
-    left = ['# python3 x.py', 'command -v python3.12', 'log "helper python3 exited"', '"${VNX_PYTHON:-python3}" x.py', '"$VNX_PYTHON" x.py']
+    left = ['# python3 x.py', 'command -v python3.12', 'log "helper python3 exited"', '"${VNX_PYTHON:-python3}" x.py', '"$VNX_PYTHON" x.py', 'log "needs python3 on PATH"', '[ "$PY" = python3 ]; then']
 
     assert bare_python3_calls("\n".join(calls + left)) == calls
 

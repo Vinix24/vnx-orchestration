@@ -24,7 +24,10 @@ PLACEHOLDERS = {
     "__VNX_PYTHON__": "",
     "__VNX_TRIGGER_SCRIPT__": "",
 }
-_STARTS = re.compile(r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|nohup)\s|!\s)\s*(?:(?:source|(?:/bin/)?bash)\s|\.\s+(?=[\"'$/]|\S*\.sh))|\bbash\s+\"")
+_STARTS = re.compile(
+    r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|nohup)\s|!\s)\s*(?:(?:source|(?:/bin/)?bash)\s|\.\s+(?=[\"'$/]|\S*\.sh))|\bbash\s+\""
+    r"|^\s*(?:exec\s+|nohup\s+)?\"?\$\{?\w+\}?/[\w./-]+\.sh\b"  # started by its path
+)
 _SH = re.compile(r"[\w./-]+\.sh\b")
 _VARIABLE = re.compile(r"(?:source|\.|bash)\s+\"?\$\{?(\w+)\}?\"?(?:\s|$)")
 
@@ -135,6 +138,12 @@ def test_the_guard_finds_a_bare_call_two_steps_away(tmp_path: Path) -> None:
     assert _tree(tmp_path, files, "/bin/bash", "-c", "cd /r &amp;&amp; exec bash scripts/job.sh") == [
         "two.sh:2: python3 y.py"
     ]
+
+
+def test_the_guard_follows_a_script_started_by_its_path(tmp_path: Path) -> None:
+    files = {"scripts/job.sh": '    "$DIR/next.sh" >/dev/null 2>&1 &\n', "scripts/next.sh": "python3 y.py\n"}
+
+    assert _tree(tmp_path, files, "scripts/job.sh") == ["next.sh:1: python3 y.py"]
 
 
 @pytest.mark.parametrize(
