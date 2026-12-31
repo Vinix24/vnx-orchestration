@@ -1,0 +1,1 @@
+- The limits of a machine for the coming worker daemon are read from one operator file, and what cannot be read or measured is refused; nothing calls it yet (ADR-130, part A).
