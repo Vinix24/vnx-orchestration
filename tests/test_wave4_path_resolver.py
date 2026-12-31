@@ -413,14 +413,14 @@ def test_the_root_of_every_layout_from_every_place(tmp_path, monkeypatch, layout
             assert shell[key] == python[key], key
 
 
-def _source_copy(tmp_path: Path, monkeypatch, engine: Path, cwd: Path) -> dict:
+def _source_copy(tmp_path: Path, monkeypatch, engine: Path, cwd: Path, extra_env: dict | None = None) -> dict:
     """Source a copy of vnx_paths.sh placed in ``engine``, with an invented HOME."""
     for key in ("VNX_DATA_HOME", "VNX_PROJECT_ID", "VNX_BIN", "VNX_EXECUTABLE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (engine / "scripts" / "lib").mkdir(parents=True, exist_ok=True)
     script = shutil.copy(_REPO_ROOT / "scripts" / "lib" / "vnx_paths.sh", engine / "scripts" / "lib")
-    return _run_shell_resolver(Path(script), cwd)
+    return _run_shell_resolver(Path(script), cwd, extra_env)
 
 
 @pytest.mark.parametrize(
@@ -455,8 +455,8 @@ def test_shell_package_refuses_state_inside_itself_unless_overridden(tmp_path, m
     with pytest.raises(subprocess.CalledProcessError) as refused:
         _source_copy(tmp_path, monkeypatch, engine, Path("/"))
     assert "under immutable package" in refused.value.stderr
-    monkeypatch.setenv("VNX_PROJECT_ROOT", str(chosen))
-    assert _source_copy(tmp_path, monkeypatch, engine, Path("/"))["PROJECT_ROOT"] == str(chosen)
+    override = {"VNX_PROJECT_ROOT": str(chosen)}
+    assert _source_copy(tmp_path, monkeypatch, engine, Path("/"), override)["PROJECT_ROOT"] == str(chosen)
 
 
 def test_packaged_engine_override_wins_and_the_filesystem_root_is_refused(tmp_path, monkeypatch):
