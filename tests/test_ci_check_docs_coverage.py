@@ -66,6 +66,7 @@ def test_new_names_without_a_line_are_refused_and_an_old_one_is_counted(tmp_path
     ("docs/a.md", "`vnx fresh`, `bin/vnx extra`\n\n```bash\nexport VNX_NEW=1\n```\n", 0),
     ("docs/a.md", "vnx fresh, vnx extra and VNX_NEW in running text\n", 1),
     ("docs/a.md", "`vnx freshness` `vnx extra-x` `VNX_NEWER`\n", 1),
+    ("docs/a.md", "`fresh` `extra` `VNX_NEW`\n", 1),
     ("docs/archive/a.md", "`vnx fresh` `vnx extra` `VNX_NEW`\n", 1),
 ])
 def test_only_code_marks_in_a_living_document_cover(tmp_path, path, doc, code):
