@@ -259,6 +259,13 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 
 **Written since V-10:** `track_id`, `parent_dispatch` and `role` on `pr_merged` (`merge_identity` in the same module), from the start line of the merged dispatch with the highest attempt. A merge line has no `provider`, `model` or `model_raw`. The lookup runs after the merge and cannot stop it: a ledger that cannot be read gives `no-track:lookup-failed`, and the line still lands. `backfill_pr_merged_receipts.py` does not write the three fields.
 
+**Written since V-13:** the stream proof on the end line (`stream_fields` in `scripts/lib/dispatch_exit.py`). After GOVERN and before the end line is frozen, the lane moves its last live events into the archive and reads that file once.
+
+- **`events_count`** is N, the number of newline bytes in the decompressed archive at that moment. **`events_sha256`** is the SHA-256, in lower-case hex, of the bytes up to and including the N-th newline. An unterminated tail is not covered.
+- **`events_path`** names the same archive as the `events_path` of the governed receipt below, but relative to the events folder: `archive/{terminal}/{dispatch_id}.ndjson`. A later compression puts the file at `<events_path>.gz`.
+- **`events_unavailable`** stands in the place of all three: `no_stream` (no archive, or no whole line in it), `archive_failed` (the stream could not be moved or read; one line in the log) or `abandoned` (the sweep ended the attempt and does not read the stream). The outcome of the attempt does not change.
+- **Later lines** in the archive, such as the teardown events, stand after line N and do not count. `event_store.check_stream_proof(end_line, events_dir)` answers `match`, `mismatch`, `shorter` or `unreadable`. No command calls it yet.
+
 **No writer stamps the other fields yet.** The remaining steps up to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
 
 | Field | On | Value | When not known |
@@ -273,12 +280,12 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 | `requested_target` | start | the target: `terminal:<id>` or `door:<pid>` | - |
 | `writer_sha` | also on gate and merge lines | commit of the writing code | `unknown` there |
 | `commit_sha` | also top-level on `review_gate_request` | the head to review | omitted |
-| `events_count`, `events_sha256` | end | N lines, and the SHA-256 of the first N lines as raw bytes | `events_unavailable: <reason>` instead of both |
+| `events_count`, `events_sha256`, `events_path` | end | N lines, the SHA-256 of the first N lines as raw bytes, and the archive relative to the events folder | `events_unavailable: <reason>` instead of the three |
 | `prev_epoch`, `prev_epoch_lines`, `prev_epoch_tail_hash`, `prev_epoch_sha256` | `chain_epoch_start` marker | the closed epoch before it | - |
 
 `dispatch_id` is never written as `unknown`: it is part of the outcome identity, so it stays omitted. Since V-11 the report writer (`scripts/report_parser.py`) no longer writes the lane letter `track`. Old lines keep it, and no reader translates a letter into a track: a reader takes the track from `track_id` (`horizon_track` in `scripts/lib/identity_block.py`). A line with an incomplete block is counted, never refused.
 
-**The count (V-14).** `scripts/lib/lifecycle_count.py` reports the defect `incomplete_identity` beside its five lifecycle defects and leaves it out of `total`; the learning gate does not refuse on it. A finding holds `key` (`project_id`, `dispatch_id`, `attempt`) and `fields`. The table of required fields is `scripts/lib/identity_completeness.py`. It reads the three lifecycle types, the gate and merge lines and `gate_events.ndjson`. A line is old, and not counted, when its `ingested_at` is before the V-8 merge (`b0c3e90d8`), or else when its `writer_sha` does not contain that merge; when git cannot tell, the line is counted. The stream proof (`events_*`) is not required until V-13 writes it.
+**The count (V-14).** `scripts/lib/lifecycle_count.py` reports the defect `incomplete_identity` beside its five lifecycle defects and leaves it out of `total`; the learning gate does not refuse on it. A finding holds `key` (`project_id`, `dispatch_id`, `attempt`) and `fields`. The table of required fields is `scripts/lib/identity_completeness.py`. It reads the three lifecycle types, the gate and merge lines and `gate_events.ndjson`. A line is old, and not counted, when its `ingested_at` is before the V-8 merge (`b0c3e90d8`), or else when its `writer_sha` does not contain that merge; when git cannot tell, the line is counted. The stream proof (`events_*`) is not required yet: it needs a cutoff of its own, the merge commit of V-13.
 
 ## `provenance.diff_summary.paths` — the doc-only invariant's evidence
 

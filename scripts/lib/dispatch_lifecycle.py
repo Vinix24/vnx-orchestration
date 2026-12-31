@@ -927,7 +927,7 @@ def _sweep_cancelled(state_dir: Path, attempt: InFlightAttempt, now: datetime) -
     The counter, or ``None`` for today's path: no open request, or one that cannot be trusted (one warning).
     """
     from dispatch_cancel import CancelRequestError, error_text, is_closed, read_request, settle  # noqa: PLC0415
-    from dispatch_exit import REASON_CANCELLED, build_end_line  # noqa: PLC0415
+    from dispatch_exit import EVENTS_ABANDONED, REASON_CANCELLED, build_end_line  # noqa: PLC0415
 
     key, grace = (state_dir, *attempt[:3]), timedelta(seconds=ABANDON_GRACE_SECONDS)
     try:
@@ -943,7 +943,8 @@ def _sweep_cancelled(state_dir: Path, attempt: InFlightAttempt, now: datetime) -
     if now <= asked + grace:  # the lane may still be writing its receipt: it keeps the first word
         return "open"
     line = build_end_line(attempt, role=str(attempt.start_line.get("role") or ""), end_state="failed", reason=REASON_CANCELLED,
-                          failure_reason=error_text(request), no_push=f"no_push:{REASON_CANCELLED}")
+                          failure_reason=error_text(request), no_push=f"no_push:{REASON_CANCELLED}",
+                          stream={"events_unavailable": EVENTS_ABANDONED})
     booked = finalize(state_dir=state_dir, project_id=attempt.project_id, dispatch_id=attempt.dispatch_id,
                       attempt=attempt.attempt, end_state="failed", end_line=line, actor="sweep",
                       reason=line["failure_reason"], lock_timeout=SWEEP_LOCK_TIMEOUT_SECONDS)
@@ -974,7 +975,7 @@ def _close_ended_requests(state_dir: Path, project_id: Optional[str], errors: Li
 
 def sweep_attempt(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> Tuple[str, Optional[str], Optional[str]]:
     """Decide and book one in-flight attempt as ``(counter, source, error)``."""
-    from dispatch_exit import build_end_line  # noqa: PLC0415
+    from dispatch_exit import EVENTS_ABANDONED, build_end_line  # noqa: PLC0415
 
     row = _dispatch_row(state_dir, attempt.project_id, attempt.dispatch_id)
     _stamp_lifecycle_mode(state_dir, row, attempt)
@@ -996,7 +997,8 @@ def sweep_attempt(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> T
              attempt=attempt.attempt, end_state="abandoned", actor="sweep",
              end_line=build_end_line(attempt, role=role, end_state="abandoned",
                                      reason=REASON_SWEEP_ABANDONED,
-                                     no_push=NO_PUSH_ABANDONED),
+                                     no_push=NO_PUSH_ABANDONED,
+                                     stream={"events_unavailable": EVENTS_ABANDONED}),
              reason=f"{REASON_SWEEP_ABANDONED} (deadline {deadline}s from {source})",
              lock_timeout=SWEEP_LOCK_TIMEOUT_SECONDS)
     return ("abandoned" if booked.status == STATUS_FINALIZED else "open"), source, None

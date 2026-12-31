@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import fcntl
 import gzip
+import hashlib
+import io
 import json
 import logging
 import os
@@ -24,7 +26,7 @@ import tempfile
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Tuple, Union
+from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Set, Tuple, Union
 
 if TYPE_CHECKING:
     from canonical_event import CanonicalEvent
@@ -95,8 +97,8 @@ def resolve_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optio
     return None
 
 
-def open_archive_text(path: Union[str, Path]) -> IO[str]:
-    """Open a plain or gzip archive file as UTF-8 text, chosen by suffix.
+def open_archive_bytes(path: Union[str, Path]) -> IO[bytes]:
+    """Open a plain or gzip archive file for its decompressed bytes, chosen by suffix.
 
     A plain archive the compressor replaced by its ``.gz`` between resolving
     and opening (ADR-081 decision 3) is opened once as ``<id>.ndjson.gz`` of
@@ -105,18 +107,93 @@ def open_archive_text(path: Union[str, Path]) -> IO[str]:
     """
     path = Path(path)
     if path.name.endswith(".gz"):
-        return gzip.open(path, "rt", encoding="utf-8", errors="replace")
+        return gzip.open(path, "rb")
     try:
-        return open(path, "r", encoding="utf-8", errors="replace")
+        return open(path, "rb")
     except FileNotFoundError:
         if not path.name.endswith(ARCHIVE_SUFFIX):
             raise
         gz_path = path.with_name(path.name + ".gz")
         try:
-            return gzip.open(gz_path, "rt", encoding="utf-8", errors="replace")
+            return gzip.open(gz_path, "rb")
         except FileNotFoundError:
             pass
         raise
+
+
+def open_archive_text(path: Union[str, Path]) -> IO[str]:
+    """``open_archive_bytes`` as UTF-8 text."""
+    return io.TextIOWrapper(open_archive_bytes(path), encoding="utf-8", errors="replace")
+
+
+# ---------------------------------------------------------------------------
+# The stream proof of an end line (ADR-119 decision 9)
+# ---------------------------------------------------------------------------
+
+_PROOF_BLOCK_BYTES = 1024 * 1024
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+STREAM_MATCH = "match"
+STREAM_MISMATCH = "mismatch"
+STREAM_SHORTER = "shorter"
+STREAM_UNREADABLE = "unreadable"
+
+
+class StreamProof(NamedTuple):
+    """The archive of one attempt as it was read; ``count`` 0 means that it holds no whole line."""
+
+    count: int
+    sha256: str
+    path: Optional[Path]
+
+
+def _hash_lines(f: IO[bytes], limit: Optional[int] = None) -> Tuple[int, str]:
+    """``(N, SHA-256 of the bytes up to and including the N-th newline)`` of *f*, read in blocks.
+
+    N is the number of newline bytes, or *limit* when there are more. An unterminated tail is not covered.
+    """
+    count, running, proven = 0, hashlib.sha256(), hashlib.sha256()
+    while block := f.read(_PROOF_BLOCK_BYTES):
+        found = block.count(b"\n")
+        if limit is not None and count + found >= limit:
+            end = 0
+            for _ in range(limit - count):
+                end = block.index(b"\n", end) + 1
+            running.update(block[:end])
+            return limit, running.hexdigest()
+        end = block.rfind(b"\n") + 1
+        running.update(block[:end])
+        if found:
+            count, proven = count + found, running.copy()
+        running.update(block[end:])
+    return count, proven.hexdigest()
+
+
+def check_stream_proof(end_line: Mapping[str, Any], events_dir: Union[str, Path]) -> str:
+    """Whether the archive still holds the lines *end_line* proves.
+
+    ``match``, ``mismatch``, ``shorter`` (fewer than N lines) or ``unreadable``: no file, a damaged one, a path
+    outside *events_dir*, or a line without a complete proof. Lines after N do not count.
+    """
+    count, digest, name = (end_line.get(key) for key in ("events_count", "events_sha256", "events_path"))
+    if type(count) is not int or count < 1 or not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest):
+        return STREAM_UNREADABLE
+    if "events_unavailable" in end_line or not isinstance(name, str) or not is_archive_file(name):
+        return STREAM_UNREADABLE
+    if Path(name).is_absolute() or ".." in Path(name).parts:
+        return STREAM_UNREADABLE
+    try:
+        root = Path(events_dir).resolve()
+        with open_archive_bytes((root / name).with_name(archive_id(name) + ARCHIVE_SUFFIX)) as f:
+            if not Path(f.name).resolve().is_relative_to(root):
+                return STREAM_UNREADABLE
+            held, found = _hash_lines(f, count)
+    except (OSError, EOFError, zlib.error, ValueError, RuntimeError) as exc:
+        logger.warning("event_store: the stream proof of %s cannot be checked: %s", name, exc)
+        return STREAM_UNREADABLE
+    if held < count:
+        return STREAM_SHORTER
+    return STREAM_MATCH if found == digest else STREAM_MISMATCH
 
 
 def list_archive_files(directory: Union[str, Path], recursive: bool = False) -> List[Path]:
@@ -838,6 +915,24 @@ class EventStore:
         """
         run_id = self._run_id(dispatch_id)
         return None if run_id is None else self._archive_run_stream(terminal, run_id, owned_only=False)
+
+    def prove_stream(self, terminal: str, dispatch_id: str, attempt: int) -> StreamProof:
+        """Move the last live lines of *attempt* into its archive, then count and hash that archive once.
+
+        Raises when the stream cannot be moved or read, and when *attempt* is not the current one: the live
+        file then belongs to another attempt. An attempt without an archive has count 0 and no path.
+        """
+        if not is_single_name(terminal) or self._run_id(dispatch_id) is None:
+            raise ValueError(f"{terminal!r} and {dispatch_id!r} name no stream")
+        name = archive_id(self.live_path(terminal, dispatch_id))
+        if split_attempt(name) != (dispatch_id, attempt):
+            raise OSError(f"the stream of {dispatch_id} is {name}, not that of attempt {attempt}")
+        self.archive(terminal, dispatch_id)
+        try:
+            with open_archive_bytes(self.archive_dir(terminal) / f"{name}{ARCHIVE_SUFFIX}") as f:
+                return StreamProof(*_hash_lines(f), Path(f.name).relative_to(self._events_dir))
+        except FileNotFoundError:
+            return StreamProof(0, hashlib.sha256().hexdigest(), None)
 
     def run_lines(self, terminal: str, dispatch_id: str) -> List[str]:
         """Every stored line of a run's current attempt, in order: its archive, then its live stream.

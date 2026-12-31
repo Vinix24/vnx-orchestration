@@ -451,9 +451,11 @@ LIFECYCLE_REQUIRED_FIELDS: Dict[str, Tuple[str, ...]] = {
 # the block has none of them, and a start line has the identity fields only when the door passed them.
 _IDENTITY_FIELDS = ("track_id", "parent_dispatch", "role", "provider", "model", "model_raw",
                     "model_unresolved", "task_class", "tier_from", "tier_to")
+# ADR-119 decision 9 (V-13): the first three together, or the fourth alone (``dispatch_exit.stream_fields``).
+STREAM_PROOF_FIELDS = ("events_count", "events_sha256", "events_path", "events_unavailable")
 LIFECYCLE_OPTIONAL_FIELDS: Dict[str, Tuple[str, ...]] = {
     DISPATCH_STARTED_EVENT_TYPE: _IDENTITY_FIELDS + ("requested_by_account", "requested_target"),
-    DISPATCH_FINISHED_EVENT_TYPE: _IDENTITY_FIELDS + ("model_source", "pushed"),
+    DISPATCH_FINISHED_EVENT_TYPE: _IDENTITY_FIELDS + ("model_source", "pushed") + STREAM_PROOF_FIELDS,
     REPORT_INGESTED_EVENT_TYPE: _IDENTITY_FIELDS,
 }
 
@@ -566,6 +568,6 @@ __all__ = [
     "ReceiptV2", "SynthesizedLaneReceipt",
     "DISPATCH_STARTED_EVENT_TYPE", "DISPATCH_FINISHED_EVENT_TYPE", "REPORT_INGESTED_EVENT_TYPE",
     "LIFECYCLE_EVENT_TYPES", "LIFECYCLE_END_STATES", "LIFECYCLE_MODES",
-    "LIFECYCLE_REQUIRED_FIELDS", "LIFECYCLE_OPTIONAL_FIELDS", "NO_PUSH_PREFIX", "LifecycleReceiptError",
+    "LIFECYCLE_REQUIRED_FIELDS", "LIFECYCLE_OPTIONAL_FIELDS", "STREAM_PROOF_FIELDS", "NO_PUSH_PREFIX", "LifecycleReceiptError",
     "is_lifecycle_event_type", "validate_lifecycle_receipt", "lifecycle_end_key",
 ]

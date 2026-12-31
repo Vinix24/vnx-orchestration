@@ -28,7 +28,7 @@ REQUIRED_FIELDS = {
     (MERGE_EVENT_TYPE, CURRENT_SCHEMA_VERSION): (*_COMMON, "merge_sha"),
 }
 # Fields of which one group is enough; with none complete, the last group's gaps are named.
-# V-13 writes the stream proof (``events_*``) and adds it here with a cutoff of its own.
+# The stream proof (``events_*``, V-13) is not here yet: it needs the merge commit of V-13 as its own cutoff.
 ONE_OF_FIELDS = {
     (DISPATCH_FINISHED_EVENT_TYPE, LIFECYCLE_SCHEMA_VERSION): ((("no_push",), ("head_sha",)),),
 }

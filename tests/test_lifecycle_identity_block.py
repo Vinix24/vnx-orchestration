@@ -23,6 +23,7 @@ import dispatch_envelope  # noqa: E402
 import dispatch_exit  # noqa: E402
 import dispatch_lifecycle as lifecycle  # noqa: E402
 import dispatch_start  # noqa: E402
+import event_store  # noqa: E402
 import lane_publication  # noqa: E402
 import learning_loop  # noqa: E402
 import link_sessions_dispatches  # noqa: E402
@@ -317,12 +318,15 @@ def test_a_report_line_takes_the_chain_link_of_its_start_line(store):
 
 
 def test_the_schema_names_every_field_the_writers_add(store):
-    end(store, begin(store, identity={**IDENTITY, "model": "new-model-9"}))
+    handover = begin(store, identity={**IDENTITY, "model": "new-model-9"})
+    event_store.EventStore(events_dir=store.parent / "events").append("ephemeral", {"type": "text"}, dispatch_id=DISPATCH)
+    end(store, handover)
     report = {"timestamp": START, "event_type": "task_complete", "status": "success", "model": "new-model-9", **KEY}
     payload.append_receipt_payload(report_lifecycle_mode.report_line(report, state_dir=store),
                                    receipts_file=str(store / "t0_receipts.ndjson"), skip_enrichment=True)
     for kind, names in receipt_schema.LIFECYCLE_OPTIONAL_FIELDS.items():
-        assert set(names) <= set(lines(store, kind)[0])
+        # ``events_unavailable`` stands in the place of the count, hash and path, never beside them.
+        assert set(names) - {"events_unavailable"} <= set(lines(store, kind)[0])
 
 
 def test_the_readers_take_no_unknown_or_planned_value_as_a_fact(store):
