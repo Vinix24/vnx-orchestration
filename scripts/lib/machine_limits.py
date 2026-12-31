@@ -1,4 +1,4 @@
-"""Machine limits from one operator file (ADR-130, 8 and 9). Unreadable or unmeasured is never room."""
+"""machine_limits: one operator file (ADR-130, 8 and 9). Unreadable or unmeasured is never room."""
 import json
 import os
 import re
