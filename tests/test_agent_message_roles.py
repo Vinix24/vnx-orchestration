@@ -356,7 +356,7 @@ def test_the_first_rotation_of_a_role_that_never_had_a_line(box, monkeypatch, ar
 
 
 MANAGER, THREAD = "programma/manager", "0199-thread-a"
-# What the reader of 1.13.2 and 1.15.1 takes. A value outside it damages their ledger: never widen this copy.
+# What the reader of 1.14.1 and 1.15.1 takes. A value outside it damages their ledger: never widen this copy.
 OLD_VALUES = {"account": {"vnx", "sm", "unknown"}, "harness": {"claude_code", "codex", "deepseek_harness", "unknown"}}
 
 
@@ -367,8 +367,7 @@ def shells(box, tmp_path, monkeypatch):
         if name.startswith(("CODEX_", "CLAUDE", "ANTHROPIC_")) or name in DISPATCH_MARKERS:
             monkeypatch.delenv(name)
     monkeypatch.setitem(sys.modules, "agent_messages", ledger)
-    box.data["routes"] = [{"from": T0, "to": MANAGER}, {"from": MANAGER, "to": T0}]
-    box.data["roles"][1]["max_class"] = "own"
+    box.data["routes"], box.data["roles"][1]["max_class"] = [{"from": T0, "to": MANAGER}, {"from": MANAGER, "to": T0}], "own"
     box.file.write_text(json.dumps(box.data))
     (tmp_path / ".vnx").mkdir()
     (tmp_path / ".vnx" / "content_boundary.json").write_text(json.dumps({"version": 1, "provider_class_rules": [
@@ -473,12 +472,10 @@ def test_a_codex_holder_goes_through_every_command(shells):
 
 
 def test_codex_always_counts_as_another_account_and_a_closed_role_stops_its_holder(shells):
-    box = shells
-    _both_hold(box)
+    box, _ = shells, _both_hold(shells)
     sent = box.send(box.cwd, MANAGER, "k1")
     fold, book = ledger.read_fold(box.dir), roles.load_roles()
-    own = fold.messages[sent]
-    read = lambda reader, cross: agent_message_read_policy.check_read(own, reader=reader, book=book, cross_account=cross)
+    read = lambda reader, cross: agent_message_read_policy.check_read(fold.messages[sent], reader=reader, book=book, cross_account=cross)
     assert [read(fold.listeners[T0], cross) for cross in (True, False, 1)] == ["allow"] + ["account_crosses"] * 2
     box.set("CROSS_ACCOUNT", "0")
     assert code_of(box.send, box.cwd, MANAGER, "k2") == "account_crosses"
@@ -493,7 +490,7 @@ def test_codex_always_counts_as_another_account_and_a_closed_role_stops_its_hold
 
 
 @pytest.mark.parametrize("harness", ["claude_code", "deepseek_harness", "unknown"])
-def test_no_other_session_with_an_unknown_account_gets_in(shells, harness):
+def test_no_other_session_with_an_unknown_account_gets_in(shells, monkeypatch, harness):
     box, me = shells, _both_hold(shells)
     sent = box.send(box.cwd, MANAGER, "k1")
     message = ledger.read_fold(box.dir).messages[sent]
@@ -503,8 +500,13 @@ def test_no_other_session_with_an_unknown_account_gets_in(shells, harness):
                                            cross_account=True) == "sender_unknown"
     read = lambda message, reader: agent_message_read_policy.check_read(message, reader=reader, book=book, cross_account=True)
     assert read(message, me) == "allow" and read(message, other) == "reader_unknown"
-    manager = ledger.read_fold(box.dir).listeners[MANAGER]
-    assert read(dataclasses.replace(message, from_harness=harness), manager) == "account_crosses"
+    assert read(dataclasses.replace(message, from_harness=harness), ledger.read_fold(box.dir).listeners[MANAGER]) == "account_crosses"
+    assert [roles.open_codex_pair("codex", name, T0, book) for name in ("unknown", "vnx", "sm")] == [True, False, False]
     box.release()
     box.claude("c", harness=harness, account="unknown")
     assert code_of(box.listen) == code_of(box.release) == "account_not_allowed"
+    box.codex()  # then a whole Claude session next to only CODEX_SESSION_ID: still a Codex shell, so refused
+    monkeypatch.delenv("CODEX_THREAD_ID"), monkeypatch.delenv("CODEX_SANDBOX")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "c"), monkeypatch.setenv("CLAUDE_PID", str(os.getpid()))
+    with pytest.raises(ledger.Refused, match="session_unknown CODEX_THREAD_ID"):
+        roles.current_session()
