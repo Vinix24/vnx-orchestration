@@ -53,9 +53,8 @@ def ask(tmp_path, monkeypatch):
 def test_the_call_is_the_one_of_the_lane_and_the_key_is_in_one_variable(ask, tmp_path, vendor, head, name):
     assert ask(vendor, access=OWN)[:2] == ("answered", None)
     argv, env, files, stdin = json.loads((tmp_path / "seen").read_text())
-    assert " ".join(argv[1:]).startswith(head) and argv[argv.index("--model") + 1] == MODEL[vendor] and files == []
-    assert [k for k, v in env.items() if SECRET in v] == [name] and SECRET not in str(argv) + stdin
-    assert vendor == "openai" or argv[argv.index("--tools") + 1] == ""
+    assert " ".join(argv[1:]).startswith(head) and (vendor == O or "--tools  --" in " ".join(argv)) and f"--model {MODEL[vendor]} " in " ".join(argv)
+    assert files == [] and [k for k, v in env.items() if SECRET in v] == [name] and SECRET not in str(argv) + stdin
     assert json.loads((tmp_path / "provider_probes.ndjson").read_text()) == dict(
         schema="provider_probe/1", ts=NOW.isoformat(), project_id="p1", vendor=vendor, access="own_key", reason=None,
         lane=Path(argv[0]).name, model=MODEL[vendor], result="answered")
