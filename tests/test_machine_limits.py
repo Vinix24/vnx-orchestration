@@ -54,24 +54,25 @@ def _win(start="09:00", end="17:00", first="2027-01-04", last="2027-01-08", **ex
     return {"first_day": first, "last_day": last, "start": start, "end": end, **extra}
 
 
-REFUSED = {"limits_unreadable": ["{", "", b"\xff", "[" * 60000, " " * 65537], "limits_unknown_key": [
-        _doc(max_lod=1), _doc(other={"max_lod": 1}), _doc(quiet_hours=[_win(extra=1)]),
-        json.dumps({"default": BASE, "projects": {}, "extra": 1})], "limits_key_missing": [
-        *(json.dumps({"default": {k: v for k, v in BASE.items() if k != gone}}) for gone in BASE),
-        _doc(quiet_hours=[{"first_day": "2027-01-04"}])], "limits_bad_value": [
-        "[]", '{"default": []}', '{"projects": []}',
-        _doc(max_load_5m=True), _doc(max_load_5m="12"), _doc(min_free_disk_gb=-1),
-        _doc(max_builders=2), _doc(max_builders=True), _doc(max_builders=1.0),
-        _doc(other={"max_load_5m": None}), _doc(quiet_hours={}),
+REFUSED = {
+    "limits_unreadable": ["{", "", b"\xff", "[" * 60000, " " * 65537],
+    "limits_unknown_key": [_doc(max_lod=1), _doc(other={"max_lod": 1}), _doc(quiet_hours=[_win(extra=1)]),
+                           json.dumps({"default": BASE, "projects": {}, "extra": 1})],
+    "limits_key_missing": [_doc(quiet_hours=[{"first_day": "2027-01-04"}]), *(
+        json.dumps({"default": {k: v for k, v in BASE.items() if k != gone}}) for gone in BASE)],
+    "limits_bad_value": ["[]", '{"default": []}', '{"projects": []}', _doc(quiet_hours={}),
+        _doc(max_load_5m=True), _doc(max_load_5m="12"), _doc(min_free_disk_gb=-1), _doc(max_builders=2),
+        _doc(max_builders=True), _doc(max_builders=1.0), _doc(other={"max_load_5m": None}),
         *(_doc().replace('"max_load_5m": 12', f'"max_load_5m": {text}')
           for text in ("NaN", "Infinity", "1e999", "1" + "0" * 400, '1, "max_load_5m": 2')),
         *(_doc(quiet_hours=[window]) for window in (
-            _win(first="2027-02-30"), _win(first="20270104"), _win(start="24:00"),
-            _win(end="9:00"), _win(start=900), _win(last="2027-01-03"), _win(end="09:00"),
-            _win(last="9999-12-31"), _win(reason=1)))], "limits_window_conflict": [
+            _win(first="2027-02-30"), _win(first="20270104"), _win(start="24:00"), _win(end="9:00"),
+            _win(start=900), _win(last="2027-01-03"), _win(end="09:00"), _win(last="9999-12-31"),
+            _win(reason=1)))],
+    "limits_window_conflict": [
         _doc(quiet_hours=[_win(), _win("16:59", "18:00")]), _doc(quiet_hours=[_win(), _win()]),
         _doc(other={"quiet_hours": [_win("22:00", "06:00", last="2027-01-04"),
-                                    _win("05:00", "07:00", "2027-01-05")]})], }
+                                    _win("05:00", "07:00", "2027-01-05")]})]}
 
 
 @pytest.mark.parametrize("reason,content", [(r, c) for r, many in REFUSED.items() for c in many])
@@ -173,8 +174,7 @@ def test_measure(monkeypatch, machine, reason):
 def test_memory_on_other_platforms(tmp_path, monkeypatch, platform, meminfo, reason):
     _machine(monkeypatch)
     ml = _ml()
-    if meminfo:
-        (tmp_path / "meminfo").write_text(meminfo)
+    meminfo and (tmp_path / "meminfo").write_text(meminfo)
     monkeypatch.setattr(ml, "MEMINFO", tmp_path / "meminfo")
     monkeypatch.setattr(ml, "_PLATFORM", platform)
     refused = ml.measure(ml.Limits(1, 12.0, 4.0, 20.0, None))
