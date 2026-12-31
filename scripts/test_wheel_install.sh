@@ -300,9 +300,9 @@ ok "vnx init created no project-local .vnx-data/"
 # Assertion 2: in-project footprint is tracked config only. Every file init
 # wrote must be on the allowlist below (relative paths); anything else (state,
 # logs, caches, a copied payload) fails, and the total stays under a ceiling.
-# Measured 2026-11-14 on macOS: 13836 B (runner: 13524 B) across these 13
-# files; ceiling 16384 B = 16 KB (~18% margin). Writers: `vnx init` project
-# scaffold (.vnx-project-id, .vnx-version, .gitignore, CLAUDE.md, CODEOWNERS,
+# Measured 2026-12-31 on the runner: 14554 B across these 14
+# files; ceiling 16384 B = 16 KB (~11% margin). Writers: `vnx init` project
+# scaffold (.vnx-project-id, .vnx-version, .vnx/project.yml, .gitignore, CLAUDE.md, CODEOWNERS,
 # .github/workflows/attestation-gate.yml, .vnx-attest/*, agents/*), `--step
 # config` (.vnx/config.yml), `--step terminals` (.claude/terminals/T0/CLAUDE.md),
 # `--step hooks` (.claude/settings.json). `--step tri-files` (AGENTS.md,
@@ -316,7 +316,7 @@ root = Path(sys.argv[1])
 ceiling = int(sys.argv[2])
 ALLOWED = {
     ".vnx-project-id", ".vnx-version", ".gitignore", "CLAUDE.md", "CODEOWNERS",
-    ".vnx/config.yml", ".claude/settings.json", ".claude/terminals/T0/CLAUDE.md",
+    ".vnx/config.yml", ".vnx/project.yml", ".claude/settings.json", ".claude/terminals/T0/CLAUDE.md",
     ".github/workflows/attestation-gate.yml",
     ".vnx-attest/README.md", ".vnx-attest/allowed_signers",
     "agents/README.md", "agents/CLAUDE.md.template",

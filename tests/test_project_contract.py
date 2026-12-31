@@ -46,7 +46,7 @@ def test_a_good_file_of_each_kind_is_written_and_read(tmp_path, values):
     *[({key: SECRET}, f"holds_secret:{key}") for key in ("schema", "goal", "kind", "test_command", "ends_in")],
     ({"done_when": [SECRET]}, "holds_secret:done_when"), ({"shown": {"vendors": SECRET}}, "holds_secret:shown.vendors"),
     ("goal: a\ngoal: " + SECRET, "bad_value:goal"), ("<<: {goal: a}", "bad_value:<<"), ("schema: vnx-project/1", "key_missing:goal"),
-    ("", "unreadable:"), ("[]", "unreadable:"), (f"goal: [{SECRET}", "unreadable:"), ("#" * 300_000, "unreadable:")])
+    ("", "unreadable:"), ("[]", "unreadable:"), (f"goal: [{SECRET}", "unreadable:"), pytest.param("#" * 300_000, "unreadable:", id="300 kB")])
 def test_a_wrong_field_is_refused_by_name_and_never_by_value(tmp_path, change, expected):
     put(tmp_path, change if isinstance(change, str) else yaml.safe_dump({**CODE, **change}))
     assert refusal(tmp_path) == f"contract_{expected}"
