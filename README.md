@@ -58,8 +58,13 @@ Details per provider: [docs/core/PROVIDER_LANES.md](docs/core/PROVIDER_LANES.md)
 
 You need macOS, because the sandbox a builder runs in exists only there today. You also need Python 3.11 to 3.13, a git repo with a GitHub remote, `gh` logged in, and a logged-in `claude` CLI, the only one that builds.
 
+`pip install vnx-orchestration` can start a dispatch from the first version after 1.16.0. Until that version is out, install from a checkout.
+
 ```bash
-pip install vnx-orchestration
+git clone https://github.com/Vinix24/vnx-orchestration.git
+pip install -e ./vnx-orchestration
+cd /path/to/your/repo       # your own project, not the checkout
+export VNX_PROJECT_ROOT="$PWD"   # or the worker gets a worktree of the VNX checkout
 vnx init                    # inside your repo; `vnx migrate` only after an upgrade, or when init says so
 vnx doctor                  # checks that a worker CLI is on your PATH
 vnx dispatch-agent --agent research-analyst \
