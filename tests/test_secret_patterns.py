@@ -153,6 +153,21 @@ def test_four_groups_without_a_name_stay():
         assert sp.find(text) == [] and sp.mask(text) == text
 
 
+FIVE = GROUPS[:-4] + "v" * 5
+CAPITALS = GROUPS[:5].upper() + GROUPS[4:][1:]
+
+
+@pytest.mark.parametrize("value", [FIVE, CAPITALS], ids=["fifth_letter_after_group_four", "a_group_in_capitals"])
+def test_what_is_no_app_password_is_no_hit(value):
+    text = f"{PASS_NAMES[0]}: {value}"
+    assert sp.find(text) == [] and sp.mask(text) == text
+
+
+def test_a_quote_directly_after_equals_takes_the_whole_quoted_value():
+    text = f'run {PASS_NAMES[0]}="{GROUPS} tttt" next'
+    assert sp.mask(text) == f"run {PASS_NAMES[0]}=<secret> next"
+
+
 # A scan that backtracks quadratically needs far longer than the bound on these.
 LONG_RUNS = {
     "word_run": '"a" * 200_000',

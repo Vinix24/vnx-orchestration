@@ -216,6 +216,18 @@ class TestNoKeyEverReachesARecordOrALog:
         assert "sk-abcdef0123456789abcdef" not in stored
         assert "[redacted]" in stored
 
+    @pytest.mark.parametrize("suffix", ["_pass", "_passwd", "_passphrase"])
+    def test_a_value_behind_a_pass_name_is_scrubbed(self, suffix):
+        value = "zq9" * 4
+        name = "smtp" + suffix
+        assert pr._scrub(f"{name}={value} next") == f"{name}=[redacted] next"
+
+    @pytest.mark.parametrize("suffix", ["_pass", "_passwd", "_passphrase"])
+    def test_a_held_value_of_a_pass_variable_is_scrubbed(self, monkeypatch, suffix):
+        value = "zq9" * 5
+        monkeypatch.setenv("SMTP" + suffix.upper(), value)
+        assert pr._scrub(f"refused: {value} next") == "refused: [redacted] next"
+
     def test_a_secret_this_process_holds_is_scrubbed_even_when_it_has_no_known_shape(self, state_dir, monkeypatch, caplog):
         secret = "Zq9-plainlookingsecretvalue-77"
         monkeypatch.setenv("SOME_PROVIDER_API_KEY", secret)

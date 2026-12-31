@@ -1,0 +1,1 @@
+- The publication names its own cause for each of three timeouts and the line of an old value without a found end; a broken folder of private-name lists, or a default list linking into it, refuses the start (OI-3836 to OI-3839, OI-3842).
