@@ -326,6 +326,13 @@ jobs:
           # symbol that does not exist, or claims a stale version. No `if:`: a docs-only PR must run it too.
           python3 "$GITHUB_WORKSPACE/scripts/ci/check_docs_stale_refs.py" --rule paths --rule links --rule versions --rule symbols
 
+      - name: Docs coverage guard
+        run: |
+          set -euo pipefail
+          # A PR checks out the merge commit, so HEAD^1 is its base; else it only counts. No `if:`.
+          base=(); if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then base=(--base "HEAD^1"); fi
+          python3 "$GITHUB_WORKSPACE/scripts/ci/check_docs_coverage.py" --root "$GITHUB_WORKSPACE" ${base[@]+"${base[@]}"}
+
       - name: Docs layer guard
         run: |
           set -euo pipefail

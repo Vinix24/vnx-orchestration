@@ -1,0 +1,1 @@
+- CI now refuses a new command, subcommand of the installed `vnx` or setting that has no line in the docs (`scripts/ci/check_docs_coverage.py`).
