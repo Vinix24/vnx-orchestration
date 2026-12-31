@@ -1,0 +1,1 @@
+- ADR-111 (proposed): a launchd job starts through one frozen stub and follows a release without a reload; before the migration canary `launcher-tree` follows each new release directly.
