@@ -72,6 +72,7 @@ def _judged(data: Dict[str, Any], register: ac.Register, project_id: str, projec
 
 def _chain(picture: al.Fold, ref: Optional[str], own: str, lost: bool) -> str:
     old = picture.proposals.get(ref)
+    _need(old is None or old.follow_up != "drop", "revision_refused", "revision_of")  # also for a lost offer
     if ref is not None and not lost:
         _need(old is not None, "proposal_unknown", "revision_of")
         _need(old.state in al.REVISABLE, "revision_refused", "revision_of")

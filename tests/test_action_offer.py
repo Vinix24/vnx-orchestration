@@ -113,7 +113,7 @@ def test_each_field_missing_extra_null_and_of_another_type(box):
 def test_the_whole_line_and_the_same_offer_again(box, base, state, gate, ends):
     box.role, register, row = "tool/builder", ac.load(), ac.load().actions[base["action"]]
     got, before = box.offer(base), box.bytes()
-    want = {**base, "proposal_id": OWN, "event": "offered", "seq": 1, "schema": al.PROPOSAL, "project_id": P,
+    want = {**base, "proposal_id": OWN, "event": "offered", "seq": 1, "schema": "action_proposal/2", "project_id": P,
             "ts": at(10), "state": state, "reason": None, "chain_id": OWN, "class": row.action_class, "gate": gate,
             "register_version": 1, "register_sha256": register.sha256, "content_schema": row.content_schema,
             "content_sha256": out.ao.action_content.sha256(base["content"]), "description": row.description,
@@ -157,6 +157,16 @@ def test_a_revision_of_each_state(box, road, after):
         new, seen = box.offer(revision_of=ID).proposal_id, al.fold(box.bytes(), P).proposals
         assert (seen[new].offered["chain_id"], seen[ID].successor, seen[ID].state) == (ID, new, after)
     assert box.refused({**MAIL, "idempotency_key": "k-3"}, revision_of=ID) == (want, REF)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+@pytest.mark.parametrize("said", [None, "revise", "drop"])
+def test_a_successor_after_each_follow_up(box, said, lost):
+    box.holds("offer")
+    put(box.ledger, 10, line("reject", follow_up=said))
+    change = {"idempotency_key": "k-3", REF: ID, KNOWN: al.proposal_id(P, "k-3") if lost else None}
+    want = ("revision_refused", REF) if said == "drop" else "unknown" if lost else "approved"
+    assert (box.refused(**change) if said == "drop" else box.offer(**change).state) == want
 
 
 def test_the_two_holes_in_the_content_check(box):

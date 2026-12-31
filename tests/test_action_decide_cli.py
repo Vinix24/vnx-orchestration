@@ -18,7 +18,8 @@ import operator_queue as oq
 import operator_queue_ask as qa
 
 OWN, EIGHT = al.proposal_id(P, "k-8"), "\nType these 8 characters: "
-YES, NO, BACK = ("--decision", "approve"), ("--decision", "reject", "--reason", "no"), ("--reason", "no")
+YES, NO, BACK = ("--decision", "approve"), ("--decision", "reject", "--revise", "--reason", "no"), ("--reason", "no")
+DROP = ("--decision", "reject", "--drop", "--reason", "stop")
 EACH = [("decide", YES), ("decide", NO), ("withdraw", BACK)]
 
 
@@ -39,7 +40,8 @@ def ends(state, repeated=False):
 @pytest.mark.parametrize("command, argv, mark, want", [
     *((command, argv, mark, no("actor_not_operator")) for command, argv in EACH for mark in (None, *MARKS)),
     ("decide", ("--decision", "withdraw", *BACK), None, no(INPUT, field="decision")), ("withdraw", (), None, no(INPUT)),
-    ("decide", NO[:2], None, no(INPUT, field="reason")), ("decide", (*YES, *BACK), None, no(INPUT, field="reason")),
+    ("decide", NO[:3], None, no(INPUT, field="reason")), ("decide", (*YES, *BACK), None, no(INPUT, field="reason")),
+    *(("decide", argv, None, no(INPUT, field="follow_up")) for argv in ((*NO[:2], *BACK), (*NO, "--drop"), (*YES, "--drop"))),
     ("decide", (*YES, "--yes"), None, no(INPUT)), ("withdraw", (*BACK, "--project", "proj-z"), None, no("project_unknown"))])
 def test_an_agent_cannot_approve_and_is_refused_before_the_first_read(ask, monkeypatch, command, argv, mark, want):  # noqa: F811
     for module, name in ((w, "_open"), (w, "_absent"), (sc, "_opened"), (action_cli.action_settings, "read")):
@@ -121,7 +123,27 @@ def test_the_same_again_asks_nothing_and_shown_at_is_before_the_question(home, c
     forget(home)
     assert ask(OWN, *BACK, command="withdraw")[:2] == ends("rejected") and second in points(home)  # takes the approval back
     assert json.loads(ledger(home).read_bytes().splitlines()[-1])["text"] == "no"
+    assert ask(OWN, *NO, command="decide", typed=b"") == (*no("already_decided"), "")  # a withdrawal is no choice
+
+
+def test_drop_after_revise_has_its_own_question_and_needs_no_content(home, call, ask):  # noqa: F811
+    eight = puts(home, call)
+    call(*ARGS, stdin=json.dumps({**NOOP, "idempotency_key": "k-9"}).encode())  # a second one, which waits
+    *got, shown = ask(OWN, *NO, command="decide", typed=f"{eight}\n".encode())
+    assert tuple(got) == ends("rejected") and "\noutcome: rejected: a new version must come\ncontent_sha256 " in shown
+    (home.parent / f"box/{OWN}.json").unlink()
+    before = ledger(home).read_bytes()
     assert ask(OWN, *NO, command="decide", typed=b"") == (*ends("rejected", True), "")
+    for typed in (b"", f"{eight}\n".encode(), OWN.encode()):
+        assert ask(OWN, *DROP, command="decide", typed=typed)[:2] == no("confirmation_differs")
+    assert ledger(home).read_bytes() == before
+    *got, shown = ask(OWN, *DROP, command="decide")
+    assert tuple(got) == ends("rejected") and "\nrefused: content_missing (approved)\n" in shown
+    assert shown.endswith("\noutcome: rejected: stop, no new version\nType the whole proposal id: ")
+    forget(home)
+    for argv in ((*NO[:2], *BACK), (*NO, "--drop")):
+        assert ask(OWN, *argv, command="decide") == (*no(INPUT, field="follow_up"), "") and points(home) == []
+    assert ask(OWN, *DROP, command="decide", typed=b"") == (*ends("rejected", True), "") and len(points(home)) == 1
 
 
 def test_what_cannot_be_shown_whole_or_changes_under_the_question_is_not_approved(home, call, ask, monkeypatch):  # noqa: F811
@@ -133,8 +155,9 @@ def test_what_cannot_be_shown_whole_or_changes_under_the_question_is_not_approve
     puts(home, call)
     real, ad, at = action_cli.action_operator.need_typed, action_cli.action_decide, datetime.now(timezone.utc)
     def meanwhile(*asked):  # an approval from elsewhere, while the question of ``withdraw`` stands
-        shown = ad.plan(ledger(home), P, OWN, decision="approve", now=at)
-        ad.decide(ledger(home), P, OWN, decision="approve", reason=None, shown=shown, shown_at=at, now=at)
+        shown = ad.plan(ledger(home), P, OWN, decision="approve", follow_up=None, now=at)
+        ad.decide(ledger(home), P, OWN, decision="approve", reason=None, follow_up=None, shown=shown,
+                  shown_at=at, now=at)
         real(*asked)
     monkeypatch.setattr(action_cli.action_operator, "need_typed", meanwhile)
     assert ask(OWN, *BACK, command="withdraw")[:2] == no("confirmation_differs")
@@ -146,7 +169,9 @@ def test_the_inbox_has_the_three_commands_and_opens_again_after_a_lapse(home, ca
     (opened,), (item,) = oq.read_lines(P, state_dir=state), call("list", "--project", P)[1]["items"]
     assert opened["kopieerblok"] == item["command"] and points(home) == [(f"action:{OWN}", "open")]
     taken = [vars(action_cli._parser().parse_args(shlex.split(line)[2:])) for line in item["command"].split("\n")]
-    assert [one.get("decision") or one["outcome"] for one in taken] == item["decisions"] == ["approve", "reject", "done_by_hand"]
+    assert item["decisions"] == ["approve", "reject", "done_by_hand"]
+    assert [(one.get("decision") or one["outcome"], one.get("revise"), one.get("drop")) for one in taken] == [
+        ("approve", False, False), ("reject", True, False), ("reject", False, True), ("done_by_hand", None, None)]
     assert ask(OWN, *YES, command="decide", typed=f"{eight}\n".encode())[:2] == ends("approved")
     later = datetime.now(timezone.utc) + timedelta(hours=25)
     qa.read_asked(P, data_root=home, now=w._stamp(None, later - timedelta(hours=2)), state_dir=state)

@@ -144,7 +144,7 @@ def test_the_same_result_again_gives_no_line_for_each_outcome(box):
         box.says(outcome, **change).gives(*want)
         box.gives(*want, repeated=True)
     assert json.loads(box.bytes()[len(before):]) == {
-        **line("done", 9), "revision_of": None, "seq": 3, "schema": al.PROPOSAL, "project_id": P, "ts": at(12), "claim": 2,
+        **line("done", 9), "revision_of": None, "seq": 3, "schema": "action_proposal/2", "project_id": P, "ts": at(12), "claim": 2,
         "readback_sha256": sha(box.content), "observed_account": "box-a", "result_ref": "r-1"}
     for subject in ("sent", "edited"):
         box.says("observed", read_back={**box.content, "subject": subject}).gives("executed", None, ())

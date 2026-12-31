@@ -12,8 +12,8 @@ import config_store_db
 PID, SWITCH, FOLDER = "vnx-dev", "VNX_BUSINESS", "VNX_ACTION_CONTENT_DIR"
 NUMBERS = {"VNX_ACTION_EXPIRY_H": ("expiry_h", 72), "VNX_ACTION_APPROVAL_TTL_H": ("approval_ttl_h", 24),
            "VNX_ACTION_UNCLAIMED_H": ("unclaimed_h", 24), "VNX_ACTION_CLAIM_LEASE_S": ("claim_lease_s", 900),
-           "VNX_ACTION_PROBE_MAX_AGE_H": ("probe_max_age_h", 36)}
-DEFAULTS = action_settings.Settings("off", 72, 24, 24, 900, 36, None)
+           "VNX_ACTION_PROBE_MAX_AGE_H": ("probe_max_age_h", 36), "VNX_ACTION_REVISION_ROUNDS": ("revision_rounds", 2)}
+DEFAULTS = action_settings.Settings("off", 72, 24, 24, 900, 36, 2, None)
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +48,7 @@ def test_the_keys_need_approval_and_the_switch_names_its_four_values():
 def test_the_row_of_this_project_counts_and_no_other(tmp_path, mode):
     values = {SWITCH: mode, FOLDER: " box/content ", **{key: "7" for key in NUMBERS}}
     row(tmp_path, values)
-    assert action_settings.read(PID, tmp_path) == action_settings.Settings(mode, 7, 7, 7, 7, 7, " box/content ")
+    assert action_settings.read(PID, tmp_path) == action_settings.Settings(mode, 7, 7, 7, 7, 7, 7, " box/content ")
     for other in ("other-dev", "", None):
         assert action_settings.read(other, tmp_path) == DEFAULTS
 

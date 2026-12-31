@@ -7,9 +7,10 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from test_action_ledger import ID, P, STEP, al, at, json, lines, raw
+from test_action_ledger import ADDED, ID, P, STEP, al, at, json, lines, raw
 
 import action_ledger_write as w
+import action_repair
 
 SECRET, SPAWN = "planted-in-the-path", multiprocessing.get_context("spawn")
 LINES = [raw(line) for line in lines("offer approve claim")]
@@ -142,7 +143,7 @@ def line(name, number=1, **last):
     own = {"proposal_id": al.proposal_id(P, f"k-{number}")}
     if event == "offered":
         own.update({"idempotency_key": f"k-{number}", "chain_id": own["proposal_id"]})
-    return {"event": event, **{k: v for k, v in fields.items() if k != "ts"}, **own, **last}
+    return {"event": event, **{k: v for k, v in fields.items() if k != "ts"}, **ADDED.get(event, {}), **own, **last}
 
 
 def put(ledger, minute, *lines, second=0):
@@ -271,6 +272,17 @@ def test_each_limit_gives_one_line_at_the_moment_itself(trio):
 NEW, LONE = line("offer", 9), "transition_refused"
 
 
+@pytest.mark.parametrize("name", ["action_proposal", "action_probe"])
+def test_a_ledger_of_the_first_form_goes_on_in_the_second(tmp_path, name):
+    ledger = tmp_path / f"{name.replace('sal', 'sals')}.ndjson"
+    ledger.write_bytes(b"".join(LINES).replace(b"action_proposal", name.encode()))
+    shown = w.at_now(ledger, P, datetime(2027, 1, 1, 9, 30, tzinfo=timezone.utc))[1]
+    assert shown == put(ledger, 30) and shown.lines[-1]["event"] == "lease_passed"
+    put(ledger, 31, NEW)
+    action_repair.repair(ledger, P, basis="restored", expected=[NEW["proposal_id"]], now=datetime(2028, 1, 1, tzinfo=timezone.utc))
+    assert [one["schema"] for one in w.read(ledger, P).lines] == [f"{name}/1"] * 3 + [f"{name}/2"] * 3
+
+
 @pytest.mark.parametrize("code, bad", [
     *((None, {**NEW, name: 1}) for name in ("seq", "schema", "project_id", "ts")), (None, line("mend")), (None, None),
     (LONE, line("claim", 2)), (LONE, line("reject", text=SECRET)), (LONE, {**NEW, "client_ref": SECRET + "@"}),
@@ -308,7 +320,7 @@ def test_the_name_the_mode_and_the_files_of_a_new_ledger(tmp_path):
     new, probe, other = (tmp_path / f"{name}.ndjson" for name in ("action_proposals", "action_probe", "other"))
     assert w.read(new, P) == al.fold(b"", P) and not list(tmp_path.glob("*.ndjson*"))
     assert put(new, 1).last_seq == put(probe, 1).last_seq == 0 and not new.exists() and not probe.exists()
-    assert put(probe, 1, NEW).last_seq == 1 and b'"schema":"action_probe/1"' in probe.read_bytes()
+    assert put(probe, 1, NEW).last_seq == 1 and b'"schema":"action_probe/2"' in probe.read_bytes()
     put(new, 1, NEW)
     assert {one.stat().st_mode & 0o777 for one in tmp_path.glob("*.ndjson*")} == {0o600}
     later = datetime(2027, 1, 2, tzinfo=timezone.utc)

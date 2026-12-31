@@ -38,7 +38,7 @@ class Probed(Box):
 
     def states(self, project=P):
         fold = al.fold(self.probe.read_bytes() if self.probe.exists() else b"", project, schema=al.PROBE)
-        assert fold.code is None
+        assert fold.code is None and {one["schema"] for one in fold.lines} <= {"action_probe/2"}
         return {one.offered["idempotency_key"]: one.state for one in fold.proposals.values()}
 
     def refused(self, code, call=None, **given):

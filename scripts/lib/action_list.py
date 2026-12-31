@@ -17,6 +17,7 @@ from action_output import masked
 from operator_queue import state_dir_for
 from vnx_ids import PROJECT_ID_RE
 
+FOLLOW_UP = {"revise": "a new version must come", "drop": "stop, no new version"}  # the choices with ``reject``
 _LEDGER, _WAITING = "action_proposals.ndjson", (*al._WAITING, "unknown")
 _NO_CLOCK = datetime.min.replace(tzinfo=timezone.utc)  # before every limit
 _OFFERED = "chain_id class action description content_sha256 content_ref data_class ts expires_at".split()
@@ -60,8 +61,8 @@ def reason(one: al.Proposal, choices: Tuple[str, ...]) -> Optional[str]:
 def command(own: str, project_id: str, choice: str) -> str:
     """The whole command of one choice; of ``resolve`` it also takes its outcomes together."""
     if choice in ("approve", "reject"):
-        why = ' --reason "<text>"' if choice == "reject" else ""  # ``approve`` takes none
-        return f"vnx action decide {own} --project {project_id} --decision {choice}{why}"
+        line = f"vnx action decide {own} --project {project_id} --decision {choice}"  # ``reject`` gives two
+        return line if choice == "approve" else "\n".join(f'{line} --{one} --reason "<text>"' for one in FOLLOW_UP)
     return f'vnx action resolve {own} --project {project_id} --outcome {choice} --reason "<text>"'
 
 

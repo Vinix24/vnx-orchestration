@@ -64,7 +64,7 @@ def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object
         settings = _settings(ledger, project_id, real)  # the operator can turn the switch while this call waits
         one = picture.proposals.get(proposal_id)
         _need(one is not None, "proposal_unknown")
-        waits = "content_changed" if one.voided else one.reason if one.reason == "approval_lapsed" else "not_approved"
+        waits = one.reason if one.voided or one.reason == "approval_lapsed" else "not_approved"
         _need(one.state == "approved", {"open": waits, "claimed": "already_claimed", "unknown": "state_unknown"}.get(
             one.state, "already_ended"))
         offered, register = one.offered, ac.load()
@@ -82,7 +82,7 @@ def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object
         sha = action_content.sha256(content)
         line = {"proposal_id": proposal_id, "observed_account": observed_account}
         if sha != offered["content_sha256"]:
-            return [{**line, "event": "approval_voided", "offered_sha256": sha}]
+            return [{**line, "event": "approval_voided", "offered_sha256": sha, "reason": "content_changed"}]
         action_output.check_content(row, data_class=offered["data_class"], project_id=project_id, content=content,
                                     project_root=project_root, provider=offered["producer"]["provider"], boundary=boundary)
         ends = al._parse_ts(w._stamp(picture.last_ts, now)) + timedelta(seconds=settings.claim_lease_s)

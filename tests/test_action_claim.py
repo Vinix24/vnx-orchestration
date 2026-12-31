@@ -96,7 +96,7 @@ def test_the_real_ledger_and_that_of_the_probe(offers, base, ruin, code, probe):
     box = Claims(offers.home, base)
     ruin(box)
     if probe:  # the same proposal there, with the box off and without any run
-        held, box.ledger = box.bytes().replace(al.PROPOSAL.encode(), al.PROBE.encode()), box.state / "action_probe.ndjson"
+        held, box.ledger = box.bytes().replace(b"action_proposal/", b"action_probe/"), box.state / "action_probe.ndjson"
         box.ledger.write_bytes(held)
         box.mode("off")
     free = probe and code.startswith(("pair_not_for_mode", "probe_stale"))
@@ -113,6 +113,13 @@ def test_each_state_that_is_not_approved(box, road, code):
     assert box.no() == code
 
 
+def test_a_claim_after_a_withdrawn_key_says_so(box):
+    box.holds("offer approve")
+    put(box.ledger, 10, line("void", offered_sha256=None, reason="key_withdrawn"))  # nothing else writes it yet
+    box.own = al.proposal_id(P, "k-1")
+    assert box.no() == "key_withdrawn" and ac.exit_code("key_withdrawn") == 2
+
+
 @pytest.mark.parametrize("minute, ts, ends", [(11, 11, 26), (9, 10, 25)])
 def test_the_whole_line_and_a_stop_at_each_byte_of_it(box, monkeypatch, minute, ts, ends):
     loads, load, before, box.minute = [], out.cc.load_boundary, box.bytes(), minute
@@ -121,7 +128,7 @@ def test_the_whole_line_and_a_stop_at_each_byte_of_it(box, monkeypatch, minute, 
     box.row("Place a draft", "Put a draft")  # so the register is another one than at the offer
     assert box.claim() == action_claim.Claim(2, at(ends)) and loads == [1, 1]
     new = box.bytes()[len(before):]
-    assert json.loads(new) == {**line("claim", 9), "revision_of": None, "seq": 2, "schema": al.PROPOSAL, "project_id": P,
+    assert json.loads(new) == {**line("claim", 9), "revision_of": None, "seq": 2, "schema": "action_proposal/2", "project_id": P,
                                "ts": at(ts), "content_sha256": sha(MAIL["content"]), "lease_until": at(ends),
                                "register_sha256": ac.load().sha256}
     assert box.no() == "already_claimed"
@@ -149,7 +156,7 @@ def test_each_changed_character_of_a_mail(box):
                 assert box.no() == f"content_invalid: {name}"
                 continue
             assert box.no(more=1) == "content_changed"
-            assert json.loads(box.bytes()[len(before):])["offered_sha256"] == sha(box.content)
+            assert json.loads(box.bytes()[len(before):]).items() >= {"offered_sha256": sha(box.content), "reason": "content_changed"}.items()
             box.content = good
             assert box.no() == "content_changed"
             box.ledger.write_bytes(before)

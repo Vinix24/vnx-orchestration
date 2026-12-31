@@ -120,7 +120,7 @@ def test_the_whole_line_and_a_secret_in_the_reason(ledger, monkeypatch, outcome,
         resolve(ledger, outcome, reason=reason, final=final, shown=plan(ledger))
         assert TOKEN not in ledger.read_text()
         return json.loads(ledger.read_bytes()[len(before):])
-    whole = {"proposal_id": ID, "event": "resolved", "revision_of": None, "seq": 2, "schema": al.PROPOSAL, "project_id": P,
+    whole = {"proposal_id": ID, "event": "resolved", "revision_of": None, "seq": 2, "schema": "action_proposal/2", "project_id": P,
              "ts": at(41), "state": outcome, "method": "terminal", "text": text or action_output.masked(reason.strip()),
              "final_sha256": final or "not_readable"}
     assert written() == whole and whole["text"].startswith((text or "sent, see "))

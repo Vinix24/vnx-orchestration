@@ -707,6 +707,8 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "ADR-118: seconds a claim is leased.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_ACTION_PROBE_MAX_AGE_H": _e("VNX_ACTION_PROBE_MAX_AGE_H", "integer", "36", "gate",
         "ADR-118: most hours since the last passed probe.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_REVISION_ROUNDS": _e("VNX_ACTION_REVISION_ROUNDS", "integer", "2", "gate",
+        "ADR-123: most new versions that rejections can ask for in one chain.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_ACTION_CONTENT_DIR": _e("VNX_ACTION_CONTENT_DIR", "string", "", "gate",
         "ADR-118: folder for content files; empty gives content_missing.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),

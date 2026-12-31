@@ -3,13 +3,12 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
+from test_action_ledger import ADDED as NEW
 from test_action_ledger import (BASE, ID, OTHER, P, SHA, STEP, TABLE, al, at, damaged_last, hurt, lines,
                                 mended, raw)
 from test_action_probe_ledger import PASSED
 
 ONE, TWO, KEY = "action_proposal/1", "action_proposal/2", "K-" + "0a" * 8
-NEW = {"approved": {"key_id": None}, "rejected": {"key_id": None, "follow_up": None, "round": 1},
-       "approval_voided": {"reason": "content_changed"}}
 PHONE = {"method": "passkey", "key_id": KEY, "shown_at": None}
 WITHDRAWN = {"offered_sha256": None, "reason": "key_withdrawn"}
 NOTHING = {"follow_up": None, "round": None, "method": None, "key_id": None}

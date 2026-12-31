@@ -1,0 +1,1 @@
+- `vnx action decide --decision reject` needs `--revise` (a new version must come) or `--drop` (stop), `VNX_ACTION_REVISION_ROUNDS` limits how often, a dropped proposal takes no successor, and the approval box writes the second form of a line (ADR-123, PP-1b).
