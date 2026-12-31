@@ -309,6 +309,7 @@ def test_every_attempt_has_its_own_file(store, events, begin, monkeypatch):
         assert (store.run_ids("T1"), len(store.list_lanes()[0]["runs"]), len(list(store.tail_lane("T1")))) == ([A, B], 2, 2 + k)
         paths.append(store.archive("T1", A))  # what a ledger line holds as events_path
         assert _numbers(paths[-1]) == _run_numbers(events) == [k, 10 * k]
+        assert store.resolve_archive("T1", A) == paths[-1]
     assert [path.name for path in paths] == [f"{A}.ndjson", f"{A}.attempt-2.ndjson", f"{A}.attempt-3.ndjson"]
     assert [event_store.find_archive_file(events, name) for name in (A, f"{A}.attempt-2", f"{A}.attempt-4")] == [paths[2], paths[1], None]
     assert [(b.dispatch_id, b.total_events) for b in event_analyzer.analyze_all(events / "archive")] == [(A, 6)]
@@ -361,3 +362,31 @@ def test_old_shared_lines_belong_to_attempt_1(store, events, begin):
     _put_file(events / "T1.ndjson", _line(1), _line(2, B))
     assert begin() == 1 and _run_numbers(events) == [1]
     assert begin() == 2 and _run_numbers(events) == [] and _run_numbers(events, B) == [2]
+
+
+def test_a_large_attempt_2_rotates_into_its_own_archive(events):
+    store = EventStore(events_dir=events, rotation_threshold_bytes=2000)
+    _put(store, A, 1)
+    first = store.archive("T1", A)
+    before, second = first.read_bytes(), first.with_name(f"{A}.attempt-2.ndjson")
+    _put_file(events / f"{A}.attempt", "2")
+    _put(store, A, *range(2, 40), pad="x" * 100)
+    assert first.read_bytes() == before and second.exists()
+    assert _numbers(second) + _numbers(store.live_path("T1", A)) == list(range(2, 40))
+
+
+def test_a_run_with_a_bad_number_is_named_and_the_others_are_listed(store, events, caplog):
+    _put(store, A, 1), _put(store, B, 1)
+    _put_file(events / f"{A}.attempt", "x")
+    assert store.run_ids("T1") == [B] and f"run {A} of T1" in caplog.text
+
+
+def test_the_readers_of_the_archives_take_attempt_2_alone_and_beside_a_broken_attempt_1(events, capsys):
+    import retroactive_backfill
+    second = _put_file(events / "archive" / "T1" / f"{A}.attempt-2.ndjson", _line(1), _line(2))
+    assert [b.dispatch_id for b in event_analyzer.analyze_all(events / "archive")] == [A]
+    broken = _put_file(second.with_name(f"{A}.ndjson.gz"), "no gzip")
+    assert [(b.dispatch_id, b.total_events) for b in event_analyzer.analyze_all(events / "archive")] == [(A, 2)]
+    assert broken.name in capsys.readouterr().err
+    assert list(retroactive_backfill._archive_lines([broken, second])) == [_line(1), _line(2)]
+    assert broken.name in capsys.readouterr().err
