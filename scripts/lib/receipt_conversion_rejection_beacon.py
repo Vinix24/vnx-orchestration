@@ -42,7 +42,8 @@ this module reads that history and applies ONE rule to it,
 ``recent_rejections``: a rejection younger than ``REJECTION_ALARM_WINDOW_SECONDS``
 keeps the beacon at ``fail``. The converter's beacon imports the same rule, so
 the two beacons give the same verdict for the same history instead of one
-saying ``fail`` while the other says ``ok``.
+saying ``fail`` while the other says ``ok``. That rule also leaves out an entry
+the converter marked ``resolved``: a later run read that report and did not refuse it for that reason.
 
 Component name is a module-level string constant so
 ``scripts/lib/beacon_register.py``'s AST scan discovers it as an EXPECTED
@@ -176,7 +177,7 @@ def alarm_after_sighting(entry: Optional[Dict[str, Any]], sighting_epoch: Option
 
 
 def recent_rejections(history: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The entries of *history* whose ``rejected_at`` is inside the alarm window.
+    """The unresolved entries of *history* whose ``rejected_at`` is inside the alarm window.
 
     An entry without a parseable ``rejected_at`` counts as old: its age cannot
     be shown, and treating it as young would pin the alarm at ``fail`` for as
@@ -186,7 +187,7 @@ def recent_rejections(history: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]
     recent: List[Dict[str, Any]] = []
     for entry in history:
         epoch = _rejected_at_epoch(entry.get("rejected_at"))
-        if epoch is not None and epoch > cutoff:
+        if epoch is not None and epoch > cutoff and entry.get("resolved") is not True:
             recent.append(entry)
     return recent
 

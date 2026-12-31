@@ -2300,11 +2300,20 @@ def _note_unreadable(details: List[Dict[str, str]], report_path: Path, base: Pat
     return 1
 
 
+def _booked_before(report_path: Path, file_hash: str, read: List[str], *watermarks: set) -> bool:
+    """True when a watermark holds *file_hash*; a booked report counts as *read* by this run."""
+    booked = any(file_hash in watermark for watermark in watermarks)
+    if booked:
+        read.append(report_path.name)
+    return booked
+
+
 def _convert_noting_errors(report_path: Path, base: Optional[Path], error_details: List[Dict[str, str]],
-                           stuck: List[str], **kwargs: Any) -> Tuple[Optional[Any], str]:
+                           stuck: List[str], read: List[str], **kwargs: Any) -> Tuple[Optional[Any], str]:
     """``_convert_one_detailed`` that names every errored report in *error_details*.
 
-    *stuck* collects the malformed reports left in place (see ``retried_malformed_count``).
+    *stuck* collects the malformed reports left in place (see ``retried_malformed_count``),
+    *read* the names of the reports that were judged and not refused.
 
     An unhandled exception is named and re-raised for the caller's own handler. An
     outcome tag the callers do not book as appended/duplicate/skipped/rejected/malformed
@@ -2324,6 +2333,8 @@ def _convert_noting_errors(report_path: Path, base: Optional[Path], error_detail
         _note_error(error_details, report_path, base, reasons, f"outcome: {outcome}")
     if outcome == "malformed" and report_path.is_file():
         stuck.append(report_path.name)
+    if outcome in ("appended", "duplicate", "skipped_non_dispatch"):
+        read.append(report_path.name)
     return result, outcome
 
 
@@ -2369,6 +2380,8 @@ class ScanStats:
     # Of malformed_count: reports still in the scanned directory, so without a
     # receipt and retried every scan (a dead-lettered one is gone and recorded).
     retried_malformed_count: int = 0
+    # File names of the reports this scan read and did not refuse, or found booked.
+    read: Tuple[str, ...] = ()
 
     @property
     def attempted_count(self) -> int:
@@ -2424,14 +2437,15 @@ def _merge_rejected_history(prior: List[Dict[str, Any]],
         merged[key] = {**newest, "first_rejected_at": first, "alarm_seconds": alarm}
         if "retried" in entry:  # the later sighting decides, also within one second
             merged[key]["retried"] = entry["retried"]
+            merged[key]["resolved"] = entry.get("resolved", False)  # a new sighting reopens
     return sorted(merged.values(), key=lambda entry: entry.get("rejected_at") or "")
 
 
-def _open_rejections(history: List[Dict[str, Any]], sighted: set) -> List[Dict[str, Any]]:
-    """The young refusals that are still open: a retried one this scan did not see is gone."""
-    return [e for e in recent_rejections(history)
-            if e.get("retried") is not True
-            or (e.get("dispatch_id"), e.get("file"), e.get("reason")) in sighted]
+def _resolve_proven(entries: List[Dict[str, Any]], read: set) -> None:
+    """Mark a retried refusal ``resolved`` when this run read its report; *entries* are unsighted."""
+    for entry in entries:
+        if entry.get("retried") is True and entry.get("file") in read:
+            entry["resolved"] = True
 
 
 def _scan_status(stats: ScanStats, recent_rejected: List[Dict[str, Any]]) -> str:
@@ -2467,7 +2481,7 @@ def _write_scan_heartbeat(state_dir: Path, stats: ScanStats) -> None:
     (2) The rejection history holds a refusal younger than
     REJECTION_ALARM_WINDOW_SECONDS: a refused report is quarantined on the
     spot, so without this the alarm would clear one scan later. A refusal that
-    is retried instead counts only while the current scan still sees it. (3) A report
+    is retried is closed early only by a run that read its report and did not refuse it for that reason. (3) A report
     errored (error_count > 0): it has no receipt, whatever landed beside it.
     (4) A malformed report stayed in the scanned directory
     (retried_malformed_count > 0). Cases 3 and 4 follow the current scan,
@@ -2493,9 +2507,10 @@ def _write_scan_heartbeat(state_dir: Path, stats: ScanStats) -> None:
             if (e.get("dispatch_id"), e.get("file"), e.get("reason")) in sighted]
     rest = [e for e in rejected_history
             if (e.get("dispatch_id"), e.get("file"), e.get("reason")) not in sighted]
+    _resolve_proven(rest, {*stats.read, *(e.get("file") for e in stats.rejected)})
     rejected_history = kept + rest[-_HEALTH_REJECTED_HISTORY_MAX:]
 
-    recent_rejected = _open_rejections(rejected_history, sighted)
+    recent_rejected = recent_rejections(rejected_history)
     _write_errors_sidefile(state_dir.parent, stats.errors)
     beacon = HealthBeacon(
         state_dir.parent, _HEALTH_COMPONENT, expected_interval_seconds=_HEALTH_EXPECTED_INTERVAL_SECONDS,
@@ -2572,7 +2587,7 @@ def scan_and_convert(
     error_count = 0
     skipped_non_dispatch_count = 0
     would_append_count = 0
-    rejected_details, error_details, stuck = [], [], []
+    rejected_details, error_details, stuck, read = [], [], [], []
 
     for reports_dir in reports_dirs:
         reports_dir = Path(reports_dir)
@@ -2588,12 +2603,12 @@ def scan_and_convert(
                 continue
 
             # Skip if already in either watermark (cross-processor dedup: OI-1102).
-            if file_hash in watermark or file_hash in bash_watermark:
+            if _booked_before(report_path, file_hash, read, watermark, bash_watermark):
                 continue
 
             try:
                 result, outcome = _convert_noting_errors(
-                    report_path, reports_dir, error_details, stuck,
+                    report_path, reports_dir, error_details, stuck, read,
                     receipts_file=receipts_file,
                     cache_window_seconds=cache_window_seconds,
                     dry_run=dry_run,
@@ -2678,7 +2693,7 @@ def scan_and_convert(
         error_count=error_count,
         skipped_non_dispatch_count=skipped_non_dispatch_count,
         would_append_count=would_append_count,
-        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck),
+        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck), read=tuple(read),
     )
     # dry_run: no write happened, so no heartbeat about a scan cycle either —
     # a dry-run must leave zero observable state behind.
@@ -2764,7 +2779,7 @@ def convert_dispatch_ids(
     error_count = 0
     skipped_non_dispatch_count = 0
     would_append_count = 0
-    rejected_details, error_details, stuck = [], [], []
+    rejected_details, error_details, stuck, read = [], [], [], []
 
     for dispatch_id in ids:
         located = _locate_dispatch_report(dispatch_id, data_dir, _ID_RE, resolve_report_path)
@@ -2776,12 +2791,12 @@ def convert_dispatch_ids(
         # Same cross-processor dedup as scan_and_convert(): already-processed
         # reports are silently skipped, not counted — in BOTH modes, so a
         # dry-run accurately reflects what a real run would (not) do.
-        if file_hash in watermark or file_hash in bash_watermark:
+        if _booked_before(report_path, file_hash, read, watermark, bash_watermark):
             continue
 
         try:
             result, outcome = _convert_noting_errors(
-                report_path, None, error_details, stuck,
+                report_path, None, error_details, stuck, read,
                 receipts_file=receipts_file,
                 cache_window_seconds=cache_window_seconds,
                 dry_run=dry_run,
@@ -2849,7 +2864,7 @@ def convert_dispatch_ids(
         error_count=error_count,
         skipped_non_dispatch_count=skipped_non_dispatch_count,
         would_append_count=would_append_count,
-        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck),
+        rejected=tuple(rejected_details), errors=tuple(error_details), retried_malformed_count=len(stuck), read=tuple(read),
     )
     if not dry_run:
         _write_scan_heartbeat(state_dir, stats)

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
+import receipt_conversion_rejection_beacon as rejection_beacon
 import test_report_to_receipt_converter as converter_tests
 from test_kact_rejection_alarm_time import _pin_clock, _seed_history, _stamp_at
 from test_k8b_report_writers import (  # noqa: F401 — fixtures are used by name
@@ -18,11 +20,11 @@ _DAY = 24 * 3600
 _PROSE = "the id is read from the marker, not from the folder"
 
 
-def _report(tmp_path, *, body_value=None, frontmatter=None):
-    text = _report_text(DISPATCH, project_id=frontmatter)
+def _report(tmp_path, *, body_value=None, frontmatter=None, folder="reports", attempt=None):
+    text = _report_text(DISPATCH, project_id=frontmatter, attempt=attempt)
     if body_value is not None:
         text = text.replace("## Summary\n\n", f"## Summary\n\n- **Project id**: {body_value}\n\n")
-    path = tmp_path / "reports" / f"{DISPATCH}.md"
+    path = tmp_path / folder / f"{DISPATCH}.md"
     path.parent.mkdir(exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -179,3 +181,124 @@ def test_a_quarantine_in_the_same_second_as_a_retry_keeps_the_alarm(
     assert _scan(tmp_path, state_dir).rejected_count == 1
     _scan(tmp_path, state_dir)
     assert _health(state_dir) == ("fail", 1)
+
+
+_OTHER = f"{DISPATCH}-other"
+_FAIL, _OK = ("fail", "fail"), ("ok", "ok")
+
+
+def _both(state_dir):
+    """The status of both health files, the second one written as the processor does."""
+    rejection_beacon.record_rejections(state_dir, [])
+    path = state_dir.parent / "health" / "receipt_conversion_rejections.json"
+    return _health(state_dir)[0], rtc.json.loads(path.read_text(encoding="utf-8"))["status"]
+
+
+def _unified(state_dir, **kwargs):
+    return _report(state_dir.parent, folder="unified_reports", **kwargs)
+
+
+def _full(state_dir):
+    return _scan_folder(state_dir, "unified_reports")
+
+
+def _scan_folder(state_dir, name):
+    folder = state_dir.parent / name
+    folder.mkdir(exist_ok=True)
+    return rtc.scan_and_convert([folder], state_dir=state_dir)
+
+
+def _booked_by_bash(state_dir, report):
+    with (state_dir / "processed_receipts.txt").open("a", encoding="utf-8") as fh:
+        fh.write(rtc._compute_sha256(report) + "\n")
+
+
+@pytest.fixture
+def refused(state_dir, spec_file, v3, clock):
+    _begin(state_dir, spec_file)
+    report = _unified(state_dir, body_value="proj-beta")
+    assert _full(state_dir).error_count == 1
+    assert _both(state_dir) == _FAIL
+    return report
+
+
+@pytest.mark.parametrize("run", ["other_id", "empty_list", "other_folder", "unreadable"])
+def test_a_run_that_did_not_read_the_report_closes_nothing(state_dir, refused, monkeypatch, run):
+    other = refused.with_name(f"{_OTHER}.md")
+    other.write_text("booked before", encoding="utf-8")
+    _booked_by_bash(state_dir, other)
+    if run == "other_folder":
+        _scan_folder(state_dir, "elsewhere")
+    elif run == "unreadable":
+        def _denied(path):
+            raise PermissionError(path)
+        monkeypatch.setattr(rtc, "_compute_sha256", _denied)
+        assert _full(state_dir).error_count == 2
+    else:
+        rtc.convert_dispatch_ids([_OTHER] if run == "other_id" else [], state_dir=state_dir)
+    assert _both(state_dir) == _FAIL
+
+
+@pytest.mark.parametrize("run", ["targeted", "full", "booked_by_bash"])
+def test_a_run_that_read_the_repaired_report_closes_the_refusal(state_dir, refused, run):
+    _unified(state_dir)
+    if run == "booked_by_bash":
+        _booked_by_bash(state_dir, refused)
+    if run == "targeted":
+        assert rtc.convert_dispatch_ids([DISPATCH], state_dir=state_dir).new_count == 1
+    else:
+        _full(state_dir)
+    assert _both(state_dir) == _OK
+    _full(state_dir)  # the watermark skips the report now
+    assert _both(state_dir) == _OK
+
+
+def test_the_same_refusal_in_the_same_second_opens_it_again(
+    state_dir, spec_file, v3, tmp_path, monkeypatch
+):
+    _pin_clock(monkeypatch)["epoch"] = float(int(time.time()))
+    _begin(state_dir, spec_file)
+    for body_value, expected in (("proj-beta", _FAIL), (None, _OK), ("proj-beta", _FAIL)):
+        _unified(state_dir, body_value=body_value)
+        _full(state_dir)
+        assert _both(state_dir) == expected
+
+
+def test_a_refusal_for_another_reason_closes_the_old_one_only(state_dir, refused):
+    _unified(state_dir, attempt=3)
+    assert _full(state_dir).error_count == 1
+    assert _both(state_dir) == _FAIL
+    entries = rtc._load_prior_rejected_history(state_dir)
+    assert sorted(("project_mismatch" in e["reason"], e["resolved"]) for e in entries) == [
+        (False, False), (True, True)]
+
+
+def test_a_dead_lettered_refusal_is_never_closed_by_a_run(state_dir, refused):
+    [entry] = rtc._load_prior_rejected_history(state_dir)
+    _seed_aged_history(state_dir, entry, hours_ago=_DAY / 3600)
+    assert _full(state_dir).rejected_count == 1
+    for _ in range(2):
+        _full(state_dir)
+        assert _both(state_dir) == _FAIL
+    _unified(state_dir)  # a later report under the same name
+    _full(state_dir)
+    assert _both(state_dir) == _FAIL
+
+
+def test_a_report_that_disappears_keeps_the_alarm_until_the_window_ends(
+    state_dir, refused, monkeypatch
+):
+    refused.unlink()
+    _full(state_dir)
+    assert _both(state_dir) == _FAIL
+    # One second past the window: the first moment the refusal no longer counts for certain.
+    later = time.time() + rejection_beacon.REJECTION_ALARM_WINDOW_SECONDS + 1
+    monkeypatch.setattr(rejection_beacon, "time", SimpleNamespace(time=lambda: later))
+    _full(state_dir)
+    assert _both(state_dir) == _OK
+
+
+@pytest.mark.parametrize("fields", [{}, {"resolved": None}, {"resolved": "true"}, {"resolved": 1}])
+def test_only_resolved_true_leaves_an_entry_out(fields):
+    entry = {"rejected_at": _stamp_at(time.time()), **fields}
+    assert rejection_beacon.recent_rejections([entry]) == [entry]
