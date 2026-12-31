@@ -403,7 +403,9 @@ class _Picture:
 
     def move(self, line: Dict[str, Any]) -> None:
         own = self.proposals.get(line["proposal_id"])
-        _need("round" not in line or own is None or line["round"] == self.rounds.get(own.offered["chain_id"]), "round")
+        # A second choice keeps the number of the first, and ``_conditions`` checks that: a lost offer can have come since.
+        _need("round" not in line or own is None or own.state == "rejected"
+              or line["round"] == self.rounds.get(own.offered["chain_id"]), "round")
         _step(self.proposals, line)
         if line["event"] == "offered":
             self.rounds[line["chain_id"]] = self.rounds.get(line["chain_id"], 0) + 1

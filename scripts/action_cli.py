@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|resolve|decide|withdraw|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|revisions|resolve|decide|withdraw|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -29,6 +29,7 @@ import action_probe
 import action_repair
 import action_resolve
 import action_result
+import action_revisions
 import action_screen
 import action_settings
 import content_class
@@ -197,6 +198,13 @@ def _list(args: argparse.Namespace) -> Mapping[str, Any]:
     return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
 
 
+def _revisions(args: argparse.Namespace) -> Mapping[str, Any]:
+    """For the producer: no terminal, no operator and no switch, and nothing is written."""
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    return action_revisions.answer(args.project, state_dir=state_dir, project_root=root, provider=args.provider,
+                                   boundary=content_class.load_boundary(), now=datetime.now(timezone.utc))
+
+
 def _probe(args: argparse.Namespace) -> Mapping[str, Any]:
     """For a timer: no terminal and no operator. Without ``--observed`` stdin is not touched. With it None never reaches
     ``run``, which reads None as a run without the observed half."""
@@ -225,6 +233,7 @@ _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class a
              "result": (_result, True, "say what became of a claim, on stdin; exit 0 is a written line, so read the state",
                         ("proposal_id", "--project", "--claim", "--outcome")),
              "list": (_list, False, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
+             "revisions": (_revisions, False, "what the producer must make again, with the words that it may have", ("--project", "--provider")),
              "resolve": (_resolve, True, "say how a proposal ended; only the operator, at a terminal",
                          ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
              "decide": (_decide, True, "approve or reject what the screen shows; only the operator, at a terminal",
