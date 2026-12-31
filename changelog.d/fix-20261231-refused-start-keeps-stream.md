@@ -1,0 +1,1 @@
+- A refused start of a later attempt no longer hides the event stream of the last attempt: the attempt marker goes back when no start line was written.

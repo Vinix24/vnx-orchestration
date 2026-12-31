@@ -19,6 +19,7 @@ import dispatch_start  # noqa: E402
 import dispatch_worktree_isolation as dwi  # noqa: E402
 import event_analyzer  # noqa: E402
 import event_store  # noqa: E402
+import governance_receipts  # noqa: E402
 import plan_gate_panel  # noqa: E402
 import report_assembler  # noqa: E402
 import report_extraction  # noqa: E402
@@ -390,3 +391,60 @@ def test_the_readers_of_the_archives_take_attempt_2_alone_and_beside_a_broken_at
     assert broken.name in capsys.readouterr().err
     assert list(retroactive_backfill._archive_lines([broken, second])) == [_line(1), _line(2)]
     assert broken.name in capsys.readouterr().err
+
+
+def _refuse_in_the_append_layer(patch, code="receipt_tail_sealed", status=None):
+    """The append layer refuses with *code*, or answers *status*; neither writes a line."""
+    error = governance_receipts.AppendReceiptError(code, 1, "invented")
+    patch.setattr(governance_receipts, "append_receipt_payload",
+                  Mock(side_effect=error) if status is None else Mock(return_value=Mock(status=status)))
+
+
+def _refused_begin(begin, monkeypatch, tmp_path, *, spec_gone=False, **append):
+    with monkeypatch.context() as patch, pytest.raises(dispatch_start.StartRefused) as refused:
+        if spec_gone:
+            (tmp_path / "state" / "spec.json").rename(tmp_path / "spec.gone")
+        else:
+            _refuse_in_the_append_layer(patch, **append)
+        begin()
+    if spec_gone:
+        (tmp_path / "spec.gone").rename(tmp_path / "state" / "spec.json")
+    return refused.value.code
+
+
+@pytest.mark.parametrize("spec_gone, code", [(True, "spec_unreadable"), (False, "receipt_tail_sealed")])
+@pytest.mark.parametrize("done", [1, 2])
+def test_a_refused_start_keeps_the_last_attempt_readable(store, events, begin, monkeypatch, tmp_path, spec_gone, code, done):
+    for k in range(1, done + 1):
+        begin()
+        _put(store, A, k)
+        store.archive("T1", A)
+    marker = store.attempt_marker(A)
+    assert _refused_begin(begin, monkeypatch, tmp_path, spec_gone=spec_gone) == code
+    assert store.attempt_marker(A) == marker == (None if done == 1 else "2") and _run_numbers(events) == [done]
+    assert begin() == done + 1
+    _put(store, A, 9)
+    assert _run_numbers(events) == [9] and _numbers(events / "archive" / "T1" / f"{A}.ndjson") == [1]
+
+
+@pytest.mark.parametrize("append, code", [
+    ({"status": "duplicate"}, "start_line_duplicate"), ({"status": "queued"}, "start_line_unconfirmed"),
+    ({"code": "receipt_write_failed"}, "receipt_write_failed"), ({"code": "lock_failed"}, "lock_failed")])
+def test_a_start_line_that_may_be_there_keeps_the_new_marker(store, begin, monkeypatch, tmp_path, append, code):
+    begin()
+    assert _refused_begin(begin, monkeypatch, tmp_path, **append) == code
+    assert store.attempt_marker(A) == "2"
+
+
+def test_a_marker_that_cannot_be_put_back_leaves_the_first_refusal(store, begin, monkeypatch, tmp_path, caplog):
+    begin()
+    monkeypatch.setattr(EventStore, "restore_attempt_marker", Mock(side_effect=OSError("disk full")))
+    assert _refused_begin(begin, monkeypatch, tmp_path) == "receipt_tail_sealed"
+    assert "could not be put back" in caplog.text and "disk full" in caplog.text
+
+
+def test_a_marker_that_cannot_be_read_is_named_and_not_guessed(store, begin, monkeypatch, tmp_path, caplog):
+    begin()
+    monkeypatch.setattr(EventStore, "attempt_marker", Mock(side_effect=OSError("no access")))
+    assert _refused_begin(begin, monkeypatch, tmp_path) == "receipt_tail_sealed"
+    assert "could not be put back" in caplog.text and "no access" in caplog.text

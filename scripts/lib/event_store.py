@@ -430,6 +430,23 @@ class EventStore:
             raise OSError(f"event_store: {path} holds no attempt number above 1: {number[:40]!r}")
         return f"{run_id}{_ATTEMPT_SUFFIX}-{number}"
 
+    def attempt_marker(self, dispatch_id: str) -> Optional[str]:
+        """The number file as it stands, None without one; raises when it cannot be read."""
+        try:
+            return (self._events_dir / f"{dispatch_id}{_ATTEMPT_SUFFIX}").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+
+    def restore_attempt_marker(self, dispatch_id: str, marker: Optional[str]) -> None:
+        """Put back what :meth:`attempt_marker` returned; the caller holds the hand-over lock."""
+        from atomic_io import atomic_write_text  # noqa: PLC0415
+
+        path = self._events_dir / f"{dispatch_id}{_ATTEMPT_SUFFIX}"
+        if marker is None:
+            path.unlink(missing_ok=True)
+        else:
+            atomic_write_text(path, marker)
+
     def start_attempt(self, dispatch_id: str, attempt: int) -> None:
         """Make *attempt* (above 1) the current one; the caller holds the hand-over lock.
 
