@@ -7,7 +7,7 @@ Written to: $VNX_STATE_DIR/governance_audit.ndjson
 Schema per line:
     {
         "timestamp":    "ISO8601",
-        "event_type":   "enforcement_check" | "gate_result" | "dispatch_decision",
+        "event_type":   "enforcement_check" | "gate_result" | "dispatch_decision" | "init_identity",
         "check_name":   str | null,
         "level":        int | null,
         "passed":       bool,
@@ -102,8 +102,8 @@ def _read_path(path: Path) -> List[Dict[str, Any]]:
     return entries
 
 
-def _append(record: Dict[str, Any]) -> None:
-    path = _audit_path()
+def _append(record: Dict[str, Any], path: Optional[Path] = None) -> None:
+    path = path or _audit_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
@@ -217,6 +217,37 @@ def log_dispatch_decision(
         "dispatch_id": dispatch_id,
         "action": action,
     })
+
+
+def log_init_identity(
+    data_dir: Path,
+    *,
+    root: Path,
+    project_id: str,
+    source: str,
+    ignored_marker: Optional[Path] = None,
+) -> None:
+    """Record which project id ``vnx init`` chose, in the ledger of the chosen store.
+
+    Args:
+        data_dir:       Data root of that store (not the ambient one).
+        source:         explicit, marker, registry, git_remote or folder_name.
+        ignored_marker: Folder of a marker above the repository that was left aside.
+
+    Raises OSError when the line cannot be written.
+    """
+    _append({
+        "timestamp": _now_utc(),
+        "event_type": "init_identity",
+        "check_name": "project_id",
+        "passed": True,
+        "message": f"vnx init chose project id {project_id} (source: {source})",
+        "root": str(root),
+        "project_id": project_id,
+        "store": str(data_dir),
+        "source": source,
+        "ignored_marker": str(ignored_marker) if ignored_marker else None,
+    }, data_dir / "state" / "governance_audit.ndjson")
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,1 @@
+- `vnx init` in a git repository inside another project gives it its own project id and records the choice in the store's `governance_audit.ndjson`; `VNX_PROJECT_ID=<id> vnx init` still joins on purpose (OI-3844, OI-3845).
