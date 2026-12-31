@@ -1,5 +1,4 @@
 """ADR-124 LF-2: ``forge.py`` answers about a change, and the review chain asks it.
-
 The rows of CALLERS also hold on the code before the move: no caller asks another question now.
 """
 from __future__ import annotations
@@ -16,6 +15,7 @@ from unittest import mock
 
 import pytest
 
+REAL_RUN = subprocess.run  # taken before a fixture of conftest.py answers for ``gh pr view``
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 MOVED = ["gate_runner.py", "gate_reanchor_cli.py", *(f"lib/{name}.py" for name in (
     "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer", "gate_request_handler"))]
@@ -29,15 +29,13 @@ WAIT = {"timeout": 5}
 def gh(tmp_path, monkeypatch):
     """A stand-in on PATH: ``started`` is (folder, arguments) per start, ``limits`` is (timeout, check)."""
     monkeypatch.setattr("sys.path", [*sys.path, str(SCRIPTS)])
-    log, stub = tmp_path / "gh.log", tmp_path / "bin" / "gh"
-    stub.parent.mkdir()
-    stub.write_text('#!/bin/sh\n{ pwd -P; printf "%s\\n" "$@"; echo --; } >> "$GH_LOG"\n'
+    log, stub = tmp_path / "gh.log", tmp_path / "gh"
+    stub.write_text(f'#!/bin/sh\n{{ pwd -P; printf "%s\\n" "$@"; echo --; }} >> "{log}"\n'
                     'printf answer; echo reason >&2; exit 3\n', encoding="utf-8")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(stub.parent), prepend=":")
-    monkeypatch.setenv("GH_LOG", str(log))
     monkeypatch.chdir(tmp_path)
-    spy = mock.Mock(wraps=subprocess.run)
+    spy = mock.Mock(wraps=REAL_RUN)
     monkeypatch.setattr(subprocess, "run", spy)
     return NS(folder=str(tmp_path.resolve()), started=lambda: [
         (one.split("\n")[0], one.split("\n")[1:]) for one in log.read_text(encoding="utf-8").split("\n--\n")[:-1]],
@@ -97,7 +95,8 @@ CALLERS = [
 @pytest.mark.parametrize("module,ask,argv,timeout,check", CALLERS)
 def test_a_caller_asks_the_same_question_as_before_the_move(gh, tmp_path, module, ask, argv, timeout, check):
     loaded = importlib.import_module(module)
-    with contextlib.suppress(Exception):  # each caller reads exit 3 its own way; the start is the subject
+    with mock.patch("gate_request_handler.text_refusal", return_value=(None, "")), \
+            contextlib.suppress(Exception):  # each caller reads exit 3 its own way; the start is the subject
         ask(loaded, tmp_path)
     assert gh.started() == [(gh.folder, argv)]
     assert gh.limits() == [(timeout, check)]
