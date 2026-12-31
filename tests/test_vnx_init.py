@@ -847,8 +847,9 @@ class _Machine:
 
 
 def _files(root: Path) -> dict:
+    # A recorder in the background writes cli_invocations.ndjson after the command has returned.
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*"))
-            if p.is_file() and ".git" not in p.parts}
+            if p.is_file() and ".git" not in p.parts and p.name != "cli_invocations.ndjson"}
 
 
 @pytest.fixture
