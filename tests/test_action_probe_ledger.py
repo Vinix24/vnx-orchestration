@@ -120,7 +120,7 @@ def test_the_form_is_closed_at_each_level(path):
 
 def test_each_ledger_has_its_own_schema():
     for line, own, there in ((*lines("offer"), al.PROPOSAL, al.PROBE), (PASSED, al.PROBE, al.PROPOSAL)):
-        newer = {**line, "schema": own[:-1] + "2"}
+        newer = {**line, "schema": own[:-1] + "3"}
         assert [fold(line, schema=own).code, fold(newer, schema=own).code] == [None, "ledger_newer"]
         assert fold(newer, schema=there).code == "ledger_damaged"
         assert [d.why for d in fold(line, schema=there).damaged] == ["schema"]

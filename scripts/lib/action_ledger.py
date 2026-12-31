@@ -5,7 +5,10 @@ reader passes over a damaged line and judges the next one against the picture th
 may miss a claim. Only a ``repaired`` line that says exactly what the reader computed itself ends that.
 
 The probe has the same form in a ledger of its own (decisions 10 and 11), with ``PROBE`` on every line; only there
-stands a ``probe_result``. A line with the schema of the other ledger is damage."""
+stands a ``probe_result``. A line with the schema of the other ledger is damage.
+
+``schema`` ends in a number and each line is judged by the form of its own number, so one file may hold both forms
+(ADR-123). ``PROPOSAL`` and ``PROBE`` name a ledger by its first form, and that is still the one that is written."""
 
 from __future__ import annotations
 
@@ -56,7 +59,7 @@ _NUMBER, _TEXT, _BY = _int(1, 2**53 - 1), _text(sys.maxsize), _one("terminal")
 _PRODUCER = {"role": _opt(_is_role), "provider": _REF, "model": _MODEL, "account": _REF}
 _PART = {"offset": _int(0, 2**53 - 1), "length": _NUMBER, "sha256": _SHA}
 _FIRST = {"proposal_id": _AID, "event": _WORD, "revision_of": _opt(_AID), "seq": _NUMBER,
-          "schema": _one(PROPOSAL, PROBE), "project_id": _is_project, "ts": _time}
+          "schema": _rx(r"action_(proposal|probe)/[1-9]"), "project_id": _is_project, "ts": _time}
 # The form of a run of the probe (decision 11): its seven checks in their order, each with the code that it expects.
 _CHECKS = {"wrong_account_offer": "account_mismatch", "wrong_account_claim": "account_mismatch",
            "changed_character": "content_changed", "not_approved": "not_approved", "correct_pair": "claimed",
@@ -99,6 +102,20 @@ _FIELDS = {event: {**_FIRST, **fields} for event, fields in {
         "reasons": _many(_one("observed_half_absent", *_UNSEEN, *("check_failed:" + name for name in _CHECKS))),
         "vnx_half": _object(_VNX_HALF), "observed_half": _object(_OBSERVED_HALF), "day_result": _RUN,
         "row": _object(_ROW), "good_until": _opt(_time)}}.items()}
+# What the second form changes: a field that exists keeps its place, a new one comes last.
+_COUNT, _KEY = _int(0, 2**53 - 1), _opt(_rx(r"K-[0-9a-f]{16}"))
+_CHOICE = {"method": _one("terminal", "passkey"), "shown_at": _opt(_time), "key_id": _KEY}
+_CHANGED = {
+    "approved": _CHOICE, "rejected": {**_CHOICE, "follow_up": _opt(_one("revise", "drop")), "round": _NUMBER},
+    "approval_voided": {"offered_sha256": _opt(_SHA), "reason": _one("content_changed", "key_withdrawn")},
+    "day_checked": {**_FIRST, "proposal_id": _opt(_one()), "day": _day, "ran": _BOOL,
+                    "box": _one("on", "not_on", "unknown"), "items_in": _COUNT, "items_offered": _COUNT,
+                    "items_incomplete": _COUNT},
+    "day_accepted": {**_FIRST, "proposal_id": _opt(_one()), "day": _day, "method": _BY, "text": _TEXT}}
+_SECOND = {event: {**_FIELDS.get(event, {}), **_CHANGED.get(event, {})} for event in (*_FIELDS, *_CHANGED)}
+# Every schema that this reader knows, with its form. A higher number is ``ledger_newer``.
+_FORMS = {PROPOSAL: _FIELDS, PROBE: _FIELDS, "action_proposal/2": _SECOND, "action_probe/2": _SECOND}
+_ONLY_IN = {"probe_result": PROBE, "day_checked": PROPOSAL, "day_accepted": PROPOSAL}  # these are about no proposal
 OFFERED, OFFERED_PRODUCER = _FIELDS["offered"], _PRODUCER  # field to check, for ``action_offer``
 REVISABLE = ("open", "approved", "rejected", "expired", "dead_letter")  # what a successor may refer to
 _RESULTS = {"executed": (None,), "dead_letter": ("service_refused", "thread_gone", "login_failed"),
@@ -113,7 +130,7 @@ _HEAD = re.compile(rb'\{"proposal_id":(?:null|"(A-[0-9a-f]{16})"),"event":"([a-z
 _STEPS: Dict[str, Dict[Optional[str], Tuple[str, ...]]] = {
     "offered": {None: ("open", "approved", "unknown"), "open": ("expired",), "approved": ("expired",)},  # a successor
     "approved": {"open": ("approved",)},
-    "rejected": {"open": ("rejected",), "approved": ("rejected",)},
+    "rejected": {"open": ("rejected",), "approved": ("rejected",), "rejected": ("rejected",)},  # last: ``drop``
     "expired": {"open": ("expired",), "approved": ("expired",)},
     "resolved": {"open": _BY_HAND, "approved": _BY_HAND, "unknown": _BY_HAND},
     "approval_voided": {"approved": ("open",)}, "approval_lapsed": {"approved": ("open",)},
@@ -137,6 +154,11 @@ class Proposal:
     successor: Optional[str] = None
     result_ref: Optional[str] = None  # of its last ``result`` line
     final_sha256: Optional[str] = None  # of its last ``observed`` line
+    # Of the approval or rejection that stands, when its line has the second form; else None.
+    follow_up: Optional[str] = None
+    round: Optional[int] = None
+    method: Optional[str] = None
+    key_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +181,7 @@ class Fold:
     last_repair: Optional[str] = None  # the ``ts`` of the newest good ``repaired`` line
     schema: str = field(default=PROPOSAL, compare=False)  # which ledger it is, not a part of what stands in it
     probe_results: Tuple[Mapping[str, Any], ...] = ()  # the good ones since the last repair, read-only at each level
+    lines: Tuple[Mapping[str, Any], ...] = ()  # every good one in the order of the ledger, read-only at each level
 
 
 def _need(holds: Any, why: str) -> None:
@@ -213,14 +236,28 @@ def _run(out: Dict[str, Any]) -> Dict[str, Any]:
             "observed_half": {"result": seen["result"], "accounts": [_ordered(one, _ACCOUNT) for one in accounts]}}
 
 
+def _together(out: Mapping[str, Any]) -> None:
+    """The fields of the second form that must fit each other."""
+    if "key_id" in out:
+        by_key = out["method"] == "passkey"
+        _need((out["key_id"] is not None) == by_key, "key_id")
+        _need((out["shown_at"] is None) == by_key, "shown_at")
+    if out["event"] == "approval_voided" and "reason" in out:
+        _need((out["offered_sha256"] is None) == (out["reason"] == "key_withdrawn"), "offered_sha256")
+    if out["event"] == "day_checked":
+        _need(max(out["items_offered"], out["items_incomplete"]) <= out["items_in"], "items_in")
+
+
 def encode(line: Mapping[str, Any], schema: str = PROPOSAL) -> bytes:
-    """The one form of a line in the ledger of ``schema``, with its newline; ``ValueError`` names the damaged field."""
-    event = line.get("event") if isinstance(line, Mapping) else None
-    _need(isinstance(event, str) and event in _FIELDS and line.keys() == _FIELDS[event].keys(), "fields")
-    for name, check in _FIELDS[event].items():
+    """The one form of a line with ``schema``, with its newline; ``ValueError`` names the damaged field."""
+    _need(schema in _FORMS, "schema")
+    event, form = line.get("event") if isinstance(line, Mapping) else None, _FORMS[schema]
+    _need(isinstance(event, str) and event in form and line.keys() == form[event].keys(), "fields")
+    for name, check in form[event].items():
         _need(check(line[name]), name)
-    _need(line["schema"] == schema and (event != "probe_result" or schema == PROBE), "schema")
-    out = {name: line[name] for name in _FIELDS[event]}
+    _need(line["schema"] == schema and _ONLY_IN.get(event, schema)[:-1] == schema[:-1], "schema")
+    out = {name: line[name] for name in form[event]}
+    _together(out)
     if event == "offered":
         lost, own = (out["state"], out["reason"]) == ("unknown", "offer_lost"), out["proposal_id"]
         _need(lost or (out["state"], out["reason"], out["gate"]) in _OFFERS, "state")
@@ -260,6 +297,7 @@ def _offer(proposals: Dict[str, Proposal], line: Dict[str, Any]) -> None:
     # The one before a lost offer may be lost too, or claimed since: that is no reason to refuse the line.
     _need(ref is None or line["state"] == "unknown" or (old and old.successor is None and old.state in REVISABLE),
           "revision_of")
+    _need(old is None or old.follow_up != "drop", "dropped")  # also for a lost offer
     if old:
         old = proposals[ref] = replace(old, successor=old.successor or own)
         if old.state in _STEPS["offered"]:
@@ -271,6 +309,9 @@ def _offer(proposals: Dict[str, Proposal], line: Dict[str, Any]) -> None:
 def _conditions(own: Proposal, line: Dict[str, Any], after: str) -> None:
     """What the lines themselves can show of the column "Needs" of decision 5."""
     event, gate, sha = line["event"], own.offered["gate"], own.offered["content_sha256"]
+    if event == own.state == "rejected":  # the one second choice: no new version after all
+        _need((own.follow_up, line.get("follow_up"), own.successor) == ("revise", "drop", None), "step")
+        _need(line["round"] == own.round, "round")
     limits = {"expired": own.offered["expires_at"], "approval_lapsed": own.approval_expires_at,
               "lease_passed": own.lease_until}
     passed = {name for name, limit in limits.items() if limit is not None and limit <= line["ts"]}
@@ -307,8 +348,11 @@ def _step(proposals: Dict[str, Proposal], line: Dict[str, Any]) -> None:
         new.update(claim=line["seq"], lease_until=line["lease_until"])
     if event in ("approved", "approval_voided", "approval_lapsed"):
         new["approval_expires_at"] = line.get("approval_expires_at")
+    if event in ("approved", "rejected", "approval_voided", "approval_lapsed"):
+        new.update({name: line.get(name) for name in ("follow_up", "round", "key_id")},
+                   method=line["method"] if "key_id" in line else None)  # the first form tells no method here
     if event == "approval_voided":
-        new.update(voided=True, reason="content_changed")
+        new.update(voided=True, reason=line.get("reason", "content_changed"))  # the first form has only this one
     if line.get("differs_in"):
         new.update(difference_seen=True, differs_in=tuple(line["differs_in"]))
     if event == "result":
@@ -331,28 +375,43 @@ class _Picture:
     named: Set[Optional[str]] = field(default_factory=set)  # by the damaged lines
     offers: Dict[str, Optional[str]] = field(default_factory=dict)  # ``revision_of`` by damaged offer
     results: List[Mapping[str, Any]] = field(default_factory=list)  # of the probe
+    rounds: Dict[str, int] = field(default_factory=dict)  # the good offers by ``chain_id``
+    days: Set[str] = field(default_factory=set)  # with a ``day_checked``
+    lines: List[Mapping[str, Any]] = field(default_factory=list)
     wide: bool = False  # a lost line may have been about any proposal
 
     def judge(self, line: Dict[str, Any]) -> None:
         gap = line["seq"] - self.last_seq - 1
         self.wide = self.wide or gap > 0  # also when the line is refused below: its number showed that one is gone
         _need(0 <= gap <= _MAX_GAP, "seq")
-        if line["event"] == "repaired":
+        event, frozen = line["event"], _frozen(line)
+        if event == "repaired":
             self.repair(line)
         else:
             _need(self.last_ts is None or line["ts"] >= self.last_ts, "ts")
-            if line["event"] == "probe_result":
-                self.results.append(_frozen(line))
-            else:
-                _step(self.proposals, line)
+            if event == "probe_result":
+                self.results.append(frozen)
+            elif event == "day_checked":
+                _need(line["day"] not in self.days, "day")
+                self.days.add(line["day"])
+            elif event not in _ONLY_IN:
+                self.move(line)
             self.missing.extend(range(self.last_seq + 1, line["seq"]))
+        self.lines.append(frozen)
         self.last_seq, self.last_ts = line["seq"], line["ts"]
+
+    def move(self, line: Dict[str, Any]) -> None:
+        own = self.proposals.get(line["proposal_id"])
+        _need("round" not in line or own is None or line["round"] == self.rounds.get(own.offered["chain_id"]), "round")
+        _step(self.proposals, line)
+        if line["event"] == "offered":
+            self.rounds[line["chain_id"]] = self.rounds.get(line["chain_id"], 0) + 1
 
     def harm(self, damage: Damage, raw: bytes) -> None:
         self.damaged.append(damage)
         head = _HEAD.match(raw)
         own, event, ref = (part and part.decode() for part in head.groups()) if head else (None, None, None)
-        if own is ref is None and event == "probe_result":
+        if own is ref is None and event in _ONLY_IN:
             return  # a damaged ``repaired`` line is not here: it may have covered any proposal
         if event == "offered" and own:
             readable = ref is None or ref in self.proposals or ref in self.offers
@@ -381,7 +440,8 @@ class _Picture:
                        "project_id": self.project_id}
             old = self.proposals.get(own) or Proposal(MappingProxyType(nothing), "unknown", line["ts"], None)
             self.proposals[own] = replace(old, state="unknown", state_since=line["ts"], reason="ledger_repaired",
-                                          claim=None, lease_until=None, approval_expires_at=None)
+                                          claim=None, lease_until=None, approval_expires_at=None,
+                                          follow_up=None, round=None, method=None, key_id=None)
         self.damaged, self.missing, self.named, self.offers, self.wide = [], [], set(), {}, False
         self.results = []  # a lost line may have been a failed run: closed until the next passed one
         self.last_repair = line["ts"]
@@ -396,14 +456,16 @@ def fold(data: bytes, project_id: str, *, schema: str = PROPOSAL) -> Fold:
     complete except for its newline stays damage after the closing."""
     _need(schema in (PROPOSAL, PROBE), "schema")
     picture, offset, newer = _Picture(project_id), 0, False
-    higher = _rx(re.escape(schema[:-1]) + "([2-9]|[1-9][0-9]+)")
+    known = [name for name in _FORMS if name[:-1] == schema[:-1]]
+    higher = _rx(re.escape(schema[:-1]) + f"([{len(known) + 1}-9]|[1-9][0-9]+)")
     for raw in io.BytesIO(data):
         try:
             line = _read(raw)
             if list(line)[:7] == list(_FIRST) and higher(line["schema"]):
                 newer = True
             else:
-                _need(encode(line, schema) == raw, "form")
+                own = line.get("schema")
+                _need(encode(line, own if own in known else schema) == raw, "form")
                 _need(line["project_id"] == project_id, "project_id")
                 if not newer:
                     picture.judge(line)
@@ -413,7 +475,8 @@ def fold(data: bytes, project_id: str, *, schema: str = PROPOSAL) -> Fold:
         offset += len(raw)
     code = "ledger_newer" if newer else "ledger_damaged" if picture.damaged or picture.missing else None
     return Fold(MappingProxyType(picture.proposals), picture.last_seq, picture.last_ts, tuple(picture.damaged), code,
-                tuple(picture.missing), tuple(picture.lost(False)), picture.last_repair, schema, tuple(picture.results))
+                tuple(picture.missing), tuple(picture.lost(False)), picture.last_repair, schema, tuple(picture.results),
+                tuple(picture.lines))
 
 
 def waits(proposal: Proposal, now: datetime, unclaimed_h: int) -> Tuple[str, ...]:
