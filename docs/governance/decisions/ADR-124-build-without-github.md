@@ -228,6 +228,7 @@ Paths are under `scripts/`. **moved**: the answer decides about a change, so `fo
 | `lib/daily_metrics/github_fetch.py`, `lib/daily_metrics/sources/ci.py`, `lib/daily_metrics/sources/silence.py` | metrics on PRs and runs | not measured | LF-5 |
 | `lib/impact_ledger.py`, `lib/impact_backtest.py`, `ci/test_shard_plan.py`, `ci/xdist_parity_history.py`, `lib/ci_snapshot.py` | history and state of the runs of GitHub's CI | not measured | LF-5 |
 | `lib/stop_conditions.py` | whether the login and quota of `gh` still work | not measured | LF-5 |
+| `lib/readiness.py` | whether the login of `gh` works, for a stage of `vnx doctor` | not measured | later |
 | `commands/protect_branch.sh`, `forge/apply_branch_protection.py` | sets the protection of a branch | refused | LF-5 |
 | `lib/chain_origin_anchor.py` | the protection and the PR of the external anchor | refused | LF-5 |
 | `lib/review_scope.py` | the last CI run on main, before `delta` review goes on | refused | LF-5 |
