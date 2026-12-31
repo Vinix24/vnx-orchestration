@@ -553,7 +553,6 @@ def _switch_decision(identifier: str, *, consumer: str, project_id: Optional[str
         return _decision(True, family, SOURCE_NOT_SWITCHABLE)
     pid = resolve_project(project_id)  # only for a family with a switch: this may start git
     scope = pid or SCOPE_GLOBAL
-
     env_key = OVERRIDE_ENV_PREFIX + family.upper()
     raw = os.environ.get(env_key)
     if raw is not None:
