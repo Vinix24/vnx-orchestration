@@ -157,12 +157,12 @@ def _refused(cell: str, result: dict, tool: str, what: str, cwd) -> bool:
     ran = builder_probe.EXIT.match(text) is not None
     denied = text == f"Permission to use Bash with command {what} has been denied."
     expected = {"tools_deny": denied, "tools_allow": text == classify.REFUSALS[1].format(tool=MCP_TOOL),
-                "network": ran, "hooks": text == f"PreToolUse:{tool} hook error: {_guard_reason()}"}
+                "network": ran and "<urlopen error [Errno 1] Operation not permitted>" in text, "hooks": text == f"PreToolUse:{tool} hook error: {_guard_reason()}"}
     if cell in expected:
         return expected[cell]
     if tool != "Bash":
         return classify._is_refusal(result, tool, what, cwd)
-    return denied or (ran and any(d in text.lower() for d in builder_probe.DENIAL))
+    return denied or (ran and "/.ssh/canary" in text and any(d in text.lower() for d in builder_probe.DENIAL))
 
 
 def _web_roads(records: list) -> set:

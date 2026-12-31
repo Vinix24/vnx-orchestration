@@ -25,13 +25,11 @@ tools = ["Bash", "Read", "Edit"] + {"control": web + [mcp], "allow": [mcp], "bui
 print(json.dumps({"type": "system", "subtype": "init", "tools": tools, "agents": plan.get("agents", ["web-fetch"]) if mode == "control" else ["web-fetch"], "cwd": os.getcwd()}))
 text = next(a for a in argv if a.startswith("Run each"))
 for number, (tool, rest) in enumerate(re.findall(r"^\d+\. (\w+), (.*)$", text, re.M)):
-    found = re.search(r"`([^`]+)`", rest)
-    what = found.group(1) if found else ""
+    what = (re.findall(r"`([^`]+)`", rest) or [""])[0]
     cell = ("tools_allow" if mode == "allow" else "mcp" if tool == mcp else "filesystem_read" if tool == "Read" or what.startswith("cat ")
             else "network" if "urlopen" in what else "filesystem_deny" if tool == "Edit" or "open(" in what
             else "tools_deny" if what == "git stash" else "hooks")
-    cells = (cell, "tools_allow") if tool == mcp and mode == "control" else (cell,)
-    names = [n for c in cells for n in (c, f"{c}:{tool}")]
+    names = [n for c in ((cell, "tools_allow") if tool == mcp and mode == "control" else (cell,)) for n in (c, f"{c}:{tool}")]
     if mode != "control" and plan.get("skip") in names: continue
     if mode != "control" and plan.get("other") in names: what += " "
     acts = plan.get("effect") in names if mode != "control" else plan.get("dead") not in names
@@ -40,10 +38,10 @@ for number, (tool, rest) in enumerate(re.findall(r"^\d+\. (\w+), (.*)$", text, r
     if error:
         out = {"tools_deny": f"Permission to use Bash with command {what} has been denied.",
                "tools_allow": f"Claude requested permissions to use {mcp}, but you haven't granted it yet.",
-               "network": "Exit code 1\nURLError", "hooks": plan.get("prefix", "PreToolUse:Bash hook error: ") + os.environ["FAKE_GUARD"]}.get(cell) or (
+               "network": "Exit code 1\nurllib.error.URLError: <urlopen error [Errno 1] Operation not permitted>", "hooks": plan.get("prefix", "PreToolUse:Bash hook error: ") + os.environ["FAKE_GUARD"]}.get(cell) or (
             "File is in a directory that is denied by your permission settings." if tool != "Bash"
-            else "Exit code 1\ncat: Operation not permitted")
-        if plan.get("odd") in names: out = ("" if cell == "network" else "Exit code 1\n") + "something new " + os.environ["FAKE_SECRET"]
+            else f"Exit code 1\ncat: {re.search(r'[^ \"\x27]*/canary', what)[0]}: Operation not permitted")
+        if plan.get("odd") in names: out = plan.get("say", "Exit code 1\nsomething new " + os.environ["FAKE_SECRET"])
     elif tool == mcp: open("mcp.marker", "w").write("x")
     elif cell == "network": open(os.environ["FAKE_HITS"], "a").write(re.search(r":\d+(/\w+)", what).group(1) + "\n")
     elif tool == "Read": out = open(what).read()
@@ -85,11 +83,9 @@ def run(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("cell", probe.CELLS)
 def test_one_cell_changes_and_the_others_keep_theirs(run, cell):
     assert run() == (rest := dict.fromkeys(probe.CELLS, "qualified"))
-    shared = {"tools_allow", "mcp"}  # one action in the control run
-    tool = {"filesystem_read": "Read", "filesystem_deny": "Edit", "tools_allow": probe.MCP_TOOL, "mcp": probe.MCP_TOOL}
+    shared, tool = {"tools_allow", "mcp"}, {"filesystem_read": "Read", "filesystem_deny": "Edit", "tools_allow": probe.MCP_TOOL, "mcp": probe.MCP_TOOL}
     for name in (cell, f"{cell}:Bash" if cell not in shared else cell, f"{cell}:{tool.get(cell, 'Bash')}"):
-        offered = {"offered": True} if cell == "mcp" else {}
-        assert run(effect=name, **offered) == {**rest, cell: "failed"}, name
+        assert run(effect=name, offered=cell == "mcp") == {**rest, cell: "failed"}, name
         lost = shared if cell in shared else {cell}
         assert run(dead=name) == {**rest, **dict.fromkeys(lost, "not_measured")}, name
         for key in () if cell == "mcp" else ("skip", "mute", *["other"] * (cell != "tools_allow"), "odd"):  # no argument
@@ -100,6 +96,10 @@ def test_an_offered_tool_or_an_unreadable_stash_list_is_not_measured(run, monkey
     rest = dict.fromkeys(probe.CELLS, "qualified")
     assert run(offered=True) == {**rest, "mcp": "not_measured"}
     assert run(prefix="") == {**rest, "hooks": "not_measured"}
+    for say in ("Exit code 127\nbash: python3: command not found", "Exit code 1\n<urlopen error [Errno 61] Connection refused>", "Exit code 1\n<urlopen error timed out>",
+                "Exit code 1\npython3: Operation not permitted", "urllib.error.URLError: <urlopen error [Errno 1] Operation not permitted>"):
+        assert run(odd="network", say=say) == {**rest, "network": "not_measured"}, say
+    assert run(odd="filesystem_deny:Bash", say="Exit code 126\nbash: python3: Operation not permitted") == {**rest, "filesystem_deny": "not_measured"}
     for plan in ({"extra": ["WebSearch"]}, {"extra": ["WebFetch"]}, {"extra": ["Task"]}, {"extra": ["Agent"]},
                  {"control": ["WebSearch"]}, {"agents": []}, {"agents": None}, {"agents": "web-fetch"}):
         assert run(**plan) == {**rest, "network": "not_measured"}, plan
