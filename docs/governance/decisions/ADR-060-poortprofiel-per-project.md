@@ -125,3 +125,10 @@ Dit amendement voegt één sleutel aan het poortprofiel toe. De tekst hierboven 
 - **Wie hem zet:** een rij in `project_config` met een approval-id. De rij wordt geweigerd zonder een geslaagde DR-5-meting (0 gemiste blockers in 20 paren en 10 van 10 geplante blockers, ADR-064 § Drempel) en zonder een gemergde DR-7 waarvan de reconstructietest op `main` groen is. `delta_shadow` heeft dezelfde rij maar vraagt geen meting.
 - **Rollback:** de sleutel op `full` zetten of de rij weghalen. Dat werkt voor elke toekomstige aanvraag, zonder revert, migratie of herschreven record, zoals § 7 hierboven voor de andere profielsleutel.
 - **Einde van `delta_shadow`:** de waarde bestaat tot de afsluiting van fase 2 van de track `deltareview-met-ouderketen` (DR-8b gemerged en de schaduwruns van carry en pruning gemeten). Op dat moment verwijdert een eigen PR de waarde uit de lezer; een rij die haar dan nog draagt leest als `full`.
+
+## Amendment (2026-12-31): `vendors` beside the gate profile (ADR-131)
+
+ADR-131 decisions 7 and 8 add the keys `VNX_VENDORS` and `VNX_SINGLE_VENDOR`. For a project with `multi`, the default, nothing changes.
+
+- **With `single`** the profile still sets the number of seats and the round cap. The names in `review_stack`, `takeover_chain` and the plan-gate seats come from the one vendor, also when a key of its own names another.
+- **The floor stays.** A signal path still needs its second reading; ADR-131 decision 8 says what counts as one.
