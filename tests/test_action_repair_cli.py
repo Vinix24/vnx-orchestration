@@ -103,7 +103,7 @@ def test_a_ledger_that_changes_after_the_question(home):
 
 @pytest.mark.parametrize("data, argv, want", [
     (WHOLE, [], no("nothing_to_repair")), (WHOLE, ["--clock"], no("nothing_to_repair")),
-    (WHOLE.replace(b"proposal/1", b"proposal/2"), [], no("ledger_newer", 78)),
+    (WHOLE.replace(b"proposal/1", b"proposal/3"), [], no("ledger_newer", 78)),
     (WHOLE.replace(b"2020-", b"9020-"), [], no("clock_went_back")),
     (WHOLE.replace(b"2020-", b"9020-"), ["--clock"], (0, {"unknown": [ID]})),
     (WHOLE, ["--restored"], (0, {"unknown": [ID]}))], ids=range(6))

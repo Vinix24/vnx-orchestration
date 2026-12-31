@@ -10,7 +10,7 @@ from test_action_ledger_write import SPAWN, line, put, refused, stopping, w
 import action_repair as r
 
 BASES, BOTH, X = ("damaged", "restored", "clock"), sorted([ID, NEXT]), b"x\n"
-NEWER = O + A.replace(b"proposal/1", b"proposal/2")
+NEWER = O + A.replace(b"proposal/1", b"proposal/3")
 
 
 @pytest.fixture

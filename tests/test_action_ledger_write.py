@@ -116,7 +116,7 @@ def test_another_name_of_the_file_is_a_value_error(ledger, name):
 
 
 def test_a_damaged_ledger_gives_its_picture_with_the_code(ledger):
-    newer = LINES[0].replace(b"action_proposal/1", b"action_proposal/2")
+    newer = LINES[0].replace(b"action_proposal/1", b"action_proposal/3")
     for data, project, code in ((b"".join(LINES)[:-1], P, "ledger_damaged"), (LINES[0] + LINES[2], P, "ledger_damaged"),
                                 (b"".join(LINES), "proj-b", "ledger_damaged"), (newer, P, "ledger_newer")):
         ledger.write_bytes(data)
