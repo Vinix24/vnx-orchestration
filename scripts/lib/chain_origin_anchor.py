@@ -625,8 +625,7 @@ def check_branch_protection(
             capture_output=True,
             text=True,
             timeout=timeout,
-            cwd=str(project_root),
-            runner=subprocess.run,
+            cwd=str(project_root), runner=subprocess.run,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return BranchProtectionStatus(
