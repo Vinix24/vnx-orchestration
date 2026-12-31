@@ -19,7 +19,7 @@
 
 **T0 and worker operations**
 - T0 runbooks (operational recipes for the `t0-orchestrator` role): `T0_RUNBOOKS.md`
-- T0 handoff contract (`handoff.md` file, `vnx handoff` CLI): `CONTEXT_ROTATION.md`
+- What `vnx handoff show` reads: `CONTEXT_ROTATION.md`
 - T0 context rotation enforced at 500K (guard hook, spawner, handoff contract): `T0_CONTEXT_ROTATION.md`
 - Worker permissions (scoped worker-mode default, `VNX_WORKER_SCOPED=0` opt-out): `WORKER_PERMISSIONS.md`
 - Worker stash posture by lane: [WORKER_LANE_STASH_POSTURE.md](WORKER_LANE_STASH_POSTURE.md).

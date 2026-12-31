@@ -59,7 +59,7 @@
 | CI Cost Measurement | `docs/operations/CI_COST_METING.md` | The measurement behind ADR-073: docs-only CI before and after, the merge-chain wait, and ready-for-merge to merge, each number with its command |
 | T0 Runbooks | `docs/operations/T0_RUNBOOKS.md` | Operational recipes for the `t0-orchestrator` role |
 | T0 Context Rotation | `docs/operations/T0_CONTEXT_ROTATION.md` | The 500K rotation contract: the guard hook, `vnx guard install/check`, the handoff, and the rotation spawner |
-| Handoff Contract | `docs/operations/CONTEXT_ROTATION.md` | The `handoff.md` a stopping T0 leaves behind and the `vnx handoff` CLI that reads it |
+| Handoff Reader | `docs/operations/CONTEXT_ROTATION.md` | What `vnx handoff show` reads, and the `context_rotation_continuation` event |
 | Project-Root Resolution | `docs/project-root-resolution.md` | How scripts resolve the project root without trusting leaked environment variables |
 | Full Operations List | `docs/operations/README.md` | Canonical-docs table there lists every `docs/operations/*.md` runbook (pools, supervisor, worker permissions, state aggregator, provider API keys, install/migration runbooks, and more) |
 | Gates | `docs/gates/wiring_gate.md` | Dead-code detection gate that catches unwired public definitions added in a PR |

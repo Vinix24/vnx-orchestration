@@ -7,8 +7,7 @@ checking `args.logdir`, so inspecting an explicit/archived handoff.md
 (possibly outside any VNX project) failed with an auto-resolution error even
 though no project_id is needed to read a handoff by explicit path. The fix
 defers `_resolve_project_id()` until it's actually needed: the DEFAULT
-logdir fallback, or `--mark-ready` (which needs project_id to write the
-.ready signal).
+logdir fallback.
 """
 
 from __future__ import annotations
@@ -49,7 +48,7 @@ No pending horizon items detected.
 
 
 def _args(**overrides: object) -> types.SimpleNamespace:
-    base = dict(logdir=None, terminal="T0", mark_ready=False, rotation_id=None, project_id=None, project_dir=".")
+    base = dict(logdir=None, terminal="T0", project_id=None, project_dir=".")
     base.update(overrides)
     return types.SimpleNamespace(**base)
 
@@ -95,7 +94,7 @@ class TestShowWithExplicitLogdirDefersProjectId:
 
 class TestShowStillResolvesProjectIdWhenNeeded:
     """The deferral must not turn into an outright removal — the default
-    (no --logdir) path and --mark-ready still need project_id."""
+    (no --logdir) path still needs project_id."""
 
     def test_no_logdir_still_resolves_project_id(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -113,26 +112,16 @@ class TestShowStillResolvesProjectIdWhenNeeded:
         assert result == 1  # no handoff.md at the fake logdir — but project_id WAS resolved
         assert len(calls) == 1
 
-    def test_mark_ready_with_explicit_logdir_still_resolves_project_id(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    def test_no_handoff_in_the_default_dir_names_the_two_real_places(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        handoff_dir = tmp_path / "archived_handoff"
-        handoff_dir.mkdir()
-        (handoff_dir / "handoff.md").write_text(_HANDOFF_MD, encoding="utf-8")
-
-        calls: list[object] = []
-
-        def _fake_resolve(a: object) -> str:
-            calls.append(a)
-            return "fallback-project"
-
-        monkeypatch.setattr(handoff_mod, "_resolve_project_id", _fake_resolve)
-        monkeypatch.setattr(handoff_mod, "_mark_ready", lambda a, pid: (calls.append(pid), 0)[1])
-
-        result = handoff_mod._show(_args(logdir=str(handoff_dir), mark_ready=True))
-        assert result == 0
-        assert len(calls) == 2  # once for _resolve_project_id, once recording the pid passed to _mark_ready
-        assert calls[1] == "fallback-project"
+        assert _run_cli("--project-id", "some-project", "--project-dir", str(tmp_path), "show") == 1
+        out, err = capsys.readouterr()
+        assert out == ""
+        assert err.startswith("No handoff found at ")
+        assert "rotation_handovers/T0/handoff.md\n" in err
+        assert "daily-log/handoff.md" in err
+        assert "--logdir" in err
 
 
 def _run_cli(*argv: str) -> int:

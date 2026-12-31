@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Repo-level reader for the T0 context-rotation handoff.md contract.
+"""Reader for a handoff.md, behind `vnx handoff show` (vnx_cli/commands/handoff.py).
 
-Parses the SAME shape scripts/lib/context_rotation.write_t0_handoff writes:
-frontmatter (context, project, date, branch) + `## Waar we middenin zitten` /
-`## State` / `## Next steps` sections. This is the "missing repo-level
-handoff reader" the rev-3 plan builds — `vnx handoff show` (vnx_cli/commands/
-handoff.py) is the CLI entry point a freshly-respawned T0 runs to resume.
+Parses frontmatter (context, project, date, branch) + the sections
+`## Waar we middenin zitten` / `## State` / `## Next steps`.
 
-Full contract: docs/operations/CONTEXT_ROTATION.md.
+The shape it reads: docs/operations/CONTEXT_ROTATION.md.
 """
 
 from __future__ import annotations

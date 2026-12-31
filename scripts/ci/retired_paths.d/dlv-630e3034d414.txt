@@ -1,0 +1,7 @@
+# TL-2 of track `t0-daemon-driven-lifecycle` (dispatch dlv-630e3034d414): the
+# handoff writer had no caller and the `.ready` file no reader. Rotation of a T0
+# runs through scripts/hooks/t0_context_guard.py and scripts/t0_rotate_spawn.sh.
+scripts/lib/context_rotation.py::write_t0_handoff
+scripts/lib/context_rotation.py::write_ready_signal
+scripts/lib/context_rotation.py::ready_signal_path
+scripts/lib/context_rotation.py::rotation_state_dir
