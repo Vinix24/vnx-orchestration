@@ -110,7 +110,7 @@ def test_models_reached_takes_the_newest_answer_per_model(tmp_path):
 @pytest.mark.parametrize("over", [{"age_h": 169}, {"age_h": -1}, {"result": "refused"}, {"result": None}, {"result": "ok"},
                                   {"ts": None}, {"ts": "2026-12-31T11:00:00"}, {"model": ""}, {"schema": "provider_probe/2"}])
 def test_a_probe_that_proves_nothing_is_never_an_empty_list(tmp_path, over):
-    probe(tmp_path, "opus", **over)
+    probe(tmp_path, **{"model": "opus", **over})
     assert refused(reached, tmp_path) == "models_unmeasured"
     (tmp_path / vp.PROBES_FILE).write_bytes(b'{"schema": "prov')  # a torn line
     assert refused(reached, tmp_path) == "models_unmeasured"
