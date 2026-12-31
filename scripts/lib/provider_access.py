@@ -35,8 +35,11 @@ _SIGNS = (("model_not_reached", r"model_not_found|issue with the selected model|
     ("credit_empty", r"credit balance|insufficient.{0,3}(balance|credit|quota)|hit your .{0,20}limit|usage_limit_exceeded"),
     ("login_missing", r"not logged in|please run /login|login expired|(invalid|incorrect) api key|401 unauthorized"))
 
-class AccessRefused(ValueError):
-    """The key cannot be used. The message is the code alone, never the value."""
+class ProviderRefused(ValueError):
+    """The key cannot be used: a code of ADR-131 and the name of the key, never its value."""
+    def __init__(self, code: str, field: Optional[str] = KEY):
+        super().__init__(code if field is None else f"{code}: {field}")
+        self.code, self.field = code, field
 
 class Access(NamedTuple):
     access: str
@@ -57,16 +60,16 @@ def _dict(value: Any) -> dict:  # empty names no access, word or model, so it ne
     return value if isinstance(value, dict) else {}
 
 def parse(raw: str) -> dict[str, Access]:
-    """The whole key or ``AccessRefused``; an empty value configures nothing."""
+    """The whole key or ``ProviderRefused``; an empty value configures nothing."""
     data = {} if not raw.strip() else None if secret_patterns.find(raw) else _json(raw)
     if not isinstance(data, dict) or not data.keys() <= set(VENDOR_BY_FAMILY.values()):
-        raise AccessRefused("access_unreadable")
+        raise ProviderRefused("access_unreadable")
     for row in map(_dict, data.values()):
         own = row.get("access") == "own_key"
         if not own and row not in ({"access": "subscription"}, {"access": "not_used"}) or row.keys() - {"access", "secret_name"}:
-            raise AccessRefused("access_unreadable")
+            raise ProviderRefused("access_unreadable")
         if own and not re.fullmatch(r"[A-Z][A-Z0-9_]*", str(row.get("secret_name"))):
-            raise AccessRefused("secret_name_invalid")
+            raise ProviderRefused("secret_name_invalid")
     return {vendor: Access(**row) for vendor, row in data.items()}
 
 def configured(project_id: str, state_dir: Path) -> Mapping[str, Access]:
@@ -78,11 +81,10 @@ def configured(project_id: str, state_dir: Path) -> Mapping[str, Access]:
     return parse(raw)
 
 def _command(vendor: str, model: str, project_id: str, folder: str, drop: frozenset) -> tuple[list[str], dict, str]:
-    """(argv, environment, stdin) from the builders of the lane itself; no key is in it yet."""
+    """(argv, environment, stdin) from the builders of the lane itself, without a key. Codex needs its last flag outside a git checkout."""
     env = _child_env(None, {"VNX_PROJECT_ID": project_id}, SUBSCRIPTION_SCRUB_KEYS | drop)  # holds the set of the codex lane
     if vendor == "anthropic":  # the scope of the review seat, with an empty list of tools in place of its first two flags
         return [*_headless_head(model, None, PROMPT), "--tools", "", *seat_scope_args()[4:]], env, ""
-    # Without this flag codex starts only in a git checkout, and a probe has an empty folder.
     return closed_review_argv([*codex_argv(model, folder, project_id), "--skip-git-repo-check"], Path(folder), env), env, PROMPT
 
 def _run(argv: list[str], env: dict, folder: str, stdin: str, limit: int) -> Optional[tuple[int, str, str]]:
@@ -99,15 +101,14 @@ def _run(argv: list[str], env: dict, folder: str, stdin: str, limit: int) -> Opt
     return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")
 
 def _answer(vendor: str, model: str, events: list[dict]) -> tuple[Any, bool]:
-    """(the final answer or None, whether the model that was asked for gave it)."""
-    end = events[-1] if events else {}
+    """(the final answer or None, whether the model that was asked for gave it). Codex names a model only when it took another one."""
+    end = next((e for e in reversed(events) if str(e.get("type")).startswith(("result", "turn."))), {})  # a CLI may write notes after it
     if vendor == "anthropic":
         made = {str(_dict(e.get("message")).get("model")) for e in events if e.get("type") == "assistant"}
         same = {comparable_model_name(m) for m in made} == {comparable_model_name(model) or None}
         return (end.get("result") if end.get("subtype") == "success" and end.get("is_error") is False else None), same
     items = [_dict(e.get("item")) for e in events if e.get("type") == "item.completed"]
     ended = end.get("type") == "turn.completed" and all(i.get("type") in ("agent_message", "reasoning", "error") for i in items)
-    # Codex names no model in this stream; it only says so when it took another one.
     same = not any("model rerouted" in str(i.get("message")).lower() for i in items)
     return next((i.get("text") for i in reversed(items) if ended and i.get("type") == "agent_message"), None), same
 
@@ -148,8 +149,8 @@ def probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: dat
     """One real, minimal call over the lane of the work, and its line in the ledger. Nothing starts without access."""
     try:
         rows = configured(project_id, state_dir)
-    except AccessRefused as exc:
-        return Probe("refused", str(exc))
+    except ProviderRefused as exc:
+        return Probe("refused", exc.code)
     if vendor not in _LANES or rows.get(vendor, Access("not_used")).access == "not_used":
         return Probe("refused", "not_used")
     found = _call(vendor, model, rows, project_id, state_dir)

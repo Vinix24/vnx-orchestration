@@ -9,8 +9,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
-import config_store_db as cs  # noqa: E402
+import config_store_db as cs
 
 KEY, NOW, SECRET = "VNX_PROVIDER_ACCESS", datetime(2030, 1, 8, tzinfo=timezone.utc), "invented" + "-value-7"
 A, O, OWN = "anthropic", "openai", '"own_key", "secret_name": "INVENTED_NAME"'
@@ -27,10 +26,10 @@ print(out); print(err, file=sys.stderr); sys.exit(code)
 """
 
 def said(vendor, text="PINEAPPLE", model="claude-sonnet-5-6", error=False, item="reasoning", note=""):
-    rows = [{"type": "assistant", "message": {"model": model}}, {"type": "result", "subtype": "success", "is_error": error, "result": text}]
+    rows = [{"type": "assistant", "message": {"model": model}}, {"type": "result", "subtype": "success", "is_error": error, "result": text}, {"type": "system"}]
     if vendor == "openai":
         rows = [{"type": "item.completed", "item": {"type": kind, "text": text, "message": note}} for kind in (item, "agent_message")]
-    return "\n".join(map(json.dumps, [*rows, {"type": "turn.completed"}][:2 if vendor == "anthropic" else 3]))
+    return "\n".join(map(json.dumps, [*rows, {"type": "turn.completed"}][:3]))  # claude writes a note after its result
 
 @pytest.fixture
 def ask(tmp_path, monkeypatch):
@@ -40,7 +39,7 @@ def ask(tmp_path, monkeypatch):
     for name, value in (("PATH", f"{tmp_path}:/usr/bin:/bin"), ("HOME", str(tmp_path)), ("INVENTED_NAME", SECRET), (KEY, '{"anthropic": {"access": "subscription"}}')):
         monkeypatch.setenv(name, value)
     def run(vendor, out=None, err="", code=0, access='"subscription"', raw=None, model=None, call="probe", now=NOW):
-        assert KEY in cs.config_registry.CONFIG_REGISTRY, "the key is not registered"
+        assert getattr(cs.config_registry.CONFIG_REGISTRY.get(KEY), "requires_approval", False), "no such key with approval"
         import provider_access
         with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn:
             cs.set_config(conn, "p1", KEY, "", actor="t", approval_id="A-1")
@@ -60,7 +59,7 @@ def test_the_call_is_the_one_of_the_lane_and_the_key_is_in_one_variable(ask, tmp
         lane=Path(argv[0]).name, model=MODEL[vendor], result="answered")
 
 @pytest.mark.parametrize("vendor,out,err,code,reason", [
-    (A, said(A, "PEAR"), "", 0, BAD), (A, "", "", 0, BAD), (A, "PINEAPPLE", "", 0, BAD), (O, '{"type": "turn.completed"}', "", 0, BAD),
+    (A, said(A, "no PINEAPPLE"), "", 0, BAD), (A, "", "", 0, BAD), (A, "PINEAPPLE", "", 0, BAD), (O, '{"type": "turn.completed"}', "", 0, BAD),
     (A, None, "", 1, BAD), (A, said(A, error=None), "", 0, BAD), (O, said(O, item="command_execution"), "", 0, BAD),
     (A, said(A, "Credit balance is too low", error=True), "", 1, "credit_empty"), (O, "", "401 Unauthorized", 1, "login_missing"),
     (A, said(A, model="claude-opus-5-5"), "", 0, "model_not_reached"), (A, said(A).split("\n")[1], "", 0, "model_not_reached"),
@@ -68,20 +67,19 @@ def test_the_call_is_the_one_of_the_lane_and_the_key_is_in_one_variable(ask, tmp
 def test_only_the_word_of_the_right_model_answers(ask, tmp_path, monkeypatch, vendor, out, err, code, reason):
     monkeypatch.setenv("VNX_PROVIDER_PROBE_TIMEOUT_SECONDS", "2" if code == "hang" else "60")
     assert ask(vendor, out, err, code).reason == reason
-    look = f"kill -0 $(cat {tmp_path}/child) 2>/dev/null"  # the child of the CLI ends too
-    assert code != "hang" or any(subprocess.call(look, shell=True) or time.sleep(0.05) for _ in range(100))
+    assert code != "hang" or any(subprocess.call(f"kill -0 $(cat {tmp_path}/child) 2>/dev/null", shell=True) or time.sleep(0.05) for _ in range(100))
 
-@pytest.mark.parametrize("raw,reason", [("", "not_used"), ('{"anthropic": {"access": "not_used"}}', "not_used"), ("{", "access_unreadable"),
-    ('{"x": {"access": "not_used"}}', "access_unreadable"), ('{"anthropic": {"access": "subscription", "x": 1}}', "access_unreadable"),
-    ('{"anthropic": {"access": "x"}, "anthropic": {"access": "subscription"}}', "access_unreadable"), (TOKEN, "access_unreadable"),
-    ('{"anthropic": {"access": "own_key", "secret_name": "a-b"}}', "secret_name_invalid"),
+@pytest.mark.parametrize("raw,reason", [("", "not_used"), ('{"anthropic": {"access": "not_used"}}', "not_used"),
+    *((raw, "access_unreadable") for raw in ("{", '{"x": {"access": "not_used"}}', '{"anthropic": {"access": "subscription", "x": 1}}',
+        '{"anthropic": {"access": "x"}, "anthropic": {"access": "subscription"}}', f'{{"anthropic": {{"access": {OWN}, "x": 1}}}}',
+        f'{{"anthropic": {{"access": {OWN[:-14]}{TOKEN}"}}}}')), ('{"anthropic": {"access": "own_key", "secret_name": "a-b"}}', "secret_name_invalid"),
     ('{"anthropic": {"access": "own_key", "secret_name": "NOT_SET"}}', "secret_absent")])
 def test_without_usable_access_nothing_starts_whatever_the_environment_says(ask, tmp_path, raw, reason):
     assert ask(A, raw=raw)[:2] == ("refused", reason) and not (tmp_path / "seen").exists()
     if reason == "access_unreadable":
         with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn, pytest.raises(ValueError) as caught:
             cs.set_config(conn, "p1", KEY, raw, actor="t", approval_id="A-1")
-        assert str(caught.value) == reason and caught.value.__context__ is None
+        assert (caught.value.code, caught.value.field) == (reason, KEY) and caught.value.__context__ is None
 
 def test_a_refused_route_a_spent_budget_a_missing_cli_and_a_failed_write_never_answer(ask, tmp_path, monkeypatch):
     assert ask(A, model="gpt-6-astra").reason == "model_not_reached" and not (tmp_path / "seen").exists()
@@ -101,7 +99,8 @@ def test_an_unknown_error_is_shown_masked_and_cut_and_never_stored(ask, tmp_path
 
 @pytest.mark.parametrize("hours,want", [(167, ("answered", None)), (169, ("unreadable", "probe_stale")), (-1, ("unreadable", "probe_stale"))])
 def test_a_reader_gets_a_probe_of_one_week_at_most(ask, tmp_path, hours, want):
-    assert ask(A, call="last_probe") is None and ask(A).result == "answered"
+    assert ask(A, call="last_probe") is None and ask(A).result == "answered" and ask(A, call="last_probe", access=OWN) is None
     assert ask(A, call="last_probe", now=NOW + timedelta(hours=hours))[:2] == want
-    (tmp_path / "provider_probes.ndjson").open("a").write("{torn\n")
-    assert ask(A, call="last_probe").reason == BAD
+    ledger = tmp_path / "provider_probes.ndjson"
+    for line, reason in ((ledger.read_text().replace('"p1"', '"p2"').replace("2030", "2029"), None), ("{torn\n", BAD)):
+        assert ledger.open("a").write(line) and ask(A, call="last_probe").reason == reason

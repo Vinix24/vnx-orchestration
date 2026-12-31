@@ -427,6 +427,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_ROADMAP_AUTOPILOT", "bool", "0", "dispatch",
         "Autonomous roadmap auto-next loading (starts work).", approval=True,
         subsystem="horizon-planning", status="ACTIVATE"),
+    "VNX_PROVIDER_ACCESS": _e(  # these three: ADR-131 decision 9, read by provider_access.py
+        "VNX_PROVIDER_ACCESS", "string", "", "dispatch", 'JSON per vendor: {"access": "subscription", "own_key" or "not_used"}, with '
+        'own_key also "secret_name", the name of an environment variable. Empty: nothing is configured.', approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_PROVIDER_PROBE_TIMEOUT_SECONDS": _e("VNX_PROVIDER_PROBE_TIMEOUT_SECONDS", "integer", "120", "dispatch",
+        "Time limit of one provider probe.", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_PROVIDER_PROBE_MAX_AGE_HOURS": _e("VNX_PROVIDER_PROBE_MAX_AGE_HOURS", "integer", "168", "dispatch",
+        "An older provider probe is probe_stale.", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_HEADLESS_ROUTING": _e(
         "VNX_HEADLESS_ROUTING", "string", "0", "dispatch",
         "Headless dispatch routing mode.",
@@ -588,13 +595,6 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "first_seat_or_every_seat_on_signal. Only sample and real_warning can be switched off; "
         "any other name switches nothing off and is logged. Unset switches nothing off.",
         approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
-    "VNX_PROVIDER_ACCESS": _e(  # these three: ADR-131 decision 9, read by provider_access.py
-        "VNX_PROVIDER_ACCESS", "string", "", "dispatch", 'JSON per vendor: {"access": "subscription", "own_key" or "not_used"}, with '
-        'own_key also "secret_name", the name of an environment variable. Empty: nothing is configured.', approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE"),
-    "VNX_PROVIDER_PROBE_TIMEOUT_SECONDS": _e("VNX_PROVIDER_PROBE_TIMEOUT_SECONDS", "integer", "120", "dispatch",
-        "Time limit of one provider probe.", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
-    "VNX_PROVIDER_PROBE_MAX_AGE_HOURS": _e("VNX_PROVIDER_PROBE_MAX_AGE_HOURS", "integer", "168", "dispatch",
-        "An older provider probe is probe_stale.", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_PR_CARRY_MERGE": _e(
         "VNX_PR_CARRY_MERGE", "string", "0", "gate",
         "1 lets the pr-carry chain merge a small PR of class low or medium through the merge door (ADR-127); else off.",
