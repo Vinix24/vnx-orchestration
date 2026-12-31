@@ -232,6 +232,23 @@ def test_a_refused_move_changes_neither_store(env, case, message):
     assert not list((env["home"] / ".vnx-data").glob(".staging-*/staged-before-relocation"))
 
 
+@pytest.mark.parametrize("staged_first", [True, False])
+def test_a_publication_that_fails_leaves_the_central_place_as_it_was(tmp_path, staged_first):
+    from vnx_cli.commands import migrate
+
+    staging, target = tmp_path / "staging", tmp_path / "central"
+    staging.mkdir()
+    if staged_first:
+        (target / "dispatches/pending/d-before").mkdir(parents=True)
+        (target / "dispatches/pending/d-before/dispatch-spec.json").write_text("before")
+    before = _snapshot(tmp_path)
+
+    with pytest.raises(FileNotFoundError):  # the store to publish is not there: the second rename fails
+        migrate._swap_in(staging / "store", target)
+
+    assert _snapshot(tmp_path) == before
+
+
 @pytest.mark.parametrize("flag", [None, "0", "1"])
 @pytest.mark.parametrize("directory", [None, "", "plain", "link"])
 def test_the_stage_dir_is_the_one_of_the_door(tmp_path, monkeypatch, flag, directory):

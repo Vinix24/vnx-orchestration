@@ -345,7 +345,12 @@ def _swap_in(staged_store: Path, target: Path) -> "Path | None":
             raise RuntimeError(f"{target} appeared during the relocation")
         aside = staged_store.parent / "staged-before-relocation"
         os.rename(target, aside)
-    os.rename(staged_store, target)
+    try:
+        os.rename(staged_store, target)
+    except OSError:
+        if aside is not None:
+            os.rename(aside, target)
+        raise
     return aside
 
 
