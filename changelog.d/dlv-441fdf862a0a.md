@@ -1,0 +1,1 @@
+- ADR-123 (proposed): a rejection asks for `--revise` or `--drop`, `vnx action proof` counts steered chains and days, and a passkey signature from the phone can approve one exact text; the build contract for PP-1 to PP-6 is in it.
