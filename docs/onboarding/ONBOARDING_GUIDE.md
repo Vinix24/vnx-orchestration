@@ -14,13 +14,15 @@ tmux orchestration, worktrees, gates, recovery, and cost reports run through
 
 ### Step 1: Install
 
+Install from a checkout; [docs/QUICKSTART.md](../QUICKSTART.md#step-1-install) says why.
+
 ```bash
-pip install vnx-orchestration
+git clone https://github.com/Vinix24/vnx-orchestration.git
+pip install -e ./vnx-orchestration
 vnx version
 ```
 
-For the repo-local operator surface (Part 2), clone the repository and run
-`pip install -e .` from the checkout instead.
+The checkout also holds the repo-local operator surface of Part 2.
 
 **Prerequisites.** VNX drives existing coding CLIs as subprocesses — it does not run models itself.
 The default dispatch lane needs an **installed + authenticated `claude` CLI** on your PATH (other
@@ -47,6 +49,7 @@ The single-entry door checks the role against the `agents/` registry, so use a
 role name from it (`research-analyst` here), not `examples/hello-world`.
 
 ```bash
+export VNX_PROJECT_ROOT="$PWD"   # in your project folder, or the worker gets a worktree of the VNX checkout
 vnx dispatch-agent --agent research-analyst \
   --instruction "Quick depth research: what does 'orchestration' mean in software systems? 3 bullet points."
 vnx status

@@ -1,0 +1,1 @@
+- README and onboarding guide: the install steps now use a checkout, the route that can start a dispatch today.
