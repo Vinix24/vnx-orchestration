@@ -31,7 +31,7 @@ bootstrap-terminals cancel check ci cleanup close closeout config context-manife
 deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor done dream drift end-attempt fabric-audit finish-worktree fireable gate
 gate-check gate-profile gate-reanchor grounding-shadow guard handoff help history horizon impact inbox init init-db
 insights install install-check install-git-hooks install-scheduler install-shell-helper install-validate
-intelligence-export intelligence-import issue learning link-pr list list-projects listen main-window mandate mark-ready
+intelligence-export intelligence-import issue learning link-pr list list-projects listen main-window mandate
 memory merge-preflight merge-result migrate missing-reasons morning-round msg new new-worktree objective observe oi-close override package-check park
 patch-agent-files pause plan-gate pool pr-carry pr-ready pre-push-check preflight promote providers ps publish queue queue-status
 quiesce-check reblock receipt reconcile reconcile-review reconcile-streak recover regen-settings regen-worker-permissions

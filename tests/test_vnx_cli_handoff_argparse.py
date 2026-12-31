@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Regression test for the `vnx handoff` argparse duplicate-dest bug.
 
-Background: `handoff_parser` (the `vnx handoff` level) and its `show`/
-`mark-ready` sub-subparsers both declare `--project-dir`/`--project-id`
+Background: `handoff_parser` (the `vnx handoff` level) and its `show`
+sub-subparser both declare `--project-dir`/`--project-id`
 with the same dest. argparse's SubParsersAction parses each subcommand into
 a FRESH namespace and then copies every attribute from it back onto the
 parent namespace — including untouched defaults — which silently clobbered
@@ -17,6 +17,8 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -54,15 +56,21 @@ class TestHandoffProjectIdNotClobbered:
         assert getattr(args, "project_id", None) is None
         assert getattr(args, "project_dir", None) == "."
 
-    def test_project_id_at_parent_position_is_honored_by_mark_ready(self) -> None:
-        args = _build_parser().parse_args(
-            ["handoff", "--project-id", "foo", "mark-ready", "--rotation-id", "rid"]
-        )
-        assert getattr(args, "project_id", None) == "foo"
-        assert args.rotation_id == "rid"
 
-    def test_project_id_at_sub_position_is_still_honored_by_mark_ready(self) -> None:
-        args = _build_parser().parse_args(
-            ["handoff", "mark-ready", "--rotation-id", "rid", "--project-id", "foo"]
-        )
-        assert getattr(args, "project_id", None) == "foo"
+class TestMarkReadyIsUnknown:
+    """The `.ready` file had no reader; the command and its flags are gone."""
+
+    @pytest.mark.parametrize("argv, message", [
+        (["mark-ready", "--rotation-id", "rid"], "invalid choice: 'mark-ready'"),
+        (["show", "--mark-ready"], "unrecognized arguments: --mark-ready"),
+        (["show", "--rotation-id", "rid"], "unrecognized arguments: --rotation-id rid"),
+    ])
+    def test_argparse_refuses_it_with_exit_2_and_usage(
+        self, capsys: pytest.CaptureFixture[str], argv: list[str], message: str,
+    ) -> None:
+        with pytest.raises(SystemExit) as exit_info:
+            _build_parser().parse_args(["handoff", *argv])
+        assert exit_info.value.code == 2
+        err = capsys.readouterr().err
+        assert err.startswith("usage: vnx")
+        assert message in err

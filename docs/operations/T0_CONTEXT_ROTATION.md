@@ -6,8 +6,8 @@
 > is started. A `/goal` that was running continues in the new session.
 >
 > **Scope: T0 only.** Workers (T1-T3, dispatch worktrees, headless `claude -p`) and non-VNX
-> sessions are never touched. The machine-written rotation handoff (`handoff.md` under the
-> rotation dir, `vnx handoff`) is a different contract: see `CONTEXT_ROTATION.md`.
+> sessions are never touched. `vnx handoff show` only prints a `handoff.md` a person points it
+> at and is no part of the rotation: see `CONTEXT_ROTATION.md`.
 
 ## The three pieces
 

@@ -1432,7 +1432,7 @@ def _register_deliverable_subparser(subparsers: argparse.Action) -> None:
 def _register_handoff_subparser(subparsers: argparse.Action) -> None:
     handoff_parser = subparsers.add_parser(
         "handoff",
-        help="read/ack the T0 context-rotation handoff (show/mark-ready)",
+        help="print the briefing of a handoff.md (show)",
     )
     handoff_parser.add_argument("--project-dir", default=".", metavar="DIR")
     handoff_parser.add_argument(
@@ -1451,13 +1451,6 @@ def _register_handoff_subparser(subparsers: argparse.Action) -> None:
         help="directory containing handoff.md (default: the project_id+terminal-scoped rotation dir)",
     )
     show_parser.add_argument("--terminal", default="T0", metavar="TERMINAL")
-    show_parser.add_argument(
-        "--mark-ready",
-        action="store_true",
-        dest="mark_ready",
-        help="also write the .ready signal after printing (requires --rotation-id)",
-    )
-    show_parser.add_argument("--rotation-id", default=None, metavar="ROTATION_ID")
     # SUPPRESS (not "." / None): the subparsers action parses each subcommand
     # into a FRESH namespace and then copies every attribute from it back
     # onto the parent namespace — including untouched defaults. Without
@@ -1469,13 +1462,6 @@ def _register_handoff_subparser(subparsers: argparse.Action) -> None:
     # already resolved.
     show_parser.add_argument("--project-dir", default=argparse.SUPPRESS, metavar="DIR")
     show_parser.add_argument("--project-id", default=argparse.SUPPRESS, metavar="PROJECT_ID")
-
-    mark_ready_parser = handoff_subs.add_parser("mark-ready", help="write the rotation_id-stamped .ready signal")
-    mark_ready_parser.add_argument("--rotation-id", required=True, metavar="ROTATION_ID")
-    mark_ready_parser.add_argument("--terminal", default="T0", metavar="TERMINAL")
-    # See the show_parser comment above — same duplicate-dest clobber risk.
-    mark_ready_parser.add_argument("--project-dir", default=argparse.SUPPRESS, metavar="DIR")
-    mark_ready_parser.add_argument("--project-id", default=argparse.SUPPRESS, metavar="PROJECT_ID")
 
 
 def _register_migrate_subparser(subparsers: argparse.Action) -> None:

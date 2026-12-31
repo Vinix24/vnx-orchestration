@@ -41,7 +41,6 @@ _DISCRIMINATORS = ("mkstemp", "getpid", "uuid", "tempfile", "NamedTemporary")
 # path relative to scripts/lib -> occurrences still carrying the form.
 # Converting one of these means decrementing its number in the same commit.
 _KNOWN_BACKLOG: dict[str, int] = {
-    "context_rotation.py": 2,
     "dispatch_broker.py": 1,
     "dispatch_cli.py": 1,
     "headless_dispatch_writer.py": 1,

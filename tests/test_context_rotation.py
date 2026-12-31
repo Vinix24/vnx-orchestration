@@ -1,27 +1,20 @@
 #!/usr/bin/env python3
-"""Tests for the T0 rotation handoff writer + rotation path contract.
+"""Tests for the directory `vnx handoff show` falls back to, and its reader.
 
 Covers:
-  1. write_t0_handoff(): frontmatter + all three sections present,
-     project_id-scoped, fail-soft when git/horizon reads fail, and reads
-     tracks from the same store the canonical resolver picks.
-  2. Terminal-name path-traversal validation on every terminal-scoped path
-     helper (`--terminal` is untrusted CLI input).
-  3. write_ready_signal(): rotation_id-stamped `.ready` under the rotation
-     state dir (the `vnx handoff mark-ready` backend).
-  4. handoff_reader: round-trips a written handoff.md.
-  5. OI-1042 regression: the removed dead control-plane API
-     (checkpoint/decide_rotation/RotationPolicy/respawn) stays removed —
-     rotation execution lives in hooks/vnx_rotate.sh, not this module.
+  1. rotation_handoff_dir(): project_id-scoped, under the root the canonical
+     resolver picks.
+  2. Terminal-name path-traversal validation (`--terminal` is untrusted CLI
+     input).
+  3. handoff_reader: reads a handoff.md.
+  4. Removed names stay removed: the control-plane API of OI-1042, and the
+     handoff writer and ready signal of TL-2.
 """
 
 from __future__ import annotations
 
-import json
-import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict
 
 import pytest
 
@@ -50,47 +43,13 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
-def _make_git_repo(path: Path, branch: str = "rotation-test-branch") -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    run = lambda *args: subprocess.run(  # noqa: E731
-        ["git", "-C", str(path), *args], check=True, capture_output=True, text=True,
-    )
-    run("init", "-q")
-    run("config", "user.email", "test@example.com")
-    run("config", "user.name", "Test")
-    run("checkout", "-q", "-b", branch)
-    (path / "README.md").write_text("hello\n", encoding="utf-8")
-    run("add", "README.md")
-    run("commit", "-q", "-m", "initial commit")
-    return None
-
-
 # ---------------------------------------------------------------------------
-# 1. write_t0_handoff()
+# 1. rotation_handoff_dir()
 # ---------------------------------------------------------------------------
 
-class TestWriteT0Handoff:
-    def test_contract_satisfied(self, isolated_home: Path, tmp_path: Path) -> None:
-        repo = tmp_path / "repo"
-        _make_git_repo(repo, branch="my-feature-branch")
-
-        logdir = tmp_path / "handoff_out"
-        handoff_path = cr.write_t0_handoff(logdir=logdir, project_root=repo, project_id=PROJECT_ID)
-
-        assert handoff_path == logdir / "handoff.md"
-        assert handoff_path.is_file()
-        text = handoff_path.read_text(encoding="utf-8")
-
-        assert text.startswith("---\n")
-        assert f"project: {PROJECT_ID}" in text
-        assert "branch: my-feature-branch" in text
-        assert "date:" in text
-        assert "## Waar we middenin zitten" in text
-        assert "## State" in text
-        assert "## Next steps" in text
-
+class TestRotationHandoffDir:
     def test_project_id_scoped_across_two_projects(
-        self, isolated_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        self, isolated_home: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         # The autouse _vnx_data_dir_isolation conftest fixture pins
         # VNX_DATA_DIR_EXPLICIT=1 for every test (a safety net against ever
@@ -101,68 +60,21 @@ class TestWriteT0Handoff:
         # out via the documented escape hatch.
         monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT", raising=False)
 
-        repo = tmp_path / "repo"
-        _make_git_repo(repo)
-
         dir_a = cr.rotation_handoff_dir("project-a", "T0")
         dir_b = cr.rotation_handoff_dir("project-b", "T0")
         assert dir_a != dir_b
 
-        path_a = cr.write_t0_handoff(logdir=dir_a, project_root=repo, project_id="project-a")
-        path_b = cr.write_t0_handoff(logdir=dir_b, project_root=repo, project_id="project-b")
-        assert path_a != path_b
-        assert "project: project-a" in path_a.read_text(encoding="utf-8")
-        assert "project: project-b" in path_b.read_text(encoding="utf-8")
-
-    def test_fail_soft_on_non_git_directory(self, isolated_home: Path, tmp_path: Path) -> None:
-        non_git = tmp_path / "not_a_repo"
-        non_git.mkdir()
-        logdir = tmp_path / "handoff_out"
-
-        handoff_path = cr.write_t0_handoff(logdir=logdir, project_root=non_git, project_id=PROJECT_ID)
-        assert handoff_path.is_file()
-        text = handoff_path.read_text(encoding="utf-8")
-        assert "branch: unknown" in text
-        assert "## Next steps" in text  # still fully written despite no git
-
-    def test_fail_soft_on_missing_tracks_db(self, isolated_home: Path, tmp_path: Path) -> None:
-        """No DB has been created for this project_id yet — the horizon
-        section must degrade gracefully, not raise."""
-        repo = tmp_path / "repo"
-        _make_git_repo(repo)
-        logdir = tmp_path / "handoff_out"
-
-        handoff_path = cr.write_t0_handoff(logdir=logdir, project_root=repo, project_id="brand-new-project")
-        assert handoff_path.is_file()
-        assert "Horizon NOW tracks: 0" in handoff_path.read_text(encoding="utf-8")
-
-    def test_horizon_snapshot_reads_from_the_same_resolved_root(
+    def test_lies_under_the_root_the_canonical_resolver_picks(
         self, isolated_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """The handoff's horizon section must read tracks from the SAME
-        store write_t0_handoff() resolves to — not a hardcoded central dir
-        the project never actually uses. OI-1055: since a fresh project
-        resolves to the central dir (~/.vnx-data/<id>), the handoff writes
-        there legitimately — the invariant is that the resolver and the
-        writer agree, not that central stays absent."""
+        """Not a hardcoded central dir the project never uses, and asking for
+        the path creates nothing."""
         monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT", raising=False)
+        resolved_root = vnx_paths._resolve_state_root("fresh-horizon-project", tmp_path)
 
-        repo = tmp_path / "repo"
-        _make_git_repo(repo)
-        project_id = "fresh-horizon-project"
-
-        resolved_root = vnx_paths._resolve_state_root(project_id, repo)
+        produced = cr.rotation_handoff_dir("fresh-horizon-project", "T0", tmp_path)
+        assert produced == resolved_root / "rotation_handovers" / "T0"
         assert not resolved_root.exists()
-
-        logdir = tmp_path / "handoff_out"
-        handoff_path = cr.write_t0_handoff(logdir=logdir, project_root=repo, project_id=project_id)
-
-        # write_t0_handoff must have looked for tracks under resolved_root
-        # (which it just created via mkdir-on-demand inside tracks setup).
-        # OI-1055: a fresh project resolves to ~/.vnx-data/<id>, so the
-        # handoff writes there — what matters is that the writer and resolver
-        # agree, not that the central path stays empty.
-        assert handoff_path.is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +83,7 @@ class TestWriteT0Handoff:
 
 class TestTerminalValidation:
     """Codex P2: `--terminal` is untrusted CLI input and becomes a path
-    component in every terminal-scoped path helper. A value like
+    component in rotation_handoff_dir(). A value like
     "../../../../.ssh/x" must never let a caller escape the central data
     dir."""
 
@@ -189,7 +101,6 @@ class TestTerminalValidation:
 
     PATH_HELPERS = [
         cr.rotation_handoff_dir,
-        cr.ready_signal_path,
     ]
 
     @pytest.mark.parametrize("bad_terminal", TRAVERSAL_INPUTS)
@@ -219,36 +130,19 @@ class TestTerminalValidation:
 
 
 # ---------------------------------------------------------------------------
-# 3. write_ready_signal() — the `vnx handoff mark-ready` backend
-# ---------------------------------------------------------------------------
-
-class TestWriteReadySignal:
-    def test_writes_rotation_id_stamped_signal(self, isolated_home: Path) -> None:
-        ready_path = cr.write_ready_signal(PROJECT_ID, "T0", "rot-abc123")
-        assert ready_path == cr.ready_signal_path(PROJECT_ID, "T0")
-        assert ready_path.is_file()
-
-        data = json.loads(ready_path.read_text(encoding="utf-8"))
-        assert data["rotation_id"] == "rot-abc123"
-        assert data["terminal"] == "T0"
-        assert data["marked_at"]
-
-    def test_rejects_malicious_terminal(self, isolated_home: Path) -> None:
-        with pytest.raises(ValueError):
-            cr.write_ready_signal(PROJECT_ID, "../../../../.ssh/x", "rot-abc123")
-
-
-# ---------------------------------------------------------------------------
-# 4. handoff_reader
+# 3. handoff_reader
 # ---------------------------------------------------------------------------
 
 class TestHandoffReader:
-    def test_round_trip(self, isolated_home: Path, tmp_path: Path) -> None:
-        repo = tmp_path / "repo"
-        _make_git_repo(repo, branch="round-trip-branch")
-        logdir = tmp_path / "handoff_out"
-
-        handoff_path = cr.write_t0_handoff(logdir=logdir, project_root=repo, project_id=PROJECT_ID)
+    def test_reads_every_field_and_section(self, tmp_path: Path) -> None:
+        handoff_path = tmp_path / "handoff.md"
+        handoff_path.write_text(
+            f"---\ncontext: t0-rotation\nproject: {PROJECT_ID}\n"
+            "date: 2026-07-12T00:00:00Z\nbranch: round-trip-branch\n---\n\n"
+            "## Waar we middenin zitten\n\nWorking tree clean.\n\n"
+            "## State\n\n- Branch: `round-trip-branch`\n\n## Next steps\n\n1. Go on.\n",
+            encoding="utf-8",
+        )
         briefing = hr.read_handoff(handoff_path)
 
         assert briefing is not None
@@ -257,7 +151,7 @@ class TestHandoffReader:
         assert briefing.context == "t0-rotation"
         assert "Working tree clean" in briefing.waar_we_middenin_zitten
         assert "round-trip-branch" in briefing.state
-        assert briefing.next_steps  # non-empty
+        assert briefing.next_steps == "1. Go on."
 
     def test_missing_file_returns_none(self, tmp_path: Path) -> None:
         assert hr.read_handoff(tmp_path / "nope.md") is None
@@ -274,7 +168,7 @@ class TestHandoffReader:
 
 
 # ---------------------------------------------------------------------------
-# 7. OI-1042 regression: the dead control-plane API stays removed
+# 4. The removed names stay removed
 # ---------------------------------------------------------------------------
 
 class TestDeadRotationApiRemoved:
@@ -299,14 +193,20 @@ class TestDeadRotationApiRemoved:
         "SpawnPartialFailure",
         "durable_state_path",
         "request_marker_path",
+        # TL-2: the writer had no caller, the ready signal no reader.
+        "write_t0_handoff",
+        "write_ready_signal",
+        "ready_signal_path",
+        "rotation_state_dir",
+        "_git_snapshot",
+        "_horizon_snapshot",
     ]
 
     @pytest.mark.parametrize("symbol", DEAD_API)
     def test_dead_symbol_absent(self, symbol: str) -> None:
         assert not hasattr(cr, symbol), (
-            f"context_rotation.{symbol} was removed in OI-1042 (zero production "
-            "callers; rotation runs via hooks/vnx_rotate.sh). Reintroducing it "
-            "requires a real production caller — see the OI-1042 PR."
+            f"context_rotation.{symbol} was removed (OI-1042, TL-2: no production "
+            "caller or reader). Reintroducing it requires a real production caller."
         )
 
     def test_dead_policy_config_absent(self) -> None:
