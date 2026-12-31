@@ -198,6 +198,6 @@ def test_memory_on_other_platforms(tmp_path, monkeypatch, platform, meminfo, rea
 
 
 def test_nothing_calls_the_module_yet():
-    """Part A of ADR-130 has no caller. Part B (the loop) changes this test."""
+    """Only the brief check (part C) imports it, for ``Refusal``. Part B (the loop) changes this test."""
     command = ["git", "grep", "-l", "machine_limits", "--", ".", ":!tests", ":!docs", ":!.vnx"]
-    assert subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.split() == [MODULE]
+    assert subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.split() == ["scripts/lib/brief_freshness.py", MODULE]

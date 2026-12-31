@@ -1,0 +1,1 @@
+- A staged dispatch records the commit of `origin/main` it was written on (`brief_base_sha`), and a new check says why such a brief is stale; no door or lane refuses on it yet (ADR-130, part C).
