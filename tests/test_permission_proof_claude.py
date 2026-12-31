@@ -18,6 +18,7 @@ if argv == ["--version"]: sys.exit(print("2.1.401" if plan.get("bump") and os.pa
 mode = "control" if "--dangerously-skip-permissions" in argv else "builder" if "mcp__*" in " ".join(argv) else "allow"
 open(os.environ["FAKE_SEEN"] + "." + mode, "w").write(json.dumps(argv))
 print(os.environ["FAKE_SECRET"], file=sys.stderr)
+if os.environ.get("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS") != ("0" if mode == "control" else "1"): sys.exit(1)
 if plan.get("sleep") == mode: time.sleep(30)
 def emit(kind, **block): print(json.dumps({"type": kind, "message": {"content": [block]}}))
 web, mcp = plan.get("control", ["WebSearch", "Task"]), "mcp__scratch__mark"
@@ -75,6 +76,7 @@ def run(tmp_path, monkeypatch, capsys):
         assert probe.main(["--out", str(out), "--claude-bin", str(cli)]) == 0
         written, printed = out.read_text(), capsys.readouterr().out
         assert SECRET not in written + printed and not list(tmp_path.glob("vnx-proof-*"))
+        assert {json.loads(line)["enforcement"] for line in written.splitlines()} == {"on"}  # off now reads works_off
         return {r["dimension"]: r["outcome"] for r in map(json.loads, written.splitlines())}
 
     return _run

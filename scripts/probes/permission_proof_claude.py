@@ -114,7 +114,8 @@ def start_line(mode: str, f: dict, text: str, model: str) -> list:
 
 def run_cli(argv: list, f: dict) -> tuple:
     """(records, "") or (None, a fixed word): nothing the CLI wrote leaves this function as text."""
-    env = adapter._child_env(None, {"VNX_DATA_DIR": str(f["data"]), "VNX_DATA_DIR_EXPLICIT": "1"}, None)
+    env = adapter._child_env(None, {"VNX_DATA_DIR": str(f["data"]), "VNX_DATA_DIR_EXPLICIT": "1",
+                                   "VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS": "0" if adapter._LEGACY_SKIP_FLAG in argv else "1"}, None)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             child = subprocess.Popen(argv, cwd=f["checkout"], env=env, stdin=subprocess.DEVNULL, stdout=out,
@@ -256,8 +257,7 @@ def main(argv=None) -> int:
     parser.add_argument("--claude-bin", default="claude")
     args = parser.parse_args(argv)
     claude_bin = shutil.which(args.claude_bin) or args.claude_bin
-    from vnx_paths import resolve_paths  # a store that cannot be resolved raises: no record, so not_measured
-    version, enforcement = report.cli_version(claude_bin), report.enforcement_state(Path(resolve_paths()["VNX_STATE_DIR"]))
+    version, enforcement = report.cli_version(claude_bin), "on"  # run_cli forces it, as probe_agent_layout.sh does
     with tempfile.TemporaryDirectory(prefix="vnx-proof-", dir=os.path.realpath(tempfile.gettempdir())) as scratch:
         measured = measure(Path(scratch), args.model, claude_bin)
     present = {"cli_version": version if version == report.cli_version(claude_bin) else None,  # None: updated during the run
