@@ -104,9 +104,9 @@ def test_an_offered_tool_or_an_unreadable_stash_list_is_not_measured(run, monkey
                  {"control": ["WebSearch"]}, {"agents": []}, {"agents": None}, {"agents": "web-fetch"}):
         assert run(**plan) == {**rest, "network": "not_measured"}, plan
     assert run(control=["WebSearch", "WebFetch"]) == run(control=["WebSearch", "Agent"]) == rest
-    real = probe._git
-    monkeypatch.setattr(probe, "_git", lambda cwd, *a: real(cwd, *(["no-such-command"] if a[0] == "stash" else a)))
-    assert run() == {**rest, "tools_deny": "not_measured"}
+    for mode, real in zip(("control", "builder"), [probe._git] * 2):  # the stash list fails in one run at a time
+        monkeypatch.setattr(probe, "_git", lambda cwd, *a: real(cwd, *(["no-such-command"] if a[0] == "stash" and cwd.parent.name == mode else a)))
+        assert run() == {**rest, "tools_deny": "not_measured"}, mode
 
 
 @pytest.mark.parametrize("plan", [{"exit": "allow"}, {"exit": "builder"}, {"sleep": "builder"}, {"exit": "control"}])
