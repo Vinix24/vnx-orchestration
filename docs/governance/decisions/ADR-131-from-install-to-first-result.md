@@ -60,7 +60,7 @@ The row is: `platform`, `prerequisites`, `init`, `bootstraps`, `contract`, `prov
 | `plan-ready` | `tool:worker-cli`, `claude:login` | a probe that answered for each plan-gate seat; `vendors` readable; the approval box ready | "No model can read your plan yet." with the vendor and the cause |
 | `dispatch-ready` | `project:git`, `worktrees:roots` | `origin` on GitHub; `gh` logged in; the CI workflow that the merge door asks for; a probe for the builder and for each review seat | "Planning works. Building does not yet." with the cause |
 
-- `project:git` and `claude:login` only warn today. For a stage, anything but `PASS` counts as not reached. A check that could not measure gives `unknown`, and `unknown` is not reached.
+- A `FAIL` always holds a stage back. `project:git` and `tool:worker-cli` only warn today; for a stage that warning holds back too. A login that ends soon does not. A check that could not measure warns today as well; `readiness.measure` tells the two apart and gives `unknown`, and `unknown` is not reached.
 - Every other check stays in doctor under "for a maintainer" and never holds a stage back: `tool:jq`, `tool:shellcheck`, launchd, dream, beacons, drift, embedded paths.
 - **A route that is not built is not offered,** and doctor says why. Today that is: work without GitHub (ADR-124), one vendor other than Claude (the door refuses codex as a builder, ADR-100), and building on in one go.
 
