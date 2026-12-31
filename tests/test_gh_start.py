@@ -47,7 +47,7 @@ def test_apply_branch_protection_refuses(local, tmp_path, capsys, monkeypatch):
     assert "local_mode" in capsys.readouterr().err and local == []
 
 
-def test_library_callers_refuse(local, tmp_path):
+def test_library_callers_refuse(local, tmp_path, monkeypatch):
     import chain_origin_anchor as anchor
     import forge_check_run
     import review_scope
@@ -55,6 +55,7 @@ def test_library_callers_refuse(local, tmp_path):
 
     status = anchor.check_branch_protection(tmp_path, owner_repo="o/r")
     assert status.confirmed is False and "local_mode" in status.reason
+    monkeypatch.setattr(anchor, "_owner_repo_from_remote", lambda *a: None)  # a local origin names no repo
     assert anchor.check_branch_protection(tmp_path).reason == "local_mode"
     with pytest.raises(OSError, match="local_mode"):
         anchor._pr_url_for(tmp_path, 1)
