@@ -1,0 +1,1 @@
+- `vnx doctor` and `vnx init` name a project whose store is split over `<project>/.vnx-data` and the central store (`store:split`), and `vnx migrate --relocate-legacy` now ends it (OI-3843).
