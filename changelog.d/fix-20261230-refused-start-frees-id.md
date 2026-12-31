@@ -1,0 +1,1 @@
+- A dispatch whose start was refused before its start line can be fired again under the same id, without `--refire` (OI-3829).

@@ -335,7 +335,7 @@ class TestSwallowedBookkeepingFailureStillRecordsAFact:
             raise sqlite3.OperationalError("simulated: database is locked")
 
         monkeypatch.setattr(sqlite3, "connect", _raising_connect)
-        spec = types.SimpleNamespace(dispatch_id="20260903-behavioral-persist-row")
+        spec = types.SimpleNamespace(dispatch_id="20260903-behavioral-persist-row", project_id="vnx-dev")
 
         # (a) the door keeps going — no exception escapes _persist_dispatch_row.
         dispatch_cli._persist_dispatch_row(spec, state_dir=state_dir)
