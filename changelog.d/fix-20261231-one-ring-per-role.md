@@ -1,0 +1,1 @@
+- `vnx msg sweep` rings a role once per round however many messages are due, `rung` counts rings, and a sender is no longer rung for settling its own `unknown` request.

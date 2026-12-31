@@ -341,6 +341,8 @@ class _Folder:
             if line["cause"] == "ack":
                 self.confirmed.add((mid, message.state_about))
             self._arrive(message, line["to"], line["event_id"], line["ts"])
+            if line["cause"] == "decision":  # only the sender makes it: nothing is left to tell that role
+                self.messages[mid] = replace(self.messages[mid], outcomes_unseen=())
             self.history.setdefault(mid, []).append(line)
         elif event == "outcome_seen":
             if message is None or message.from_role not in (None, line["by_role"]):
@@ -982,6 +984,8 @@ def notify(directory: Path, message_ids: Sequence[str], *, now: datetime) -> Non
             message = fold.messages.get(mid)
             if message is None or message.kind not in RINGING or message.state not in OUTCOMES | {"new"}:
                 continue
+            if message.state != "new" and message.state_about not in message.outcomes_unseen:
+                continue  # the sender made this outcome or confirmed it
             target = message.to_role if message.state == "new" else message.from_role
             if target not in fold.listeners:
                 continue
