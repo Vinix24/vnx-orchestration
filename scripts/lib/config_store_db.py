@@ -151,6 +151,9 @@ def _coerce(type_: str, value: Any, key: str = "", allowed_values: Optional[tupl
         raise ValueError(f"{key}: value {coerced!r} is not one of {list(allowed_values)}")
     if key == project_harnesses.KEY:
         project_harnesses.parse(coerced)
+    if key == "VNX_PROVIDER_ACCESS":
+        import provider_access  # deferred: it imports this module
+        provider_access.parse(coerced)  # refused before the row and its audit line hold a secret
     return coerced
 
 
