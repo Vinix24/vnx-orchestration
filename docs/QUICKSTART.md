@@ -72,10 +72,10 @@ also fails initialization; correct the reported error before retrying.
 A dispatch needs two things `vnx init` does not create. A fresh project trips
 over both.
 
-**A git repository.** `vnx init` scaffolds config, databases and `agents/`, but
-it does not run `git init`. Dispatching before you do fails at the
-worktree-creation step. The error is unhelpful: a permission error against the
-read-only central install path, not a message that says "run git init".
+**A git repository.** `vnx init` does not run `git init`; outside a repository it
+lists the commands as step 0 of `Next steps`. `vnx dispatch-agent` refuses a folder
+without a repository, a commit or a resolvable base and names the commands, and
+`vnx doctor` reports it as `project:git`.
 
 **A GitHub-hosted `origin` remote, with `gh` authenticated.** Worktree isolation
 is unconditional on the default lane, and that path calls `gh pr create` before

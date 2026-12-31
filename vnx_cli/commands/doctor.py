@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 from xml.parsers.expat import ExpatError
 
-from vnx_cli import _engine
+from vnx_cli import _engine, git_readiness
 from vnx_cli._reexec import PIN_FILE_NAME, _find_pin_dir, _normalize_version, _resolve_pinned_dir
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,15 @@ def _check_tools() -> list[Check]:
         ),
     ))
     return results
+
+
+def _check_project_git(project_dir: Path) -> Check:
+    """F9: can a dispatch with the default base (origin/main) start in this folder?"""
+    state = git_readiness.check_git(project_dir, "origin/main")
+    if state.reason == git_readiness.OK:
+        return Check("project:git", PASS, state.headline)
+    refused = (git_readiness.NO_WORK_TREE, git_readiness.NO_COMMIT, git_readiness.NO_ORIGIN)
+    return Check("project:git", FAIL if state.reason in refused else WARN, state.one_line)
 
 
 CLAUDE_CLI_PROBE = "scripts/probe_claude_cli.sh"
@@ -1821,7 +1830,7 @@ def vnx_doctor(args) -> int:
     data_root = _engine.resolve_data_root(project_dir)
 
     checks: list[Check] = []
-    checks.extend(_check_tools())
+    checks.extend([*_check_tools(), _check_project_git(project_dir)])
     checks.append(_check_claude_cli())
     checks.extend(_check_directories(project_dir, data_root))
     checks.append(_check_install_mode(project_dir))

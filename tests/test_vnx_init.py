@@ -1012,3 +1012,25 @@ class TestNewProjectIdentity:
         with pytest.raises(OSError, match="no space left"):
             vnx_init.claim_new_project_identity()
         assert not (tmp_path / "data-home" / "p-full").exists()
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_init_next_steps_lead_with_git_only_without_a_work_tree(daily_metrics_init, capsys, repository):
+    init_cmd, args, _store, _home, _calls = daily_metrics_init
+    if repository:
+        subprocess.run(["git", "init", "-q", args.project_dir], check=True)
+    assert init_cmd.vnx_init(args) == 0
+    steps = capsys.readouterr().out.split("Next steps:\n")[1]
+    old = (
+        "  1. Edit .claude/terminals/T0/CLAUDE.md for project-specific T0 instructions\n"
+        "  2. Run `vnx doctor` to validate your setup\n"
+        "  3. `vnx track new <id> --project-id new-project --title '...' --goal '...'`\n"
+        "  4. Provision a signing key — see docs/governance/KEY_PROVISIONING.md\n"
+    )
+    if repository:
+        assert steps == old
+    else:
+        first, rest = steps.split("\n", 1)
+        assert first.startswith("  0. ") and "git init -b main && " in first
+        assert "git remote add origin <url of your GitHub repository>" in first
+        assert rest == old

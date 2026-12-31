@@ -193,6 +193,7 @@ class TestFailedMeasurement:
         assert "rev-list" in detail and "git vanished" in detail
 
 
+@pytest.mark.usefixtures("git_ready")
 class TestDoctorCheck:
     @pytest.fixture
     def env(self, tmp_path, monkeypatch):

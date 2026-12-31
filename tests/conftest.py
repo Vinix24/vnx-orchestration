@@ -1394,3 +1394,12 @@ def _lane_inputs_off(request):
             private.setitem(sys.modules, "lane_inputs", module)
         private.setattr(module, "bring_inputs", lambda **_: None, raising=False)
         yield
+
+
+@pytest.fixture
+def git_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For tests whose folders and refs are made up: the git readiness check (F9) answers OK."""
+    from vnx_cli import git_readiness
+
+    monkeypatch.setattr(git_readiness, "check_git", lambda folder, *_a, **_k:
+                        git_readiness.GitReadiness(git_readiness.OK, str(folder)))

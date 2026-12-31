@@ -15,6 +15,8 @@ from review_stack_support import isolate_config_registry
 from test_optional_features import GATES, _yaml
 from vnx_cli.commands import doctor
 
+pytestmark = pytest.mark.usefixtures("git_ready")
+
 REAL_DOOR_FEATURES = pr_merge._door_features
 
 
