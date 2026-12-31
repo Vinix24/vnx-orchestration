@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The boundary of a codex review, measured with ``codex sandbox``: no model, no cost (ADR-117 decision 6)."""
 from __future__ import annotations
-
 import argparse
 import fcntl
 import json
@@ -17,7 +16,6 @@ from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(_SCRIPTS), str(_SCRIPTS / "lib")]
-
 import codex_review_argv as cra
 import content_class
 import permission_posture_report as ppr
