@@ -132,7 +132,7 @@ Carrying a pull request: #3782, #3792, #3819, #3824, #3828, #3832, #3852.
 
 The merge door and the merge result: #3731, #3738, #3754, #3773, #3778, #3784, #3789, #3809, #3820, #3826, #3854.
 
-Reviews: #3705, #3712, #3745, #3765, #3777, #3779, #3780, #3788, #3800, #3833, #3837, #3838, #3841, #3845, #3880, #3890.
+Reviews: #3705, #3712, #3745, #3765, #3777, #3779, #3780, #3788, #3800, #3833, #3837, #3838, #3841, #3845, #3880.
 
 A second agent that reproduces a finding: #3762, #3794, #3801, #3821.
 
@@ -493,8 +493,6 @@ The entries below were written per pull request, each at its own moment. Where o
 - `vnx init` gives a new project its `.vnx-project-id` before it resolves a path, so init, stage and dispatch use one id and one store (OI-3828, OI-3830).
 
 - The codex review prompt names the project's `review_read_deny` files and asks the seat not to read them from git (a request, not a lock); a list that cannot be read stops the seat with `read_deny_unavailable`.
-
-- The read deny for project files now holds in the main checkout and every linked worktree of the repository; a review does not start when the worktrees cannot be listed (OI-3841).
 
 ## [1.15.0] - 2026-12-27
 
