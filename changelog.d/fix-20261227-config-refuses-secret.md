@@ -1,1 +1,0 @@
-- `vnx config set` and `unset` refuse a value, reason or approval id that looks like a secret, before anything is written, and their error lines mask it (OI-3606).

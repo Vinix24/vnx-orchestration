@@ -104,6 +104,15 @@ def test_each_defect_is_refused_under_its_own_name(state_dir, lifecycle_on, defe
     _refused(verdict, defect.__name__.removeprefix("_defect_"))
     assert verdict["counts"][verdict["reason_code"]] == 1
 
+def test_an_incomplete_identity_count_above_zero_does_not_change_the_verdict(state_dir, lifecycle_on):
+    _ended(state_dir)  # real writers with no identity passed: every block is incomplete
+
+    verdict = _verdict(state_dir)
+
+    assert verdict["counts"]["incomplete_identity"] > 0
+    assert (verdict["status"], verdict["reason_code"]) == ("ok", "ok"), verdict
+
+
 @pytest.mark.parametrize("sweep", [601, 86400, None])  # None: no heartbeat written at all
 def test_a_stalled_or_absent_sweep_is_refused(state_dir, lifecycle_on, sweep):
     _ended(state_dir)

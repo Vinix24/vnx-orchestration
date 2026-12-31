@@ -39,13 +39,18 @@ import coordination_db  # noqa: E402
 import dispatch_exit  # noqa: E402
 import dispatch_lifecycle as lifecycle  # noqa: E402
 import dispatch_start  # noqa: E402
+import gate_identity  # noqa: E402
+import governance_receipts  # noqa: E402
 import ledger_health as lh  # noqa: E402
 import lifecycle_count  # noqa: E402
+import pr_merge  # noqa: E402
 import project_id_migration  # noqa: E402
+import report_lifecycle_mode  # noqa: E402
 from append_receipt_internals import lifecycle as append_lifecycle  # noqa: E402
 from append_receipt_internals import payload as payload_module  # noqa: E402
 from atomic_io import atomic_write_json  # noqa: E402
 from coordination_db import get_connection  # noqa: E402
+from ledger_schema_version import CURRENT_SCHEMA_VERSION  # noqa: E402
 from migrations.auto_apply import (  # noqa: E402
     _DEFAULT_MIGRATIONS_DIR,
     _RUNNERS_DIR,
@@ -247,10 +252,11 @@ def test_five_defects_give_five_findings(state_dir, git_repo, writer_sha, lifecy
     assert count["status"] == "measured", count
     assert count["cohort"] == "all_v3"
     assert count["counts"] == {"start_without_end": 1, "end_without_start": 1, "double_end": 1,
-                               "projection_conflict": 1, "provenance_unknown": 1, "total": 5}
+                               "projection_conflict": 1, "provenance_unknown": 1, "total": 5,
+                               "incomplete_identity": count["counts"]["incomplete_identity"]}
     # rule 3's shape: a list of keys per defect; the list's length is the count
     assert {name: [(k[1], k[2]) for k in count["findings"][name]]
-            for name in lifecycle_count.DEFECTS} == {
+            for name in lifecycle_count.DEFECTS if name != "incomplete_identity"} == {
         "start_without_end": [("d-k9-swe", 1)],
         "end_without_start": [("d-k9-ews", 1)],
         "double_end": [("d-k9-dual", 1)],
@@ -428,7 +434,8 @@ def test_the_briefing_line_carries_the_five_numbers_and_the_sweep_age(
 
     assert index["lifecycle"]["line"].startswith(
         "lifecycle [cohort all_v3]: 1 start-without-end, 1 end-without-start, 1 double, 1 conflict, "
-        "1 provenance-unknown; sweep 600s; count ")
+        f"1 provenance-unknown, {count['counts']['incomplete_identity']} incomplete-identity; "
+        "sweep 600s; count ")
     assert count["sweep_heartbeat_age_seconds"] == 600
     assert count["sweep_heartbeat_reason"] is None
 
@@ -467,7 +474,8 @@ def test_the_sessionstart_hook_prints_the_lifecycle_line(tmp_path, state_dir, da
     assert run.returncode == 0, run.stderr
     context = json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"]
     assert ("lifecycle [cohort all_v3]: 1 start-without-end, 1 end-without-start, 1 double, 1 conflict, "
-            "1 provenance-unknown; sweep 600s; count ") in context, context
+            f"1 provenance-unknown, {count['counts']['incomplete_identity']} incomplete-identity; "
+            "sweep 600s; count ") in context, context
 
 
 # ---------------------------------------------------------------------------
@@ -713,7 +721,7 @@ def test_the_age_does_not_change_the_cohort_or_the_five_numbers():
         _measured(cohort="all_v3", counted_at="2026-11-07T11:00:00Z"), now=NOW)
 
     assert line == ("lifecycle [cohort all_v3]: 0 start-without-end, 0 end-without-start, 0 double, "
-                    "0 conflict, 0 provenance-unknown; sweep 412s; count 1h old")
+                    "0 conflict, 0 provenance-unknown, 0 incomplete-identity; sweep 412s; count 1h old")
 
 
 def test_a_long_unmeasured_reason_is_capped_with_the_number_of_hidden_problems():
@@ -763,3 +771,211 @@ def test_a_beacon_with_malformed_counts_is_unmeasured_not_an_exception(data_dir,
 
     assert line.startswith("lifecycle: unmeasured (malformed beacon "), line
     assert line.endswith("); sweep unknown")
+
+
+# ---------------------------------------------------------------------------
+# 7. V-14 (ADR-119 decision 7): the lines with an incomplete identity block
+# ---------------------------------------------------------------------------
+
+SPEC_TRACK = {"track_id": "no-track:none-given", "parent_dispatch": "none"}
+DID, SESSION = "dlv-v14", "0f6c1e2a-1111-2222-3333-444455556666"
+AFTER, BEFORE = "2026-12-30T00:00:00+00:00", "2026-12-29T23:00:00+00:00"  # either side of the merge
+LINE_TYPES = ("start", "end", "report", "request", "result", "merge")
+
+
+@pytest.fixture()
+def identity_env(state_dir, git_repo, writer_sha, lifecycle_on, monkeypatch):
+    """The cutoff is the fixture repo's second commit, so ``writer_sha`` alone decides old or new."""
+    monkeypatch.setattr(lifecycle_count, "IDENTITY_CUTOFF_COMMIT", git_repo["new"])
+    monkeypatch.setattr(append_lifecycle, "_writer_sha_or_unknown", lambda: git_repo["new"])
+    monkeypatch.setattr(append_lifecycle, "_gate_probe_failed", False)
+    monkeypatch.setattr(dispatch_start, "current_account_slot", lambda: "vnx")
+    for name, value in {"VNX_PROJECT_ID": PROJECT, "VNX_STATE_DIR": str(state_dir),
+                        "VNX_DATA_DIR": str(state_dir.parent), "VNX_DATA_DIR_EXPLICIT": "1",
+                        "CLAUDE_CODE_SESSION_ID": SESSION}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(payload_module, "resolve_central_data_dir", lambda _p: state_dir.parent)
+    return state_dir
+
+
+def _written(state_dir: Path) -> dict:
+    """One complete line of each type, each built by its real writer."""
+    ledger = str(_ledger(state_dir))
+    spec = state_dir.parent / "dispatches" / "completed" / DID / "dispatch-spec.json"
+    spec.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(spec, {"dispatch_id": DID, "deadline_seconds": DEADLINE})
+    with patch.object(dispatch_start, "process_started_at", lambda pid: DOOR_START):
+        handover = dispatch_start.begin(
+            project_id=PROJECT, dispatch_id=DID, role=ROLE, base_sha="a" * 40, spec_file=spec,
+            target_slot="T1", state_dir=state_dir,
+            identity={"provider": "claude", "model": "opus"})
+    end = dispatch_exit.build_end_line(handover, role=ROLE, end_state="completed",
+                                       head_sha="c" * 40, pushed=True)
+    lifecycle.finalize(state_dir=state_dir, project_id=PROJECT, dispatch_id=DID, attempt=1,
+                       end_state="completed", end_line=end)
+    reported = {"timestamp": START, "event_type": "task_complete", "receipt_kind": "dispatch",
+                "project_id": PROJECT, "dispatch_id": DID, "status": "success", "role": ROLE,
+                "provider": "claude", "model": "opus"}
+    report = report_lifecycle_mode.report_line({**reported, "attempt": 1}, state_dir=state_dir)
+    payload_module.append_receipt_payload(report, receipts_file=ledger)
+    for event in ("review_gate_request", "review_gate_result"):
+        governance_receipts.emit_governance_receipt(
+            event, receipt_kind="review_gate", receipts_file=ledger, commit_sha="c" * 40, pr_number=7,
+            gate="codex_gate", **gate_identity.gate_block(
+                {"provider": "claude", "model": "opus"}, dispatch_id=DID, reviewed_dispatch=DID))
+    pr_merge._emit_receipt(pr_number=7, dispatch_id=DID, merge_method="squash", pr_title="t",
+                           branch="b", receipts_file=ledger, merge_tree={"merge_sha": "c" * 40})
+    lines = [json.loads(raw) for raw in _ledger(state_dir).read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == len(LINE_TYPES), lines
+    return dict(zip(LINE_TYPES, lines))
+
+
+def _rewrite(state_dir: Path, lines: list, name: str = "t0_receipts.ndjson") -> None:
+    (state_dir / name).write_text("".join(json.dumps(line) + "\n" for line in lines),
+                                  encoding="utf-8")
+
+
+def _findings(state_dir, git_repo) -> list:
+    count = _count(state_dir, git_repo)
+    assert count["status"] == "measured", count
+    assert count["counts"]["incomplete_identity"] == len(count["findings"]["incomplete_identity"])
+    assert count["counts"]["total"] == sum(count["counts"][n] for n in lifecycle_count.DEFECTS[:5])
+    return count["findings"]["incomplete_identity"]
+
+
+def test_a_complete_line_of_each_type_is_no_finding(identity_env, git_repo):
+    _written(identity_env)
+
+    assert _findings(identity_env, git_repo) == []
+
+
+DROP = object()
+CASES = [  # (line type, change, field names in the finding)
+    *[(kind, {name: DROP}, [name]) for kind in LINE_TYPES
+      for name in ("track_id", "parent_dispatch", "role", "writer_sha")],
+    # a start or end line without its key makes the whole count unmeasured, so it is not a case here
+    *[(kind, {"project_id": DROP}, ["project_id"]) for kind in LINE_TYPES[2:]],
+    *[(kind, {name: "unknown"}, [name]) for kind in LINE_TYPES[:5]
+      for name in ("provider", "model", "model_raw")],
+    *[(kind, {"role": bad}, ["role"]) for kind in LINE_TYPES for bad in (None, " ", 5, "unknown")],
+    *[(kind, {"model_unresolved": True}, ["model_unresolved"]) for kind in LINE_TYPES[:5]],
+    *[(kind, {"track_id": f"no-track:{why}"}, ["track_id"]) for kind in LINE_TYPES
+      for why in ("not-recorded", "no-dispatch", "lookup-failed")],
+    ("report", {"dispatch_id": DROP}, ["dispatch_id"]),
+    *[(kind, {"commit_sha": DROP}, ["commit_sha"]) for kind in ("request", "result")],
+    ("merge", {"merge_sha": DROP}, ["merge_sha"]),
+    ("start", {"base_sha": ""}, ["base_sha"]),
+    ("start", {"requested_by": "unknown"}, ["requested_by"]),
+    ("start", {"requested_by_account": "unknown"}, ["requested_by_account"]),
+    ("start", {"requested_target": DROP}, ["requested_target"]),
+    ("end", {"model_source": DROP}, ["model_source"]),
+    ("end", {"pushed": "unknown"}, ["pushed"]),
+    ("end", {"head_sha": DROP}, ["head_sha"]),
+    ("end", {"head_sha": DROP, "no_push": "no_push:no_worktree"}, []),
+    # the cutoff: by commit (the fixture repo's first commit predates it) and by ingest time
+    ("merge", {"role": DROP, "writer_sha": "OLD"}, []),
+    ("merge", {"writer_sha": DROP, "ingested_at": BEFORE}, []),
+    ("merge", {"writer_sha": DROP, "ingested_at": AFTER}, ["writer_sha"]),
+    *[("merge", {"writer_sha": sha, "ingested_at": when}, ["writer_sha"])
+      for sha in (DROP, None, "unknown") for when in (DROP, None, "yesterday", AFTER)],
+    ("merge", {"writer_sha": "f" * 40, "role": DROP, "ingested_at": AFTER}, ["role"]),
+    ("merge", {"project_id": "other", "role": DROP}, []),
+    # only ``pushed`` is a boolean field: in a text field a boolean is no value
+    ("merge", {"role": True}, ["role"]),
+    ("end", {"model": False}, ["model"]),
+    ("end", {"pushed": False}, []),
+]
+
+
+@pytest.mark.parametrize("kind, change, expected", CASES)
+def test_each_kind_of_incomplete_is_named(identity_env, git_repo, kind, change, expected):
+    line = _written(identity_env)[kind]
+    line["ingested_at"] = AFTER  # not the machine's clock
+    for name, value in change.items():
+        if value is DROP:
+            line.pop(name, None)
+        else:
+            line[name] = git_repo["old"] if value == "OLD" else value
+    _rewrite(identity_env, [line])
+
+    assert [f["fields"] for f in _findings(identity_env, git_repo)] == ([expected] if expected else [])
+
+
+def test_a_line_with_an_unknown_project_is_counted_and_another_projects_line_is_not(
+        identity_env, git_repo):
+    line = {**_written(identity_env)["merge"], "ingested_at": AFTER}
+    _rewrite(identity_env, [{**line, "project_id": "unknown"},
+                            {**line, "project_id": "other", "role": None}])
+
+    assert _findings(identity_env, git_repo) == [
+        {"key": ("unknown", DID, None), "fields": ["project_id"]}]
+
+
+def test_the_activation_commit_leaves_an_older_writers_incomplete_line_out(
+        identity_env, git_repo, monkeypatch):
+    line = {**_written(identity_env)["merge"], "ingested_at": AFTER}
+    del line["role"]
+    # both writers have the cutoff, so only the activation commit can tell them apart
+    monkeypatch.setattr(lifecycle_count, "IDENTITY_CUTOFF_COMMIT", git_repo["old"])
+    _rewrite(identity_env, [{**line, "dispatch_id": f"d-{age}", "writer_sha": git_repo[age]}
+                            for age in ("old", "new")])
+
+    count = _count(identity_env, git_repo, activation_commit=git_repo["new"])
+
+    assert count["status"] == "measured", count
+    assert count["findings"]["incomplete_identity"] == [
+        {"key": (PROJECT, "d-new", None), "fields": ["role"]}]
+
+
+def test_a_gate_line_without_a_dispatch_id_is_read_from_the_gate_stream(identity_env, git_repo):
+    governance_receipts.emit_governance_receipt(
+        "review_gate_result", receipt_kind="review_gate", gate="codex_gate", commit_sha="c" * 40,
+        **gate_identity.gate_block({"provider": "claude", "model": "opus"}, dispatch_id="",
+                                   reviewed_dispatch=""))
+    line = json.loads((identity_env / "gate_events.ndjson").read_text(encoding="utf-8"))
+    _rewrite(identity_env, [{**line, "ingested_at": AFTER}], "gate_events.ndjson")
+
+    assert _findings(identity_env, git_repo) == [
+        {"key": (PROJECT, None, None),
+         "fields": ["track_id", "parent_dispatch", "role"]}]
+
+
+def test_git_is_asked_only_about_a_line_from_after_the_cutoff(state_dir, git_repo, monkeypatch):
+    asked = []
+    monkeypatch.setattr(lifecycle_count, "_writer_has_cutoff",
+                        lambda _repo, sha: asked.append(sha) or True, raising=False)
+    writers = [(digit * 40, BEFORE) for digit in "123"] + [("4" * 40, AFTER)]
+    _rewrite(state_dir, [{"event_type": "pr_merged", "schema_version": CURRENT_SCHEMA_VERSION,
+                          "project_id": PROJECT, "writer_sha": sha, "ingested_at": when}
+                         for sha, when in writers])
+
+    count = _count(state_dir, git_repo)
+
+    assert count["counts"].get("incomplete_identity") == 1, count
+    assert asked == ["4" * 40]
+
+
+def test_an_unreadable_gate_stream_is_unmeasured(identity_env, git_repo):
+    (identity_env / "gate_events.ndjson").mkdir()
+
+    count = _count(identity_env, git_repo)
+
+    assert count["status"] == "unmeasured" and "gate_events" in count["reason"], count
+
+
+@pytest.mark.parametrize("cutoff", ["0000000", "git-fails"])
+def test_a_repository_that_cannot_test_the_cutoff_keeps_the_other_five_numbers(
+        state_dir, git_repo, writer_sha, lifecycle_on, monkeypatch, cutoff):
+    _five_defects(state_dir, writer_sha)
+    if cutoff == "git-fails":  # both commits are here, but merge-base gives no answer
+        monkeypatch.setattr(lifecycle_count, "IDENTITY_CUTOFF_COMMIT", git_repo["old"])
+        monkeypatch.setattr(lifecycle_count, "_in_cohort", lambda *a: (_ for _ in ()).throw(
+            lifecycle_count.Unmeasured("merge-base answered 128")))
+    else:
+        monkeypatch.setattr(lifecycle_count, "IDENTITY_CUTOFF_COMMIT", cutoff)
+
+    count = _count(state_dir, git_repo)
+
+    assert count["status"] == "measured", count
+    assert [count["counts"][n] for n in lifecycle_count.DEFECTS[:5]] == [1] * 5
+    assert count["counts"]["total"] == 5 and count["counts"]["incomplete_identity"] > 0

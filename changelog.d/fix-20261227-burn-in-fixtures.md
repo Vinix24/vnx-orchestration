@@ -1,1 +1,0 @@
-- The weekly burn-in judges only `dispatch_bundle_*.json` as dispatch fixtures, and fails when it finds none (OI-3693).

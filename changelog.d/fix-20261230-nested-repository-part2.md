@@ -1,1 +1,0 @@
-- The lane does not enter a repository inside a builder's worktree in push enforcement, the locked-worktree release, the last status readers and the worktree shell commands (OI-3819). A locked worktree whose status cannot be read is kept.

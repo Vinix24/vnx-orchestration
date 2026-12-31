@@ -1,1 +1,0 @@
-- A claude builder gets the spawn guard from the lane itself (`--settings`), and does not start without a working one (`builder_guard_missing`).

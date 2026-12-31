@@ -1,1 +1,0 @@
-- ci: one job chooses the duration source per run and the four Profile A shards download that run, so an old list from GitHub can no longer split them differently (OI-3788).

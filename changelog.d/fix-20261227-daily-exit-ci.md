@@ -1,1 +1,0 @@
-- `daily_metrics.py daily` now exits 1 when a CI reader (GitHub or local gate) returns a reason, and names the reader, the reason and the number of skipped attempts on stderr (OI-3654).

@@ -1,1 +1,0 @@
-- test(guard): every fake process in the tests has a pid that cannot exist, and a new guard keeps it so (OI-3780).

@@ -1,1 +1,0 @@
-- The daily red-run follow-up and the xdist parity history read job logs with a new `gh` (2.97+, `--allow-escape-sequences`) and with an older one.

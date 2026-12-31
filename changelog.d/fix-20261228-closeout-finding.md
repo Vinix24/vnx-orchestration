@@ -1,1 +1,0 @@
-- `vnx objective closeout` judges a linked `gate:phantom_guard:<dispatch-id>` finding from its `blocks` link row, so a resolved finding passes (OI-3734).

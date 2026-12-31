@@ -273,7 +273,8 @@ class TestEpochRotation:
                     [latest_start_line(PROJECT, d, state) for d in ("d-pair", "d-live", "d-pai")])
         before, merges = _answers(), lifecycle_count.source_rows(state)["merge"]
         assert before[0]["counts"] == {"start_without_end": 1, "end_without_start": 1, "double_end": 2,
-                                       "projection_conflict": 1, "provenance_unknown": 0, "total": 5}
+                                       "projection_conflict": 1, "provenance_unknown": 0, "total": 5,
+                                       "incomplete_identity": before[0]["counts"]["incomplete_identity"]}
         assert before[0]["membership_summary"]["unknown"] == 0 and len(merges) == 1
         assert before[1]["missing_receipt_dispatch_ids"] == ["d-none"] and before[2][0]["dispatch_id"] == "d-pair"
         assert cs.compact_receipts(state) == 0 and b"d-pair" not in store.read_bytes()

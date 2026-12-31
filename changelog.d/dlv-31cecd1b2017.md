@@ -1,1 +1,0 @@
-- A `report_ingested` line names its track, parent and role from the start line of its own attempt; provider and model stay what the report says (ADR-119, V-8).

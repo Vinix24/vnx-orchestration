@@ -1,1 +1,0 @@
-- `VNX_CODEX_BUILDER` (off by default, approval needed) lets a `provider=codex` dispatch build in its own sandbox; codex no longer reviews a build of its own model (`VNX_REVIEW_SAME_MODEL_GATES` is empty by default).

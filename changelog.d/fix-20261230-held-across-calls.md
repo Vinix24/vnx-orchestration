@@ -1,1 +1,0 @@
-- A reviewer that already reads a review seat on a PR head is passed over (`reads_another_seat`) when a later call asks another seat on that head, so its request record and its verdict are no longer overwritten (OI-3808).

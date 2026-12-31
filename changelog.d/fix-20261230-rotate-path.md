@@ -1,1 +1,0 @@
-- The T0 rotation messages name the spawn script by the absolute path of the running install, and a dry run warns when the promotion of a deliverable could not be checked (OI-3742, OI-3806).
