@@ -1,0 +1,1 @@
+- A frozen launchd stub picks the release that supplies the launcher, and only behind it does the launcher ask for a pin (ADR-111 L4a); nothing installs the stub yet.
