@@ -20,7 +20,7 @@ shadow_update_terminal_state() {
     local lease_seconds="${6:-}"
 
     local cmd=(
-        python3 "$SCRIPTS_DIR/terminal_state_shadow.py"
+        "${VNX_PYTHON:-python3}" "$SCRIPTS_DIR/terminal_state_shadow.py"
         --terminal-id "$terminal_id"
         --status "$status"
         --last-activity "${ts:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"

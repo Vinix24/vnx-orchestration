@@ -57,8 +57,12 @@ def reason(one: al.Proposal, choices: Tuple[str, ...]) -> Optional[str]:
     return "not_claimed" if choices and one.state == "approved" else one.reason
 
 
-def command(own: str, project_id: str, outcome: str) -> str:
-    return f'vnx action resolve {own} --project {project_id} --outcome {outcome} --reason "<text>"'
+def command(own: str, project_id: str, choice: str) -> str:
+    """The whole command of one choice; of ``resolve`` it also takes its outcomes together."""
+    if choice in ("approve", "reject"):
+        why = ' --reason "<text>"' if choice == "reject" else ""  # ``approve`` takes none
+        return f"vnx action decide {own} --project {project_id} --decision {choice}{why}"
+    return f'vnx action resolve {own} --project {project_id} --outcome {choice} --reason "<text>"'
 
 
 def _item(own: str, one: al.Proposal, project_id: str, at: datetime, unclaimed_h: int) -> Dict[str, Any]:
@@ -66,10 +70,11 @@ def _item(own: str, one: al.Proposal, project_id: str, at: datetime, unclaimed_h
     texts = {**{name: one.offered[name] for name in _OFFERED}, "state": one.state, "state_since": one.state_since,
              "reason": reason(one, choices)}
     own = masked(own)
+    each = choices if {"approve", "reject"} & {*choices} else ("|".join(choices),) if choices else ()
     return {"proposal_id": own, "project_id": project_id,
             **{name: None if text is None else masked(text) for name, text in texts.items()},
             "differs_in": [masked(name) for name in one.differs_in], "decisions": list(choices),
-            "command": command(own, project_id, "|".join(choices)) if choices else None}
+            "command": "\n".join(command(own, project_id, one) for one in each) or None}
 
 
 def _blank(project_id: str, reason: Optional[str], mode: Optional[str]) -> Dict[str, Any]:

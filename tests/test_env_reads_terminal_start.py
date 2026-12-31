@@ -27,7 +27,6 @@ START_FILES = (
 ROOTS = ("scripts", "vnx_cli")
 BASH_FILES = (
     "bin/vnx", "scripts/commands/start.sh", "scripts/commands/resume.sh",
-    "scripts/queue_auto_accept.sh",
 )
 
 

@@ -86,7 +86,7 @@ _rp_end_line_fields() {
 
     # A here-string feeds the record; no pipe means no exit status to mask
     # (the assignment carries python3's own status, so no pipefail is needed).
-    output="$(python3 -c '
+    output="$("${VNX_PYTHON:-python3}" -c '
 import json
 import sys
 

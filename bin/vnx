@@ -476,6 +476,8 @@ Process commands (visibility and control):
   action result <proposal_id> --project <id> --claim <n> --outcome executed|not_started|unknown|observed  Say what became of a claim, on stdin; exit 0 means written, so read the state
   action list --project <id>|--all [--closed]  Show what stands in the approval box now, as JSON
   action resolve <proposal_id> --project <id> --outcome done_by_hand|dead_letter --reason <text> [--final-sha256 <hash>|not_readable]  Say how a proposal ended (operator terminal)
+  action decide <proposal_id> --project <id> --decision approve|reject [--reason <text>]  Approve or reject what the screen shows; a reject needs the reason (operator terminal)
+  action withdraw <proposal_id> --project <id> --reason <text>  Take back a proposal or its approval (operator terminal)
   action sweep --project <id>  Close what has passed its time, for a timer; the answer is JSON
   action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   action probe --project <id> --trigger timer|hand [--observed]  Test the approval box with made-up content, for a timer; with --observed the accounts on stdin; exit 0 passed, 3 partial, 4 failed

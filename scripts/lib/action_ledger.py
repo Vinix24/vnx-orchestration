@@ -421,7 +421,7 @@ def waits(proposal: Proposal, now: datetime, unclaimed_h: int) -> Tuple[str, ...
     _need(isinstance(now, datetime) and now.utcoffset() is not None, "now")
     state, gate = proposal.state, proposal.offered["gate"]
     if state == "open" and gate == "operator":
-        return _BY_HAND[:1]
+        return (*(() if proposal.voided else ("approve",)), "reject", "done_by_hand")
     late = state in ("open", "approved") and gate in ("log", "rule") \
         and now >= _parse_ts(proposal.offered["ts"]) + timedelta(hours=unclaimed_h)
     return _BY_HAND if late or state == "unknown" else ()

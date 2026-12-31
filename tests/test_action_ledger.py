@@ -349,7 +349,8 @@ def test_a_lost_offer_can_only_be_resolved():
 
 # road: the choices one second before 24 hours after the offer, and at that moment
 DUE = {"rule": ((), al._BY_HAND), "log": ((), al._BY_HAND), "rule void": ((), al._BY_HAND),
-       **{road: (("done_by_hand",),) * 2 for road in ("offer", "offer approve void", "offer approve lapse")}}
+       "offer approve void": (("reject", "done_by_hand"),) * 2,
+       **{road: (("approve", "reject", "done_by_hand"),) * 2 for road in ("offer", "offer approve lapse")}}
 
 
 @pytest.mark.parametrize("road", TABLE)

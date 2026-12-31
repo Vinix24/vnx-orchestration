@@ -19,6 +19,15 @@ installed, unreadable, malformed, escaping) raises :class:`PinnedEngineRefused`;
 exits 78 (EX_CONFIG) with ONE stderr line naming project (or checkout), pin and the
 directory searched. Never a silent fallback.
 
+``--require-pin`` (``require_pin=`` on :func:`resolve_engine`) drops "no pin -> the
+declared home": such a project starts only when its job says so itself, with
+``VNX_ENGINE_MODE`` exactly ``declared`` and ``VNX_ENGINE_PATH`` an absolute path to a
+directory (holding ``relative_script`` when one is asked for). Anything else exits 78. A pin
+always wins: with one present, dead or malformed included, the two variables are not read.
+Without the flag they are never read. Only the frozen launchd stub of a later part will pass
+the flag; no caller does today. It is a usage error with ``--checkout``: ``vnx
+regen-settings`` renders checkouts without a pin on purpose.
+
 Every start and every render resolves again: a run in progress is never switched -- it
 finishes on the tree it started from -- and only the NEXT start picks up a changed pin.
 Resolving at run time is the point: a forgotten reload would otherwise run an old tree
@@ -26,7 +35,7 @@ silently.
 
 CLI::
 
-    python3 pinned_engine.py [--source] [--with-checkout] <project_id> <declared_home> [relative_script]
+    python3 pinned_engine.py [--source] [--with-checkout] [--require-pin] <project_id> <declared_home> [relative_script]
     python3 pinned_engine.py [--source] --checkout <checkout> <declared_home> [relative_script]
 
 prints the engine root, or exits 78 with one line. ``--with-checkout`` adds a
@@ -40,6 +49,7 @@ and missing path, never patched from another tree.
 
 from __future__ import annotations
 
+import os
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -130,15 +140,46 @@ def _resolve_pinned(checkout: Path, declared: Path, subject: str) -> EngineChoic
     return EngineChoice(pinned_root, SOURCE_PIN, pin)
 
 
-def resolve_engine(project_id: str, declared_home) -> EngineChoice:
-    """The engine root a start of ``project_id`` must use; raises rather than falls back."""
+def _engine_named_by_the_job(checkout: Path, subject: str) -> EngineChoice:
+    """The tree a job without a pin names in its own environment; refuses anything unclear."""
+    pin_file = checkout / _reexec.PIN_FILE_NAME
+    if os.path.lexists(pin_file):  # a directory or a dead link is a broken pin, not "no pin"
+        raise PinnedEngineRefused(f"{subject} has a {str(pin_file)!r} that is not a readable file")
+    no_pin = f"{subject} has no {_reexec.PIN_FILE_NAME} in {str(checkout)!r}"
+    if os.environ.get("VNX_ENGINE_MODE") != SOURCE_DECLARED:
+        raise PinnedEngineRefused(f"{no_pin}, and VNX_ENGINE_MODE is not {SOURCE_DECLARED!r}")
+    named = os.environ.get("VNX_ENGINE_PATH")
+    if not named or not named.startswith("/"):
+        raise PinnedEngineRefused(f"{no_pin}, and VNX_ENGINE_PATH is not an absolute path: {named!r}")
+    try:
+        root = Path(named).resolve()
+    except (OSError, RuntimeError) as exc:  # RuntimeError: a symlink loop, before Python 3.13
+        raise PinnedEngineRefused(
+            f"{no_pin}, and VNX_ENGINE_PATH {named!r} cannot be resolved ({type(exc).__name__})"
+        ) from exc
+    if not os.path.isdir(root):
+        raise PinnedEngineRefused(f"{no_pin}, and VNX_ENGINE_PATH is not a directory: {named!r}")
+    if "\n" in str(root):  # callers read stdout line by line, so this root would arrive cut off
+        raise PinnedEngineRefused(f"{no_pin}, and VNX_ENGINE_PATH holds a newline: {str(root)!r}")
+    return EngineChoice(root, SOURCE_DECLARED, None)
+
+
+def resolve_engine(project_id: str, declared_home, *, require_pin: bool = False) -> EngineChoice:
+    """The engine root a start of ``project_id`` must use; raises rather than falls back.
+
+    With ``require_pin`` a project without a pin gets the tree its job names in
+    ``VNX_ENGINE_MODE``/``VNX_ENGINE_PATH``, or a refusal; never ``declared_home``.
+    """
     declared = Path(declared_home).expanduser().resolve()
     try:
         checkout = resolve_project_root(project_id)
     except ProjectRootRefused as exc:
         raise PinnedEngineRefused(f"project {project_id!r}: {exc}") from exc
     resolved = Path(checkout).expanduser().resolve()
-    choice = _resolve_pinned(resolved, declared, f"project {project_id!r}")
+    subject = f"project {project_id!r}"
+    choice = _resolve_pinned(resolved, declared, subject)
+    if require_pin and choice.source != SOURCE_PIN:
+        choice = _engine_named_by_the_job(resolved, subject)
     return replace(choice, checkout=resolved)
 
 
@@ -166,7 +207,7 @@ def _require_script(choice: EngineChoice, subject: str, relative_script: str) ->
 
 
 USAGE = (
-    "usage: pinned_engine.py [--source] [--with-checkout] <project_id> <declared_home> [relative_script]\n"
+    "usage: pinned_engine.py [--source] [--with-checkout] [--require-pin] <project_id> <declared_home> [relative_script]\n"
     "       pinned_engine.py [--source] --checkout <checkout> <declared_home> [relative_script]"
 )
 
@@ -210,14 +251,15 @@ def _parse_args(args: list) -> Optional[tuple]:
 def main(argv: Optional[list] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     with_checkout = "--with-checkout" in args
-    parsed = _parse_args([arg for arg in args if arg != "--with-checkout"])
-    if parsed is None:
+    require_pin = "--require-pin" in args
+    parsed = _parse_args([arg for arg in args if arg not in ("--with-checkout", "--require-pin")])
+    if parsed is None or (require_pin and parsed[0] is not None):
         print(USAGE, file=sys.stderr)
         return EX_USAGE
     checkout, project_id, declared_home, relative_script, with_source = parsed
     try:
         if checkout is None:
-            choice = resolve_engine(project_id, declared_home)
+            choice = resolve_engine(project_id, declared_home, require_pin=require_pin)
             subject = f"project {project_id!r}"
         else:
             choice = resolve_engine_for_checkout(checkout, declared_home)
@@ -225,7 +267,14 @@ def main(argv: Optional[list] = None) -> int:
         if relative_script:
             _require_script(choice, subject, relative_script)
     except PinnedEngineRefused as exc:
-        print(f"pinned_engine: {exc}", file=sys.stderr)
+        # The older refusals print some paths raw; with the flag a newline in one is escaped.
+        reason = "\\n".join(str(exc).splitlines()) if require_pin else str(exc)
+        print(f"pinned_engine: {reason}", file=sys.stderr)
+        return EX_CONFIG
+    except OSError as exc:  # a tree that cannot be read: a refusal with the flag, as before without
+        if not require_pin:
+            raise
+        print(f"pinned_engine: project {project_id!r} cannot be checked: {str(exc)!r}", file=sys.stderr)
         return EX_CONFIG
     print(choice.engine_root)
     if with_source and choice.pin is not None:

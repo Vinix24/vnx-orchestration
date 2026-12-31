@@ -1807,10 +1807,11 @@ _V3_TENANT = "proj-quarantine"
 
 
 def _write_v3_attempt_report(path: Path, dispatch_id: str, *, attempt: int = 3,
-                             project_id: str = _V3_TENANT) -> Path:
+                             project_id: str | None = _V3_TENANT) -> Path:
     """A bookable v3 report naming an attempt no ``dispatch_started`` starts."""
     path.write_text(
-        f"---\ndispatch_id: {dispatch_id}\nproject_id: {project_id}\nprovider: claude\n"
+        f"---\ndispatch_id: {dispatch_id}\n"
+        + (f"project_id: {project_id}\n" if project_id else "") + "provider: claude\n"
         f"model: claude-sonnet-4-6\nattempt: {attempt}\n---\n\n"
         "## Summary\n\nImplemented the feature per dispatch specification. "
         "All tests pass and coverage is at target.\n\n"
@@ -1855,8 +1856,8 @@ def _history_dispatch(state_dir: Path, dispatch_id: str) -> dict:
 
 class TestLifecycleRefusalQuarantine:
     """OI-2542 round 3: the 24 h deadline is measured on the REFUSAL (the
-    converter's own history), never on the report's mtime, and only a
-    genuinely permanent code is ever quarantined."""
+    converter's own history), never on the report's mtime. A permanent code is
+    quarantined, and so is a mismatch with a project the report itself names."""
 
     def test_a_permanent_refusal_the_history_carried_for_a_day_is_quarantined(
         self, reports_dir, state_dir
@@ -1898,14 +1899,17 @@ class TestLifecycleRefusalQuarantine:
         assert not (state_dir / "receipt_deadletter").exists()
 
     def test_project_mismatch_is_never_quarantined_however_old_the_history(
-        self, reports_dir, state_dir
+        self, reports_dir, state_dir, monkeypatch
     ):
-        """project_mismatch depends on resolve_project_id(), not only on the
-        append-only ledger (_resolve_tenant falls back to the environment): a
-        processor returning with a misconfigured tenant must move nothing."""
-        _seed_v3_start(state_dir, "20260601-tenant", project_id="proj-elsewhere")
+        """The report names no project: a misconfigured environment tenant must move nothing."""
+        from test_k8b_report_writers import _init_store, _insert_row
+
+        _init_store(state_dir)
+        _insert_row(state_dir, dispatch_id="20260601-tenant", project_id="proj-elsewhere",
+                    metadata='{"lifecycle_mode": "v3"}')
+        monkeypatch.setenv("VNX_PROJECT_ID", _V3_TENANT)
         report = _write_v3_attempt_report(
-            reports_dir / "20260601-tenant.md", "20260601-tenant", attempt=1)
+            reports_dir / "20260601-tenant.md", "20260601-tenant", attempt=1, project_id=None)
         stale = time.time() - 3 * 24 * 3600
         os.utime(report, (stale, stale))
 

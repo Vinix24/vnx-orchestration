@@ -27,8 +27,8 @@ source "$_PL_SCRIPT_DIR/vnx_paths.sh"
 
 vnx_proc_realpath() {
   local path="$1"
-  if command -v python3 >/dev/null 2>&1; then
-    python3 - <<'PY' "$path"
+  if command -v "${VNX_PYTHON:-python3}" >/dev/null 2>&1; then
+    "${VNX_PYTHON:-python3}" - <<'PY' "$path"
 import os, sys
 print(os.path.realpath(sys.argv[1]))
 PY

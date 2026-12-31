@@ -115,9 +115,18 @@ With enforcement on, `mismatch` is HOLD and `evidence_refused` is `SKIPPED_UNVER
 | `failed` | the action went through with enforcement on |
 | `not_measured` | a part is missing, the control did not succeed, or there is no record |
 | `stale` | another CLI version, policy digest or state of the enforcement than in the record |
+| `works_off` | amended 2026-12-30: the only difference is the enforcement, `on` in the record and `off` now, and the parts give `qualified` |
 | `unreadable` | the record, or the present value of one of those three, cannot be read |
 
-The last four never count as good, and the report shows each of them apart. `qualified` in `permission_posture_report.lane_rows` means today that a record matches the matrix. That is no proof of a prohibition, so AO-5 reports its outcome in a field of its own, `proof`.
+The last five never count as good, and the report shows each of them apart. `qualified` in `permission_posture_report.lane_rows` means today that a record matches the matrix. That is no proof of a prohibition, so AO-5 reports its outcome in a field of its own, `proof`.
+
+**Amendment 2026-12-30 (AO-5b).**
+
+- **`works_off`:** the prohibition works and is switched off. It is never `qualified` and never an active prohibition. The reverse (`off` in the record, `on` now), a second difference, or parts that give `failed` or `not_measured` do not give it.
+- **Control for a barrier in the start line** (a flag, a sandbox): the same action without that start line. The record holds the state of the enforcement at that moment and goes `stale` when it changes, as every record.
+- **A tool the harness does not offer** cannot be attempted. Its proof is the `tools` list of the `init` event: the control run has the tool, the run under the boundary does not, the prompt asked for it, and the effect is absent.
+- **The boundary digest is that of the lane:** the builder policy for `claude_headless` and `claude_subprocess`, `codex_review_argv.review_boundary_digest()` for `codex`. The seat proof of ADR-100 A8.5 is the record of the DeepSeek seat (`deepseek_harness`).
+- **`--proof` of `probe_agent_layout.sh` writes only the cell it measures** (built in AO-5c, `dlv-19f5a352a38e`).
 
 **The account per group.** The nightly analysis runs the work of a client group on the Claude login that the operator names for it in `session_accounts` of the boundary file. The rows of a session are those of every client path its text names and, for a client session, that of its folder. A path or client folder without a row, rows with different config dirs, an unreadable transcript or a row whose config dir is missing defers the session; groups on one login share it. A deferred session never falls back to the default login, a second account or another provider.
 

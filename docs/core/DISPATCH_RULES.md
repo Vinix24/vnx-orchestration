@@ -530,7 +530,7 @@ What is running now is `live_work`, not the terminals and not `active_work` (bot
 - `unmeasured`: in flight, but the flock probe itself raised (the index lists the ids; the `lock` field in `t0_state.json` says why). A measurement failure, never "nothing running"; `vnx status` lists it.
 - `available: false` with a `reason`: the read failed or a precondition is missing. A lock or a corrupt DB also puts `system_health` on degraded. Never read it as "nothing running".
 
-Open PRs are linked to their dispatch through the branch `dispatch/<id>`. `queue.pending` counts staged spec bundles (`pending/<id>/dispatch-spec.json`) and `pending/<id>.md` files (still moved there by `queue_auto_accept.sh`), one per id.
+Open PRs are linked to their dispatch through the branch `dispatch/<id>`. `queue.pending` counts staged spec bundles (`pending/<id>/dispatch-spec.json`) and `pending/<id>.md` files (nothing writes these any more), one per id.
 
 ## 14. `contract_invalid` — meaning and consequences (OI-1638)
 

@@ -1,0 +1,1 @@
+- refactor(queue): the parked queue watcher `scripts/queue_auto_accept.sh` and its `queue_watcher` register row are removed; `pending/<id>.md` and `dispatches/queue/` are still counted (TO-1).

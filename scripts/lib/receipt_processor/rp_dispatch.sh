@@ -36,16 +36,16 @@ _auto_release_lease_on_receipt() {
     local _ror_args=(--terminal "$terminal")
     [ -n "$dispatch_id" ] && _ror_args+=(--dispatch-id "$dispatch_id")
     local release_result
-    release_result=$(python3 "$SCRIPTS_DIR/runtime_core_cli.py" release-on-receipt "${_ror_args[@]}" 2>/dev/null)
+    release_result=$("${VNX_PYTHON:-python3}" "$SCRIPTS_DIR/runtime_core_cli.py" release-on-receipt "${_ror_args[@]}" 2>/dev/null)
     local rc=$?
 
     if [ $rc -eq 0 ]; then
         local reason
-        reason=$(echo "$release_result" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('reason','ok'))" 2>/dev/null)
+        reason=$(echo "$release_result" | "${VNX_PYTHON:-python3}" -c "import sys,json; d=json.load(sys.stdin); print(d.get('reason','ok'))" 2>/dev/null)
         log "INFO" "AUTO_LEASE_RELEASE: terminal=$terminal dispatch=${dispatch_id:-unset} reason=$reason"
     else
         local err
-        err=$(echo "$release_result" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('error') or d.get('reason','unknown'))" 2>/dev/null)
+        err=$(echo "$release_result" | "${VNX_PYTHON:-python3}" -c "import sys,json; d=json.load(sys.stdin); print(d.get('error') or d.get('reason','unknown'))" 2>/dev/null)
         log "WARN" "AUTO_LEASE_RELEASE: failed for terminal=$terminal dispatch=${dispatch_id:-unset} err=${err:-rc=$rc} (non-fatal)"
     fi
 }
@@ -89,7 +89,7 @@ attach_pr_evidence() {
     fi
 
     log "INFO" "Attaching evidence to open items for $pr_id (via: $extraction_method, dispatch: $_rf_dispatch_id)"
-    if python3 "$SCRIPTS_DIR/open_items_manager.py" attach-evidence \
+    if "${VNX_PYTHON:-python3}" "$SCRIPTS_DIR/open_items_manager.py" attach-evidence \
         --pr "$pr_id" \
         --report "$report_path" \
         --dispatch "${_rf_dispatch_id:-unknown}" 2>&1 | tee -a "$PROCESSING_LOG"; then
