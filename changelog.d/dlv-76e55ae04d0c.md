@@ -1,0 +1,1 @@
+- fix(launchd): the dashboard generator, the nightly pipeline, the conversation analyzer and the receipt classifier job run on a chosen Python, and a test holds every launchd template to it (OI-2975).

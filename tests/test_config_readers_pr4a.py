@@ -184,6 +184,7 @@ def test_engine_config_snapshot(tmp_path, layout, script, expected, cli_status):
     (scripts / 'lib').mkdir(parents=True)
     for name in ('vnx_paths.sh', 'vnx_resolve_root.sh', 'vnx_run_bounded.sh', 'vnx_exec_new_group.py'):
         shutil.copy2(ROOT / 'scripts/lib' / name, scripts / 'lib' / name)
+    (scripts / 'hooks').symlink_to(ROOT / 'scripts/hooks')
     (scripts / 'conversation_analyzer.py').symlink_to(ROOT / 'scripts/conversation_analyzer.py')
     (engine / '.venv/bin').mkdir(parents=True)
     (engine / '.venv/bin/python').symlink_to(sys.executable)

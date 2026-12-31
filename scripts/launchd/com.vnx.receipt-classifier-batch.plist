@@ -6,9 +6,9 @@
     <string>com.vnx.receipt-classifier-batch</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/env</string>
-        <string>python3</string>
-        <string>${VNX_HOME}/scripts/lib/receipt_classifier_batch.py</string>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>cd ${VNX_HOME} &amp;&amp; PY=$(bash ${VNX_HOME}/scripts/launchd/vnx_python.sh ${VNX_HOME}) || exit 78; exec "$PY" ${VNX_HOME}/scripts/lib/receipt_classifier_batch.py</string>
     </array>
     <key>StartInterval</key>
     <integer>3600</integer>

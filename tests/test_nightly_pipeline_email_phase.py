@@ -80,6 +80,7 @@ run_phase() {{
         env = os.environ.copy()
         for var in ("VNX_DIGEST_EMAIL", "VNX_SMTP_PASS"):
             env.pop(var, None)
+        env["VNX_PYTHON"] = sys.executable
         env.update(env_overrides)
 
         result = subprocess.run(
@@ -136,6 +137,7 @@ def test_snapshot_failure_only_skips_email(tmp_path, cli_status, recipient):
     shutil.copy2(_PIPELINE_SCRIPT, scripts / _PIPELINE_SCRIPT.name)
     for name in ("vnx_paths.sh", "vnx_resolve_root.sh"):
         shutil.copy2(_REPO_ROOT / "scripts/lib" / name, scripts / "lib" / name)
+    (scripts / "hooks").symlink_to(_REPO_ROOT / "scripts/hooks")
     binaries = engine / "bin"
     binaries.mkdir()
     if cli_status is not None:
@@ -161,7 +163,7 @@ esac
                             env={"PATH": f"{binaries}:{os.environ['PATH']}", "HOME": str(home),
                                  "VNX_HOME": str(engine), "VNX_PROJECT_ID": "consumer-test",
                                  "VNX_DATA_DIR": str(state.parent), "VNX_STATE_DIR": str(state),
-                                 "VNX_PROJECT_ROOT": str(engine.parent), "TEST_CONSUMER": str(engine.parent),
+                                 "VNX_PROJECT_ROOT": str(engine.parent), "VNX_PYTHON": str(python), "TEST_CONSUMER": str(engine.parent),
                                  "TEST_SCRIPTS": str(scripts)})
     # This completion marker must exist even when the CLI failed or was missing.
     assert "=== Pipeline complete:" in result.stdout, result.stdout + result.stderr

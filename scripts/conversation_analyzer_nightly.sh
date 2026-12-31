@@ -35,21 +35,6 @@ source "$SCRIPT_DIR/lib/vnx_paths.sh"
 # no local re-assert is needed. The source already exports the VNX_* environment;
 # there is no separate ensure_env in bash (that name only exists in vnx_paths.py).
 
-# ── Interpreter resolution (measured 2026-07-30) ──────────────────────────
-# This script runs under launchd (com.vnx.conversation-analyzer), a pure
-# background context with no interactive shell alias to mask a broken
-# Homebrew's unversioned python3 (relinked to a dependency-less 3.14 at 09:32
-# today). Resolve one interpreter here and use it at every call site below.
-# Precedence: repo venv (uv-managed, has deps) > pinned homebrew 3.12
-# (no deps, but a stable interpreter) > bare `python3` (last resort).
-if [ -x "$SCRIPT_DIR/../.venv/bin/python" ]; then
-    VNX_PYTHON="$SCRIPT_DIR/../.venv/bin/python"
-elif [ -x "/opt/homebrew/opt/python@3.12/bin/python3.12" ]; then
-    VNX_PYTHON="/opt/homebrew/opt/python@3.12/bin/python3.12"
-else
-    VNX_PYTHON="python3"
-fi
-
 # launchd inherits no shell profile, so the PATH from the plist has no
 # ~/.local/bin, where the native installer puts `claude` (OI-1258). Put it first
 # so every child process finds the CLI, not only the analyzer's own resolver.
@@ -65,6 +50,14 @@ for _rc in "$HOME/.zprofile" "$HOME/.zshrc"; do
         eval "$(grep '^export VNX_' "$_rc" 2>/dev/null || true)"
     fi
 done
+
+# ── Interpreter resolution (measured 2026-07-30) ──────────────────────────
+# Under launchd the unversioned python3 can be a dependency-less Homebrew build.
+# Resolve one interpreter and use it at every call site below: a given
+# VNX_PYTHON > repo venv > pinned homebrew 3.12 > bare python3 (OI-2975).
+source "$SCRIPT_DIR/hooks/lib_hook_python.sh"
+VNX_PYTHON="$(vnx_hook_python "$SCRIPT_DIR/..")"
+export VNX_PYTHON
 
 LOG_FILE="$VNX_STATE_DIR/conversation_analyzer.log"
 LOCK_FILE="$VNX_STATE_DIR/conversation_analyzer.lock"
