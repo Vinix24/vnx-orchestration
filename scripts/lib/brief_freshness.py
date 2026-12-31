@@ -111,12 +111,15 @@ def _word(raw: str) -> str:
     return raw.lstrip(_OPENING).rstrip(_CLOSING)
 
 
-def _named(instruction: str, *listings: list) -> set:
+def _named(instruction: str, repo_root: Path, *listings: list) -> set:
     """The files the brief names: per listing (one commit each) by path, or by a bare name that is unique there.
 
     A word is tried whole and as each of its parts between colons (``ref:path``, ``path::name``, ``path:1,2``).
+    A path also counts inside a call, before ``'s``, and behind ``./`` or the path of this checkout.
     """
     words = {_word(part) for raw in re.split(r"\s+|\]\(", instruction) for part in (raw, *_word(raw).split(":"))}
+    for run in re.findall(r"[\w./@+-]*/[\w./@+-]+", instruction):  # a path inside a call, before 's, from ./ or the checkout
+        words.add(run.rstrip(".").removeprefix(f"{repo_root}/").removeprefix("./"))
     named: set = set()
     for tracked in listings:
         by_name: dict = {}
@@ -127,7 +130,7 @@ def _named(instruction: str, *listings: list) -> set:
     return named
 
 
-def _changed_path(spec: dict, changed: list, tracked: list, on_main: list) -> "str | None":
+def _changed_path(spec: dict, repo_root: Path, changed: list, tracked: list, on_main: list) -> "str | None":
     entries = [path for path, _ in _dispatch_paths(spec)]
     hit = next((name for name in changed if _covered(entries, name)), None)
     if hit:
@@ -135,11 +138,17 @@ def _changed_path(spec: dict, changed: list, tracked: list, on_main: list) -> "s
     source = spec.get("instruction_file")
     if not isinstance(source, str) or not source:
         raise _Unmeasured("instruction_file")
-    return next(filter(_named(Path(source).read_text(encoding="utf-8"), tracked, on_main).__contains__, changed), None)
+    return next(filter(_named(Path(source).read_text(encoding="utf-8"), repo_root, tracked, on_main).__contains__, changed), None)
 
 
 def _module_files(roots: tuple, module: str) -> set:
     return {f"{root.joinpath(*module.split('.'))}{end}" for root in roots for end in (".py", "/__init__.py")}
+
+
+def _package_files(roots: tuple, module: str) -> set:
+    """The ``__init__.py`` of every package on the way to a module: Python runs each of them first."""
+    parts = module.split(".")
+    return {str(root.joinpath(*parts[:depth], "__init__.py")) for root in roots for depth in range(1, len(parts))}
 
 
 def _elsewhere(module: str, tracked: set) -> set:
@@ -148,7 +157,9 @@ def _elsewhere(module: str, tracked: set) -> set:
         return set()
     stem = module.replace(".", "/")
     ends = (f"/{stem}.py", f"/{stem}/__init__.py")
-    return {name for name in tracked if name.endswith(ends)}
+    names = {name for name in tracked if name.endswith(ends)}
+    roots = tuple(PurePosixPath(name[:-len(end)]) for name in names for end in ends if name.endswith(end))
+    return names | _package_files(roots, module)
 
 
 def _imported_files(source: bytes, path: str, tracked: set) -> set:
@@ -156,6 +167,7 @@ def _imported_files(source: bytes, path: str, tracked: set) -> set:
 
     A relative import: at its own place only. An absolute one: beside the file, in ``scripts/lib/``, ``scripts/``
     or the root; when none of those holds it (``tracked``, the base commit), in any folder.
+    The ``__init__.py`` of the package that the dots name, and of every package on the way to a module, counts too.
     """
     here, found = PurePosixPath(path).parent, set()
     places = (here, PurePosixPath("scripts/lib"), PurePosixPath("scripts"), PurePosixPath("."))
@@ -166,11 +178,12 @@ def _imported_files(source: bytes, path: str, tracked: set) -> set:
         if isinstance(node, ast.ImportFrom):
             if node.level:
                 absolute, roots = False, ([here, *here.parents][min(node.level - 1, len(here.parents))],)
+                found.add(str(roots[0] / "__init__.py"))  # the package that the dots name
             if node.module:  # ``from x import y``: y may be a module of x, or a name in x
                 groups = [(f"{node.module}.{alias.name}", node.module) for alias in node.names]
         for group in groups:
             candidates = set().union(*(_module_files(roots, module) for module in group))
-            found |= candidates
+            found |= candidates.union(*(_package_files(roots, module) for module in group))
             if absolute and not candidates & tracked:
                 found.update(*(_elsewhere(module, tracked) for module in group))
     return found
@@ -217,7 +230,7 @@ def _judge(spec_file: Path, repo_root: Path, state_dir: Path, project_id: str, m
     tracked = _listed(repo_root, "ls-tree", "-r", "--name-only", "-z", base)
     checks = (
         (BRIEF_PREDECESSOR_MERGED, lambda: _predecessor(spec, repo_root, state_dir, project_id, base)),
-        (BRIEF_PATH_CHANGED, lambda: _changed_path(spec, changed, tracked,
+        (BRIEF_PATH_CHANGED, lambda: _changed_path(spec, repo_root, changed, tracked,
                                                   _listed(repo_root, "ls-tree", "-r", "--name-only", "-z", main_sha))),
         (BRIEF_IMPORT_CHANGED, lambda: _changed_import(spec, repo_root, base, changed, tracked)),
     )

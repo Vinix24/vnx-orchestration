@@ -141,6 +141,53 @@ def test_an_import_that_does_not_reach_the_changed_file_is_fresh(world, line, ch
     assert world.assess(_commit(world.repo, {changed: "y = 2\n"}), paths=("w/m.py",)) is None
 
 
+@pytest.mark.parametrize("line, writer, init", [
+    ("from . import VALUE", "w/m.py", "w/__init__.py"), ("from .. import VALUE", "w/sub/m.py", "w/__init__.py"),
+    ("from .mod import x", "w/m.py", "w/__init__.py"), ("from .pkg.mod import x", "w/m.py", "w/pkg/__init__.py")])
+def test_a_relative_import_reaches_the_package_initializer(world, line, writer, init):
+    world.base = _commit(world.repo, {writer: f"{line}\n", init: ""})
+    main = _commit(world.repo, {init: "VALUE = 2\n"})
+    assert world.assess(main, paths=(writer,)) == f"brief_import_changed: {init}"
+
+
+@pytest.mark.parametrize("line", ["import pkg.sub.mod", "from pkg.sub.mod import x"])
+@pytest.mark.parametrize("folder", ["", "vendor/"])
+@pytest.mark.parametrize("package", ["pkg", "pkg/sub"])
+def test_an_import_reaches_every_package_initializer_on_the_way(world, line, folder, package):
+    init = f"{folder}{package}/__init__.py"
+    world.base = _commit(world.repo, {"w/m.py": f"{line}\n", f"{folder}pkg/sub/mod.py": "", init: ""})
+    main = _commit(world.repo, {init: "y = 2\n"})
+    assert world.assess(main, paths=("w/m.py",)) == f"brief_import_changed: {init}"
+
+
+@pytest.mark.parametrize("line, module, init", [
+    ("import pkg.mod", "vendor/pkg/mod.py", "vendor/__init__.py"),
+    ("import pkg.mod", "vendor/pkg/mod.py", "vendor/other/__init__.py"),
+    ("from . import VALUE", "w/sub/mod.py", "w/__init__.py")])
+def test_an_initializer_above_or_beside_the_package_is_fresh(world, line, module, init):
+    world.base = _commit(world.repo, {"w/sub/m.py": f"{line}\n", module: "", init: ""})
+    assert world.assess(_commit(world.repo, {init: "y = 2\n"}), paths=("w/sub/m.py",)) is None
+
+
+def test_a_written_initializer_is_no_import_of_itself(world):
+    base = _commit(world.repo, {"w/__init__.py": "from . import VALUE\n"})
+    spec = {"dispatch_paths": [{"path": "w/__init__.py"}]}
+    # asked directly: in assess the changed path would answer first
+    assert bf._changed_import(spec, world.repo, base, ["w/__init__.py"], ["w/__init__.py"]) is None
+
+
+@pytest.mark.parametrize("text", ["Read {repo}/docs/guide.md.", "Read ./docs/guide.md.", 'Call f("docs/guide.md") now',
+                                  "Keep `docs/guide.md`'s title"])
+def test_a_named_path_in_another_spelling(world, text):
+    main = _commit(world.repo, {"docs/guide.md": "2\n"})
+    assert world.assess(main, text=text.format(repo=world.repo)) == "brief_path_changed: docs/guide.md"
+
+
+def test_a_path_of_another_checkout_is_fresh(world):
+    main = _commit(world.repo, {"docs/guide.md": "2\n"})
+    assert world.assess(main, text="Read /other/place/docs/guide.md") is None
+
+
 def test_a_rename_counts_for_the_old_name(world):
     _git(world.repo, "mv", "docs/guide.md", "docs/manual.md")
     assert world.assess(_commit(world.repo, {}), text="docs/guide.md") == "brief_path_changed: docs/guide.md"
