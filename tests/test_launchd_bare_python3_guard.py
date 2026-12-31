@@ -24,7 +24,7 @@ PLACEHOLDERS = {
     "__VNX_PYTHON__": "",
     "__VNX_TRIGGER_SCRIPT__": "",
 }
-_STARTS = re.compile(r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|nohup)\s|!\s)\s*(?:source|\.|(?:/bin/)?bash)\s|\bbash\s+\"")
+_STARTS = re.compile(r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|nohup)\s|!\s)\s*(?:(?:source|(?:/bin/)?bash)\s|\.\s+(?=[\"'$/]|\S*\.sh))|\bbash\s+\"")
 _SH = re.compile(r"[\w./-]+\.sh\b")
 _VARIABLE = re.compile(r"(?:source|\.|bash)\s+\"?\$\{?(\w+)\}?\"?(?:\s|$)")
 
@@ -48,6 +48,8 @@ def _followed(root: Path, script: Path, text: str) -> tuple[list[Path], list[str
             continue
         tokens = _SH.findall(line)
         variable = _VARIABLE.search(line)
+        if variable and variable[1].endswith("_activate"):
+            continue  # a venv's activate script, not a file of this tree
         if not tokens and variable:
             tokens = [t for v in re.findall(rf"^\s*{variable[1]}=(.*)$", text, re.M) for t in _SH.findall(v)]
         targets = [_locate(root, script.parent, t) for t in tokens]
@@ -165,7 +167,7 @@ def _script_world(tmp_path: Path, name: str):
     recbin = tmp_path / "recbin"
     _shim(recbin / "python3", "3.12.9", f'echo "$*" >> "{bare_log}"; exit 1')
     _shim(recbin / "pgrep", "0", "exit 0")
-    picked = _shim(tmp_path / "picked" / "python", "3.12.9", f'echo "$*" >> "{picked_log}"; exit 0')
+    picked = _shim(tmp_path / "picked" / "python", "3.12.9", f'echo "$*" >> "{picked_log}"; echo "{{}}"')
     data = tmp_path / "data"
     (data / "state").mkdir(parents=True)
     env = {
@@ -195,6 +197,9 @@ def test_the_analyzer_keeps_a_given_interpreter(tmp_path: Path) -> None:
 
     result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60)
 
+    deadline = time.monotonic() + 10  # the first phase runs in the background
+    while not picked_log.is_file() and time.monotonic() < deadline:
+        time.sleep(0.1)
     assert picked_log.is_file(), result.stdout + result.stderr
     assert "conversation_analyzer.py" in picked_log.read_text(encoding="utf-8")
     assert not venv_log.exists() and not bare_log.exists()

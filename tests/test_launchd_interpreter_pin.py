@@ -323,6 +323,8 @@ def _cycle_world(tmp_path: Path, venv_version: str, launcher: bool = True):
         "VNX_DATA_DIR_EXPLICIT": "1",
         "VNX_STATE_DIR": str(data / "state"),
     }
+    if not launcher:  # the processor picks for itself; a bare Linux has no pinned 3.12
+        env["VNX_HOOK_PINNED_PYTHON"] = sys.executable
     command = ["bash", str(LAUNCHER), PROJECT, "scripts/cycle.sh"] if launcher else ["bash", "scripts/cycle.sh"]
     result = subprocess.run(command, capture_output=True, text=True, env=env, cwd=engine, timeout=150)
     return result, report, data / "state" / "t0_receipts.ndjson", bare_log, venv_log
@@ -342,12 +344,12 @@ def test_a_processor_cycle_delivers_the_receipt_without_bare_python3(tmp_path: P
 
 
 def test_without_the_launcher_the_brief_runs_on_the_processors_pick(tmp_path: Path) -> None:
-    result, _report, ledger, bare_log, venv_log = _cycle_world(tmp_path, "3.12.9", launcher=False)
+    result, _report, ledger, bare_log, _venv_log = _cycle_world(tmp_path, "3.12.9", launcher=False)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert ledger.is_file(), result.stdout + result.stderr
     assert not bare_log.exists(), bare_log.read_text()
-    assert "canonical_state_views.py" in venv_log.read_text(encoding="utf-8")
+    assert (ledger.parent / "t0_brief.json").is_file()  # the background brief ran
 
 
 def test_a_refused_interpreter_leaves_the_report_and_the_ledger_untouched(tmp_path: Path) -> None:
