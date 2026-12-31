@@ -73,7 +73,7 @@ SPLIT = NAME + "=" + "(\n'" + "q7Rm2xKp" * 3 + "')\n"  # a found end, one line b
 
 
 @pytest.mark.parametrize("text,added,named", [
-    (OLD + OLD + FILLER, {10}, {"secret_assignment": 1}),
+    (NAME + "=" + "str(]\n" + OLD + FILLER, {10}, {"secret_assignment": 1}),
     (OLD + "prose\n" * 9 + LITERAL, {10}, {}),
     (SPLIT, {1}, {}),
 ], ids=["first_of_two_old_values", "old_value_and_added_literal", "found_end_on_the_added_line"])
