@@ -301,15 +301,16 @@ def _cycle_world(tmp_path: Path, venv_version: str):
     """An engine whose *.sh job runs one cycle of the real processor on a test store."""
     home, engine = _setup(tmp_path)
     data = tmp_path / "data"
-    reports = tmp_path / "unified"
-    for path in (data / "state", reports, reports / "headless", tmp_path / "pids", tmp_path / "locks"):
+    reports = data / "unified_reports"
+    for path in (data / "state", reports):
         path.mkdir(parents=True, exist_ok=True)
     report = reports / "20261231-000000-T1-cycle.md"
     report.write_text(REPORT, encoding="utf-8")
     venv_log = tmp_path / "venv.log"
     _shim(engine / ".venv" / "bin" / "python", venv_version, f'echo "$1" >> "{venv_log}"\nexec "{sys.executable}" "$@"')
     (engine / "scripts" / "cycle.sh").write_text(
-        f'export _RP_LIB_MODE=1\nsource "{REPO}/scripts/receipt_processor.sh"\nprocess_pending_reports\n',
+        f'export _RP_LIB_MODE=1\nsource "{REPO}/scripts/receipt_processor.sh"\n'
+        'process_pending_reports\nrc=$?\nwait\nexit $rc\n',  # the brief runs in the background
         encoding="utf-8",
     )
     bare_log = tmp_path / "bare.log"
@@ -321,11 +322,6 @@ def _cycle_world(tmp_path: Path, venv_version: str):
         "VNX_DATA_DIR": str(data),
         "VNX_DATA_DIR_EXPLICIT": "1",
         "VNX_STATE_DIR": str(data / "state"),
-        "VNX_DISPATCH_DIR": str(data / "dispatches"),
-        "VNX_PIDS_DIR": str(tmp_path / "pids"),
-        "VNX_LOCKS_DIR": str(tmp_path / "locks"),
-        "VNX_REPORTS_DIR": str(reports),
-        "VNX_HEADLESS_REPORTS_DIR": str(reports / "headless"),
     }
     result = subprocess.run(
         ["bash", str(LAUNCHER), PROJECT, "scripts/cycle.sh"],
@@ -342,7 +338,9 @@ def test_a_processor_cycle_delivers_the_receipt_without_bare_python3(tmp_path: P
     lines = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line]
     assert any(line.get("dispatch_id") == "dlv-cycle-0001" for line in lines), result.stderr
     assert not bare_log.exists(), bare_log.read_text()
-    assert "append_receipt.py" in venv_log.read_text(encoding="utf-8")
+    picked = venv_log.read_text(encoding="utf-8")
+    assert "append_receipt.py" in picked
+    assert "canonical_state_views.py" in picked  # a call of the background brief
 
 
 def test_a_refused_interpreter_leaves_the_report_and_the_ledger_untouched(tmp_path: Path) -> None:
@@ -401,6 +399,7 @@ def test_the_receipt_processor_files_hold_no_bare_python3() -> None:
     scripts = REPO / "scripts"
     files = [scripts / "receipt_processor.sh", scripts / "receipt_processor_supervisor.sh"]
     files += sorted((scripts / "lib" / "receipt_processor").glob("*.sh"))
+    files += [scripts / "generate_t0_brief.sh", scripts / "lib" / "process_lifecycle.sh"]
 
     found = {f.name: bare_python3_calls(f.read_text(encoding="utf-8")) for f in files}
 

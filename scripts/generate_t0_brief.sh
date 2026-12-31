@@ -162,7 +162,7 @@ read_progress_gate() {
     return
   fi
 
-  if ! output="$(python3 - <<PY 2>/dev/null
+  if ! output="$("${VNX_PYTHON:-python3}" - <<PY 2>/dev/null
 import sys, yaml
 track = "$track"
 try:
@@ -194,7 +194,7 @@ read_progress_track_full() {
     return
   fi
 
-  if ! output="$(python3 - <<PY 2>/dev/null
+  if ! output="$("${VNX_PYTHON:-python3}" - <<PY 2>/dev/null
 import sys, yaml, json
 track = "$track"
 try:
@@ -240,7 +240,7 @@ PY
 
 get_recent_receipts_json() {
   local output
-  if ! output="$(python3 - <<'PY' 2>/dev/null
+  if ! output="$("${VNX_PYTHON:-python3}" - <<'PY' 2>/dev/null
 import json, os, sys
 path = os.environ.get("RECEIPTS_PATH", "")
 if not path or not os.path.exists(path):
@@ -299,7 +299,7 @@ PY
 get_recent_completions_json() {
   local queue_event_log="$STATE_DIR/queue_event_log.jsonl"
   local output
-  if ! output="$(python3 - <<'PY' 2>/dev/null
+  if ! output="$("${VNX_PYTHON:-python3}" - <<'PY' 2>/dev/null
 import json, os, sys
 event_log_path = os.path.join(os.environ.get("STATE_DIR", ""), "queue_event_log.jsonl")
 if not os.path.exists(event_log_path):
@@ -342,7 +342,7 @@ PY
 
 count_completed_last_hour() {
   local output
-  if ! output="$(RECEIPTS_PATH="$RECEIPTS_PATH" VNX_SCRIPTS_LIB="$BRIEF_SCRIPT_DIR/lib" python3 - <<'PY' 2>/dev/null
+  if ! output="$(RECEIPTS_PATH="$RECEIPTS_PATH" VNX_SCRIPTS_LIB="$BRIEF_SCRIPT_DIR/lib" "${VNX_PYTHON:-python3}" - <<'PY' 2>/dev/null
 import json, os, sys
 from datetime import datetime, timedelta, timezone
 
@@ -420,7 +420,7 @@ trim_brief_payload_if_needed() {
     return 0
   fi
 
-  if python3 - <<'PY' "$tmp" > "${tmp}.trim" 2>/dev/null
+  if "${VNX_PYTHON:-python3}" - <<'PY' "$tmp" > "${tmp}.trim" 2>/dev/null
 import json, sys
 path = sys.argv[1]
 with open(path,"r") as f:
@@ -475,7 +475,7 @@ main() {
     "terminal_snapshot_read_failed" \
     "Failed to read terminal snapshot; using degraded fallback" \
     env PYTHONPATH="$BRIEF_SCRIPT_DIR/lib${PYTHONPATH:+:$PYTHONPATH}" \
-      python3 "$BRIEF_SCRIPT_DIR/lib/canonical_state_views.py" --state-dir "$STATE_DIR" brief-terminals
+      "${VNX_PYTHON:-python3}" "$BRIEF_SCRIPT_DIR/lib/canonical_state_views.py" --state-dir "$STATE_DIR" brief-terminals
 
   local t1_status t2_status t3_status t1_last t2_last t3_last
   t1_status="$(echo "$terminal_snapshot_json" | jq -r '.terminals.T1.status // "offline"' 2>/dev/null || echo "offline")"
@@ -487,7 +487,7 @@ main() {
 
   local active_work_json="[]"
   if [ -d "$DISPATCH_DIR/active" ]; then
-    if ! active_work_json="$(DISPATCH_ACTIVE_DIR="$DISPATCH_DIR/active" python3 - <<'PY' 2>/dev/null
+    if ! active_work_json="$(DISPATCH_ACTIVE_DIR="$DISPATCH_DIR/active" "${VNX_PYTHON:-python3}" - <<'PY' 2>/dev/null
 import json, os
 from datetime import datetime, timezone
 import glob
@@ -549,7 +549,7 @@ PY
 
   # Compute uptime since panes.json (rough proxy for VNX restart) if available
   if [ -f "$STATE_DIR/panes.json" ]; then
-    uptime_seconds="$(python3 - <<PY 2>/dev/null || echo 0
+    uptime_seconds="$("${VNX_PYTHON:-python3}" - <<PY 2>/dev/null || echo 0
 import os, time
 st=os.stat("$STATE_DIR/panes.json")
 print(int(time.time()-st.st_mtime))
@@ -559,7 +559,7 @@ PY
 
   # Blockers: conflicts
   local blockers_json="[]"
-  if ! blockers_json="$(python3 - <<PY 2>/dev/null
+  if ! blockers_json="$("${VNX_PYTHON:-python3}" - <<PY 2>/dev/null
 import json
 blockers=[]
 conflicts=int("${conflicts_count:-0}")
@@ -615,7 +615,7 @@ PY
   T0_BRIEF_BLOCKERS_JSON="$blockers_json" \
   T0_BRIEF_TRACK_A_JSON="$track_a_full" T0_BRIEF_TRACK_B_JSON="$track_b_full" T0_BRIEF_TRACK_C_JSON="$track_c_full" \
   T0_BRIEF_WORKING_STALE_SECONDS="${T0_BRIEF_WORKING_STALE_SECONDS:-3600}" \
-  python3 - <<'PY' > "$tmp" 2>/dev/null
+  "${VNX_PYTHON:-python3}" - <<'PY' > "$tmp" 2>/dev/null
 import json
 import os
 from datetime import datetime, timezone
@@ -818,7 +818,7 @@ PY
       in_progress=$(yq '.in_progress // "none"' "$STATE_DIR/pr_queue_state.yaml" 2>/dev/null || echo "none")
     else
       # Fallback to python parsing
-      read total_prs completed in_progress <<< $(STATE_FILE="$STATE_DIR/pr_queue_state.yaml" python3 - <<'PY' 2>/dev/null || echo "0 0 none"
+      read total_prs completed in_progress <<< $(STATE_FILE="$STATE_DIR/pr_queue_state.yaml" "${VNX_PYTHON:-python3}" - <<'PY' 2>/dev/null || echo "0 0 none"
 import yaml, os
 try:
     with open(os.environ["STATE_FILE"], "r") as f:
@@ -890,7 +890,7 @@ EOF
     else
       # Fallback to Python (use tab separator to handle spaces in names)
       local py_output
-      py_output=$(STATE_FILE="$STATE_DIR/pr_queue_state.yaml" python3 - <<'PY' 2>/dev/null || echo "None	none	none	none"
+      py_output=$(STATE_FILE="$STATE_DIR/pr_queue_state.yaml" "${VNX_PYTHON:-python3}" - <<'PY' 2>/dev/null || echo "None	none	none	none"
 import yaml, os
 try:
     with open(os.environ["STATE_FILE"], "r") as f:
