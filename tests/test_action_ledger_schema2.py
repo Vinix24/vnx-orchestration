@@ -49,8 +49,10 @@ def test_both_forms_give_the_same_picture_in_every_order(road):
         rows = [second(line) if forms[n % len(forms)] == TWO else line for n, line in enumerate(first)]
         got = al.fold(b"".join(map(raw, rows)), P)
         assert got.code is None and got.proposals[ID].state == TABLE[road][0]
-        assert forms != (ONE,) or all(new(one) == NOTHING for one in got.proposals.values())
-        pictures.append([replace(one, offered={**one.offered, "schema": ONE}, **NOTHING)
+        stands = road.startswith(("offer approve", "offer reject")) and road.split()[-1] not in ("void", "lapse")
+        said = {**NOTHING, "method": "terminal" if stands else None}
+        assert forms != (ONE,) or all(new(one) == said for one in got.proposals.values())
+        pictures.append([replace(one, offered={**one.offered, "schema": ONE}, follow_up=None, round=None, key_id=None)
                          for one in got.proposals.values()])
     assert pictures == pictures[:1] * 4
 
@@ -104,8 +106,8 @@ SAID = {"revise": {"follow_up": "revise"}, "null": {}, "drop": {"follow_up": "dr
 @pytest.mark.parametrize("said", SAID)
 def test_what_follows_a_rejection(said):
     data = OFFER + step(2, "reject", **SAID[said])
-    assert new(good(data)) == (NOTHING if said == "first" else {
-        **NOTHING, "method": "terminal", "round": 1, "follow_up": SAID[said].get("follow_up")})
+    second_only = {} if said == "first" else {"round": 1, "follow_up": SAID[said].get("follow_up")}
+    assert new(good(data)) == {**NOTHING, "method": "terminal", **second_only}
     for again in SAID:
         last = step(3, "reject", **SAID[again])
         if (said, again) != ("revise", "drop"):
@@ -130,6 +132,7 @@ def test_what_follows_a_rejection(said):
 def test_a_withdrawn_key_opens_the_proposal_and_never_for_the_same_text():
     data = OFFER + step(2, "approve", **PHONE)
     assert new(good(data)) == {**NOTHING, "method": "passkey", "key_id": KEY}
+    assert new(good(data + step(3, "lapse"))) == NOTHING
     data += step(3, "void", **WITHDRAWN)
     one = good(data)
     assert (one.state, one.voided, one.reason, new(one)) == ("open", True, "key_withdrawn", NOTHING)

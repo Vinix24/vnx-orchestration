@@ -154,7 +154,7 @@ class Proposal:
     successor: Optional[str] = None
     result_ref: Optional[str] = None  # of its last ``result`` line
     final_sha256: Optional[str] = None  # of its last ``observed`` line
-    # Of the approval or rejection that stands, when its line has the second form; else None.
+    # Of the approval or rejection that stands, else None; a line of the first form says only ``method``.
     follow_up: Optional[str] = None
     round: Optional[int] = None
     method: Optional[str] = None
@@ -349,8 +349,8 @@ def _step(proposals: Dict[str, Proposal], line: Dict[str, Any]) -> None:
     if event in ("approved", "approval_voided", "approval_lapsed"):
         new["approval_expires_at"] = line.get("approval_expires_at")
     if event in ("approved", "rejected", "approval_voided", "approval_lapsed"):
-        new.update({name: line.get(name) for name in ("follow_up", "round", "key_id")},
-                   method=line["method"] if "key_id" in line else None)  # the first form tells no method here
+        # A voided or lapsed approval has none of these fields, so all four are cleared.
+        new.update({name: line.get(name) for name in ("follow_up", "round", "method", "key_id")})
     if event == "approval_voided":
         new.update(voided=True, reason=line.get("reason", "content_changed"))  # the first form has only this one
     if line.get("differs_in"):
