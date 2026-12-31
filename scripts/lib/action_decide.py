@@ -112,7 +112,7 @@ def decide(ledger: Path, project_id: str, proposal_id: object, *, decision: obje
                 "key_id": None, "shown_at": min(w._stamp(None, shown_at), ts)}
         if decision != "approve":
             return [{**line, "event": "rejected", "text": action_output.masked(text), "follow_up": follow_up,
-                     "round": _round(picture, one)}]
+                     "round": one.round if one.state == "rejected" else _round(picture, one)}]
         ends = w._stamp(None, al._parse_ts(ts) + timedelta(hours=settings.approval_ttl_h))
         return [{**line, "event": "approved", "approval_expires_at": ends}]
 

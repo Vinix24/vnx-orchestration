@@ -3,8 +3,9 @@ import importlib.util
 
 import pytest
 from test_action_claim import Claims, now, out, setting, sha
+from test_action_ledger_schema2 import step
 from test_action_ledger_write import refused, w
-from test_action_offer import NOOP, OWN, REF, TOKEN, P, box as offers, home, json  # noqa: F401  two of them are fixtures
+from test_action_offer import NOOP, OWN, REF, TOKEN, P, al, box as offers, home, json  # noqa: F401  two of them are fixtures
 from test_action_resolve import ID, made
 
 ad = importlib.import_module("action_decide") if importlib.util.find_spec("action_decide") else None
@@ -120,6 +121,17 @@ def test_the_third_revise_in_a_chain(desk, monkeypatch):
     assert desk.decide(NO, follow="drop").state == NEW and json.loads(desk.bytes()[len(before):])["round"] == 3
     desk.ledger.write_bytes(before), rounds("3")
     assert not desk.decide(NO).repeated and rounds("1") is None and desk.decide(NO).repeated
+
+
+def test_a_lost_offer_in_the_chain_does_not_close_the_second_choice(desk):
+    desk.ledger.write_bytes(
+        step(1, "offer") + step(2, "reject", follow_up="revise") + step(3, "offer", 2, of=1)
+        + step(4, "reject", 2, follow_up="revise", round=2) + step(5, "offer", 3, of=1, state="unknown", reason="offer_lost"))
+    desk.own = al.proposal_id(P, "k-2")  # its round is 2, and the chain now counts three offers
+    assert desk.decide(NO, follow="drop") == ad.Decided(NEW, False)
+    last = json.loads(desk.bytes().splitlines()[-1])
+    assert (last["proposal_id"], last["follow_up"], last["round"]) == (desk.own, "drop", 2)
+    assert desk.decide(NO, follow="drop").repeated
 
 
 def test_the_road_to_one_claim_and_the_end_of_an_approval(desk):

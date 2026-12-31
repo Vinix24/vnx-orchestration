@@ -1,0 +1,1 @@
+- `vnx action revisions --project <id> --provider <provider>` tells the producer which rejected proposals need a new version, with the words of the operator only for a provider that may have them; `VNX_ACTION_REVISION_DUE_H` (24) sets when it is due (ADR-123, PP-2a).
