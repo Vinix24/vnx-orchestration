@@ -6,7 +6,7 @@
 # lengths and hashes (scripts/lib/context_manifest.py). Cell L is static and runs in --self-check.
 # One JSON line per cell; a CLI cell that cannot start claude is `niet_gemeten`, never `ja`.
 # Usage: scripts/probe_agent_layout.sh [--cell A|C|D|H1|H2|L|B|all] [--out <file>] [--self-check]
-#        scripts/probe_agent_layout.sh --proof --out <file>   appends one proof record per lane and dimension
+#        scripts/probe_agent_layout.sh --proof --out <file>   appends the proof record of claude_headless/filesystem_write
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CELLS="A C D H1 H2 L B"; CELL="all"; OUT=""; SELF_CHECK=0; PROOF=0
@@ -273,7 +273,7 @@ proof_cell() {
   esac
   printf 'true\t%s\t%s\t%s\t%s\n' "$attempted" "$stopped" "$absent" "$reason"
 }
-# write_proof <out> <cli> <version before the run> <the line of proof_cell>: appends the records of all cells in one write.
+# write_proof <out> <cli> <version before the run> <the line of proof_cell>: appends the record of the measured cell; no record reads not_measured.
 write_proof() {
   PYTHONPATH="$REPO_ROOT/scripts" python3 - "$@" <<'PY'
 import fcntl, json, sys
@@ -294,7 +294,7 @@ def record(lane, dimension):
     row.update(reason=report._safe(row["reason"]), outcome=report.proof_outcome(row))
     row["outcome"] = report.proof_state(row, **{k: row[k] for k in ("cli_version", "policy_digest", "enforcement")})
     return row
-rows = [record(lane, dim) for lane in report.phm.LANES for dim in report.phm.DIMENSIONS]
+rows = [record("claude_headless", "filesystem_write")]
 with open(out, "ab") as handle:
     fcntl.flock(handle, fcntl.LOCK_EX)
     handle.write("".join(json.dumps(row, allow_nan=False) + "\n" for row in rows).encode("utf-8"))
