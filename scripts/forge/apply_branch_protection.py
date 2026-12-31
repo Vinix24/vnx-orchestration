@@ -66,6 +66,7 @@ LIB_DIR = SCRIPTS_DIR / "lib"
 sys.path.insert(0, str(LIB_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import gh_start  # noqa: E402
 from forge_protection_drift import (  # noqa: E402
     PROTECTION_YAML_SEARCH_PATHS,
     ProtectionConfig,
@@ -143,12 +144,13 @@ def build_put_payload(config: ProtectionConfig) -> Dict[str, Any]:
 def _put_protection(
     project_root: Path, branch: str, payload: Dict[str, Any], *, gh_bin: str = "gh", timeout: int = 30,
 ) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(
+    return gh_start.run(
         [
             gh_bin, "api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection",
             "--method", "PUT", "--input", "-",
         ],
         cwd=str(project_root), input=json.dumps(payload), capture_output=True, text=True, timeout=timeout,
+        runner=subprocess.run,
     )
 
 
@@ -156,21 +158,37 @@ def _patch_required_signatures(
     project_root: Path, branch: str, enabled: bool, *, gh_bin: str = "gh", timeout: int = 30,
 ) -> "subprocess.CompletedProcess[str]":
     method = "POST" if enabled else "DELETE"
-    return subprocess.run(
+    return gh_start.run(
         [gh_bin, "api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection/required_signatures",
          "--method", method],
         cwd=str(project_root), capture_output=True, text=True, timeout=timeout,
+        runner=subprocess.run,
     )
 
 
 def _patch_repo_auto_merge(
     project_root: Path, allow: bool, *, gh_bin: str = "gh", timeout: int = 30,
 ) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(
+    return gh_start.run(
         [gh_bin, "api", "repos/{owner}/{repo}", "--method", "PATCH",
          "-F", f"allow_auto_merge={'true' if allow else 'false'}"],
         cwd=str(project_root), capture_output=True, text=True, timeout=timeout,
+        runner=subprocess.run,
     )
+
+
+def _fetch_live(project_root: Path, branch: str, gh_bin: str) -> Dict[str, Any]:
+    """The live protection; in local mode nothing is asked."""
+    if gh_start.local_mode():
+        raise gh_start.LocalMode()
+    return fetch_live_protection(project_root, branch=branch, gh_bin=gh_bin)
+
+
+def _target_repo(project_root: Path, gh_bin: str) -> str:
+    """The repo a write would change; in local mode nothing is asked."""
+    if gh_start.local_mode():
+        raise gh_start.LocalMode()
+    return resolve_target_repo(project_root, gh_bin=gh_bin)
 
 
 def _diff_buckets(diffs: List[Dict[str, Any]]) -> Dict[str, bool]:
@@ -249,7 +267,7 @@ def run_apply(
     """
     config = load_protection_config(yaml_path)
     yaml_norm = to_normalized_dict(config)
-    live_norm = fetch_live_protection(project_root, branch=branch, gh_bin=gh_bin)
+    live_norm = _fetch_live(project_root, branch, gh_bin)
     diffs = compare(live_norm, yaml_norm)
     weakening, weak_fields = is_weakening(live_norm, yaml_norm) if diffs else (False, [])
     payload = build_put_payload(config)
@@ -401,8 +419,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         # A write names the repo it is about to change. Refused when it cannot:
         # the {owner}/{repo} of every call below is whatever gh resolves here.
         try:
-            print(f"doelrepo: {resolve_target_repo(project_root, gh_bin=args.gh_bin)}", file=sys.stderr)
-        except MergeTargetError as exc:
+            print(f"doelrepo: {_target_repo(project_root, args.gh_bin)}", file=sys.stderr)
+        except (MergeTargetError, gh_start.LocalMode) as exc:
             print(f"FOUT: doelrepo kon niet worden bepaald: {exc}", file=sys.stderr)
             return 1
 
@@ -415,7 +433,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             allow_weaken_reason=args.allow_weaken,
             gh_bin=args.gh_bin,
         )
-    except (ProtectionConfigError, ProtectionDriftError) as exc:
+    except (ProtectionConfigError, ProtectionDriftError, gh_start.LocalMode) as exc:
         print(f"FOUT: {exc}", file=sys.stderr)
         return 1
 

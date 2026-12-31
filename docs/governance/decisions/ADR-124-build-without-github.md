@@ -234,6 +234,14 @@ Paths are under `scripts/`. **moved**: the answer decides about a change, so `fo
 | `probes/builder_round2_probe.py`, `probes/builder_sandbox_live.py` | a live probe that opens or looks for a PR | refused | LF-5 |
 | `lib/track_done_when.py` | runs a `check:` line of a track, and `gh` is an allowed program | refused | LF-5 |
 | `lib/forge_check_run.py` | writes and reads check runs, over HTTP and **without `gh`** (`_api_request`); the guarded start has to cover it too | refused | LF-5 |
+| `ci/test_stability_memory.py` | CI job logs: history only, decides no change | not measured | later |
+| `lib/forge.py` | the GitHub side of the one module itself | moved | later |
+| `lib/gh_failure.py` | rate limit, only to time a retry | not measured | later |
+| `lib/merge_result_gate.py` | head, base and state decide about a change | moved | later |
+| `lib/pr_carry_merge.py` | whether a change merged on its head | moved | later |
+| `lib/pr_carry_seats.py` | head, base and state of a change | moved | later |
+| `lib/publication_names.py` | repo visibility; no answer keeps the check on | refused | later |
+| `pr_carry_cli.py` | the head of the change it carries | moved | later |
 | `.github/workflows/`: `early-round.yml`, `vnx-ci.yml`, `vnx-ci-serial-truth.yml` and every other | runs, artifacts and issues | does not run | - |
 
 `stage_origin.py`, `track_closeout.py`, `objective_reconcile_steps.py`, `review_cap_aftermath.py` and `blast_radius_sources.py` ask through a file above. `merge_replay_door.py` starts a stand-in for `gh`, never the real one.
