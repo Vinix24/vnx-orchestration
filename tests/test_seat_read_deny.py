@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -273,3 +275,114 @@ def test_project_file_names_of_one_project(seat, monkeypatch):
     assert rrd.project_file_names(seat / "out", "proj-c") == ()
     monkeypatch.delenv("VNX_PROJECT_ID")
     refuses(rrd.project_file_names, seat / "out", kind="the project is unknown")
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *map(str, args)], check=True)
+
+
+@pytest.fixture
+def family(seat):
+    """A main checkout, two linked worktrees and another repository that has the same names."""
+    bound(seat, client_roots=[], personal_roots=[], review_read_deny=FILES)
+    for repo in ("main", "other"):
+        subprocess.run(["git", "init", "-q", str(seat / repo)], check=True)
+        git(seat / repo, "commit", "-q", "--allow-empty", "-m", "x")
+    for tree in ("one", "main/trees/two"):
+        git(seat / "main", "worktree", "add", "-q", "--detach", seat / tree)
+    return seat
+
+
+def denied(seat, cwd):
+    """The project files of the review profile of ``cwd``."""
+    rows = cra.review_profile(profile_argv(seat, cwd))
+    return {path.removeprefix(f"{seat}/") for path, access in rows.items() if access == "deny" and path not in private_rows()}
+
+
+def files_below(*trees):
+    return {f"{tree}/{name}" for tree in trees for name in FILES["proj-a"]}
+
+
+@pytest.mark.parametrize("cwd", ["one", "main", "main/trees/two"])
+def test_a_name_is_denied_in_the_main_checkout_and_in_every_worktree(family, cwd):
+    assert denied(family, cwd) == files_below("main", "one", "main/trees/two")
+
+
+def test_a_text_seat_gets_the_names_of_the_folder_it_can_reach(family):
+    assert paths(family, "one") == files_below("one")
+    assert paths(family, "main") == files_below("main", "main/trees/two")
+
+
+def test_a_gone_worktree_and_a_worktree_through_a_symlink_stay_denied(family):
+    (family / "one").rename(family / "moved")
+    (family / "one").symlink_to(family / "moved")
+    (family / "main/trees/two").rename(family / "away")
+    git(family / "main", "worktree", "add", "-q", "--detach", family / "new\nline")
+    assert denied(family, "main") == files_below("main", "one", "moved", "main/trees/two", "new\nline")
+
+
+def test_a_bare_main_repository_has_no_files_of_its_own(family):
+    subprocess.run(["git", "clone", "-q", "--bare", str(family / "main"), str(family / "bare.git")], check=True)
+    for tree in ("b1", "b2"):
+        git(family / "bare.git", "worktree", "add", "-q", "--detach", family / tree)
+    assert denied(family, "b1") == files_below("b1", "b2")
+
+
+def test_a_worktree_below_the_main_checkout_refuses_only_when_a_name_covers_it(family):
+    bound(family, client_roots=[], personal_roots=[], review_read_deny={"proj-a": ["trees"]})
+    refuses(rrd.read_deny, family / "main/trees/two", kind="the working directory is in a denied project folder")
+    assert "main/trees" in denied(family, "one")
+
+
+def fake_git(family, listing):
+    """``git`` on the PATH that runs ``listing`` for ``worktree list`` and logs that call."""
+    script = family / "bin/git"
+    script.write_text(f'#!{sys.executable}\nimport os, sys, time\n'
+                      f'if "worktree" not in sys.argv: os.execv({shutil.which("git", path="/usr/bin:/bin")!r}, sys.argv)\n'
+                      f'open({str(family / "asked")!r}, "w").close()\n{listing}\n')
+    script.chmod(0o755)
+
+
+WHOLE = "worktree /a\\0HEAD 1\\0\\0"
+
+
+@pytest.mark.parametrize("listing, kind", [
+    ("sys.exit(1)", "the worktrees cannot be listed"),
+    (f"print(end='{WHOLE}'); sys.exit(128)", "the worktrees cannot be listed"),
+    ("time.sleep(9)", "the worktrees cannot be listed"),
+    *((f"print(end='{out}')", "the worktree listing has an unknown shape") for out in (
+        "", "worktree /a\\nHEAD 1\\n\\n", "worktree /a\\0HEAD 1\\0", WHOLE + "worktree /b\\0", "worktree a\\0HEAD 1\\0\\0",
+        "worktree \\0HEAD 1\\0\\0", "worktree /a\\0\\0", "HEAD 1\\0\\0", "/a\\0HEAD 1\\0\\0", WHOLE + "\\0\\0"))])
+def test_a_listing_that_cannot_be_trusted_starts_no_review(family, monkeypatch, listing, kind):
+    fake_git(family, listing)
+    monkeypatch.setattr(rrd, "_GIT_TIMEOUT", 3, raising=False)
+    monkeypatch.chdir(family / "main")
+    assert set(start_all(family, only=0)) == {f"{rrd.REASON}: {kind}"}
+    assert (family / "asked").exists() and log(family) == []
+
+
+@pytest.mark.parametrize("boundary", [None, {}, {"review_read_deny": {"proj-b": ["x"]}}])
+def test_without_a_list_of_this_project_git_is_not_asked(family, boundary):
+    (family / "boundary.json").unlink()
+    if boundary is not None:
+        bound(family, client_roots=[], **boundary)
+    fake_git(family, "sys.exit(1)")
+    argv = cra.codex_review_argv_prefix(cwd=family / "main")
+    assert not (family / "asked").exists() and str(family / "one") not in " ".join(argv)
+
+
+@pytest.mark.parametrize("work_tree", [False, True])
+def test_the_git_environment_does_not_choose_the_repository(family, monkeypatch, work_tree):
+    monkeypatch.setenv("GIT_DIR", str(family / "other/.git"))
+    if work_tree:
+        monkeypatch.setenv("GIT_WORK_TREE", str(family / "other"))
+    for cwd in ("main", "one"):
+        assert denied(family, cwd) == files_below("main", "one", "main/trees/two")
+
+
+def test_a_project_file_that_links_outside_every_checkout_is_denied_by_its_real_path_too(family):
+    name, real = family / "one/conf/secret.yaml", family / "outside/secret.yaml"
+    name.parent.mkdir(), real.parent.mkdir(), real.write_text("x")
+    name.symlink_to(real)
+    assert paths(family, "one") == files_below("one") | {"outside/secret.yaml"}
+    assert denied(family, "one") == files_below("main", "one", "main/trees/two") | {"outside/secret.yaml"}
