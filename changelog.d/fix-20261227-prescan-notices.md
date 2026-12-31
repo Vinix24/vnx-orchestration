@@ -1,1 +1,0 @@
-- The review report and result record keep the pre-scan notices apart from the real advisories: one summary bullet with files and lines, and a `prescan_notices` field (OI-3683).

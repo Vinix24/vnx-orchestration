@@ -1,1 +1,0 @@
-- `receipt_query.py by-pr` and `since` also read the gate stream, so a review verdict without a dispatch id is found (OI-3681).

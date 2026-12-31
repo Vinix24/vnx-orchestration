@@ -1,1 +1,0 @@
-- `vnx merge-result cancel <run_id> --reason "<why>"` ends an open merge-result run (OI-3753, ADR-109).

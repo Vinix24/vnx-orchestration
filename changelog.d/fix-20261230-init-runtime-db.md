@@ -1,1 +1,0 @@
-- `vnx init` from a release or checkout now makes `runtime_coordination.db` through `vnx migrate`, so a new project can fire its first dispatch (OI-3809).

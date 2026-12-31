@@ -1,1 +1,0 @@
-- A runner tests the merge result of a PR head and main and stores the outcome for that pair; nothing calls it yet. `pre_push_check.py` takes `--command` (ADR-109, MR-2b).

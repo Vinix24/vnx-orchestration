@@ -1,1 +1,0 @@
-- New `scripts/reproduce_finding.py` runs one reproduction test in a sandbox on the old and the new commit and prints the verdict (ADR-126, RP-2).

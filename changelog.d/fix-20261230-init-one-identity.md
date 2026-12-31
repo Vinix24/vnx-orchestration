@@ -1,1 +1,0 @@
-- `vnx init` gives a new project its `.vnx-project-id` before it resolves a path, so init, stage and dispatch use one id and one store (OI-3828, OI-3830).

@@ -1,1 +1,0 @@
-- A receipt made from a report no longer carries the lane letter `track`; its readers take the horizon track from `track_id`, and an old line without that field has no track (ADR-119, V-11).

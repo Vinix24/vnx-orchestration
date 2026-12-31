@@ -1,1 +1,0 @@
-- The installer template-leak test runs in CI Profile A again: the Linux-only `/Users/` rule that refused documentation placeholders is gone, and the checker starts far fewer `grep` processes (OI-3749).

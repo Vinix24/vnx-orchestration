@@ -1,1 +1,0 @@
-- docs(adr): ADR-126 decides how a second agent reproduces a finding from its text and the old commit, and how a program gives the verdict (WV-2).

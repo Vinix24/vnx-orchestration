@@ -1,1 +1,0 @@
-- The orphan sweep now removes the worktree and the temporary folder of a crashed dispatch without a receipt in one run (OI-3740).

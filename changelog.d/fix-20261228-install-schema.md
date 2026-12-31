@@ -1,1 +1,0 @@
-- fix(install): the schema check of a central install can pass, and its warning names the error (OI-3727).

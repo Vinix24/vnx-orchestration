@@ -1,1 +1,0 @@
-- test(pr-carry): the killed-chain test waits until the chain stands in step 1 before the kill, so a slow runner no longer fails it.

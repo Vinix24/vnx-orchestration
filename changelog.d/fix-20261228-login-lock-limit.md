@@ -1,1 +1,0 @@
-- The login notice in the T0 state build waits at most two seconds for the lock of the inbox and then says the inbox is not up to date (OI-3667).

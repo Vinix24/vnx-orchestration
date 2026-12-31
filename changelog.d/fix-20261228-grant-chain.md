@@ -1,1 +1,0 @@
-- An end-to-end test runs the whole chain of a standing grant through `bin/vnx`, once per action, with only `claude` and `gh` replaced (ADR-116, SG-3).

@@ -1,1 +1,0 @@
-- fix(state): the ledger rotations cut at the newline only, so a record with a raw U+0085, U+2028 or U+2029 stays whole (OI-3602).

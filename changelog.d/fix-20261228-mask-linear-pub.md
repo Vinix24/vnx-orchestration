@@ -1,1 +1,0 @@
-- Secrets: `secret_patterns.mask` and `find` take time in proportion to the text, also on a hostile one, and no nesting of quotes and substitutions makes `mask` fail with a `RecursionError`; what is masked stays the same.

@@ -1,1 +1,0 @@
-- test(merge-result): the clock of the early-end test goes on with each failed heartbeat, so a beat that ends as the sleeper starts no longer hangs the run.

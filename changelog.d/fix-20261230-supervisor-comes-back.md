@@ -1,1 +1,0 @@
-- Receipt processor supervisor: a stop by SIGTERM or SIGINT now exits 143 or 130, so launchd starts it again; stop it on purpose with `launchctl bootout` (OI-3811, part 1).

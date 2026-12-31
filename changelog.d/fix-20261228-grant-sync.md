@@ -1,1 +1,0 @@
-- `vnx grant sync` opens the points that a broken `propose` left out and settles the claims of a `run` that is gone when a whole receipt proves the dispatch; `propose` refuses the ids `stage` and `cancel` for a plan task (ADR-116); the switch stays off.

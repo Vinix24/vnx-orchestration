@@ -1,1 +1,0 @@
-- A direct `provider_dispatch.py` run now removes its dispatch TMPDIR once its receipt and report are written; without both the folder stays.

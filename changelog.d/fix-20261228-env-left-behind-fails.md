@@ -1,1 +1,0 @@
-- A test file that leaves an environment variable behind now fails; what the product writes for its worker is put back after each test.
