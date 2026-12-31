@@ -68,6 +68,21 @@ def test_the_detail_names_the_line_of_the_old_value(monkeypatch, added, detail):
     assert out == ("secret_in_publication", detail)
 
 
+LITERAL = NAME + "=" + "q7Rm2xKp" * 3 + "\n"
+SPLIT = NAME + "=" + "(\n'" + "q7Rm2xKp" * 3 + "')\n"  # a found end, one line below the start
+
+
+@pytest.mark.parametrize("text,added,named", [
+    (OLD + OLD + FILLER, {10}, {"secret_assignment": 1}),
+    (OLD + "prose\n" * 9 + LITERAL, {10}, {}),
+    (SPLIT, {1}, {}),
+], ids=["first_of_two_old_values", "old_value_and_added_literal", "found_end_on_the_added_line"])
+def test_which_hit_names_an_old_line(text, added, named):
+    unfound = {}
+    assert lp._hit_names(text, added, unfound) == HIT
+    assert unfound == named
+
+
 @pytest.mark.parametrize("slow,reason", [
     ("config", "push_url_check_timeout"),
     ("ls-remote", "ls_remote_timeout"),

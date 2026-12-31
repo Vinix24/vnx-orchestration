@@ -376,9 +376,12 @@ def test_the_start_and_the_publication_agree_on_the_folder(vnx_home: Path, monke
     assert bool(publication_names._folder_lists()[1]) is (unlisted and not override)
 
 
-def test_a_folder_of_name_lists_that_cannot_be_listed_refuses(vnx_home: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("override", [False, True], ids=["default", "override"])
+def test_a_folder_of_name_lists_that_cannot_be_listed_refuses(vnx_home: Path, monkeypatch, override: bool) -> None:
     folder, real_iterdir = vnx_home / ".config/vnx/private-names.d", Path.iterdir
     folder.mkdir()
+    if override:
+        monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(_canary(vnx_home / "own.txt")))
 
     def iterdir(self):
         if self == folder:
