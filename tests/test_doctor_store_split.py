@@ -30,7 +30,7 @@ def env(tmp_path):
     home.mkdir()
     proj.mkdir()
     clean = {k: v for k, v in os.environ.items()
-             if not k.startswith(("VNX_", "XDG_")) and k != "PROJECT_ROOT"}
+             if not k.startswith(("VNX_", "XDG_")) and k not in ("PROJECT_ROOT", "PYTEST_CURRENT_TEST")}
     clean.update(HOME=str(home), PYTHONPATH=f"{ROOT}{os.pathsep}{ROOT / 'scripts' / 'lib'}")
     return {"env": clean, "home": home, "proj": proj, "central": home / ".vnx-data" / PID}
 
