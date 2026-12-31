@@ -995,6 +995,20 @@
       "symbol": "_LaneExit"
     },
     {
+      "file": "tests/test_end_line_stream_proof.py",
+      "line": 32,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_end_line_stream_proof.py",
+      "line": 257,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_LaneExit"
+    },
+    {
       "file": "tests/test_envelope_claude_adapter_report_env.py",
       "line": 27,
       "mechanism": "direct-call",

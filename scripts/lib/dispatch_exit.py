@@ -23,16 +23,19 @@ lane still releases its flock.
 
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 
+from append_receipt_internals.lifecycle import end_intent_path, load_end_intent
 from dispatch_lifecycle import LifecycleResult, finalize
+from event_store import EventStore
 from identity_block import UNKNOWN, later_block, model_fields, routing_fields
 from envelope_types import PHANTOM_REJECTED_STATUS
-from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, NO_PUSH_PREFIX
+from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, NO_PUSH_PREFIX, STREAM_PROOF_FIELDS
 # OI-2519: the one literal GOVERN stamps for a report that fails the body
 # contract — the end-line table below keys on it, never on a second literal.
 from report_body_contract import CONTRACT_INVALID_STATUS
@@ -55,6 +58,12 @@ REASON_LOGIN_ENDED = "login_ended"  # OI-3664: the claude login ended while the 
 #: why there is none. Absence of both is not "no push" (receipt_schema refuses it).
 NO_PUSH_NO_WORKTREE = "no_worktree"
 NO_PUSH_HEAD_UNREADABLE = "head_unreadable"
+
+#: ``events_unavailable`` (ADR-119 decision 9): why an end line has no count, hash and path. The sweep writes
+#: ``abandoned``: it does not own the stream, so it does not read it.
+EVENTS_NO_STREAM = "no_stream"
+EVENTS_ARCHIVE_FAILED = "archive_failed"
+EVENTS_ABANDONED = "abandoned"
 
 #: The lane's own status vocabulary (``envelope_types._AdapterResult.status``).
 _LANE_SUCCESS = "success"
@@ -135,12 +144,37 @@ def _end_identity(handover: Any, *, role: str, model_resolved: Any) -> Dict[str,
             **routing_fields(start)}
 
 
+def stream_fields(handover: Any, state_dir: Any) -> Dict[str, Any]:
+    """What the end line says about the event stream of its attempt (ADR-119 decision 9). Never raises.
+
+    ``events_count``, ``events_sha256`` and ``events_path``, or ``events_unavailable`` alone. An end that is
+    frozen already keeps its own fields and is not measured again. The start line names the terminal.
+    """
+    key = (handover.project_id, handover.dispatch_id, handover.attempt)
+    try:
+        intent = load_end_intent(end_intent_path(Path(state_dir), *key))
+        if intent is not None:
+            frozen = json.loads(intent["line"])
+            return {name: frozen[name] for name in STREAM_PROOF_FIELDS if name in frozen}
+        target = (getattr(handover, "start_line", None) or {}).get("requested_target")
+        kind, _, terminal = str(target).partition(":")
+        if kind != "terminal":
+            raise ValueError(f"the start line names no terminal: {target!r}")
+        proof = EventStore(events_dir=Path(state_dir).parent / "events").prove_stream(terminal, *key[1:])
+        if not proof.count:
+            return {"events_unavailable": EVENTS_NO_STREAM}
+        return {"events_count": proof.count, "events_sha256": proof.sha256, "events_path": proof.path.as_posix()}
+    except Exception as exc:  # vnx-silent-except: the end line says archive_failed; its outcome stands
+        logger.warning("[dispatch_exit] event stream not proven dispatch_id=%s attempt=%s: %r", *key[1:], exc)
+        return {"events_unavailable": EVENTS_ARCHIVE_FAILED}
+
+
 def build_end_line(
     handover: Any, *, role: str, end_state: str, reason: Optional[str] = None,
     head_sha: Optional[str] = None, no_push: Optional[str] = None,
     spawned_at: Optional[str] = None, session_id: Optional[str] = None,
     timestamp: Optional[str] = None, failure_reason: Optional[str] = None,
-    model_resolved: Any = None, pushed: Any = None,
+    model_resolved: Any = None, pushed: Any = None, stream: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The end line for this attempt, keyed on the hand-over (ADR-045 §2/§8).
 
@@ -153,6 +187,7 @@ def build_end_line(
     "there was none", not as an empty value.
 
     *pushed* is the lane's own publication result; anything but a boolean is ``unknown`` (ADR-119 decision 5).
+    *stream* is what :func:`stream_fields` found, or the sweep's ``events_unavailable``.
     """
     line: Dict[str, Any] = {
         "timestamp": timestamp or now_utc(),
@@ -163,6 +198,7 @@ def build_end_line(
         "end_state": end_state,
         "pushed": pushed if isinstance(pushed, bool) else UNKNOWN,
         **_end_identity(handover, role=role, model_resolved=model_resolved),
+        **(stream or {}),
     }
     for key, value in (("head_sha", head_sha), ("no_push", no_push),
                        ("spawned_at", spawned_at), ("session_id", session_id),
@@ -197,7 +233,7 @@ def finalize_exit(
         handover, role=handover.role, end_state=end_state, reason=reason, head_sha=head_sha,
         no_push=None if head_sha else f"{NO_PUSH_PREFIX}{absent}",
         spawned_at=spawned_at, session_id=session_id, failure_reason=failure_reason,
-        model_resolved=model_resolved, pushed=pushed,
+        model_resolved=model_resolved, pushed=pushed, stream=stream_fields(handover, state_dir),
     )
     try:
         return finalize(

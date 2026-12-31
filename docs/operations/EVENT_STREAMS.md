@@ -63,6 +63,10 @@ The value is `null` for lanes that produce no per-terminal stream (the tmux adap
 
 To walk from a receipt to its events: read `events_path` from the receipt line and open that archive file. To walk the other way, the archive filename already encodes `{terminal}` and `{dispatch_id}`, which match the receipt's `terminal_id` and `dispatch_id`. See `docs/core/11_RECEIPT_FORMAT.md` for the field and ADR-005 for why the linkage is explicit.
 
+## The end line proves the stream (ADR-119 decision 9)
+
+The `dispatch_finished` line of an attempt holds `events_count`, `events_sha256` and `events_path` (relative to the events folder), or `events_unavailable` with the reason. `event_store.check_stream_proof` recomputes the hash over the first `events_count` lines. See `docs/core/11_RECEIPT_FORMAT.md`.
+
 ## Historical context
 
 In April 2026 an audit (finding W-2) flagged `T1.ndjson` and `T2.ndjson` as "partially silent" based on observing 0-byte live files between dispatches. A follow-up investigation (OI-AT-6) proved the observation was correct but the interpretation was wrong: the files are ring buffers by design, and events were being durably archived the whole time. This document exists so that future observers don't re-derive the same wrong conclusion.
