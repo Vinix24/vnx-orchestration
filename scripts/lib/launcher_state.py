@@ -1,21 +1,20 @@
 """The launcher pointers, their history and the repair of a write that stopped halfway (ADR-111 decisions 2 and 3).
 
-``bin/launcher-tree`` and ``bin/launcher-canary`` pick the release that supplies the launcher of every launchd job;
-the stub ``scripts/launchd/vnx_pinned_launcher_stub.sh`` reads them. This is the one module that writes them. Every
-function takes the store root (``~/.vnx-system`` in production) and none has a default for it.
+The stub ``scripts/launchd/vnx_pinned_launcher_stub.sh`` reads both pointers at every start; only this module writes
+them. Every function takes the store root (``~/.vnx-system`` in production), and none has a default for it.
 """
 from __future__ import annotations
 
 import contextlib
 import fcntl
 import os
-import re
 import secrets
 import stat
 import time
+from collections import namedtuple
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from atomic_io import atomic_write_text
 from ndjson_io import TORN_TAIL_CLOSED, read_ndjson_strict_bytes
@@ -30,10 +29,12 @@ ARGUMENTS = {"install": {"tree"}, "stage": {"tree", "kind", "project_id", "scrip
 FINISHED = ("done", "finished")  # the two ends that say the pointer was written
 _FIELDS = ("at", "phase", "action", "kind", "staging_id", "old_tree", "new_tree")
 Row = Dict[str, Optional[str]]
+Canary = namedtuple("Canary", "staging_id tree staged_at project_id script kind")  # the six keys of the file
+_State = namedtuple("_State", "rows tree canary")
 
 
 class LauncherStateError(Exception):
-    """The base of every refusal of this module."""
+    """A refusal: the action cannot be done from the present state, or its arguments are wrong."""
 
 
 class LauncherFileInvalid(LauncherStateError):
@@ -44,27 +45,8 @@ class LauncherFileInvalid(LauncherStateError):
         self.path, self.reason = path, reason
 
 
-class LauncherRefused(LauncherStateError):
-    """The action cannot be done from the present state, or its arguments are wrong."""
-
-
 class LauncherLocked(LauncherStateError):
     """The lock is held by another process, or the caller of a write does not hold it."""
-
-
-class Canary(NamedTuple):
-    staging_id: str
-    tree: str
-    staged_at: str
-    project_id: str
-    script: str
-    kind: str
-
-
-class _State(NamedTuple):
-    rows: List[Row]
-    tree: Optional[str]
-    canary: Optional[Canary]
 
 
 def _present(path: Path) -> bool:
@@ -82,30 +64,29 @@ def _lines(path: Path) -> List[str]:
     """The lines of a pointer file as the stub reads them: the last one may lack its newline."""
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
-            raise LauncherFileInvalid(path, "is not a file")
+            raise OSError("it is not a file")
         lines = path.read_bytes().decode("utf-8").split("\n")
-    except FileNotFoundError as exc:
-        raise LauncherFileInvalid(path, "is missing") from exc
     except (OSError, UnicodeDecodeError) as exc:
         raise LauncherFileInvalid(path, f"cannot be read: {exc}") from exc
     return lines if lines[-1] else lines[:-1]
 
 
-def _control(text: str) -> bool:
-    return any(ord(char) < 32 or 127 <= ord(char) < 160 for char in text)
+def _text(value: object) -> bool:
+    """A value that a pointer file can hold: on one line, without a space in front."""
+    return isinstance(value, str) and value != "" and value.isprintable() and not value[0].isspace()
 
 
 def _check_release(store: Path, name: str, source: Path) -> None:
     """``check_tree`` of the stub, and the exact folder name: a disk that ignores case would let ``V1`` through."""
-    if name in ("", ".") or ".." in name or "/" in name or _control(name):
+    if not _text(name) or name == "." or ".." in name or "/" in name:
         raise LauncherFileInvalid(source, f"names {name!r}, which is not a release name")
     versions = store / "versions"
     try:
         release = (versions / name).resolve(strict=True)
         if release.parent != versions.resolve(strict=True) or name not in os.listdir(versions):
-            raise LauncherFileInvalid(source, f"names {name!r}, which is not a release directly under {versions}")
+            raise OSError(f"it is not a folder directly under {versions}")
         if not stat.S_ISREG(os.stat(release / LAUNCHER).st_mode):
-            raise FileNotFoundError(LAUNCHER)
+            raise OSError("the launcher is not a file")
     except (OSError, RuntimeError) as exc:  # RuntimeError: a loop of links, before Python 3.13
         raise LauncherFileInvalid(source, f"names {name!r}, which is no release with {LAUNCHER}: {exc}") from exc
 
@@ -127,55 +108,45 @@ def read_canary(store: Path) -> Optional[Canary]:
         return None
     for line in _lines(path):
         name, equals, value = line.partition("=")
-        if not equals or name not in Canary._fields or name in found:
-            raise LauncherFileInvalid(path, f"holds an unknown or repeated line: {line!r}")
-        if not value or value[0].isspace() or _control(value) or (name == "kind" and value not in KINDS):
-            raise LauncherFileInvalid(path, f"holds an invalid value: {line!r}")
+        if (not equals or name not in Canary._fields or name in found or not _text(value)
+                or (name == "kind" and value not in KINDS)):
+            raise LauncherFileInvalid(path, f"holds an unknown key, a repeated key or an invalid value: {line!r}")
         found[name] = value
     if len(found) != len(Canary._fields):
-        raise LauncherFileInvalid(path, f"misses {', '.join(sorted(set(Canary._fields) - set(found)))}")
+        raise LauncherFileInvalid(path, f"misses {sorted(set(Canary._fields) - set(found))}")
     canary = Canary(**found)
     _check_release(Path(store), canary.tree, path)
     return canary
 
 
-def _text(value: object) -> bool:
-    return isinstance(value, str) and value != ""
-
-
-def _row_fault(row: object, before: Optional[Row]) -> Optional[str]:
-    """Why ``row`` cannot follow ``before`` in the history, or None when it can."""
-    if not isinstance(row, dict) or set(row) != set(_FIELDS):
-        return "does not hold exactly the fields of a history line"
-    action, staged = row["action"], (row["kind"], row["staging_id"])
-    if row["phase"] not in ("intent", "put_back", *FINISHED) or action not in tuple(ARGUMENTS) or not _text(row["at"]):
-        return "has an unknown phase, action or time"
-    if staged != (None, None) if action == "install" else not (staged[0] in KINDS and _text(staged[1])):
-        return "has a kind or staging_id that does not fit its action"
-    old_fits = _text(row["old_tree"]) or (row["old_tree"] is None and action in ("install", "stage"))
-    if not old_fits or (row["new_tree"] is not None if action == "cancel" else not _text(row["new_tree"])):
-        return "has an old_tree or new_tree that does not fit its action"
+def _fits(row: object, before: Optional[Row]) -> bool:
+    """Whether ``row`` is a history line that can follow ``before``: an end stands right after its own intent."""
+    if not isinstance(row, dict) or set(row) != set(_FIELDS) or not _text(row["at"]):
+        return False
+    action, kind, staging_id, old, new = (row[name] for name in _FIELDS[2:])
+    values = (action in tuple(ARGUMENTS) and (new is None if action == "cancel" else _text(new))
+              and (_text(old) or (old is None and action in ("install", "stage")))
+              and ((kind, staging_id) == (None, None) if action == "install" else kind in KINDS and _text(staging_id)))
     is_open = before is not None and before["phase"] == "intent"
     if row["phase"] == "intent":
-        return "opens an intent while the one before it has no end" if is_open else None
+        return values and not is_open
     same = is_open and all(row[name] == before[name] for name in _FIELDS[2:])
-    return None if same else "ends an action that is not the one of the line before it"
+    return values and same and row["phase"] in ("put_back", *FINISHED)
 
 
 def _read_history(store: Path) -> List[Row]:
     """Every complete line. A last line without its newline was not written; any other bad line refuses them all."""
-    path, rows = store / HISTORY, []
+    path = store / HISTORY
     if not _present(path):
-        return rows
+        return []
     try:
         data = path.read_bytes()
-        found = read_ndjson_strict_bytes(data[:data.rfind(b"\n") + 1], source=path)
+        rows = read_ndjson_strict_bytes(data[:data.rfind(b"\n") + 1], source=path)
     except (OSError, ValueError, RecursionError) as exc:
         raise LauncherFileInvalid(path, f"cannot be read: {exc}") from exc
-    for number, row in enumerate(found, 1):
-        if fault := _row_fault(row, rows[-1] if rows else None):
-            raise LauncherFileInvalid(path, f"cannot be used: record {number} {fault}")
-        rows.append(row)
+    for number, row in enumerate(rows, 1):
+        if not _fits(row, rows[number - 2] if number > 1 else None):
+            raise LauncherFileInvalid(path, f"cannot be used: record {number} is no history line, or not in its place")
     return rows
 
 
@@ -194,21 +165,16 @@ def _read_state(store: Path) -> _State:
 
 def _snapshot(store: Path) -> _State:
     """The state without the lock: two equal readings in a row, so that no write went on between its files."""
-    seen = _read_state(store)
     for _ in range(5):
-        before, seen = seen, _read_state(store)
-        if seen == before:
+        if (seen := _read_state(store)) == _read_state(store):
             return seen
     raise LauncherFileInvalid(store / HISTORY, "keeps changing while it is read")
 
 
 def _staged(rows: List[Row]) -> Optional[Row]:
     """The last staging that was not promoted or cancelled."""
-    last = None
-    for row in (row for row in rows if row["phase"] in FINISHED):
-        if row["action"] in ("stage", "promote", "cancel"):
-            last = row if row["action"] == "stage" else None
-    return last
+    ends = [row for row in rows if row["phase"] in FINISHED and row["action"] in ("stage", "promote", "cancel")]
+    return ends[-1] if ends and ends[-1]["action"] == "stage" else None
 
 
 def _promotions(store: Path, rows: List[Row]) -> List[Row]:
@@ -216,9 +182,8 @@ def _promotions(store: Path, rows: List[Row]) -> List[Row]:
     for row in (row for row in rows if row["phase"] in FINISHED):
         if row["action"] == "promote":
             found.append(row)
-        elif row["action"] == "rollback":
-            if not found or found.pop()["staging_id"] != row["staging_id"]:
-                raise LauncherFileInvalid(store / HISTORY, "rolls back a promotion that is not the last one")
+        elif row["action"] == "rollback" and (not found or found.pop()["staging_id"] != row["staging_id"]):
+            raise LauncherFileInvalid(store / HISTORY, "rolls back a promotion that is not the last one")
     return found
 
 
@@ -234,13 +199,12 @@ def _verdict(store: Path, state: _State) -> str:
         path, now, old, new = store / TREE, state.tree, intent["old_tree"], intent["new_tree"]
     if now == new:  # first: a migration promotes the tree that already stands there
         if intent["action"] == "promote" and canary and canary.staging_id != intent["staging_id"]:
-            raise LauncherRefused(f"{store / CANARY} holds staging {canary.staging_id!r}, not the promoted "
-                                  f"{intent['staging_id']!r}: it was changed by hand")
+            raise LauncherStateError(f"{store / CANARY} holds {canary!r}, not the promoted {intent!r}: changed by hand")
         return "finished"
     if now == old:
         return "put_back"
-    raise LauncherRefused(f"{path} holds {now!r}, neither the old value {old!r} nor the new value {new!r} of the "
-                          f"open {intent['action']}: it was changed by hand")
+    raise LauncherStateError(f"{path} was changed by hand: it holds {now!r}, neither the old value {old!r} nor the new "
+                             f"value {new!r} of the open {intent['action']}")
 
 
 def promotions(store: Path) -> List[Row]:
@@ -254,13 +218,11 @@ def protected_trees(store: Path) -> Dict[str, List[str]]:
     An open intent counts by the end that the next write will give it. Raises ``LauncherStateError`` when a file
     cannot be used, a malformed canary included: the caller then removes nothing.
     """
-    store = Path(store)
-    state, found = _snapshot(store), {}
+    state = _snapshot(store := Path(store))
     rows = state.rows
     if rows and rows[-1]["phase"] == "intent":
         rows = [*rows, {**rows[-1], "phase": _verdict(store, state)}]
-    if state.tree:
-        found.setdefault(state.tree, []).append("named in launcher-tree")
+    found = {state.tree: ["named in launcher-tree"]} if state.tree else {}
     if state.canary:
         found.setdefault(state.canary.tree, []).append("named in launcher-canary")
     for row in _promotions(store, rows)[-KEPT_PROMOTIONS:]:
@@ -277,19 +239,18 @@ class Held:
 
 @contextlib.contextmanager
 def locked(store: Path, *, timeout: float = 10.0) -> Iterator[Held]:
-    """The one writer of this store. ``LauncherLocked`` when another process still holds it after ``timeout`` seconds."""
-    path, limit = Path(store) / LOCK, time.monotonic() + timeout
+    """The one writer of this store; ``LauncherLocked`` when another one still holds it after ``timeout`` seconds."""
+    path, limit, held = Path(store) / LOCK, time.monotonic() + timeout, None
     path.parent.mkdir(exist_ok=True)
     with path.open("ab") as handle:
-        while True:
+        while held is None:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
+                held = Held(Path(store))
             except BlockingIOError:
                 if time.monotonic() >= limit:
                     raise LauncherLocked(f"{path} is still held by another process after {timeout} s") from None
                 time.sleep(0.02)
-        held = Held(Path(store))
         try:
             yield held
         finally:
@@ -305,62 +266,46 @@ def _sync_folder(folder: Path) -> None:
         os.close(descriptor)
 
 
-def _append(store: Path, row: Row) -> None:
+def _append(store: Path, phase: str, action: Row) -> Row:
     """One line on disk, or ``OSError``. A torn last line is sealed first, so that this one stands on its own."""
-    path = store / HISTORY
+    path, at = store / HISTORY, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    row = {**dict.fromkeys(_FIELDS), **action, "at": at, "phase": phase}
     if _present(path):
         rewrite_locked(path, lambda data: data if data.endswith(b"\n") or not data else data + TORN_TAIL_CLOSED + b"\n")
     append_locked(path, row)
+    for folder in (path.parent, store):  # the first line can be in a new folder
+        _sync_folder(folder)
+    return row
+
+
+def _point(path: Path, content: Optional[str]) -> None:
+    """Replace a pointer file, or remove it with None; on disk before the next step."""
+    if content is None:
+        path.unlink(missing_ok=True)
+    else:
+        atomic_write_text(path, content)
     _sync_folder(path.parent)
-    _sync_folder(store)  # the first line can be in a new folder
 
 
-def _put(path: Path, content: str) -> None:
-    atomic_write_text(path, content)
-    _sync_folder(path.parent)
-
-
-def _remove(path: Path) -> None:
-    path.unlink(missing_ok=True)
-    _sync_folder(path.parent)
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _close_open_intent(store: Path) -> _State:
-    state = _read_state(store)
-    if not state.rows or state.rows[-1]["phase"] != "intent":
-        return state
-    intent, phase = state.rows[-1], _verdict(store, state)
-    if phase == "finished" and intent["action"] == "promote":
-        _remove(store / CANARY)
-    _append(store, {**intent, "at": _now(), "phase": phase})
-    return _read_state(store)
-
-
-def _plan(store: Path, action: str, state: _State, tree: Optional[str], kind: Optional[str]
-          ) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:
+def _plan(store: Path, action: str, state: _State, arguments: Row) -> Tuple[Optional[str], ...]:
     """``(kind, staging_id, old_tree, new_tree)`` of the intent, or the refusal of an action that has no start."""
     canary, staged = state.canary, _staged(state.rows)
     if action == "install":
-        return None, None, state.tree, tree
+        return None, None, state.tree, arguments["tree"]
     if state.tree is None:
-        raise LauncherRefused(f"{action} needs a launcher-tree, and {store / TREE} is missing: install first")
+        raise LauncherStateError(f"{action} needs a launcher-tree, and {store / TREE} is missing: install first")
     if action == "rollback":
         found = _promotions(store, state.rows)
         if len(found) < 2:
-            raise LauncherRefused("rollback needs a promotion before the last one, and the history holds none")
+            raise LauncherStateError("rollback needs a promotion before the last one, and the history holds none")
         return found[-1]["kind"], found[-1]["staging_id"], state.tree, found[-2]["new_tree"]
-    if canary:
-        known = (staged["staging_id"], staged["new_tree"], staged["kind"]) if staged else None
-        if (shown := (canary.staging_id, canary.tree, canary.kind)) != known:
-            raise LauncherRefused(f"{store / CANARY} holds {shown!r} and the history says {known!r}: changed by hand")
+    known = staged and (staged["staging_id"], staged["new_tree"], staged["kind"])
+    if canary and (shown := (canary.staging_id, canary.tree, canary.kind)) != known:
+        raise LauncherStateError(f"{store / CANARY} holds {shown!r} and the history says {known!r}: changed by hand")
     if action == "stage":
-        return kind, secrets.token_hex(8), canary.tree if canary else None, tree
+        return arguments["kind"], secrets.token_hex(8), canary and canary.tree, arguments["tree"]
     if canary is None:
-        raise LauncherRefused(f"{action} needs a canary, and {store / CANARY} is missing")
+        raise LauncherStateError(f"{action} needs a canary, and {store / CANARY} is missing")
     promote = action == "promote"
     return canary.kind, canary.staging_id, state.tree if promote else canary.tree, canary.tree if promote else None
 
@@ -369,33 +314,34 @@ def write(held: Held, action: str, **arguments: str) -> Row:
     """Do ``action`` in the order of ADR-111 decision 3 and return its ``done`` line.
 
     Whether the action is allowed (the evidence of the canary, the rule for ``--replace-canary``) is for the caller;
-    this function guards the lock, the order and the values. An open intent is closed first. ``install`` takes
-    ``tree``; ``stage`` takes ``tree``, ``kind``, ``project_id`` and ``script``; the others take nothing. A rollback
-    line carries the ``kind`` and ``staging_id`` of the promotion that it undoes. Raises ``LauncherStateError`` for a
-    refusal, and ``OSError`` when a file cannot be written: the next call then closes what stopped here.
+    this function guards the lock, the order and the values. ``ARGUMENTS`` names what each action takes. A rollback
+    line carries the ``kind`` and ``staging_id`` of the promotion that it undoes. ``LauncherStateError`` is a refusal;
+    after an ``OSError`` the next call closes what stopped here.
     """
     if not isinstance(held, Held) or held.pid != os.getpid():
         raise LauncherLocked("a write needs the lock: call it inside `with locked(store) as held`")
     if action not in ARGUMENTS or set(arguments) != ARGUMENTS[action]:
-        raise LauncherRefused(f"{action!r} with {sorted(arguments)}: known are {ARGUMENTS}")
+        raise LauncherStateError(f"{action!r} with {sorted(arguments)}: known are {ARGUMENTS}")
     for name, value in arguments.items():
-        if not _text(value) or value[0].isspace() or not value.isprintable() or (name == "kind" and value not in KINDS):
-            raise LauncherRefused(f"{action}: {value!r} is not a valid {name}")
-    store = held.store
-    state = _close_open_intent(store)
-    kind, staging_id, old, new = _plan(store, action, state, arguments.get("tree"), arguments.get("kind"))
+        if not _text(value) or (name == "kind" and value not in KINDS):
+            raise LauncherStateError(f"{action}: {value!r} is not a valid {name}")
+    store, state = held.store, _read_state(held.store)
+    if state.rows and state.rows[-1]["phase"] == "intent":
+        phase = _verdict(store, state)
+        if phase == "finished" and state.rows[-1]["action"] == "promote":
+            _point(store / CANARY, None)
+        _append(store, phase, state.rows[-1])
+        state = _read_state(store)
+    kind, staging_id, old, new = _plan(store, action, state, arguments)
     pointer = store / (CANARY if action in ("stage", "cancel") else TREE)
     if new is not None:
         _check_release(store, new, pointer)
-    row: Row = dict(zip(_FIELDS, (_now(), "intent", action, kind, staging_id, old, new)))
-    _append(store, row)
+    row = _append(store, "intent", dict(zip(_FIELDS[2:], (action, kind, staging_id, old, new))))
+    content = None if new is None else f"{new}\n"
     if action == "stage":
         canary = Canary(staging_id, new, row["at"], arguments["project_id"], arguments["script"], kind)
-        _put(pointer, "".join(f"{name}={value}\n" for name, value in canary._asdict().items()))
-    elif action != "cancel":
-        _put(pointer, f"{new}\n")
-    if action in ("promote", "cancel"):
-        _remove(store / CANARY)
-    end = {**row, "at": _now(), "phase": "done"}
-    _append(store, end)
-    return end
+        content = "".join(f"{name}={value}\n" for name, value in canary._asdict().items())
+    _point(pointer, content)
+    if action == "promote":
+        _point(store / CANARY, None)
+    return _append(store, "done", row)
