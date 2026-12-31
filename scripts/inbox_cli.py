@@ -41,6 +41,9 @@ def _parser() -> argparse.ArgumentParser:
     ask.add_argument("--ref", required=True, help="; ".join(qa.FORMS) + "; or 'antwoord' with --bron vraag")
     for name in ("--vraag", "--sluit-bij"):
         ask.add_argument(name, required=True)
+    ask.add_argument("--class", dest="question_class", default=None,
+                     help="class of the question: " + ", ".join(sorted(oq.QUESTION_CLASSES)))
+    ask.add_argument("--advice", default=None, help=f"your advice to the operator, at most {oq.ADVICE_LIMIT} characters")
     ask.add_argument("--kopieerblok", default="")
     ask.add_argument("--opened-by", default="T0")
     ask.add_argument("--ceiling", type=int, default=None, help="pr:<n> only: the line ceiling asked for (above 0)")
@@ -65,8 +68,15 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _advice_line(point: dict) -> str:
+    parts = [f"[{point['question_class']}]"] if point.get("question_class") else []
+    if point.get("advice"):
+        parts.append(f"advice: {point['advice']}")
+    return "\n    " + " ".join(parts) if parts else ""
+
+
 def _point_lines(points: list, more: int) -> list:
-    out = [f"  {p['point_id']}  {p['vraag']}  (age {p['age']}, presented {p['presented']}x)"
+    out = [f"  {p['point_id']}  {p['vraag']}  (age {p['age']}, presented {p['presented']}x)" + _advice_line(p)
            + (f"\n    unknown: {p['unknown_reden']}" if p["unknown_reden"] else "")
            + (f"\n    {p['kopieerblok']}" if p["kopieerblok"] else "") for p in points]
     return out + ([f"  +{more} more"] if more else [])
@@ -202,6 +212,18 @@ def _sync_decision(args, project_id: str, sdir, point_id: str) -> None:
         print(f"vnx inbox: decision refused for {pid}: {reason}", file=sys.stderr)
 
 
+def _ask(args, project_id: str, sdir, root) -> None:
+    line = qa.ask(project_id, bron=args.bron, ref=args.ref, vraag=args.vraag, sluit_bij=args.sluit_bij,
+                  kopieerblok=args.kopieerblok, opened_by=args.opened_by, state_dir=sdir,
+                  ceiling=args.ceiling, reason=args.reason, data_root=root,
+                  question_class=args.question_class, advice=args.advice)
+    print(f"point {line['point_id']} opened" if line else "point already open: nothing written")
+    given = (("--class", args.question_class), ("--advice", (args.advice or "").strip()))
+    missing = [flag for flag, value in given if not value]
+    if line and missing:
+        print(f"vnx inbox: warning: point opened without {' and '.join(missing)}", file=sys.stderr)
+
+
 def main(argv: list) -> int:
     args = _parser().parse_args(argv)
     if args.all and (args.present or args.cmd not in (None, "audit", "compact") or args.project_id or args.state_dir or args.data_root):
@@ -221,10 +243,7 @@ def main(argv: list) -> int:
         return _compact(args, project_id, sdir)
     try:
         if args.cmd == "ask":
-            line = qa.ask(project_id, bron=args.bron, ref=args.ref, vraag=args.vraag, sluit_bij=args.sluit_bij,
-                          kopieerblok=args.kopieerblok, opened_by=args.opened_by, state_dir=sdir,
-                          ceiling=args.ceiling, reason=args.reason, data_root=root)
-            print(f"point {line['point_id']} opened" if line else "point already open: nothing written")
+            _ask(args, project_id, sdir, root)
         elif args.cmd == "answer":
             line = qa.answer(project_id, args.point_id, quote=args.quote, vastgelegd_door=args.by, state_dir=sdir,
                              grant=args.grant)

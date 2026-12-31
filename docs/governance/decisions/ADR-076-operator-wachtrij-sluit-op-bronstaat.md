@@ -208,3 +208,12 @@ expiry and automatic creation of proposal points belong to M5b; M5a does not imp
 ## Amendment (2026-12-26): the state builder writes a point when a Claude login ends (OI-3664)
 
 `scripts/lib/login_notice.py` opens one point, `VNX_LOGIN_NOTICE_DAYS` before the first end date: bron 8, ref `config:VNX_LOGIN_NOTICE_DAYS`, `opened_by` `login-notice`. The owner is the first project in `~/.vnx/projects.json`, because a login belongs to the machine; without a readable registry each project is its own owner. A new end date of that folder closes it as `beantwoord`; the setting (0, or fewer days) as `vervallen`; a login that is not seen changes nothing. This write too waits at most 2 seconds, all its points together, for the lock of the inbox; after that the line says `the inbox is not up to date` and the next build tries again (OI-3667).
+
+## Amendment (2026-12-31): a question can carry a class and an advice (IQ-1)
+
+An `opened` line has two optional fields: `question_class`, one value of a closed list, and `advice`, text of 1 to 200 characters. `vnx inbox ask --class --advice` writes them; a missing one is a warning, never a refusal. `vnx inbox` shows them.
+
+- **Always for the operator:** `money` (spending), `deletion` (removing data or work), `permission` (access or rights), `migration` (schema or data move), `client_data` (data of a client), `outbound` (something leaves to the outside), `rejected_review` (going on against a review), `agent_authority` (what an agent may do).
+- **The rest:** `pr_size` (size of a PR), `planning` (order and priority), `setting` (a configuration value), `experiment` (a trial), `proposal` (a proposed change), `notice` (something to know).
+
+An old line has neither field: both read as null. So does a class outside the list or an advice that is no valid text; the line stays valid, so a newer engine can add a value. Writing checks both, and scans `advice` for secrets like `vraag`. Neither is part of `point_id` or `question_ref`. **No code decides anything with them:** nothing is skipped, closed or answered because of them. Points that code opens carry neither.

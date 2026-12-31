@@ -93,11 +93,13 @@ def question_ref(vraag: str) -> str:
 def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kopieerblok: str = "",
         opened_by: str, now: Optional[str] = None, state_dir: Optional[Path] = None,
         ceiling: Optional[int] = None, reason: Optional[str] = None,
-        data_root: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+        data_root: Optional[Path] = None, question_class: Optional[str] = None,
+        advice: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Open a point of source promote (1), besluit (2) or vraag (8); None when it already exists.
     A ``pr:<n>`` point needs ``ceiling`` and ``reason`` (ADR-088 decision 6, see ``_ask_pr``).
     A ``dlv:<id>`` ref on a dispatch past ``proposed`` is refused (``_dlv_refusal``); ``data_root`` locates its state db.
     A ``grant:<proposal_sha256>`` ref opens only with the texts of a proposal in the grants ledger (``_grant_refusal``).
+    ``question_class`` and ``advice`` are recorded only, and are no part of the point id; a blank advice is none.
     Raises RefRefused (bad ref or bron/ref mismatch) or operator_queue.QueueRefused (secret, bad field)."""
     if bron not in BRON:
         raise RefRefused("bron is one of: " + ", ".join(BRON))
@@ -112,17 +114,22 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
         raise RefRefused("bron promote takes only a dlv:<id> ref")
     if kind in ("proposal", "rulegap", "msg", "grant") and bron != "besluit":
         raise RefRefused(f"a {kind}:... ref opens only with bron besluit")
+    extra: Dict[str, Any] = {} if question_class is None else {"question_class": question_class}
+    if advice is not None and advice.strip():
+        extra["advice"] = advice
     if kind == "pr":
         if bron != "besluit":
             raise RefRefused("a pr:<n> ref opens only with bron besluit")
         return _ask_pr(project_id, ref=ref, vraag=vraag, sluit_bij=sluit_bij, kopieerblok=kopieerblok,
-                       opened_by=opened_by, now=now, state_dir=state_dir, ceiling=ceiling, reason=reason)
+                       opened_by=opened_by, now=now, state_dir=state_dir, ceiling=ceiling, reason=reason,
+                       extra=extra)
     if ceiling is not None or reason is not None:
         raise RefRefused("--ceiling and --reason are only for a pr:<n> ref")
     if kind == "grant":
         _grant_refusal(project_id, parts[0], vraag, kopieerblok, state_dir)
     return oq.open_point(project_id, bron=BRON[bron], ref=ref, vraag=vraag, sluit_bij=sluit_bij,
-                         kopieerblok=kopieerblok, opened_by=opened_by, now=now, state_dir=state_dir)
+                         kopieerblok=kopieerblok, opened_by=opened_by, now=now, state_dir=state_dir,
+                         extra=extra)
 
 def _grant_proposal(project_id: str, sha: str, state_dir: Optional[Path]) -> Tuple[str, str, str]:
     """``(expires_at, question, copy block)`` of a proposal in the grants ledger beside this inbox (ADR-116).
@@ -167,7 +174,7 @@ def _pr_points(state: Dict[str, Any], ref: str) -> List[Dict[str, Any]]:
                   key=lambda p: p["revisie"])
 
 def _ask_pr(project_id: str, *, ref: str, ceiling: Any, reason: Any, now: Optional[str],
-            state_dir: Optional[Path], **fields: Any) -> Optional[Dict[str, Any]]:
+            state_dir: Optional[Path], extra: Dict[str, Any], **fields: Any) -> Optional[Dict[str, Any]]:
     """Revision +1 for a ceiling above the latest (or none), lapsing older open ones; the same or lower is refused."""
     if not oq._int(ceiling, 1) or reason not in oq.GRANT_REASONS:
         raise oq.QueueRefused("ask: a pr:<n> ref needs --ceiling (an integer above 0) and --reason, one of: "
@@ -181,7 +188,7 @@ def _ask_pr(project_id: str, *, ref: str, ceiling: Any, reason: Any, now: Option
                               f"{mine[-1]['revisie']} for {ref}; no new point")
     revision = mine[-1]["revisie"] + 1 if mine else 1
     line = oq.open_point(project_id, bron=BRON["besluit"], ref=ref, revisie=revision, now=now, state_dir=state_dir,
-                         extra={"ceiling": ceiling, "reason": reason}, **fields)
+                         extra={**extra, "ceiling": ceiling, "reason": reason}, **fields)
     for older in (p for p in mine if p["state"] == "open"):
         oq.close_point(project_id, older["point_id"], uitkomst="vervallen", bewijs=f"replaced by revision {revision}",
                        now=now, state_dir=state_dir)

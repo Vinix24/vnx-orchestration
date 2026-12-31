@@ -491,3 +491,45 @@ def test_show_brings_a_stale_summary_current(sdir):
     assert oq.read_inbox_summary(PID, state_dir=sdir)["freshness"] == "stale"
     inbox.show(PID, now=NOW, state_dir=sdir)
     assert oq.read_inbox_summary(PID, state_dir=sdir)["freshness"] == "current"
+
+
+def _cli_ask(sdir, capsys, *extra):
+    code = inbox_cli.main(["--project-id", PID, "--state-dir", str(sdir), "ask", "--bron", "vraag", "--ref",
+                           "antwoord", "--vraag", "Go on?", "--sluit-bij", "x", *extra])
+    return code, capsys.readouterr()
+
+
+@pytest.mark.parametrize("flags,line,missing", [
+    (("--class", "money", "--advice", "say no"), "[money] advice: say no", None),
+    (("--class", "money"), "[money]", "--advice"),
+    (("--advice", "say no"), "advice: say no", "--class"),
+    (("--advice", "  "), None, "--class and --advice"),
+    ((), None, "--class and --advice"),
+])
+def test_cli_class_and_advice_are_stored_shown_and_warned(sdir, capsys, flags, line, missing):
+    code, out = _cli_ask(sdir, capsys, *flags)
+    warning = f"vnx inbox: warning: point opened without {missing}\n" if missing else ""
+    assert (code, out.err) == (0, warning)
+    (point,) = inbox.show(PID, state_dir=sdir)["points"]
+    given = dict(zip(flags[::2], flags[1::2]))
+    advice = (given.get("--advice") or "").strip() or None
+    assert (point["question_class"], point["advice"]) == (given.get("--class"), advice)
+    stored = json.loads((sdir / oq.LEDGER_FILENAME).read_text().splitlines()[0])
+    assert (stored.get("question_class"), stored.get("advice")) == (given.get("--class"), advice)
+    assert inbox_cli.main(["--project-id", PID, "--state-dir", str(sdir)]) == 0
+    text = capsys.readouterr().out
+    head = f"  {point['point_id']}  Go on?  (age {point['age']}, presented 0x)\n"
+    assert text.endswith(head + (f"    {line}\n" if line else ""))
+
+
+def test_cli_unknown_class_is_refused_with_the_list_and_writes_nothing(sdir, capsys):
+    code, out = _cli_ask(sdir, capsys, "--class", "mony", "--advice", "say no")
+    assert code == 2 and "agent_authority, client_data" in out.err
+    assert not (sdir / oq.LEDGER_FILENAME).exists()
+
+
+def test_cli_secret_in_advice_is_refused_without_the_value(sdir, capsys):
+    value = "ghp_" + "test0123456789abcdefghij0"
+    code, out = _cli_ask(sdir, capsys, "--class", "notice", "--advice", f"use {value}")
+    assert code == 2 and "github_token in advice" in out.err and value not in out.out + out.err
+    assert not (sdir / oq.LEDGER_FILENAME).exists()

@@ -172,3 +172,10 @@ def test_older_pr_line_without_ceiling_stays_readable_and_a_higher_ask_replaces_
     assert oq.latest_grant(PID, 12, state_dir=env["q"])["revision"] == 1
     second = _ask(env, ceiling=500)
     assert second["revisie"] == 2 and _points(env)[old["point_id"]]["state"] == "vervallen"
+
+
+def test_cli_pr_point_keeps_ceiling_and_reason_beside_class_and_advice(env):
+    assert _cli(env, "--ceiling", "500", "--reason", "generated", "--class", "pr_size", "--advice", "allow it") == 0
+    (point,) = _points(env).values()
+    assert (point["ceiling"], point["reason"], point["question_class"], point["advice"]) == (
+        500, "generated", "pr_size", "allow it")
