@@ -9,7 +9,10 @@ from test_action_repair import NEWER, mend, now
 import action_cli
 import action_ledger_write as w
 
-ALL, ONE, HAND, BOTH = ("--all",), ("--project", "proj-a"), ["done_by_hand"], ["done_by_hand", "dead_letter"]
+ALL, ONE, OPEN, BOTH = ("--all",), ("--project", "proj-a"), ["approve", "reject", "done_by_hand"], ["done_by_hand", "dead_letter"]
+LINES = {"approve": f"vnx action decide {ID} --project proj-a --decision approve",
+         "reject": f'vnx action decide {ID} --project proj-a --decision reject --reason "<text>"',
+         "done_by_hand": f'vnx action resolve {ID} --project proj-a --outcome done_by_hand --reason "<text>"'}
 
 
 def made(road, project="proj-a", **offered):
@@ -71,23 +74,23 @@ def test_no_ledger_is_zero_and_makes_no_file(home, ask):  # noqa: F811
 
 
 @pytest.mark.parametrize("state, road, choices", [
-    ("open", "offer", HAND), ("approved", "offer approve", []), ("claimed", "offer approve claim", []),
+    ("open", "offer", OPEN), ("open", "offer approve void", OPEN[1:]), ("approved", "offer approve", []), ("claimed", "offer approve claim", []),
     ("unknown", "lost", BOTH), ("executed", "rule claim done", None), ("rejected", "offer reject", None),
     ("expired", "offer expire", None), ("dead_letter", "rule claim fail", None), ("done_by_hand", "offer hand", None)])
 def test_each_state_with_its_decisions_and_command(home, ask, state, road, choices):  # noqa: F811
     ledger(home).write_bytes(made(road))
-    when, asks = now(40 if state == "expired" else 10), "|".join(choices or [])
+    when = now(40 if state == "expired" else 10)
+    want = "\n".join(map(LINES.get, choices)) if state == "open" else LINES["done_by_hand"].replace("hand", "hand|dead_letter")
     item, = ask(*ONE, "--closed", when=when)[1]["items"]
     assert (item["state"], item["decisions"]) == (state, choices or [])
-    assert item["command"] == (f'vnx action resolve {ID} --project proj-a --outcome {asks} --reason "<text>"'
-                               if asks else None)
+    assert item["command"] == (want if choices else None)
     out = ask(*ONE, when=when)[1]
     assert (out["items"], out["open_total"]) == ([] if choices is None else [item], int(bool(choices)))
 
 
 @pytest.mark.parametrize("road, limit, before, after", [
-    ("offer", 30, ("open", None, HAND), ("expired", "clock_passed", [])),
-    ("offer approve", 30, ("approved", None, []), ("open", "approval_lapsed", HAND)),
+    ("offer", 30, ("open", None, OPEN), ("expired", "clock_passed", [])),
+    ("offer approve", 30, ("approved", None, []), ("open", "approval_lapsed", OPEN)),
     ("rule claim", 30, ("claimed", None, []), ("unknown", "lease_passed", BOTH)),
     ("rule", 121, ("approved", None, []), ("approved", "not_claimed", BOTH)),
     ("rule void", 121, ("open", "content_changed", []), ("open", "content_changed", BOTH))])
