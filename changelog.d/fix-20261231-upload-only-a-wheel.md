@@ -1,0 +1,1 @@
+- Release: `scripts/release/publish_pypi.py` checks one wheel and uploads it to PyPI only with `--upload`; it refuses everything else.

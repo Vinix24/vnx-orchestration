@@ -3,7 +3,7 @@
 Covers local development builds, editable installs, and packaging smoke tests
 for the `vnx-orchestration` pip package. Published to PyPI 2026-07-02
 (`pip install vnx-orchestration`, `v1.0.0`); this runbook covers building and
-verifying a wheel locally, not the publish step itself.
+verifying a wheel, and the upload of a release.
 
 ## Prerequisites
 
@@ -38,6 +38,18 @@ The build writes its commit into the package (`vnx_orchestration/BUILD_COMMIT`) 
 and `vnx version`. Build a release with `--wheel` from a clean checkout: outside a git work tree
 (also a wheel from the sdist), or with changed tracked files, the build prints `NO COMMIT in this
 package`, and that package refuses every dispatch with `writer_sha_unresolved`.
+
+## Upload to PyPI
+
+**An upload cannot be undone:** PyPI never accepts the same version number twice. In this order, after the tag `vX.Y.Z` is pushed, from a clean checkout of that tag:
+
+```bash
+python -m build --wheel .
+python scripts/release/publish_pypi.py --wheel dist/<file>.whl --version X.Y.Z            # check only
+python scripts/release/publish_pypi.py --wheel dist/<file>.whl --version X.Y.Z --upload   # check again, upload
+```
+
+The script names what it refuses. It needs `twine` (`pip install twine`), and `twine` itself asks for the token. Only the wheel is uploaded, no sdist, because a wheel built from an sdist knows no commit and refuses every dispatch.
 
 ## Editable install (development mode)
 
