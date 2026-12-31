@@ -320,9 +320,8 @@ def _drop_shell_guesses(*stores: Path) -> None:
     """``bin/vnx`` exports the store it guessed; that guess is no operator override."""
     if os.environ.get("VNX_DATA_DIR_EXPLICIT") == "1":
         return
-    for key in ("VNX_DATA_DIR", "VNX_STATE_DIR"):
-        value = os.environ.get(key)
-        if value and any(Path(value).resolve().is_relative_to(s.resolve()) for s in stores):
+    for key, value in list(os.environ.items()):
+        if key in ("VNX_DATA_DIR", "VNX_STATE_DIR") and value and any(Path(value).resolve().is_relative_to(s.resolve()) for s in stores):
             del os.environ[key]
 
 
