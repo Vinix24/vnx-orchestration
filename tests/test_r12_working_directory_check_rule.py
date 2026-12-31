@@ -244,7 +244,7 @@ def test_every_other_harness_lane_gate_reviews_with_tools() -> None:
 def test_reanchor_hash_still_reproduces_the_standalone_prompt(gate, module, monkeypatch) -> None:
     """glm_gate and kimi_gate are the re-anchorable gates: their contract hash
     stays the hash of the prompt the standalone script builds."""
-    monkeypatch.setattr(gate_reanchor_cli, "_gh", lambda args, timeout=30: DELETION_DIFF)
+    monkeypatch.setattr(gate_reanchor_cli.forge, "diff", lambda number, timeout: mock.Mock(returncode=0, stdout=DELETION_DIFF))
     standalone = module._build_prompt(DELETION_DIFF, "2173", gate_lane_contract.max_diff_chars(gate))
     expected = _compute_contract_hash({"prompt": standalone}, gate)
     assert gate_reanchor_cli.current_contract_hash(gate, 2173) == expected

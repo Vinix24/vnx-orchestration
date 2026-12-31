@@ -187,7 +187,8 @@ def env(tmp_path, monkeypatch):
             _git(root, "checkout", "-q", "-b", "feature")
     monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / "state"))
     view = json.dumps({"headRefOid": shas[2], "headRefName": "feature", "files": [{"path": "a.py"}, {}]})
-    monkeypatch.setattr(cli, "_gh", lambda args, timeout=30: view if args[1] == "view" else "diff --git a/a.py\n")
+    for question, answer in (("files", view), ("diff", "diff --git a/a.py\n")):
+        monkeypatch.setattr(cli.forge, question, lambda *_a, _said=answer, **_k: subprocess.CompletedProcess([], 0, _said))
     result = tmp_path / "state" / "review_gates" / "results" / "pr-5-glm_gate.json"
     result.parent.mkdir(parents=True)
 

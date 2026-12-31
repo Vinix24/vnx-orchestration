@@ -215,7 +215,7 @@ Paths are under `scripts/`. **moved**: the answer decides about a change, so `fo
 |---|---|---|---|
 | `gate_runner.py`, `gate_reanchor_cli.py`, `lib/governed_lane.py`, `lib/wiring_gate.py`, `lib/review_cap_tiebreaker.py`, `commands/gate.sh` | diff, files, base, head and branch of the change under review | moved | LF-2 |
 | `lib/gate_executor.py`, `lib/governance_enforcer.py` | the tests of a change; its head; whether it exists | moved | LF-2 |
-| `lib/gate_request_handler.py` | a comment that calls a reviewer on GitHub | moved; the local side answers `local_mode` (decision 29) | LF-2 |
+| `lib/gate_request_handler.py` | a comment that calls a reviewer on GitHub | moved; the local side answers `local_mode` (decision 29) | LF-4 |
 | `pr_merge.py`, `pre_merge_gate.py`, `closure_verifier.py`, `lib/pr_readiness.py`, `lib/pr_queue_state.py`, `lib/operator_queue_grant.py` | state, head, base, tests and the merge | moved | LF-3 |
 | `lib/ci_contexts.py`, `lib/merge_preflight_ci_check.py`, `lib/main_window.py` | the tests on a head and on main; commits of main | moved | LF-3 |
 | `lib/merge_preflight_adr_check.py`, `lib/file_scope_overlap.py`, `lib/merge_target.py` | files of the change and of main; merged branches; which repository | moved | LF-3 |

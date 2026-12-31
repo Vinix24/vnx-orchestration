@@ -18,7 +18,7 @@ import pytest
 REAL_RUN = subprocess.run  # taken before a fixture of conftest.py answers for ``gh pr view``
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 MOVED = ["gate_runner.py", "gate_reanchor_cli.py", *(f"lib/{name}.py" for name in (
-    "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer", "gate_request_handler"))]
+    "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer"))]
 STAT = "additions,deletions,changedFiles,files"
 CFG = NS(name="x", level=1)
 DIFF = ["pr", "diff", "7"]
@@ -54,7 +54,6 @@ FUNCTIONS = [
     ("checks", (7, "name,state"), WAIT, ["pr", "checks", "7", "--json", "name,state"]),
     ("for_branch", ("a/b",), WAIT, ["pr", "list", "--head", "a/b", "--json", "number,state"]),
     ("head_branch", (7,), {}, [*_view("headRefName"), "--jq", ".headRefName"]),
-    ("comment", (7, "two words"), {}, ["pr", "comment", "7", "--body", "two words"]),
 ]
 
 
@@ -87,16 +86,13 @@ CALLERS = [
         None, CFG, {"pr_number": 7}), ["pr", "checks", "7", "--json", "name,state,status"], 30, False),
     ("governance_enforcer", lambda m, t: m.GovernanceEnforcer._check_pr_must_exist_before_next_dispatch(
         None, CFG, {"branch": "a/b"}), ["pr", "list", "--head", "a/b", "--json", "number,state"], 20, False),
-    ("gate_request_handler", lambda m, t: m.GateRequestHandlerMixin._trigger_github_comment(
-        None, 7, "hi"), ["pr", "comment", "7", "--body", "hi"], None, False),
 ]
 
 
 @pytest.mark.parametrize("module,ask,argv,timeout,check", CALLERS)
 def test_a_caller_asks_the_same_question_as_before_the_move(gh, tmp_path, module, ask, argv, timeout, check):
     loaded = importlib.import_module(module)
-    with mock.patch("gate_request_handler.text_refusal", return_value=(None, "")), \
-            contextlib.suppress(Exception):  # each caller reads exit 3 its own way; the start is the subject
+    with contextlib.suppress(Exception):  # each caller reads exit 3 its own way; the start is the subject
         ask(loaded, tmp_path)
     assert gh.started() == [(gh.folder, argv)]
     assert gh.limits() == [(timeout, check)]

@@ -28,9 +28,9 @@ def files(number: Any, fields: str, *, timeout: float) -> subprocess.CompletedPr
     return _gh_pr("view", str(number), "--json", fields, timeout=timeout)
 
 
-def diff(number: Any, *, timeout: float, check: bool = False) -> subprocess.CompletedProcess[str]:
-    """The diff; with ``check`` a failing ``gh`` raises ``CalledProcessError``."""
-    return _gh_pr("diff", str(number), timeout=timeout, check=check)
+def diff(number: Any, *, timeout: float, **check: bool) -> subprocess.CompletedProcess[str]:
+    """The diff; with ``check=True`` a failing ``gh`` raises ``CalledProcessError``."""
+    return _gh_pr("diff", str(number), timeout=timeout, **check)
 
 
 def checks(number: Any, fields: str, *, timeout: float) -> subprocess.CompletedProcess[str]:
@@ -46,11 +46,6 @@ def for_branch(branch: str, *, timeout: float) -> subprocess.CompletedProcess[st
 def head_branch(number: Any) -> subprocess.CompletedProcess[str]:
     """The name of the head branch, as plain text."""
     return _gh_pr("view", str(number), "--json", "headRefName", "--jq", ".headRefName")
-
-
-def comment(number: Any, body: str) -> subprocess.CompletedProcess[str]:
-    """Place a comment on the change."""
-    return _gh_pr("comment", str(number), "--body", body)
 
 
 def main() -> int:
