@@ -8,6 +8,7 @@ import subprocess
 import time
 from typing import Optional
 
+import provider_switch
 from codex_review_argv import closed_review_argv, codex_review_argv_prefix
 from review_read_deny import ReadDenyUnavailable
 
@@ -44,6 +45,7 @@ class CodexProvider(ClassifierProvider):
         return shutil.which("codex") is not None
 
     def classify(self, prompt: str, _max_tokens: int = 1500) -> ClassifierResult:
+        provider_switch.require(self.name, consumer="classifier_providers.codex")
         start = time.monotonic()
         try:
             cmd = closed_review_argv(codex_review_argv_prefix(cwd=None), None)

@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Dict, Optional
 
 BENCHMARK_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BENCHMARK_DIR.parent / "lib"))
+import provider_switch  # noqa: E402
 RESULTS_DIR = BENCHMARK_DIR / "results"
 PROMPTS_DIR = BENCHMARK_DIR / "prompts"
 
@@ -66,6 +68,7 @@ def _load_task_prompt(task_id: str, prompts_dir: Path) -> str:
 
 def _call_judge(prompt: str, model: str, timeout: int) -> str:
     """Invoke claude -p with prompt on stdin (avoids ARG_MAX and process-table exposure)."""
+    provider_switch.require("claude", consumer="judge_quality")
     proc = subprocess.Popen(
         ["claude", "-p", "--model", model],
         stdin=subprocess.PIPE,

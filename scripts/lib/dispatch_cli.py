@@ -4542,8 +4542,16 @@ _ROUTER_CODEX_REJECT = Reject(
 )
 
 
+def _vendor_reject(spec: DispatchSpec, project_id: Optional[str], state_dir: Optional[Path]) -> Optional[Reject]:
+    """The vendor policy (ADR-131 decision 7), before an attempt, a lease or a worktree. No provider named asks for claude, the default model."""
+    from vendor_policy import start_refusal  # noqa: PLC0415
+    named = spec.provider != Provider.AUTO
+    refusal = start_refusal((spec.provider if named else Provider.CLAUDE).value, project_id=project_id, state_dir=state_dir)
+    return refusal and Reject(refusal[0], refusal[1] if named else f"{refusal[1]}; the dispatch names no provider")
+
+
 def _route_provider_pre_validate(
-    spec: DispatchSpec,
+    spec: DispatchSpec, project_id: Optional[str] = None, state_dir: Optional[Path] = None,
 ) -> "tuple[Optional[Reject], DispatchSpec, Optional[str]]":
     """Door step A: resolve provider+model via the smart router BEFORE validate().
 
@@ -4557,6 +4565,8 @@ def _route_provider_pre_validate(
     router's provider+model or the deterministic CLAUDE fallback.
     """
     door_route_reason: Optional[str] = None
+    if (vendor_reject := _vendor_reject(spec, project_id, state_dir)) is not None:
+        return vendor_reject, spec, door_route_reason
     if spec.provider != Provider.AUTO:
         return None, spec, door_route_reason
     try:
@@ -4787,7 +4797,7 @@ def run_dispatch(
         return 1
 
     # OI-962: resolve provider+model via smart router BEFORE validate().
-    reject, spec, door_route_reason = _route_provider_pre_validate(spec)
+    reject, spec, door_route_reason = _route_provider_pre_validate(spec, project_id, state_dir)
     if reject is not None:
         _emit_reject(reject)
         return 1

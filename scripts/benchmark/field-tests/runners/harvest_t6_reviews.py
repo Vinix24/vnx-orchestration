@@ -17,7 +17,11 @@ import argparse
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import provider_switch  # noqa: E402
 
 WT_ROOT = Path.home() / ".vnx-bench-worktrees"
 CELL = ".vnx-benchmark-cell"
@@ -64,6 +68,7 @@ def _synthesize(project_label: str, reviews: list[tuple[str, str, str]]) -> str:
         f"no preamble, and do NOT reference any external filename or where this is saved.\n\n"
         f"Here are the reviews:\n\n{corpus}"
     )
+    provider_switch.require("claude", consumer="harvest_t6_reviews")
     try:
         proc = subprocess.run(
             ["claude", "--print", "--model", SYNTH_MODEL, prompt],

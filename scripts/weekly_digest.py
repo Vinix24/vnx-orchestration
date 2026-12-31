@@ -26,6 +26,7 @@ try:
     from vnx_paths import ensure_env
 except Exception as exc:
     raise SystemExit(f"Failed to load vnx_paths: {exc}")
+import provider_switch
 from project_root import resolve_project_id
 from failure_classification import stopped_on_login
 from receipt_outcome import lane_result, summarize as summarize_outcomes
@@ -230,6 +231,7 @@ def _cli_narrative(metrics: dict, days: int, timeout: int = 20) -> str | None:
         f"Be concise and actionable. Data: {json.dumps(metrics)}"
     )
     try:
+        provider_switch.require("claude", consumer="weekly_digest")
         proc = subprocess.run(
             ["claude", "-p", "--model", "haiku", "--output-format", "json", prompt],
             capture_output=True,
@@ -246,6 +248,8 @@ def _cli_narrative(metrics: dict, days: int, timeout: int = 20) -> str | None:
             text = raw
         if isinstance(text, str) and text.strip():
             return text.strip()[:500]
+    except provider_switch.ProviderDisabledError as exc:
+        log.warning("digest narrative not written by claude: %s", exc)
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         pass
     return None

@@ -46,6 +46,7 @@ _LIB_DIR = _HERE.parent / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
+import provider_switch  # noqa: E402
 from worker_permissions import (  # noqa: E402
     MCP_NAMESPACE_DENY,
     build_claude_scope_args,
@@ -65,6 +66,7 @@ def _run(scope_args: list[str], timeout: int) -> tuple[int, str, str]:
     The prompt is placed BEFORE the scope flags: ``--allowedTools`` /
     ``--disallowedTools`` are variadic and would otherwise swallow the prompt.
     """
+    provider_switch.require("claude", consumer="mcp_namespace_probe")
     cmd = ["claude", "-p", _PROMPT, *scope_args]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return proc.returncode, proc.stdout, proc.stderr

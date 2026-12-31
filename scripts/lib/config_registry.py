@@ -853,10 +853,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "counts; an unreadable or unknown value refuses.",
         approval=True, subsystem="plan-gate-panel", status="SCOPE",
         allowed_values=("off", "signed", "plan_gate_cleared")),
-    # ADR-131 decision 7. Read by vendor_policy.read, which no gate and no start calls yet: planned until one does.
+    # ADR-131 decision 7. Every start and the door apply it; planned until the review gates do (O4).
     "VNX_VENDORS": _e(
         "VNX_VENDORS", "enum", "multi", "gate", "multi, or single: every seat from the vendor in VNX_SINGLE_VENDOR (ADR-131; "
-        "no gate or start applies it yet). Only an approved project_config row counts.", approval=True, planned=True,
+        "every start applies it, no review gate yet). Only an approved project_config row counts.", approval=True, planned=True,
         subsystem="plan-gate-panel", status="SCOPE", read_site_wired=False, allowed_values=("multi", "single")),
     "VNX_SINGLE_VENDOR": _e(
         "VNX_SINGLE_VENDOR", "enum", "", "gate", "The vendor under VNX_VENDORS=single: anthropic or openai (ADR-131).", approval=True,

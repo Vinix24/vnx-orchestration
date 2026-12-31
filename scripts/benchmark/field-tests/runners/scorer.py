@@ -156,6 +156,7 @@ def _parse_judge_json(out: str) -> Optional[tuple[float, str]]:
 
 def _judge_claude(prompt: str) -> Optional[tuple[float, str]]:
     """Opus subprocess judge. Returns (score, reasoning) or None on all-fallbacks-failed."""
+    provider_switch.require("claude", consumer="benchmark.scorer.judge_claude")
     for model in (JUDGE_MODEL, JUDGE_FALLBACK):
         try:
             proc = subprocess.run(

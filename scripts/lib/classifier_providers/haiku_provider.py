@@ -16,6 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+import provider_switch
 from .base import ClassifierProvider, ClassifierResult, parse_json_block
 
 _DEFAULT_MODEL = "claude-haiku-4-5"
@@ -43,6 +44,7 @@ class HaikuProvider(ClassifierProvider):
         return shutil.which("claude") is not None
 
     def classify(self, prompt: str, _max_tokens: int = 1500) -> ClassifierResult:
+        provider_switch.require(self.name, consumer="classifier_providers.haiku")
         started = datetime.now(timezone.utc)
         session_id = str(uuid.uuid4())
         cmd = ["claude", "--print", "--session-id", session_id, "--model", self.model]

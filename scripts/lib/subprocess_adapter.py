@@ -46,6 +46,7 @@ from adapter_types import (
     StopResult,
 )
 import claude_sandbox
+import provider_switch
 from _streaming_drainer import coerce_chunk_stall  # noqa: E402 — shared stall/deadline rule (OI-903)
 
 logger = logging.getLogger(__name__)
@@ -711,15 +712,15 @@ class SubprocessAdapter:
         self._session_ids.pop(terminal_id, None)
 
         try:
+            provider_switch.require("claude", consumer="claude_start", project_id=(popen_kwargs.get("env") or {}).get("VNX_PROJECT_ID"))
             process = subprocess.Popen(cmd, **popen_kwargs)
-        except (FileNotFoundError, OSError) as exc:
+        except (OSError, provider_switch.ProviderDisabledError) as exc:
             return _refused_delivery(terminal_id, dispatch_id, str(exc))
         finally:
             # Close our file descriptor; the child process inherits its own copy.
             if stderr_file is not None: stderr_file.close()
 
-        # K-4c (ADR-045 §5): the earliest moment the child's pid exists, before
-        # anything (including the prior-process sweep below) waits on it.
+        # K-4c (ADR-045 §5): the earliest moment the child's pid exists, before anything waits on it.
         _notify_on_spawn(on_spawn, process.pid, terminal_id)
 
         # Replace any prior process tracking (stop old one first).

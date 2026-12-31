@@ -1,0 +1,1 @@
+- Under `VNX_VENDORS=single` the door and every start of a model refuse another vendor, Claude and Codex included (ADR-131, O3).

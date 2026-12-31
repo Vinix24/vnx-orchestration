@@ -411,6 +411,9 @@ REASON_SWITCHED_OFF = "provider_switched_off"
 # refused as a builder and as an executable reviewer seat. Not an operator switch: no
 # `vnx providers on` brings it back.
 REASON_LANE_UNSANDBOXED = "lane_unsandboxed"
+# ADR-131 decision 7: the codes of the vendor policy, each the reason of its own refusal.
+VENDOR_REASONS = ("vendors_unreadable", "vendor_unnamed", "vendor_unknown", "vendor_not_configured")
+SOURCE_VENDOR_POLICY = "vendor-policy"
 SOURCE_LANE_UNSANDBOXED = "lane-unsandboxed"
 UNSANDBOXED_SEAT_GATES = frozenset({"kimi_gate"})
 LANE_UNSANDBOXED_DETAIL = (
@@ -455,7 +458,9 @@ class SwitchDecision:
 
     @property
     def refusal_reason(self) -> str:
-        """The reason a refusal is booked under: ``lane_unsandboxed`` or ``provider_switched_off``."""
+        """The reason a refusal is booked under: a code of VENDOR_REASONS, ``lane_unsandboxed`` or ``provider_switched_off``."""
+        if self.source == SOURCE_VENDOR_POLICY:
+            return self.reason
         return REASON_LANE_UNSANDBOXED if self.source == SOURCE_LANE_UNSANDBOXED else REASON_SWITCHED_OFF
 
     def detail(self) -> str:
@@ -508,8 +513,23 @@ def resolve_project(project_id: Optional[str] = None) -> Optional[str]:
     return derived or None
 
 
-def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None) -> SwitchDecision:
-    """Decide whether ``identifier`` may be called now. Never raises.
+def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None, state_dir: Optional[Path] = None) -> SwitchDecision:
+    """Decide whether ``identifier`` may be called now: the switch, then the vendor policy. Never raises.
+
+    Under a single vendor a family of another maker, claude and codex included, is refused with one of VENDOR_REASONS.
+    """
+    decision = _switch_decision(identifier, consumer=consumer, project_id=project_id)
+    if not decision.allowed or decision.family in (TOOLING, UNRESOLVED):  # no model, or a lane that is checked
+        return decision
+    import vendor_policy  # deferred: it reads the families of this module
+    refusal = vendor_policy.start_refusal(identifier, project_id=project_id, state_dir=state_dir)
+    if refusal is None:
+        return decision
+    return replace(decision, allowed=False, source=SOURCE_VENDOR_POLICY, reason=refusal[0], error=refusal[1])
+
+
+def _switch_decision(identifier: str, *, consumer: str, project_id: Optional[str]) -> SwitchDecision:
+    """The operator's switch alone.
 
     Precedence per family: a ``VNX_OVERRIDE_PROVIDER_<FAMILY>`` override (off only), the
     project section, the global section, the default ``on``. Fail-closed: an unreadable file
@@ -518,8 +538,7 @@ def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None) 
     """
     ident = identifier if isinstance(identifier, str) else repr(identifier)
     who = str(consumer or "unknown-consumer")
-    pid = resolve_project(project_id)
-    scope = pid or SCOPE_GLOBAL
+    scope = resolve_project(project_id or os.environ.get("VNX_PROJECT_ID") or SCOPE_GLOBAL) or SCOPE_GLOBAL
 
     def _decision(allowed: bool, family: str, source: str, **extra: Any) -> SwitchDecision:
         return SwitchDecision(identifier=ident, allowed=allowed, family=family, source=source,
@@ -535,6 +554,8 @@ def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None) 
         return _decision(False, family, SOURCE_LANE_UNSANDBOXED, reason=LANE_UNSANDBOXED_DETAIL)
     if family not in SWITCHABLE_FAMILIES:
         return _decision(True, family, SOURCE_NOT_SWITCHABLE)
+    pid = resolve_project(project_id)  # only for a family with a switch: this may start git
+    scope = pid or SCOPE_GLOBAL
 
     env_key = OVERRIDE_ENV_PREFIX + family.upper()
     raw = os.environ.get(env_key)
@@ -570,9 +591,9 @@ def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None) 
                      changed_by=entry.changed_by, reason=entry.reason)
 
 
-def require(identifier: str, *, consumer: str, project_id: Optional[str] = None) -> SwitchDecision:
+def require(identifier: str, *, consumer: str, project_id: Optional[str] = None, state_dir: Optional[Path] = None) -> SwitchDecision:
     """Return the decision when allowed; raise :class:`ProviderDisabledError` when not."""
-    decision = decide(identifier, consumer=consumer, project_id=project_id)
+    decision = decide(identifier, consumer=consumer, project_id=project_id, state_dir=state_dir)
     if not decision.allowed:
         raise ProviderDisabledError(decision)
     return decision
@@ -1158,15 +1179,29 @@ ENFORCED: Tuple[str, ...] = (
 
 LAUNCH_FUNCTIONS: Tuple[str, ...] = tuple(sorted(ENFORCED))
 
+# The starts of claude and codex: require() refuses them only under a single vendor. test_vendor_guard_starts.py holds the list.
+VENDOR_GUARDED: Tuple[str, ...] = (
+    "scripts/analysis/mcp_namespace_probe.py:_run", "scripts/benchmark/field-tests/runners/harvest_t6_reviews.py:_synthesize",
+    "scripts/benchmark/field-tests/runners/scorer.py:_judge_claude", "scripts/benchmark/judge_quality.py:_call_judge",
+    "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._try_claude_max", "scripts/f39/replay_harness/single_replay.py:_call_claude",
+    "scripts/headless_trigger.py:llm_triage", "scripts/headless_trigger.py:trigger_headless_t0", "scripts/lib/adapters/codex_adapter.py:CodexAdapter.stream_events",
+    "scripts/lib/adapters/codex_guard_live_test.py:run_codex", "scripts/lib/classifier_providers/codex_provider.py:CodexProvider.classify",
+    "scripts/lib/classifier_providers/haiku_provider.py:HaikuProvider.classify", "scripts/lib/codex_wrapper.py:codex_exec",
+    "scripts/lib/llm_decision_router.py:_decide_claude_cli", "scripts/lib/provider_spawns/codex_spawn.py:_launch_codex_proc",
+    "scripts/lib/report_classifier.py:_call_haiku", "scripts/lib/subprocess_adapter.py:SubprocessAdapter.deliver",
+    "scripts/lib/t0_decision_summarizer.py:summarize_with_haiku", "scripts/llm_benchmark.py:run_claude", "scripts/probes/permission_proof_claude.py:run_cli",
+    "scripts/weekly_digest.py:_cli_narrative",
+)
+
 # Flagged by the detector or named by the plan, and deliberately outside layer 1. An entry is a
-# function (``path:qualname``), a file or a directory (trailing slash).
+# function (``path:qualname``), a file or a directory (trailing slash). A "decision 2b" start is in VENDOR_GUARDED.
 EXEMPT: Dict[str, str] = {
     "scripts/lib/provider_spawns/claude_spawn.py":
         "claude launches are never switchable (decision 2b); spawn_claude is in the census "
         "only for its host-keyed check",
     "scripts/lib/provider_spawns/codex_spawn.py": "codex launch (decision 2b)",
     "scripts/lib/providers/provider_lanes/codex.py": "re-export of the codex lane (decision 2b)",
-    "scripts/lib/provider_access.py:_start_cli": "probe of claude or codex, with every ANTHROPIC_* removed (decision 2b)",
+    "scripts/lib/provider_access.py:_start_cli": "probe of claude or codex; probe() asks vendor_policy first",
     "scripts/lib/classifier_providers/haiku_provider.py": "claude (haiku) launch (decision 2b)",
     "scripts/lib/classifier_providers/codex_provider.py": "codex launch (decision 2b)",
     "scripts/lib/adapters/codex_adapter.py:CodexAdapter.stream_events": "codex launch (decision 2b)",

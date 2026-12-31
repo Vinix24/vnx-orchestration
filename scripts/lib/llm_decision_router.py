@@ -259,6 +259,7 @@ def _decide_claude_cli(
 
     t0 = time.monotonic()
     try:
+        provider_switch.require("claude", consumer="llm_decision_router")
         result = subprocess.run(
             ["claude", "-p", "--model", "haiku", "--output-format", "json", prompt],
             capture_output=True, text=True, timeout=timeout,
@@ -273,6 +274,11 @@ def _decide_claude_cli(
         logger.warning("'claude' not in PATH — falling back to dry-run")
         r = _rule_based_decision(context, question)
         r.backend_used = "dry-run(claude-not-found)"
+        return r
+    except provider_switch.ProviderDisabledError as exc:
+        logger.warning("claude not called (%s) — falling back to dry-run", exc)
+        r = _rule_based_decision(context, question)
+        r.backend_used = f"dry-run(claude-{exc.decision.refusal_reason})"
         return r
 
     raw = result.stdout.strip()
