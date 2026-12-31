@@ -9,7 +9,7 @@ a rotation calls it.
 vnx handoff show [--logdir DIR] [--terminal T0] [--project-id ID] [--project-dir DIR]
 ```
 
-- With `--logdir` it reads `DIR/handoff.md` and needs no project.
+- With `--logdir` it reads the `handoff.md` in `DIR` and needs no project.
 - Without it, it looks in `rotation_handovers/<terminal>/` under the data root of the project
   (`scripts/lib/context_rotation.py`). Nothing writes a handoff there any more. When there is
   none, the message names `daily-log/handoff.md` in the project and `--logdir`.
