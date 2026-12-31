@@ -156,19 +156,20 @@ def probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: dat
     found = _call(vendor, model, rows, project_id, state_dir)
     try:
         append_locked(Path(state_dir) / LEDGER, {"schema": "provider_probe/1", "ts": now.astimezone(timezone.utc).isoformat(), "project_id": project_id,
-            "vendor": vendor, "access": rows[vendor].access, "lane": _LANES[vendor][0],
+            "vendor": vendor, **rows[vendor]._asdict(), "lane": _LANES[vendor][0],
             "model": secret_patterns.mask(model), "result": found.result, "reason": found.reason})
     except OSError:
         return Probe("unreadable", "answer_unreadable", "the probe could not be written")
     return found
 
 def last_probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: datetime) -> Optional[Probe]:
-    """The last probe over the access of today; None without one. Too old or from the future: ``probe_stale``."""
-    access, found = configured(project_id, state_dir).get(vendor, Access("not_used")).access, None
+    """The last probe over the access of today; None without one. Too old or from the future: ``probe_stale``.
+    A new value behind the same name of a secret shows only in the next probe: no value and no hash of it is stored."""
+    access, found = configured(project_id, state_dir).get(vendor, Access("not_used")), None
     path, hours = Path(state_dir) / LEDGER, config_registry.get_for_project("VNX_PROVIDER_PROBE_MAX_AGE_HOURS", project_id, state_dir)
     for text in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else ():
         line = _dict(_json(text))  # one that cannot be read may be the last; a later probe repairs it
-        if not line or [line.get(k) for k in ("project_id", "vendor", "model", "access")] == [project_id, vendor, model, access]:
+        if not line or [line.get(k) for k in ("project_id", "vendor", "model", *Access._fields)] == [project_id, vendor, model, *access]:
             found = line
     kind = found and (found.get("result"), found.get("reason") is None)
     if kind not in (("answered", True), ("refused", False), ("unreadable", False)):

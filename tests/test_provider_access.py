@@ -1,9 +1,5 @@
 """ADR-131 O6: the key VNX_PROVIDER_ACCESS, a probe against a script that stands in for the CLI, and its ledger."""
-import json
-import sqlite3
-import subprocess
-import sys
-import time
+import json, sqlite3, subprocess, sys, time  # noqa: E401
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -55,7 +51,7 @@ def test_the_call_is_the_one_of_the_lane_and_the_key_is_in_one_variable(ask, tmp
     assert " ".join(argv[1:]).startswith(head) and (vendor == O or "--tools  --" in " ".join(argv)) and f"--model {MODEL[vendor]} " in " ".join(argv)
     assert files == [] and [k for k, v in env.items() if SECRET in v] == [name] and SECRET not in str(argv) + stdin
     assert json.loads((tmp_path / "provider_probes.ndjson").read_text()) == dict(
-        schema="provider_probe/1", ts=NOW.isoformat(), project_id="p1", vendor=vendor, access="own_key", reason=None,
+        schema="provider_probe/1", ts=NOW.isoformat(), project_id="p1", vendor=vendor, access="own_key", secret_name=OWN.split('"')[-2], reason=None,
         lane=Path(argv[0]).name, model=MODEL[vendor], result="answered")
 
 @pytest.mark.parametrize("vendor,out,err,code,reason", [
@@ -99,7 +95,8 @@ def test_an_unknown_error_is_shown_masked_and_cut_and_never_stored(ask, tmp_path
 @pytest.mark.parametrize("hours,want", [(167, ("answered", None)), (169, ("unreadable", "probe_stale")), (-1, ("unreadable", "probe_stale"))])
 def test_a_reader_gets_a_probe_of_one_week_at_most(ask, tmp_path, hours, want):
     assert ask(A, call="last_probe") is None and ask(A).result == "answered" and ask(A, call="last_probe", access=OWN) is None
-    assert ask(A, call="last_probe", now=NOW + timedelta(hours=hours))[:2] == want
+    assert ask(A, access=OWN).result == "answered" and ask(A, call="last_probe", access=OWN.replace("INVENTED", "OTHER")) is None  # another secret
+    assert ask(A, call="last_probe", now=NOW + timedelta(hours=hours), access=OWN)[:2] == ask(A, call="last_probe", now=NOW + timedelta(hours=hours))[:2] == want
     ledger = tmp_path / "provider_probes.ndjson"
     for line, reason in ((ledger.read_text().replace('"p1"', '"p2"').replace("2030", "2029"), None), ("{torn\n", BAD)):
         assert ledger.write_text(ledger.read_text() + line) and ask(A, call="last_probe").reason == reason
