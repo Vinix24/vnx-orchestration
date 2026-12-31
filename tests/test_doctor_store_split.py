@@ -107,8 +107,7 @@ def test_the_named_command_ends_the_split(env, staged_first):
     assert done.returncode == 0, done.stderr
     del env["env"]["VNX_DATA_DIR"]
     assert _row(env)["status"] == "PASS"
-    for name, data in before.items():
-        assert (env["central"] / name).read_bytes() == data, name
+    assert {n: (env["central"] / n).read_bytes() for n in before} == before
     with sqlite3.connect(env["central"] / "state" / "quality_intelligence.db") as conn:
         assert conn.execute("SELECT name FROM sqlite_master WHERE name = 't'").fetchone()
     assert (local / "state" / "quality_intelligence.db").is_file()  # nothing is deleted
