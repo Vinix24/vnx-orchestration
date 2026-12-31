@@ -50,11 +50,11 @@ def _made(data: bytes, schema: str, project_id: str, basis: str, now: datetime) 
     """The bytes to append, a closing of a half last line included, and the answer after them."""
     closing = b"#\n" if data and not data.endswith(b"\n") else b""
     before = al.fold(data + closing, project_id, schema=schema)
-    stamp, unknown = _time(before, basis, now), _ids(before, basis)
+    stamp, unknown, form = _time(before, basis, now), _ids(before, basis), al.WRITTEN[schema]
     new = closing + w._tried("internal_error", al.encode, {
-        "proposal_id": None, "event": "repaired", "revision_of": None, "seq": before.last_seq + 1, "schema": schema,
+        "proposal_id": None, "event": "repaired", "revision_of": None, "seq": before.last_seq + 1, "schema": form,
         "project_id": project_id, "ts": stamp, "basis": basis, "missing_seq": before.missing, "unknown": unknown,
-        "damaged": [{"offset": d.offset, "length": d.length, "sha256": d.sha256} for d in before.damaged]}, schema)
+        "damaged": [{"offset": d.offset, "length": d.length, "sha256": d.sha256} for d in before.damaged]}, form)
     after = al.fold(data + new, project_id, schema=schema)
     # Against ``before``: a proposal can be ``unknown`` since this same second without this line.
     turned = {own: one for own, one in after.proposals.items() if one != before.proposals.get(own)}

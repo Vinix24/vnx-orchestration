@@ -12,7 +12,7 @@ YES, NO, BACK = DECISIONS = ("approve", "reject", "withdraw")
 AGAIN, STEP, DECIDED, OVER, NEW = "repeated", "transition_refused", "already_decided", "already_ended", "rejected"
 TABLE = {  # each state by its road, and what the three decisions give there
     "offer": ("approved", NEW, NEW), "offer approve lapse": ("approved", NEW, NEW), "offer approve void": (STEP, NEW, NEW),
-    "offer approve": (AGAIN, DECIDED, NEW), "offer reject": (DECIDED, AGAIN, AGAIN), "offer expire": (OVER,) * 3,
+    "offer approve": (AGAIN, DECIDED, NEW), "offer reject": (DECIDED, DECIDED, AGAIN), "offer expire": (OVER,) * 3,
     **dict.fromkeys(("lost", "rule", "log", "rule void", "log void"), (STEP,) * 3),
     **{f"{first} claim{end}": (STEP,) * 3 for first in ("offer approve", "rule", "log") for end in ("", " differ", " lease")},
     **{f"{first} {end}": (OVER,) * 3 for first in ("offer approve", "rule", "log")
@@ -33,16 +33,20 @@ class Desk(Claims):
         self.ledger.write_bytes(self.bytes().replace(old.encode(), sha(self.content).encode()))
         self.file.write_text(json.dumps(self.content))
 
-    def plan(self, decision=YES, minute=11):
-        return ad.plan(self.ledger, P, self.own, decision=decision, now=now(minute))
+    def plan(self, decision=YES, minute=11, follow="revise"):
+        return ad.plan(self.ledger, P, self.own, decision=decision, follow_up=follow if decision == NO else None, now=now(minute))
 
     def screen(self, decision=YES):
         return ad.screen(self.plan(decision), decision=decision, folder=str(self.folder), project_id=P,
                          project_root=self.home / "tool", boundary=out.cc.load_boundary())
 
-    def decide(self, decision=YES, minute=11, shown=None, reason="no", at=None):
+    def decide(self, decision=YES, minute=11, shown=None, reason="no", at=None, follow="revise"):
         return ad.decide(self.ledger, P, self.own, decision=decision, reason=None if decision == YES else reason,
-                         shown=shown or self.plan(decision, minute), shown_at=at or now(minute), now=now(minute))
+                         follow_up=follow if decision == NO else None,
+                         shown=shown or self.plan(decision, minute, follow), shown_at=at or now(minute), now=now(minute))
+
+    def follows(self, key):
+        self.own = self.offer({**NOOP, "idempotency_key": key, REF: self.own}).proposal_id
 
     def keeps(self, code, call, *args):
         before = self.bytes()
@@ -70,11 +74,52 @@ def test_each_state_against_each_decision(desk, road, decision):
         desk.keeps("confirmation_differs", desk.decide, decision, minute, "not the plan")
         assert desk.decide(decision, minute, shown, f" no, see {TOKEN} ", now(minute - 1)) == ad.Decided(want, False)
         ts, shown_at, ends = (w._stamp(None, now(minute + more)) for more in (0, -1, 60))
-        own = {"approval_expires_at": ends} if decision == YES else {"text": out.ao.masked(f"no, see {TOKEN}")}
+        own = {"approval_expires_at": ends} if decision == YES else {
+            "text": out.ao.masked(f"no, see {TOKEN}"), "follow_up": "revise" if decision == NO else None, "round": 1}
         written, before = json.loads(desk.bytes()[len(before):]), desk.bytes()
-        assert {**written, "event": want, "ts": ts, "shown_at": shown_at, **own} == written and TOKEN not in str(written)
+        assert {**written, "event": want, "ts": ts, "shown_at": shown_at, "key_id": None,
+                "schema": "action_proposal/2", **own} == written and TOKEN not in str(written)
     assert desk.decide(decision, minute + 1, reason="another") == ad.Decided("approved" if decision == YES else NEW, True)
     assert desk.bytes() == before
+
+
+ASKED = ((YES, None), (BACK, None), (NO, "revise"), (NO, "drop"))
+SAID = {**dict.fromkeys(("first", BACK), (DECIDED, AGAIN, DECIDED, DECIDED)), "revise": (DECIDED, DECIDED, AGAIN, NEW),
+        "revise next": (DECIDED, DECIDED, AGAIN, DECIDED), "drop": (DECIDED, DECIDED, DECIDED, AGAIN)}
+
+
+@pytest.mark.parametrize("asked", ASKED)
+@pytest.mark.parametrize("said", SAID)
+def test_what_is_asked_on_a_rejection(desk, said, asked):
+    made(desk.ledger, "offer reject" if said == "first" else "offer")
+    want, desk.own = SAID[said][ASKED.index(asked)], ID
+    if said != "first":
+        desk.decide(BACK if said == BACK else NO, follow=said.split()[0])
+    if "next" in said:
+        desk.follows("k-10")
+    before, desk.own, (decision, follow) = desk.bytes(), ID, asked
+    if want == DECIDED:
+        desk.keeps(want, desk.plan, decision, 11, follow)
+        return desk.keeps(want, desk.decide, decision, 11, "not the plan", "no", None, follow)
+    assert desk.decide(decision, 12, reason="other", follow=follow) == ad.Decided(NEW, want == AGAIN)
+    new = [json.loads(one) for one in desk.bytes()[len(before):].splitlines()]
+    assert [(one["follow_up"], one["round"], one["text"]) for one in new] == [("drop", 1, "other")] * (want == NEW)
+
+
+def test_the_third_revise_in_a_chain(desk, monkeypatch):
+    rounds, real = lambda most: setting(desk.state, {"VNX_ACTION_REVISION_ROUNDS": most}, P), w._lock
+    for key in ("k-10", "k-11"):
+        assert desk.decide(NO).state == NEW
+        desk.follows(key)
+    desk.keeps("revision_limit", desk.plan, NO), desk.keeps("revision_limit", desk.decide, NO, 11, "not the plan")
+    rounds("3")
+    shown, before = desk.plan(NO), desk.bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(w, "_lock", lambda *args: rounds("2") or real(*args))  # lower while the question stands
+        desk.keeps("revision_limit", desk.decide, NO, 11, shown)
+    assert desk.decide(NO, follow="drop").state == NEW and json.loads(desk.bytes()[len(before):])["round"] == 3
+    desk.ledger.write_bytes(before), rounds("3")
+    assert not desk.decide(NO).repeated and rounds("1") is None and desk.decide(NO).repeated
 
 
 def test_the_road_to_one_claim_and_the_end_of_an_approval(desk):
@@ -149,11 +194,15 @@ def test_a_change_between_plan_and_decide_leaves_no_line_of_the_decision(desk, d
     assert [json.loads(one)["event"] for one in desk.bytes()[len(before):].splitlines()] == ([] if between else ["expired"])
 
 
-@pytest.mark.parametrize("own, decision, reason, field", [
-    *((OWN, NO, reason, "reason") for reason in (None, 5, "", " \n", "x" * 501)), (OWN, YES, "", "reason"),
-    ("A-1", NO, "no", "proposal_id"), (OWN, None, "no", "decision"), (OWN, [YES], "no", "decision")])
-def test_what_is_asked(desk, own, decision, reason, field):
-    refused(f"input_invalid: {field}", ad.asked, own, decision, reason)
+@pytest.mark.parametrize("own, decision, reason, follow, field", [
+    *((OWN, NO, reason, "drop", "reason") for reason in (None, 5, "", " \n", "x" * 501)), (OWN, YES, "", None, "reason"),
+    ("A-1", NO, "no", "drop", "proposal_id"), (OWN, None, "no", None, "decision"), (OWN, [YES], "no", None, "decision"),
+    *((OWN, NO, "no", follow, "follow_up") for follow in (None, "", "again", True, ["revise"])),
+    (OWN, YES, None, "drop", "follow_up"), (OWN, BACK, "no", "revise", "follow_up")])
+def test_what_is_asked(desk, own, decision, reason, follow, field):
+    refused(f"input_invalid: {field}", ad.asked, own, decision, reason, follow)
+    if field != "reason":
+        desk.keeps(f"input_invalid: {field}", lambda: ad.plan(desk.ledger, P, own, decision=decision, follow_up=follow, now=now(11)))
     desk.keeps(f"input_invalid: {field}", lambda: ad.decide(desk.ledger, P, own, decision=decision, reason=reason, shown=None,
-                                                            shown_at=now(11), now=now(11)))
-    assert ad.asked(OWN, YES, None) is None and ad.asked(OWN, BACK, f" {'x' * 500}\n") == "x" * 500
+                                                            follow_up=follow, shown_at=now(11), now=now(11)))
+    assert ad.asked(OWN, YES, None, None) is None and ad.asked(OWN, BACK, f" {'x' * 500}\n", None) == "x" * 500

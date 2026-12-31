@@ -151,7 +151,7 @@ def at_now(ledger: Path, project_id: str, now: datetime) -> tuple[al.Fold, Optio
     picture = al.fold(data, project_id, schema=schema)
     if picture.code or _went_back(picture.last_ts, now):
         return picture, None
-    own = {"seq": 0, "schema": schema, "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
+    own = {"seq": 0, "schema": al.WRITTEN[schema], "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
     swept = al.fold(data + _encoded(picture, own, _sweep(picture, own["ts"])), project_id, schema=schema)
     if swept.code:
         raise ActionRefused("transition_refused")
@@ -171,7 +171,7 @@ def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[
         picture = al.fold(data, project_id, schema=schema)
         if picture.code:
             raise ActionRefused(picture.code)
-        own = {"seq": 0, "schema": schema, "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
+        own = {"seq": 0, "schema": al.WRITTEN[schema], "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
         for make in (lambda before: _sweep(before, own["ts"]), build):
             lines = list(make(picture))
             if any(not isinstance(line, Mapping) or own.keys() & line.keys() or line.get("event") == "repaired"

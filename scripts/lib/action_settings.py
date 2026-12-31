@@ -19,6 +19,7 @@ class Settings:
     unclaimed_h: int
     claim_lease_s: int
     probe_max_age_h: int
+    revision_rounds: int
     content_dir: Optional[str]  # None when empty
 
 
@@ -43,5 +44,6 @@ def read(project_id: str, state_dir: Path) -> Settings:
         unclaimed_h=number("VNX_ACTION_UNCLAIMED_H"),
         claim_lease_s=number("VNX_ACTION_CLAIM_LEASE_S"),
         probe_max_age_h=number("VNX_ACTION_PROBE_MAX_AGE_H"),
+        revision_rounds=number("VNX_ACTION_REVISION_ROUNDS"),
         content_dir=folder if isinstance(folder, str) and folder else None,
     )

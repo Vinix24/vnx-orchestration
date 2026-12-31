@@ -8,7 +8,7 @@ The probe has the same form in a ledger of its own (decisions 10 and 11), with `
 stands a ``probe_result``. A line with the schema of the other ledger is damage.
 
 ``schema`` ends in a number and each line is judged by the form of its own number, so one file may hold both forms
-(ADR-123). ``PROPOSAL`` and ``PROBE`` name a ledger by its first form, and that is still the one that is written."""
+(ADR-123). ``PROPOSAL`` and ``PROBE`` name a ledger by its first form; ``WRITTEN`` says which form a new line has."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ import action_content
 from agent_messages import _int, _is_project, _is_role, _is_ts, _one, _opt, _parse_ts, _rx, _text
 
 PROPOSAL, PROBE = "action_proposal/1", "action_probe/1"
+WRITTEN = {PROPOSAL: "action_proposal/2", PROBE: "action_probe/2"}  # the one place that says it
 _NAMES = {name for kind in action_content._KINDS.values() for name in kind}
 
 

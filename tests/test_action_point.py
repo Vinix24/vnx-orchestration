@@ -175,7 +175,7 @@ def test_the_texts_hold_fixed_fields_and_one_whole_command_for_each_choice(box, 
         assert ID in text and TOKEN not in text and "zq" not in text.lower()
     block = oq.read_lines(P, state_dir=box)[0]["kopieerblok"].split("\n")
     lines_of = {**LINES, "dead_letter": LINES["done_by_hand"].replace("done_by_hand", "dead_letter")}
-    assert block == [lines_of[one] for one in choices]
+    assert block == "\n".join(lines_of[one] for one in choices).split("\n")
 
 
 @pytest.mark.parametrize("name, kind, shown", [

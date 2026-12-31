@@ -167,12 +167,13 @@ def test_a_result_through_the_writer(tmp_path):
     mine = {name: value for name, value in PASSED.items() if name not in ("seq", "schema", "project_id", "ts")}
     now = datetime(2027, 1, 14, 6, 0, 5, tzinfo=timezone.utc)
     probe, real = tmp_path / "action_probe.ndjson", tmp_path / "action_proposals.ndjson"
-    assert w.transact(probe, P, lambda picture: [mine], now=now).probe_results == fold(PASSED).probe_results
-    assert probe.read_bytes() == raw(PASSED) and w.read(probe, P).probe_results == fold(PASSED).probe_results
+    written = raw({**PASSED, "schema": "action_probe/2"})
+    assert w.transact(probe, P, lambda picture: [mine], now=now) == w.read(probe, P) == al.fold(written, P, schema=al.PROBE)
+    assert probe.read_bytes() == written and len(w.read(probe, P).probe_results) == 1
     assert (w.read(probe, P).schema, w.read(real, P).schema) == (al.PROBE, al.PROPOSAL)
     for held in (raw({**lines("offer")[0], "expires_at": None}), b""):
         real.write_bytes(held)
         refused("transition_refused", lambda: w.transact(real, P, lambda picture: [mine], now=now))
         assert real.read_bytes() == held
     refused("transition_refused", lambda: w.transact(probe, P, lambda picture: [{**mine, "day": "x"}], now=now))
-    assert probe.read_bytes() == raw(PASSED)
+    assert probe.read_bytes() == written

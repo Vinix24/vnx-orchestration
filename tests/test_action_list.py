@@ -11,7 +11,8 @@ import action_ledger_write as w
 
 ALL, ONE, OPEN, BOTH = ("--all",), ("--project", "proj-a"), ["approve", "reject", "done_by_hand"], ["done_by_hand", "dead_letter"]
 LINES = {"approve": f"vnx action decide {ID} --project proj-a --decision approve",
-         "reject": f'vnx action decide {ID} --project proj-a --decision reject --reason "<text>"',
+         "reject": "\n".join(f'vnx action decide {ID} --project proj-a --decision reject --{one} --reason "<text>"'
+                             for one in ("revise", "drop")),
          "done_by_hand": f'vnx action resolve {ID} --project proj-a --outcome done_by_hand --reason "<text>"'}
 
 

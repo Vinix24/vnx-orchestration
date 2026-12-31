@@ -144,30 +144,33 @@ def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
         final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
 
 
-def _by_operator(args: argparse.Namespace, decision: Optional[str]) -> Mapping[str, Any]:
+def _by_operator(args: argparse.Namespace, decision: Optional[str], follow_up: Optional[str] = None) -> Mapping[str, Any]:
     """The order of ``resolve``: the arguments, the project, the gate, and only then the first read."""
-    action_decide.asked(args.proposal_id, decision, args.reason)
+    action_decide.asked(args.proposal_id, decision, args.reason, follow_up)
     root, state_dir = _project_root(args.project), state_dir_for(args.project)
     action_operator.need_operator()
     ledger, shown_at = state_dir / "action_proposals.ndjson", datetime.now(timezone.utc)
-    shown = action_decide.plan(ledger, args.project, args.proposal_id, decision=decision, now=shown_at)
+    shown = action_decide.plan(ledger, args.project, args.proposal_id, decision=decision, follow_up=follow_up, now=shown_at)
     outcome = "approved" if decision == "approve" else "rejected"
-    if shown.state != outcome:  # else it is the same again: no question, and no content is read
+    if (shown.state, shown.follow_up) != (outcome, follow_up):  # else the same again: no question, no content
         question, expected = _WHOLE_ID, args.proposal_id
-        if decision != "withdraw":
+        if decision != "withdraw" and shown.state != outcome:  # a second choice may come after the content is gone
             expected = shown.offered["content_sha256"][:8]
             question = f"content_sha256 starts with: {expected}\nType these 8 characters: "
         lines = action_decide.screen(
             shown, decision=decision, folder=action_settings.read(args.project, state_dir).content_dir,
             project_id=args.project, project_root=root, boundary=content_class.load_boundary())
-        shown_at = _confirm(lines, shown, outcome, question, expected)
+        words = f": {action_list.FOLLOW_UP[follow_up]}" if follow_up else ""
+        shown_at = _confirm(lines, shown, outcome + words, question, expected)
     return dataclasses.asdict(action_decide.decide(
-        ledger, args.project, args.proposal_id, decision=decision, reason=args.reason, shown=shown, shown_at=shown_at,
-        now=datetime.now(timezone.utc)))
+        ledger, args.project, args.proposal_id, decision=decision, reason=args.reason, follow_up=follow_up,
+        shown=shown, shown_at=shown_at, now=datetime.now(timezone.utc)))
 
 
 def _decide(args: argparse.Namespace) -> Mapping[str, Any]:
-    return _by_operator(args, None if args.decision == "withdraw" else args.decision)  # None is refused as ``decision``
+    # Both together are no choice. A field of ``args``, so that ``_to_open`` knows its refusal as one of a flag.
+    args.follow_up = " and ".join(name for name in action_list.FOLLOW_UP if getattr(args, name)) or None
+    return _by_operator(args, None if args.decision == "withdraw" else args.decision, args.follow_up)  # None is refused
 
 
 def _withdraw(args: argparse.Namespace) -> Mapping[str, Any]:
@@ -225,7 +228,7 @@ _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class a
              "resolve": (_resolve, True, "say how a proposal ended; only the operator, at a terminal",
                          ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
              "decide": (_decide, True, "approve or reject what the screen shows; only the operator, at a terminal",
-                        ("proposal_id", "--project", "--decision"), ("--reason",)),
+                        ("proposal_id", "--project", "--decision"), ("--reason",), ("--revise",), ("--drop",)),
              "withdraw": (_withdraw, True, "take a proposal or its approval back; only the operator, at a terminal",
                           ("proposal_id", "--project", "--reason")),
              "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
@@ -246,7 +249,8 @@ def _parser() -> _Parser:
         for together in switches:
             group = command.add_mutually_exclusive_group(required="--project" in together)  # then one of them is needed
             for flag in together:
-                group.add_argument(flag, action="store" if flag in _VALUED else "store_true")
+                group.add_argument(flag, action="store" if flag in _VALUED else "store_true",
+                                   help=action_list.FOLLOW_UP.get(flag[2:]))
         command.add_argument("--json", action="store_true", help="accepted; the answer is always JSON")
     return parser
 

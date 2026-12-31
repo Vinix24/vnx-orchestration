@@ -49,6 +49,8 @@ STEP = {
     "lapse": ("approval_lapsed", {"reason": "approval_lapsed", "ts": at(40)}),
     "lease": ("lease_passed", {"reason": "lease_passed", "ts": at(40)}),
     "mend": ("repaired", {"proposal_id": None, "basis": "damaged", "damaged": [], "missing_seq": [1], "unknown": []})}
+ADDED = {"approved": {"key_id": None}, "rejected": {"key_id": None, "follow_up": None, "round": 1},
+         "approval_voided": {"reason": "content_changed"}}  # by the second form (ADR-123)
 
 
 def lines(road, **last):
@@ -246,7 +248,8 @@ def mended(data, **last):
     got = al.fold(data, P)
     parts = [{"offset": d.offset, "length": d.length, "sha256": d.sha256} for d in got.damaged]
     return al.encode({**lines("mend")[0], "seq": got.last_seq + 1, "ts": got.last_ts or at(0), "damaged": parts,
-                      "missing_seq": list(got.missing), "unknown": list(got.lost), **last})
+                      "missing_seq": list(got.missing), "unknown": list(got.lost), "schema": "action_proposal/2", **last},
+                     "action_proposal/2")
 
 
 def hurt(line, old=b'"seq"'):
@@ -291,8 +294,8 @@ def test_a_damaged_repair_may_have_covered_any_proposal():
     torn = [O + A + line[:end] + b"#\n" for end in range(1, len(line))]
     changed = [line[:n] + bytes([line[n] ^ 1]) + line[n + 1:] for n in range(len(line))]
     changed = [O + A + one + (b"" if one.endswith(b"\n") else b"#\n") for one in changed]
-    seen = [data for data in changed if al.fold(data, P).code]  # another digit in ``ts`` can be a good line
-    assert (len(seen), len(changed)) == (218, 228) and all(al.fold(data, P).code for data in torn)
+    seen = [data for data in changed if al.fold(data, P).code == "ledger_damaged"]  # not a digit in ``ts``, or /3 for /2
+    assert (len(seen), len(changed)) == (217, 228) and all(al.fold(data, P).code for data in torn)
     assert {al.fold(data + mended(data), P).proposals[ID].state for data in seen + torn} == {"unknown"}
 
 
