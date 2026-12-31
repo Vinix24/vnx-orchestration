@@ -364,9 +364,7 @@ def vnx_dispatch_agent(args) -> int:
 
     # OI-1390: --base-ref / --work-ref / --pr-id passthrough — a consumer fix-forward onto an
     # existing PR branch. Staging fills an unset base_ref (stage_origin.resolve_round_base, OI-3575).
-    base_ref = getattr(args, "base_ref", None)
-    work_ref = getattr(args, "work_ref", None)
-    pr_id = getattr(args, "pr_id", None)
+    base_ref, work_ref, pr_id = (getattr(args, name, None) for name in ("base_ref", "work_ref", "pr_id"))
 
     # Derive the project_id from the TARGET project (--project-dir), not the
     # CLI/engine cwd. Without this the door falls back to _resolve_project_id()
