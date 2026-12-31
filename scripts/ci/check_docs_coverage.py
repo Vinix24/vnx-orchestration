@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """CI check: a new command or setting without a line in the docs is refused.
 
-Names come from the code: ``bin/vnx``, ``vnx_cli.main`` and ``CONFIG_REGISTRY``
-(``--names FILE`` replaces the registry). A command is covered by ``vnx <name>``,
-a setting by its key, in code marks in a living document. With ``--base``, exit 1
-for a new uncovered name or a grown count. Exit 2 means the check could not run.
+Names come from the code: ``CONFIG_REGISTRY`` (``--names FILE`` replaces it), the installed ``vnx`` with its
+subcommands, and the first word of ``bin/vnx``, where another program reads what follows. A command is covered by
+``vnx <name>``, a setting by its key, in code marks in a living document. With ``--base``, exit 1 for a new
+uncovered name or a grown count. Exit 2 means the check could not run.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ KINDS = ("command", "setting")
 REGISTRY = "scripts/lib/config_registry.py"
 # Own interpreter per tree; main() stops at parse_args, without recorder and re-exec.
 _PROBE = r"""
-import argparse, json, sys
+import argparse, contextlib, json, sys
 tree, what = sys.argv[1:]
 sys.path[:0] = [tree, tree + "/scripts/lib"]
 if what == "registry":
@@ -32,11 +32,9 @@ if what == "registry":
     print(json.dumps(list(config_registry.CONFIG_REGISTRY))); sys.exit()
 import vnx_cli.main as cli
 assert cli.__file__.startswith(tree), "vnx_cli was not imported from the tree"
-try:
+with contextlib.suppress(ModuleNotFoundError):
     import vnx_cli._reexec as reexec
     reexec.maybe_reexec_pinned = lambda: None
-except ModuleNotFoundError:
-    pass
 add = argparse._SubParsersAction.add_parser
 def add_parser(self, name, **kwargs):
     parser, frame = add(self, name, **kwargs), sys._getframe(1)
@@ -45,12 +43,16 @@ def add_parser(self, name, **kwargs):
 argparse._SubParsersAction.add_parser = add_parser
 class Built(Exception): pass
 def stop(self, *args, **kwargs): raise Built(self)
+def listed(parser, path=""):
+    for action in parser._actions:
+        for n, p in action.choices.items() if isinstance(action, argparse._SubParsersAction) else ():
+            yield path + n, p._at
+            yield from listed(p, path + n + " ")
 argparse.ArgumentParser.parse_args = stop
 try:
     getattr(cli.main, "__wrapped__", cli.main)()
 except Built as built:
-    top = [a for a in built.args[0]._actions if isinstance(a, argparse._SubParsersAction)]
-    print(json.dumps({n: p._at for a in top for n, p in a.choices.items()}))
+    print(json.dumps(dict(listed(built.args[0]))))
 """
 
 

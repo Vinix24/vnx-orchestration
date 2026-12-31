@@ -21,7 +21,7 @@ REG = "CONFIG_REGISTRY = dict.fromkeys(%r)\n"
 BASE = {"bin/vnx": BIN % "", "vnx_cli/__init__.py": "", "vnx_cli/main.py": CLI % "",
         "scripts/lib/config_registry.py": REG % ["VNX_OLD"],
         "README.md": "`vnx old` and `vnx installed`\n"}
-NEW = {"bin/vnx": BIN % "    fresh)\n      ;;\n", "vnx_cli/main.py": CLI % '    subs.add_parser("extra")\n',
+NEW = {"bin/vnx": BIN % "    fresh)\n      ;;\n", "vnx_cli/main.py": CLI % '    subs.add_parser("extra").add_subparsers().add_parser("deep")\n',
        "scripts/lib/config_registry.py": REG % ["VNX_OLD", "VNX_NEW"]}
 
 
@@ -53,17 +53,17 @@ def _change(root: Path, change: dict[str, str], base=BASE, args=("--base", "HEAD
 def test_new_names_without_a_line_are_refused_and_an_old_one_is_counted(tmp_path):
     done = _change(tmp_path, NEW)
     assert done.returncode == 1, done.stderr
-    for line in ("new command without a line in the docs: vnx fresh (defined in bin/vnx:8)", "vnx extra (defined in vnx_cli/main.py:6)",
+    for line in ("new command without a line in the docs: vnx fresh (defined in bin/vnx:8)", "vnx extra (defined in vnx_cli/main.py:6)", "vnx extra deep (defined in vnx_cli/main.py:6)",
                  "new setting without a line in the docs: VNX_NEW (defined in scripts/lib/config_registry.py)",
-                 "base uncovered: commands 0, settings 1", "head uncovered: commands 2, settings 2"):
+                 "base uncovered: commands 0, settings 1", "head uncovered: commands 3, settings 2"):
         assert line in done.stdout
     assert "inner" not in done.stdout and "VNX_OLD" not in done.stdout
     done = _run(tmp_path)  # without a base it only counts
-    assert done.returncode == 0 and "head uncovered: commands 2, settings 2" in done.stdout
+    assert done.returncode == 0 and "head uncovered: commands 3, settings 2" in done.stdout
 
 
 @pytest.mark.parametrize("path,doc,code", [
-    ("docs/a.md", "`vnx fresh`, `bin/vnx extra`\n\n```bash\nexport VNX_NEW=1\n```\n", 0),
+    ("docs/a.md", "`vnx fresh`, `bin/vnx extra deep`\n\n```bash\nexport VNX_NEW=1\n```\n", 0),
     ("docs/a.md", "vnx fresh, vnx extra and VNX_NEW in running text\n", 1),
     ("docs/a.md", "`vnx freshness` `vnx extra-x` `VNX_NEWER`\n", 1),
     ("docs/a.md", "`fresh` `extra` `VNX_NEW`\n", 1),
@@ -85,8 +85,7 @@ def test_a_removed_line_is_refused_and_a_removed_command_is_not(tmp_path):
     ({}, ("--base", "no-such-commit"), "rev-parse"),
     ({"scripts/lib/config_registry.py": "import no_such_module\n"}, (), "names of registry"),
     ({"vnx_cli/main.py": "def main(:\n"}, (), "names of vnx_cli"),
-    ({"bin/vnx": "echo\n"}, (), "no complete"),
-        ({}, ("--names", "absent.txt"), "--names must be a file"),
+    ({"bin/vnx": "echo\n"}, (), "no complete"), ({}, ("--names", "absent.txt"), "--names must be a file"),
 ])
 def test_what_cannot_be_checked_is_exit_2(tmp_path, change, args, message):
     done = _change(tmp_path, change, args=args)
