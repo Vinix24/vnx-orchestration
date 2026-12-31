@@ -196,8 +196,8 @@ def codex_private_deny(cwd: Path) -> ReadDeny:
     import claude_sandbox  # noqa: PLC0415  it imports this module
     try:
         folders = claude_sandbox.seat_deny_read_paths(unlisted_ok=True)
-    except claude_sandbox.LaneUnsandboxed:
-        raise ReadDenyUnavailable("the folder of private-name lists cannot be listed") from None
+    except claude_sandbox.LaneUnsandboxed as exc:  # the text names the folder or the list, and no path
+        raise ReadDenyUnavailable(str(exc).removeprefix(f"{claude_sandbox.REASON_UNSANDBOXED}: ")) from None
     return private_deny(cwd, folders)
 
 

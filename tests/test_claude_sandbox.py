@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 import claude_sandbox
+import publication_names
 from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_args, deny_read_paths
 
 
@@ -333,6 +334,46 @@ def test_the_folder_of_name_lists_and_what_it_links_to_are_denied_to_a_builder(w
     sb = build_sandbox(worktree, "d-1", home=vnx_home)
     _assert_denied(sb, *denied)
     _assert_readable(sb, default)  # the commit check reads it, also when the folder links to it
+
+
+# (the folder, the default list, the refusal of the start, the publication cannot list the folder)
+NAME_FOLDER_CASES = {
+    "link_to_nothing": ("dangling", "plain", "cannot be listed", True),
+    "file": ("file", "plain", "cannot be listed", True),
+    "link_to_folder": ("linked", "plain", None, False),
+    "absent": ("absent", "plain", None, False),
+    "default_links_into_folder": ("folder", "into", "outside that folder", False),
+    "default_links_into_linked_folder": ("linked", "into", "outside that folder", False),
+    "default_links_elsewhere": ("folder", "elsewhere", None, False),
+}
+
+
+@pytest.mark.parametrize("override", [False, True], ids=["default", "override"])
+@pytest.mark.parametrize("case", list(NAME_FOLDER_CASES))
+def test_the_start_and_the_publication_agree_on_the_folder(vnx_home: Path, monkeypatch, case, override) -> None:
+    kind, default_kind, refusal, unlisted = NAME_FOLDER_CASES[case]
+    config = vnx_home / ".config" / "vnx"
+    folder, default, other = config / "private-names.d", config / "private-names.txt", vnx_home / "lists"
+    if kind == "dangling":
+        folder.symlink_to(vnx_home / "gone")
+    elif kind == "file":
+        _canary(folder)
+    elif kind == "linked":
+        other.mkdir(), folder.symlink_to(other)
+    elif kind == "folder":
+        folder.mkdir()
+    if default_kind == "plain":
+        _canary(default)
+    else:
+        default.symlink_to(_canary((folder if default_kind == "into" else vnx_home) / "a.txt"))
+    if override:
+        monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(_canary(vnx_home / "own.txt")))
+    if refusal and not override:
+        with pytest.raises(LaneUnsandboxed, match=refusal):
+            deny_read_paths(vnx_home)
+    else:
+        assert str(folder) in deny_read_paths(vnx_home)
+    assert bool(publication_names._folder_lists()[1]) is (unlisted and not override)
 
 
 def test_a_folder_of_name_lists_that_cannot_be_listed_refuses(vnx_home: Path, monkeypatch) -> None:

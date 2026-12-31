@@ -157,18 +157,30 @@ def _vnx_secret_paths(home: Path, unlisted_ok: bool = False) -> Set[str]:
     return listed
 
 
+def _refuse_default_list_in_folder(home: Path, folder: Path) -> None:
+    """The commit check of a builder reads the default list; a link into the denied folder would fail there."""
+    default = home / ".config" / "vnx" / "private-names.txt"
+    if Path(os.path.realpath(default)).is_relative_to(os.path.realpath(folder)):
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: private-names.txt links into private-names.d, which a builder may not "
+                              "read; make it a plain file or link it to a place outside that folder")
+
+
 def _name_folder_paths(home: Path) -> Set[str]:
     """The folder with more lists of private names, also when absent, and each entry, as written and by its real path.
 
-    The default list is left out: the commit check of a builder reads it."""
+    The default list is left out: the commit check of a builder reads it. A link to nothing and a file refuse, as in
+    ``publication_names._folder_lists``; with ``VNX_PRIVATE_NAMES_FILE`` set neither reads the folder."""
     folder = home / ".config" / "vnx" / "private-names.d"
     paths = [folder]
+    override = os.environ.get("VNX_PRIVATE_NAMES_FILE")
+    if not override:
+        _refuse_default_list_in_folder(home, folder)
     try:
         paths += folder.iterdir()
-    except (FileNotFoundError, NotADirectoryError):
-        pass  # no entry to name; the path itself stays denied
     except OSError as exc:  # where its links lead is unknown
-        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: the folder of private-name lists cannot be listed") from exc
+        absent = isinstance(exc, FileNotFoundError) and not folder.is_symlink()
+        if not (absent or (override and isinstance(exc, (FileNotFoundError, NotADirectoryError)))):
+            raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: the folder of private-name lists cannot be listed") from exc
     spelled = {str(p) for path in paths for p in (path, Path(os.path.realpath(path)))}
     return spelled - {str(p) for p in _names_list_paths(home)}
 

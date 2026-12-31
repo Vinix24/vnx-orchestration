@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from functools import cache
 from itertools import chain
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 import publication_names
 import publication_record
@@ -184,17 +184,19 @@ def _remote_state(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Opti
     if not remote_url or remote_url.startswith("-"):
         return None, "remote_url_unresolved", set()
     tips: "set[str]" = set()
+    step = "push_url_check"  # names the call that timed out; the listing answers its own timeout
     try:
         if why := _push_goes_elsewhere(env, tmp, remote_url):
             return None, why, tips
         out, why = _ls_remote(env, tmp, remote_url)
+        step = "main_object"
         if out is None:
             return None, why, tips
         rows = [line.split("\t") for line in out.splitlines()]
         tips = {row[0] for row in rows if len(row) == 2 and _SHA_RE.fullmatch(row[0])}
         return (*_main_branch(env, tmp, remote_url, rows), tips)
     except subprocess.TimeoutExpired:
-        return None, "ls_remote_timeout", tips
+        return None, f"{step}_timeout", tips
     except OSError as exc:
         return None, f"ls_remote_os_error {type(exc).__name__}", tips
 
@@ -632,32 +634,56 @@ def _is_code_value(text: str, start: int, end: int, name_start: int, calls: "_Ca
     return bool(code["call"] or code["lit"]) or "\n" not in text[start:end].rstrip()
 
 
-def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
+def _old_line(lines: "Iterable[Optional[int]]") -> "Optional[int]":
+    """0 at the first hit on an added line, else the first line of an old value, else None (no hit)."""
+    old = None
+    for line in lines:
+        if line == 0:
+            return 0
+        old = old or line
+    return old
+
+
+def _hit_names(text: str, added: "Optional[set[int]]", unfound: "Optional[dict[str, int]]" = None) -> "list[str]":
     """Pattern names with a match that touches an added line (``None``: any match counts).
 
     The whole text is matched, so a block that spans old and new lines is still seen. A match that
     is only the prefix of an assignment runs to the end of its value. A value without a findable
-    end is never excused as code and runs to the line or character bound of that search.
+    end is never excused as code and runs to the line or character bound of that search. *unfound*
+    takes ``name: line`` (from 1) for a name that counts only because of such an old value.
     """
     if added is not None and not added:
         return []
     breaks = [m.start() for m in re.finditer("\n", text)]
     calls = _CallKeywords(text)
 
-    def counts(name: str, match: "re.Match[str]") -> bool:
-        end = match.end()
+    def counts(name: str, match: "re.Match[str]") -> "Optional[int]":
+        end, open_end = match.end(), False
         if name in ("secret_assignment", "long_value") and match.lastindex == 1:
             end = _value_end(text, match.end())
             if end is None:
+                open_end = True
                 end = _search_bound(text, breaks, match.end())
             elif name == "secret_assignment" and _is_code_value(text, match.end(), end, match.start(), calls):
-                return False
+                return None
         if added is None:
-            return True
+            return 0
         first, last = (bisect_left(breaks, at) for at in (match.start(), max(match.start(), end - 1)))
-        return any(n in added for n in range(first, last + 1))
+        if not any(n in added for n in range(first, last + 1)):
+            return None
+        return first + 1 if open_end and first not in added else 0
 
-    return [p.name for p in secret_patterns.PATTERNS if any(counts(p.name, m) for m in p.regex.finditer(text))]
+    hits = {p.name: line for p in secret_patterns.PATTERNS
+            if (line := _old_line(counts(p.name, m) for m in p.regex.finditer(text))) is not None}
+    if unfound is not None:
+        unfound.update((name, line) for name, line in hits.items() if line)
+    return list(hits)
+
+
+def _hit_label(where: str, name: str, unfound: "dict[str, int]") -> str:
+    """Place and pattern name, and the line to move when an old value without a found end is the hit; never a value."""
+    old = f" (value without a found end on line {unfound[name]})" if name in unfound else ""
+    return f"{where}: {name}{old}"
 
 
 def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
@@ -679,7 +705,9 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
             texts = chain((("pr_title", title, None), ("pr_body", body, None), ("branch_name", ref, None)),
                           _pushed_texts(env, tmp, revs, sha, main))
             for where, text, added in texts:
-                hits.update(dict.fromkeys(f"{where}: {name}" for name in _hit_names(text, added)))
+                unfound: "dict[str, int]" = {}
+                names = _hit_names(text, added, unfound)
+                hits.update(dict.fromkeys(_hit_label(where, name, unfound) for name in names))
     except _ScanRefused as exc:
         return "secret_scan_failed", _joined(str(exc), note)
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
