@@ -84,10 +84,11 @@ def test_protect_branch_refuses(tmp_path, answer, said):
         (tmp_path / folder).mkdir()
     shutil.copy(SCRIPTS / "commands" / "protect_branch.sh", tmp_path / "commands")
     (tmp_path / "lib" / "gh_start.py").write_text(f"def local_mode():\n    return {answer}\n")
+    (tmp_path / "gh_start.py").write_text("def local_mode():\n    return False\n")  # in the folder of the caller: never run
     gh = tmp_path / "bin" / "gh"
     gh.write_text('#!/bin/sh\ntouch "$0.started"\n')
     gh.chmod(0o755)
     done = subprocess.run(["bash", str(tmp_path / "commands" / "protect_branch.sh"), "o/r"], capture_output=True,
-                          text=True, env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
+                          text=True, cwd=tmp_path, env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
     assert done.returncode == 1 and said in done.stderr
     assert not (tmp_path / "bin" / "gh.started").exists()
