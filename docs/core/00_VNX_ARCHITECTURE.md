@@ -997,6 +997,7 @@ Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discov
 - `_resolve_venv_path()` -- finds Python venv in project or main worktree
 - `_resolve_project_root()` -- git-based resolution with worktree awareness
 - Cross-project contamination guard: validates inherited VNX_HOME matches computed default
+- A pip-installed engine (in `site-packages` or `dist-packages`, no `.git` of its own) takes the caller's project, as in `vnx_paths.py`; project state inside the package is refused
 
 ---
 

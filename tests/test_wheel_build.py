@@ -65,3 +65,25 @@ def test_only_a_clean_checkout_names_its_commit(tmp_path, monkeypatch):
     assert source_commit(source) == (None, "tracked files are changed")
     monkeypatch.setenv("PATH", str(tmp_path))
     assert "git does not run" in source_commit(source)[1]
+
+
+def test_a_changed_checkout_leaves_no_commit_of_an_earlier_build(tmp_path, monkeypatch):
+    from setuptools.dist import Distribution
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent.parent))
+    from scripts.release.build_with_commit import BuildWithCommit
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file").write_text("one", encoding="utf-8")
+    _commit_all(source)
+    (source / "file").write_text("two", encoding="utf-8")
+    stale = tmp_path / "lib" / "vnx_orchestration" / "BUILD_COMMIT"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("c" * 40, encoding="utf-8")
+    command = BuildWithCommit(Distribution())
+    command.build_lib = str(tmp_path / "lib")
+    command.ensure_finalized()
+    monkeypatch.chdir(source)
+    command.run()
+    assert not stale.exists()

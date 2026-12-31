@@ -40,6 +40,14 @@ _vnx_is_embedded_layout() {
   [ "$(basename "$1")" = "vnx-system" ] && [ "$(basename "$(dirname "$1")")" = ".claude" ]
 }
 
+# Mirror of vnx_paths.py is_packaged_engine: pip installed the engine.
+_vnx_is_packaged_engine() {
+  case "$1/" in
+    */site-packages/*|*/dist-packages/*) [ -d "$1/scripts" ] && [ ! -e "$1/.git" ] ;;
+    *) return 1 ;;
+  esac
+}
+
 _vnx_git_toplevel() {
   local git_root=""
   git_root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || true
@@ -165,6 +173,7 @@ VNX_HOME_DEFAULT="$(_vnx_canon_dir "$VNX_HOME_DEFAULT")"
 #                     _vnx_is_embedded_layout)                  → PROJECT_ROOT = <project>
 #   2. Central      — VNX_HOME = a shared versioned install     → PROJECT_ROOT = CWD git root
 #   3. Standalone   — VNX_HOME = a vnx-orchestration checkout   → PROJECT_ROOT = VNX_HOME
+#   4. Packaged     — VNX_HOME pip-installed, no .git of its own → as Central
 #
 # Layouts 2 and 3 both have "VNX_HOME is its own git repo root"; the central
 # install is distinguished *only* by a .vnx-install-mode marker written by the
@@ -173,6 +182,8 @@ VNX_HOME_DEFAULT="$(_vnx_canon_dir "$VNX_HOME_DEFAULT")"
 # heuristic, collapsing PROJECT_ROOT onto the parent repo (issue #225 /
 # PR-WAVE4-1 CI regression). See the Wave 4 install-central synthesis.
 _VNX_HOME_GIT_ROOT="$(_vnx_git_toplevel "$VNX_HOME_DEFAULT")"
+_vnx_packaged=false
+if _vnx_is_packaged_engine "$VNX_HOME_DEFAULT"; then _vnx_packaged=true; fi
 
 # Canonical repo root owns git-tracked intelligence/provenance. Default to
 # VNX_HOME; the branches below repoint it to the project in central mode so
@@ -195,12 +206,12 @@ elif [ -n "${VNX_PROJECT_ROOT:-}" ] && [ -d "$VNX_PROJECT_ROOT" ] \
     VNX_CANONICAL_ROOT_DEFAULT="$PROJECT_ROOT_DEFAULT"
   fi
   unset _VNX_CANONICAL_FROM_PROJECT
-elif [ -n "$_VNX_HOME_GIT_ROOT" ] && [ "$_VNX_HOME_GIT_ROOT" = "$VNX_HOME_DEFAULT" ]; then
-  # VNX_HOME is its own git repo root: central install OR standalone dev checkout.
+elif [ "$_vnx_packaged" = "true" ] || [ "$_VNX_HOME_GIT_ROOT" = "$VNX_HOME_DEFAULT" ]; then
+  # A package, or VNX_HOME is its own git repo root: central install OR dev checkout.
   _vnx_is_central=false
-  # Only signal: install-mode marker written by install-central.sh.
-  if [ -f "${VNX_HOME_DEFAULT}/.vnx-install-mode" ] \
-    && [ "$(cat "${VNX_HOME_DEFAULT}/.vnx-install-mode" 2>/dev/null)" = "central" ]; then
+  # Signals: a pip install, or the marker written by install-central.sh.
+  if [ "$_vnx_packaged" = "true" ] || { [ -f "${VNX_HOME_DEFAULT}/.vnx-install-mode" ] \
+    && [ "$(cat "${VNX_HOME_DEFAULT}/.vnx-install-mode" 2>/dev/null)" = "central" ]; }; then
     _vnx_is_central=true
   fi
 
@@ -345,22 +356,28 @@ if [ -z "${VNX_SKILLS_DIR:-}" ]; then
 fi
 
 # ── Central-install write guard ────────────────────────────────────────────
-# In a central install (.vnx-install-mode=central marker in VNX_HOME), project
-# state must never resolve under VNX_HOME — that tree is immutable shared code.
+# In a central install (.vnx-install-mode=central marker in VNX_HOME) or a
+# package, project state must never resolve under VNX_HOME — that tree is immutable shared code.
 # If detection mis-fired and collapsed PROJECT_ROOT onto VNX_HOME (the Wave 4
 # install-central bug), fail loud rather than silently writing receipts,
 # dispatches and intelligence into the code tree. Standalone-dev / embedded
 # layouts carry no marker, so this is a no-op there (state under the checkout is
 # legitimate). The check runs after the worktree override so it sees final paths.
-if [ -f "${VNX_HOME}/.vnx-install-mode" ] \
+_vnx_guard_kind=""
+if _vnx_is_packaged_engine "$VNX_HOME"; then
+  _vnx_guard_kind="package"
+elif [ -f "${VNX_HOME}/.vnx-install-mode" ] \
   && [ "$(cat "${VNX_HOME}/.vnx-install-mode" 2>/dev/null)" = "central" ]; then
+  _vnx_guard_kind="central install"
+fi
+if [ -n "$_vnx_guard_kind" ]; then
   _vnx_guard_home="$(_vnx_canon_dir "$VNX_HOME")"
   for _vnx_guard_var in VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_INTELLIGENCE_DIR; do
     _vnx_guard_val="${!_vnx_guard_var:-}"
     [ -n "$_vnx_guard_val" ] || continue
     case "$_vnx_guard_val" in
       "$_vnx_guard_home"|"$_vnx_guard_home"/*)
-        printf 'ERROR: [vnx_paths] cannot write project state under immutable central install\n' >&2
+        printf 'ERROR: [vnx_paths] cannot write project state under immutable %s\n' "$_vnx_guard_kind" >&2
         printf 'ERROR: [vnx_paths]   %s=%s\n' "$_vnx_guard_var" "$_vnx_guard_val" >&2
         printf 'ERROR: [vnx_paths]   VNX_HOME=%s (immutable shared code)\n' "$_vnx_guard_home" >&2
         printf 'ERROR: [vnx_paths]   PROJECT_ROOT mis-detected; run from your project directory\n' >&2
@@ -374,6 +391,7 @@ if [ -f "${VNX_HOME}/.vnx-install-mode" ] \
   done
   unset _vnx_guard_home _vnx_guard_var _vnx_guard_val
 fi
+unset _vnx_guard_kind _vnx_packaged
 
 # ── Resolver functions ────────────────────────────────────────
 # These are callable from any script that sources vnx_paths.sh.
@@ -471,7 +489,7 @@ _activate_venv() {
 }
 
 unset _VNX_PATHS_DIR
-unset -f _vnx_canon_dir _vnx_is_embedded_layout _vnx_git_toplevel _vnx_git_common_root
+unset -f _vnx_canon_dir _vnx_is_embedded_layout _vnx_is_packaged_engine _vnx_git_toplevel _vnx_git_common_root
 unset -f _vnx_valid_project_id _vnx_state_project_id _vnx_resolve_state_root
 _vnx_paths_restore_strict_mode
 unset __VNX_PATHS_ERREXIT __VNX_PATHS_NOUNSET __VNX_PATHS_PIPEFAIL
