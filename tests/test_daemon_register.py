@@ -71,13 +71,6 @@ class TestReadDaemonRegisterIsATable:
         by_name = {spec.name: spec for spec in dr.read_daemon_register()}
         assert by_name["receipt_processor"].scripts == ("receipt_processor.sh",)
 
-    def test_queue_watcher_row_is_parked_with_only_auto_accept(self) -> None:
-        parked = {spec.name: spec for spec in dr.read_daemon_register(("parked",))}
-        qw = parked["queue_watcher"]
-        assert qw.scripts == ("queue_auto_accept.sh",)
-        assert qw.conditional is False
-        assert qw.expected is False
-
     def test_intelligence_daemon_row_is_parked(self) -> None:
         parked = {spec.name: spec for spec in dr.read_daemon_register(("parked",))}
         assert parked["intelligence_daemon"].scripts == ("intelligence_daemon.py",)

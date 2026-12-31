@@ -566,7 +566,7 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   ├── dispatches/                  # Task dispatches
 │   │   ├── pending/                 # Door bundles (<id>/dispatch-spec.json)
 │   │   ├── staging/                 # markdown staging proposals (nothing in the plan flow writes here any more)
-│   │   ├── queue/                   # legacy: read only by queue_auto_accept.sh (started by hand)
+│   │   ├── queue/                   # legacy: unused; a file dropped here by hand is still counted
 │   │   ├── active/                  # In progress
 │   │   └── completed/              # Finished
 │   │

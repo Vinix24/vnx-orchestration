@@ -1,13 +1,13 @@
 """Tests for dispatch_created + dispatch_promoted register events (T5-PR1).
 
 Verifies that:
-  A. dispatch_created is appended when a dispatch markdown lands in pending/
-     (emitted by queue_auto_accept.sh via subprocess call to dispatch_register.py)
+  A. dispatch_created is appended to the register, through append_event and
+     through the command line of dispatch_register.py
   B. dispatch_promoted is still a valid register event: old registers carry it, but
      its emitter left with the markdown dispatcher
   C. A failing register call does not block the main flow (best-effort contract)
   D. Idempotency: calling append_event twice writes two records (expected append-only
-     behavior; caller-side dedup via the mv operations prevents double-emission naturally)
+     behavior; a caller that needs one record per id uses append_event_idempotent)
 """
 
 from __future__ import annotations
@@ -214,9 +214,8 @@ class TestIdempotency:
     def test_double_emit_produces_two_records(self, isolated_state_dir):
         """Calling append_event twice writes two records (append-only log — expected).
 
-        Callers (queue_auto_accept mv) prevent
-        double-emission naturally via file-system mv semantics: a file can only
-        be moved once from queue/ → pending/ and once from pending/ → active/.
+        A caller that needs one record per id uses append_event_idempotent, as
+        the door (dispatch_cli) does.
         """
         append_event("dispatch_created", dispatch_id="dup-test-001")
         append_event("dispatch_created", dispatch_id="dup-test-001")
@@ -235,11 +234,10 @@ class TestIdempotency:
         assert dispatch_ids == {"d-alpha-001", "d-beta-002"}
 
     def test_mv_semantics_prevent_double_emission(self, tmp_path, isolated_state_dir):
-        """Simulate queue_auto_accept dedup: if target exists, source is removed not moved.
+        """A caller that moves files dedups itself: if the target exists, the source is removed.
 
-        This documents the caller-side idempotency: once a .md file is in pending/,
-        subsequent queue_auto_accept iterations remove the queue duplicate without
-        triggering another dispatch_created emit.
+        Once a .md file is in pending/, a duplicate in queue/ is removed without
+        another dispatch_created emit, so the register keeps one record.
         """
         queue_dir = tmp_path / "queue"
         pending_dir = tmp_path / "pending"
@@ -262,7 +260,7 @@ class TestIdempotency:
         # Second "accept": target already exists → remove queue file, no emit
         if pending_file.exists():
             queue_file.unlink(missing_ok=True)
-            # No append_event call — mirrors queue_auto_accept.sh dedup branch
+            # No append_event call: the dispatch was recorded at the first move
         else:
             queue_file.rename(pending_file)
             append_event("dispatch_created", dispatch_id=dispatch_id)
