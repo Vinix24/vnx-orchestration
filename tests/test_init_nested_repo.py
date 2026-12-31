@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,7 @@ import pytest
 from test_vnx_init import REPO, _Machine
 
 # The real pip CLI; only the launchd install is cut off, so no job reaches the machine.
-_PIP = ("import sys; from vnx_cli.commands import init_cmd as c; "
-        "c._install_launchd_agent = lambda *a, **k: False; "
+_PIP = ("import sys; from vnx_cli.commands import init_cmd as c; c._install_launchd_agent = lambda *a, **k: False; "
         "from vnx_cli.main import main; main()")
 
 
@@ -22,6 +22,12 @@ class _Entry:
         self.outer = self.machine.project("p-outer")
         (self.outer / ".vnx-project-id").write_text("p-outer\n")
 
+    def register(self, *rows: tuple, text: str = "") -> None:
+        path = self.machine.home / ".vnx" / "projects.json"
+        path.parent.mkdir()
+        listed = [{"path": str(root), "project_id": pid} for root, pid in rows]
+        path.write_text(text or json.dumps({"schema_version": 2, "projects": listed}))
+
     def git(self, root: Path, *argv: str) -> None:
         subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "-c", "protocol.file.allow=always", *argv],
@@ -31,8 +37,7 @@ class _Entry:
         if self.kind == "script":
             return self.machine.vnx(root, "init", **extra)
         return subprocess.run([sys.executable, "-c", _PIP, "init", *argv], cwd=root, capture_output=True,
-                              text=True, timeout=300,
-                              env={**self.machine.env, "PYTHONPATH": str(REPO), **extra})
+                              text=True, timeout=300, env={**self.machine.env, "PYTHONPATH": str(REPO), **extra})
 
     def lines(self, pid: str) -> list:
         """Read back with the reader of the ledger, in the store of ``pid``."""
@@ -55,7 +60,7 @@ class _Entry:
 
 @pytest.fixture(params=["script", "pip"])
 def entry(request, tmp_path):
-    return _Entry(tmp_path, request.param)
+    return _Entry(Path(tempfile.mkdtemp(dir=tmp_path)), request.param)  # a late ledger write remakes a removed home
 
 
 def test_nested_repository_gets_its_own_id_and_store(entry):
@@ -87,22 +92,16 @@ def test_git_remote_of_the_nested_repository_wins_over_the_outer_marker(entry):
 
 def test_registry_row_for_exactly_this_root(entry):
     inner = entry.machine.project("p-outer", "p-inner")
-    registry = entry.machine.home / ".vnx" / "projects.json"
-    registry.parent.mkdir()
-    registry.write_text(json.dumps({"schema_version": 2, "projects": [
-        {"path": str(entry.outer), "project_id": "p-outer"},
-        {"path": str(inner) + "-other", "project_id": "p-other"},
-        {"path": str(inner), "project_id": "p-listed"}]}))
+    entry.register((entry.outer, "p-outer"), (f"{inner}-other", "p-other"), (inner, "p-listed"))
     entry.chose(inner, "p-listed", "registry", entry.init(inner))
 
 
-def test_unreadable_registry_is_refused(entry):
+@pytest.mark.parametrize("pid, said", [(None, "cannot be read"), ("Bad Id", "invalid project id")])
+def test_unusable_registry_is_refused(entry, pid, said):
     inner = entry.machine.project("p-outer", "p-inner")
-    registry = entry.machine.home / ".vnx" / "projects.json"
-    registry.parent.mkdir()
-    registry.write_text("{not json")
+    entry.register((inner, pid), text="" if pid else "{not json")
     result = entry.init(inner)
-    assert result.returncode == 1 and "cannot be read" in result.stderr, result.stdout + result.stderr
+    assert result.returncode == 1 and said in result.stderr, result.stdout + result.stderr
     assert not (inner / ".vnx-project-id").exists()
 
 
@@ -128,13 +127,16 @@ def test_submodule_is_a_repository_of_its_own(entry):
     entry.chose(module, "p-module", "folder_name", entry.init(module))
 
 
-@pytest.mark.parametrize("where", ["p-outer/trees/work", "work"])
-def test_linked_worktree_takes_the_id_of_its_main_checkout(entry, where):
+@pytest.mark.parametrize("where, listed", [("p-outer/trees/work", None), ("work", None), ("work", "p-listed")])
+def test_linked_worktree_takes_the_id_of_its_main_checkout(entry, where, listed):
     entry.git(entry.outer, "commit", "-q", "--allow-empty", "-m", "start")
     tree = entry.machine.base.resolve() / where
     entry.git(entry.outer, "worktree", "add", "-q", str(tree))
     assert (tree / ".git").is_file()
-    entry.chose(tree, "p-outer", "marker", entry.init(tree))
+    if listed:  # a main checkout without a marker: its registry row counts
+        (entry.outer / ".vnx-project-id").unlink()
+        entry.register((entry.outer, listed))
+    entry.chose(tree, listed or "p-outer", "registry" if listed else "marker", entry.init(tree))
 
 
 def test_unwritable_ledger_is_said_and_init_goes_on(entry):
@@ -152,3 +154,17 @@ def test_second_init_writes_no_line(entry):
     again = entry.init(inner, *(["--force"] if entry.kind == "pip" else []))
     assert again.returncode == 0, again.stdout + again.stderr
     assert len(entry.lines("p-inner")) == 1
+    if entry.kind == "pip":  # another id replaces the marker
+        entry.chose(inner, "p-outer", "explicit", entry.init(inner, "--force", VNX_PROJECT_ID="p-outer"))
+
+
+@pytest.mark.parametrize("entry", ["pip"], indirect=True)
+def test_pip_entry_claims_a_store_only_without_an_own_data_dir(entry):
+    taken = entry.machine.project("p-taken")
+    (entry.data / "p-taken").mkdir(parents=True)
+    refused = entry.init(taken)
+    assert refused.returncode == 1 and "is in use" in refused.stderr, refused.stdout + refused.stderr
+    own = entry.machine.project("p-own")
+    result = entry.init(own, VNX_DATA_DIR=str(own / ".vnx-data"), VNX_DATA_DIR_EXPLICIT="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (entry.data / "p-own").exists()
