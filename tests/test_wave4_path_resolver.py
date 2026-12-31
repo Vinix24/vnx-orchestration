@@ -213,7 +213,9 @@ def _run_shell_resolver(script_path: Path, project_cwd: Path, extra_env: dict | 
             f'source "{script_path}"; '
             'printf "PROJECT_ROOT=%s\\n" "$PROJECT_ROOT"; '
             'printf "VNX_HOME=%s\\n" "$VNX_HOME"; '
-            'printf "VNX_CANONICAL_ROOT=%s\\n" "$VNX_CANONICAL_ROOT"',
+            'printf "VNX_CANONICAL_ROOT=%s\\n" "$VNX_CANONICAL_ROOT"; '
+            'printf "VNX_DATA_DIR=%s\\n" "$VNX_DATA_DIR"; '
+            '! declare -F _vnx_is_packaged_engine',
         ],
         cwd=project_cwd,
         env=env,
@@ -402,6 +404,59 @@ def test_the_root_of_every_layout_from_every_place(tmp_path, monkeypatch, layout
         home = _make_central_install(tmp_path, marker=layout == "central")
         root = canonical = caller if layout == "central" else home
     assert (_default_project_root(home), _default_canonical_root(home)) == (root, canonical)
+    shell = _source_copy(tmp_path, monkeypatch, home, tmp_path / place)
+    assert (shell["PROJECT_ROOT"], shell["VNX_CANONICAL_ROOT"]) == (str(root), str(canonical))
+    if layout == "packaged":
+        monkeypatch.setenv("VNX_HOME", str(home))
+        python = vnx_paths.resolve_paths()
+        for key in ("PROJECT_ROOT", "VNX_CANONICAL_ROOT", "VNX_DATA_DIR"):
+            assert shell[key] == python[key], key
+
+
+def _source_copy(tmp_path: Path, monkeypatch, engine: Path, cwd: Path, extra_env: dict | None = None) -> dict:
+    """Source a copy of vnx_paths.sh placed in ``engine``, with an invented HOME."""
+    for key in ("VNX_DATA_HOME", "VNX_PROJECT_ID", "VNX_BIN", "VNX_EXECUTABLE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (engine / "scripts" / "lib").mkdir(parents=True, exist_ok=True)
+    script = shutil.copy(_REPO_ROOT / "scripts" / "lib" / "vnx_paths.sh", engine / "scripts" / "lib")
+    return _run_shell_resolver(Path(script), cwd, extra_env)
+
+
+@pytest.mark.parametrize(
+    "folder, packaged",
+    [
+        ("venv/lib/site-packages/vnx_orchestration", True),
+        ("venv/lib/dist-packages/vnx_orchestration", True),
+        ("a b/site-packages/vnx_orchestration", True),
+        ("my-site-packages/vnx_orchestration", False),
+        ("plain-engine/vnx_orchestration", False),
+        ("host/.claude/vnx-system", False),
+        ("site-packages/checkout", False),
+    ],
+)
+def test_which_engine_is_a_package_in_python_and_shell(tmp_path, monkeypatch, folder, packaged):
+    tmp_path = tmp_path.resolve()
+    project = _git_init(tmp_path / "my project")
+    (project / ".vnx-project-id").write_text("invented-project\n", encoding="utf-8")
+    engine = tmp_path / folder
+    (engine / "scripts").mkdir(parents=True)
+    if folder.endswith("checkout"):  # a .git file, not a folder
+        subprocess.run(["git", "init", "-q", f"--separate-git-dir={tmp_path / 'gitdir'}", str(engine)], check=True)
+    assert vnx_paths.is_packaged_engine(engine) is packaged
+    shell = _source_copy(tmp_path, monkeypatch, engine, project)
+    assert (shell["PROJECT_ROOT"] == str(project)) is packaged
+    if packaged:
+        assert shell["VNX_DATA_DIR"] == str(tmp_path / "home/.vnx-data/invented-project")
+
+
+def test_shell_package_refuses_state_inside_itself_unless_overridden(tmp_path, monkeypatch):
+    engine, chosen = _packaged(tmp_path.resolve()), _git_init(tmp_path / "chosen")
+    with pytest.raises(subprocess.CalledProcessError) as refused:
+        _source_copy(tmp_path, monkeypatch, engine, Path("/"))
+    assert "under immutable package" in refused.value.stderr
+    override = {"VNX_PROJECT_ROOT": str(chosen)}
+    assert _source_copy(tmp_path, monkeypatch, engine, Path("/"), override)["PROJECT_ROOT"] == str(chosen)
 
 
 def test_packaged_engine_override_wins_and_the_filesystem_root_is_refused(tmp_path, monkeypatch):

@@ -1,0 +1,1 @@
+- fix(paths): the shell resolver gives a pip install the project of the caller, as the Python one does, and refuses project state inside the package.
