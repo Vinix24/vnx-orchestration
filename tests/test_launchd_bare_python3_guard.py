@@ -174,8 +174,10 @@ def _script_world(tmp_path: Path, name: str):
     (scripts / "singleton_enforcer.sh").write_text("enforce_singleton() { :; }\n", encoding="utf-8")
     bare_log, picked_log = tmp_path / "bare.log", tmp_path / "picked.log"
     recbin = tmp_path / "recbin"
-    # bin/vnx picks its own interpreter: its config_cli.py call is not a call of the script
-    _shim(recbin / "python3", "3.12.9", f'[[ "${{1:-}}" == */scripts/config_cli.py ]] || echo "$*" >> "{bare_log}"; exit 1')
+    # bin/vnx has to work: its own two calls go to a real interpreter and are not recorded
+    own = "|".join(f'"{REPO}/scripts/{name}"' for name in ("config_cli.py", "lib/cli_invocations.py"))
+    hand_over = f'case "${{1:-}}" in {own}) exec "{sys.executable}" "$@";; esac'
+    _shim(recbin / "python3", "3.12.9", f'{hand_over}; echo "$*" >> "{bare_log}"; exit 1')
     _shim(recbin / "pgrep", "0", "exit 0")
     picked = _shim(tmp_path / "picked" / "python", "3.12.9", f'echo "$*" >> "{picked_log}"; echo "{{}}"')
     data = tmp_path / "data"
@@ -189,11 +191,25 @@ def _script_world(tmp_path: Path, name: str):
 
 
 def test_the_recorder_leaves_out_only_the_cli_of_bin_vnx(tmp_path: Path) -> None:
-    _script, _env, _picked, bare_log, _log = _script_world(tmp_path, "generate_valid_dashboard.sh")
-    for args in (["/r/scripts/config_cli.py", "get"], ["/r/scripts/other.py", "/r/scripts/config_cli.py"]):
-        subprocess.run([str(tmp_path / "recbin" / "python3"), *args], timeout=30)
+    _script, env, _picked, bare_log, _log = _script_world(tmp_path, "generate_valid_dashboard.sh")
+    shim = str(tmp_path / "recbin" / "python3")
 
-    assert bare_log.read_text(encoding="utf-8") == "/r/scripts/other.py /r/scripts/config_cli.py\n"
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([shim, *args], capture_output=True, text=True, env=env, cwd=tmp_path, timeout=30)
+
+    config = run(f"{REPO}/scripts/config_cli.py", "--help")
+    assert config.returncode == 0 and "usage" in config.stdout, config.stdout + config.stderr
+    assert run(f"{REPO}/scripts/lib/cli_invocations.py").returncode == 0
+    assert not bare_log.exists(), bare_log.read_text()
+
+    recorded = [
+        "/r/scripts/config_cli.py get",
+        "/r/scripts/lib/cli_invocations.py record",
+        f"/r/scripts/other.py {REPO}/scripts/config_cli.py",
+    ]
+    for line in recorded:
+        assert run(*line.split(" ")).returncode == 1
+    assert bare_log.read_text(encoding="utf-8").splitlines() == recorded
 
 
 def test_the_nightly_pipeline_leaves_the_bare_python3_unused(tmp_path: Path) -> None:
