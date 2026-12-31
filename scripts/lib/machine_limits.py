@@ -154,7 +154,8 @@ def _merged(project_id):
 
 
 def _quiet_until(windows, now):
-    local = now.astimezone().replace(tzinfo=None)
+    # fromtimestamp sets fold, which tells the two passes of a repeated hour apart.
+    local = datetime.fromtimestamp(now.timestamp())
 
     def spans(day):
         for w in windows:
@@ -169,7 +170,7 @@ def _quiet_until(windows, now):
     # Follow the row of touching windows; one that starts at `until` belongs to that date.
     while later := [end for start, end in spans(until.toordinal()) if start == until]:
         until = later[0]
-    return until.astimezone()
+    return until.replace(fold=local.fold).astimezone()
 
 
 def read(project_id: str, now: datetime) -> Limits | Refusal:

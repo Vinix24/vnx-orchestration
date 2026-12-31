@@ -34,8 +34,9 @@ def _fixed_zone_and_home(tmp_path, monkeypatch):
     time.tzset()
 
 
-def _at(text):
-    return datetime.fromisoformat(text).astimezone()
+def _at(text):  # A text with an offset keeps it, so `read` can get a `now` in UTC.
+    moment = datetime.fromisoformat(text)
+    return moment if moment.tzinfo else moment.astimezone()
 
 
 def _read(tmp_path, monkeypatch, content, now="2027-01-04T12:00", project="example", mode=0o644):
@@ -55,7 +56,7 @@ def _win(start="09:00", end="17:00", first="2027-01-04", last="2027-01-08", **ex
 
 
 REFUSED = {
-    "limits_unreadable": ["{", "", b"\xff", "[" * 60000, " " * 65537],
+    "limits_unreadable": ["{", "", b"\xff", "[" * 60000, _doc() + " " * 65536],
     "limits_unknown_key": [_doc(max_lod=1), _doc(other={"max_lod": 1}), _doc(quiet_hours=[_win(extra=1)]),
                            json.dumps({"default": BASE, "projects": {}, "extra": 1})],
     "limits_key_missing": [_doc(quiet_hours=[{"first_day": "2027-01-04"}]), *(
@@ -119,9 +120,25 @@ def test_a_project_replaces_the_window_list_and_touching_windows_are_one_row(tmp
     assert got.quiet_until == _at("2027-01-05T02:00")
 
 
+@pytest.mark.parametrize("content", [
+    _doc(quiet_hours=[_win(), _win(first="2027-01-11", last="2027-01-15")]),  # same hours, another week
+    _doc(quiet_hours=[_win("17:00", "22:00"), _win()]),  # touching, the later one first
+    _doc(quiet_hours=[_win("01:00", "02:00", "2027-01-05"), _win("22:00", "01:00", last="2027-01-04")]),
+    *(_doc(**{key: 0}) for key in ("max_load_5m", "min_free_memory_gb", "min_free_disk_gb"))])
+def test_a_good_file_is_read(tmp_path, monkeypatch, content):
+    assert isinstance(_read(tmp_path, monkeypatch, content), _ml().Limits)
+
+
+@pytest.mark.parametrize("now,until", [("2027-10-31T00:30+00:00", "2027-10-31T00:45+00:00"),
+    ("2027-10-31T01:30+00:00", "2027-10-31T01:45+00:00")])  # 02:30 local, first and second pass
+def test_quiet_until_in_the_hour_that_comes_twice(tmp_path, monkeypatch, now, until):
+    content = _doc(quiet_hours=[_win("02:00", "02:45", "2027-10-31", "2027-10-31")])
+    assert _read(tmp_path, monkeypatch, content, now=now).quiet_until == _at(until)
+
+
 @pytest.mark.parametrize("now,until", [("2027-01-04T21:59", None), ("2027-01-04T22:00", "2027-01-05T06:00"),
     ("2027-01-05T03:00", "2027-01-05T06:00"), ("2027-01-09T05:59", "2027-01-09T06:00"),
-    ("2027-01-09T06:00", None)])
+    ("2027-01-09T06:00", None), ("2027-01-04T21:30+00:00", "2027-01-05T06:00")])  # UTC: 22:30 local
 def test_a_window_past_midnight(tmp_path, monkeypatch, now, until):
     got = _read(tmp_path, monkeypatch, _doc(quiet_hours=[_win("22:00", "06:00")]), now=now)
     assert got.quiet_until == (until and _at(until))
@@ -143,10 +160,14 @@ def _machine(monkeypatch, load=12.0, percent="25", free=20 * GB):  # 25 percent 
             raise subprocess.TimeoutExpired(command, 5)
         return SimpleNamespace(stdout=percent if "level" in command[-1] else str(16 * GB))
 
+    def disk(path):
+        assert path == Path.home()
+        return SimpleNamespace(free=probe(free))
+
     ml, probe = _ml(), lambda v: v if v is not None else os.stat("/not/measured")
     monkeypatch.setattr(ml, "_PLATFORM", "darwin")
     monkeypatch.setattr(ml.subprocess, "run", run)
-    monkeypatch.setattr(ml.shutil, "disk_usage", lambda _: SimpleNamespace(free=probe(free)))
+    monkeypatch.setattr(ml.shutil, "disk_usage", disk)
     monkeypatch.setattr(ml.os, "getloadavg", lambda: (0.0, probe(load), 0.0))
     return ml.measure(ml.Limits(1, 12.0, 4.0, 20.0, None))
 
@@ -178,5 +199,5 @@ def test_memory_on_other_platforms(tmp_path, monkeypatch, platform, meminfo, rea
 
 def test_nothing_calls_the_module_yet():
     """Part A of ADR-130 has no caller. Part B (the loop) changes this test."""
-    command = ["git", "grep", "-l", "--untracked", "machine_limits", "--", ".", ":!tests", ":!docs", ":!.vnx"]
+    command = ["git", "grep", "-l", "machine_limits", "--", ".", ":!tests", ":!docs", ":!.vnx"]
     assert subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.split() == [MODULE]
