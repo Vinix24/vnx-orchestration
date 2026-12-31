@@ -14,12 +14,13 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 
 import config_store_db
 import review_vendor
+from gate_lane_contract import MODEL_DEFAULTS
 from providers.model_normalizer import comparable_model_name
 
-VENDORS_KEY, VENDOR_KEY = "VNX_VENDORS", "VNX_SINGLE_VENDOR"
+VENDORS_KEY, VENDOR_KEY, VENDORS = "VNX_VENDORS", "VNX_SINGLE_VENDOR", ("anthropic", "openai")
 MULTI, SINGLE, OTHER_MODEL, SAME_MODEL = "multi", "single", "other_model", "same_model"
-# The first review gate of a vendor. VNX_REVIEW_SAME_MODEL_GATES names it to allow one model in both seats.
-FIRST_GATE = {"anthropic": "claude_gate", "openai": "codex_gate"}
+# The review gate of a vendor, from the gate registry. VNX_REVIEW_SAME_MODEL_GATES names it to allow one model in both seats.
+FIRST_GATE = {v: g for g in ("codex_gate", *MODEL_DEFAULTS) for v in (review_vendor.gate_vendor(g),) if v in VENDORS}
 PROBES_FILE, PROBE_SCHEMA, PROBE_MAX_AGE = "provider_probes.ndjson", "provider_probe/1", timedelta(hours=168)
 PROBE_RESULTS, PROBE_TEXTS = ("answered", "refused", "unreadable"), ("ts", "project_id", "vendor", "access", "lane", "model")
 

@@ -65,7 +65,7 @@ def test_every_allowed_value_is_read(tmp_path, vendor):
     ("VNX_VENDORS", "approval_id = NULL", "vendors_unreadable"), ("VNX_VENDORS", "approval_id = ' '", "vendors_unreadable"),
     ("VNX_VENDORS", "config_value = 'Single'", "vendors_unreadable"), ("VNX_VENDORS", "config_value = ''", "vendors_unreadable"),
     ("VNX_SINGLE_VENDOR", "approval_id = NULL", "vendors_unreadable"), (SAME_KEY, "approval_id = NULL", "vendors_unreadable"),
-    ("VNX_SINGLE_VENDOR", "config_value = 'google'", "vendors_unreadable"), ("VNX_SINGLE_VENDOR", "config_value = ''", "vendor_unnamed"),
+    ("VNX_SINGLE_VENDOR", "config_value = 'moonshot'", "vendors_unreadable"), ("VNX_SINGLE_VENDOR", "config_value = ''", "vendor_unnamed"),
 ])
 def test_a_row_that_cannot_be_read_refuses(tmp_path, key, change, code):
     approve(tmp_path, VNX_VENDORS="single", VNX_SINGLE_VENDOR="openai", **{SAME_KEY: "codex_gate"})
