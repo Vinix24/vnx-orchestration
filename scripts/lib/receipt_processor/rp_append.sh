@@ -21,7 +21,7 @@ append_and_track_receipt() {
     # still mirrored into the processing log exactly as before.
     local append_err_file="$STATE_DIR/.append_stderr.$$"
     local append_output
-    append_output=$(printf '%s\n' "$receipt_json" | python3 "$APPEND_RECEIPT_SCRIPT" 2>"$append_err_file")
+    append_output=$(printf '%s\n' "$receipt_json" | "${VNX_PYTHON:-python3}" "$APPEND_RECEIPT_SCRIPT" 2>"$append_err_file")
     local append_rc=$?
 
     if [ $append_rc -ne 0 ]; then
@@ -56,7 +56,7 @@ append_and_track_receipt() {
     extract_timestamp "$report_path" > "$LAST_PROCESSED"
 
     if [ -f "$SCRIPTS_DIR/extract_open_items.py" ]; then
-        if ! python3 "$SCRIPTS_DIR/extract_open_items.py" --report "$report_path" 2>&1 | tee -a "$PROCESSING_LOG"; then
+        if ! "${VNX_PYTHON:-python3}" "$SCRIPTS_DIR/extract_open_items.py" --report "$report_path" 2>&1 | tee -a "$PROCESSING_LOG"; then
             log "WARN" "Failed to extract open items from: $report_name (non-fatal)"
         fi
     fi

@@ -35,6 +35,7 @@ APPEND_RECEIPT_SCRIPT="$SCRIPTS_DIR/append_receipt.py"
 # shellcheck source=hooks/lib_hook_python.sh
 source "$SCRIPT_DIR/hooks/lib_hook_python.sh"
 RP_PYTHON="$(vnx_hook_python "$VNX_BASE")"
+export VNX_PYTHON="$RP_PYTHON"
 
 # PHASE 1C: Singleton enforcement - prevent duplicate processes
 # shellcheck source-path=SCRIPTDIR
@@ -142,7 +143,7 @@ _psr_extract_terminal() {
     terminal="$(vnx_receipt_terminal_from_report_name "$report_name")"
     if [ -z "$terminal" ]; then
         local parsed_terminal
-        parsed_terminal=$(python3 "$SCRIPTS_DIR/report_parser.py" "$report_path" 2>/dev/null | jq -r '.terminal // empty')
+        parsed_terminal=$("$VNX_PYTHON" "$SCRIPTS_DIR/report_parser.py" "$report_path" 2>/dev/null | jq -r '.terminal // empty')
         if [ -n "$parsed_terminal" ]; then
             log "DEBUG" "Extracted terminal from metadata: $parsed_terminal"
             echo "$parsed_terminal"
@@ -159,7 +160,7 @@ _psr_extract_terminal() {
 _psr_parse_receipt_json() {
     local report_path="$1" report_name="$2"
     local receipt_json
-    if ! receipt_json=$(python3 "$SCRIPTS_DIR/report_parser.py" "$report_path" 2>/dev/null) || [ -z "$receipt_json" ]; then
+    if ! receipt_json=$("$VNX_PYTHON" "$SCRIPTS_DIR/report_parser.py" "$report_path" 2>/dev/null) || [ -z "$receipt_json" ]; then
         log_structured_failure "receipt_parse_failed" "report_parser.py failed to generate receipt JSON" "report=$report_name"
         log "ERROR" "Failed to parse report: $report_name"
         return 1
@@ -201,7 +202,7 @@ _psr_update_dispatch_outcome() {
     # interpolated into the Python source (a crafted report status must not be able to inject Python
     # at the shell→heredoc boundary — codex G2-boundary). The quoted <<'PY' delimiter disables all
     # shell expansion inside the body.
-    python3 - "$SCRIPTS_DIR" "$dispatch_id" "$status" "${report_path:-}" "$timestamp" <<'PY' 2>/dev/null || log "WARN" "Failed to update dispatch_metadata outcome (non-fatal)"
+    "$VNX_PYTHON" - "$SCRIPTS_DIR" "$dispatch_id" "$status" "${report_path:-}" "$timestamp" <<'PY' 2>/dev/null || log "WARN" "Failed to update dispatch_metadata outcome (non-fatal)"
 import json, sqlite3, sys
 from pathlib import Path
 scripts_dir, dispatch_id, status, report_path, timestamp = sys.argv[1:6]
@@ -247,7 +248,7 @@ conn.execute(
 conn.commit()
 conn.close()
 PY
-    python3 "$SCRIPTS_DIR/update_dispatch_cqs.py" --dispatch-id "$dispatch_id" 2>/dev/null \
+    "$VNX_PYTHON" "$SCRIPTS_DIR/update_dispatch_cqs.py" --dispatch-id "$dispatch_id" 2>/dev/null \
         || log "WARN" "Failed to update dispatch CQS (non-fatal)"
 }
 
@@ -259,10 +260,10 @@ _psr_verify_contract() {
     # (a failed/unknown end line makes no contract claim worth verifying).
     [ -n "$dispatch_id" ] && rp_is_completion_hook "$event_type" "$status" || return 0
     local verify_result verify_rc verdict
-    verify_result=$(python3 "$SCRIPTS_DIR/verify_claims.py" --dispatch-id "$dispatch_id" --store 2>/dev/null)
+    verify_result=$("$VNX_PYTHON" "$SCRIPTS_DIR/verify_claims.py" --dispatch-id "$dispatch_id" --store 2>/dev/null)
     verify_rc=$?
     if [ $verify_rc -eq 0 ]; then
-        verdict=$(echo "$verify_result" | python3 -c "import sys,json; print(json.load(sys.stdin).get('verdict','unknown'))" 2>/dev/null)
+        verdict=$(echo "$verify_result" | "$VNX_PYTHON" -c "import sys,json; print(json.load(sys.stdin).get('verdict','unknown'))" 2>/dev/null)
         case "$verdict" in
             pass)        log "INFO"  "CONTRACT VERIFIED: dispatch=$dispatch_id verdict=pass" ;;
             no_contract) log "DEBUG" "No contract block in dispatch=$dispatch_id (Phase 2a: skip)" ;;
@@ -285,7 +286,7 @@ _psr_record_adoption() {
     # dispatch_finished only on a success (ADR-045 §2).
     [ -n "$dispatch_id" ] && rp_is_completion_hook "$event_type" "$status" || return 0
     local adoption_output adoption_rc
-    adoption_output=$(python3 "$SCRIPTS_DIR/gather_intelligence.py" record-adoption \
+    adoption_output=$("$VNX_PYTHON" "$SCRIPTS_DIR/gather_intelligence.py" record-adoption \
         "$dispatch_id" "${terminal:-unknown}" "$report_path" 2>&1)
     adoption_rc=$?
     if [ $adoption_rc -ne 0 ]; then
@@ -328,7 +329,7 @@ process_single_report() {
     update_track_progress "$receipt_json" "$terminal"
     send_receipt_to_t0 "$receipt_json" "$terminal"
 
-    python3 "$SCRIPTS_DIR/cost_tracker.py" 2>/dev/null \
+    "$VNX_PYTHON" "$SCRIPTS_DIR/cost_tracker.py" 2>/dev/null \
         || log "WARN" "Failed to update cost metrics (non-fatal)"
 
     _psr_record_adoption "$_rf_dispatch_id" "$terminal" "$report_path" "$_rf_event_type" "$_rf_status"
@@ -484,12 +485,12 @@ _rp_hb_now() {
     if [ -n "${EPOCHREALTIME:-}" ]; then
         printf '%s' "${EPOCHREALTIME/,/.}"
     else
-        python3 -c 'import time; print(repr(time.time()))'
+        "$VNX_PYTHON" -c 'import time; print(repr(time.time()))'
     fi
 }
 
 _rp_hb_iso() {
-    python3 -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(float(sys.argv[1]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"
+    "$VNX_PYTHON" -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(float(sys.argv[1]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"
 }
 
 _write_processor_heartbeat() {
@@ -500,7 +501,7 @@ _write_processor_heartbeat() {
         _RP_HB_STARTED_AT="$(_rp_hb_iso "$_now")"
         _RP_HB_LAST_PROGRESS="$_RP_HB_STARTED_AT"
     fi
-    python3 - "$STATE_DIR" "$$" "$_cycle" "$_RP_HB_STARTED_AT" "$_now" \
+    "$VNX_PYTHON" - "$STATE_DIR" "$$" "$_cycle" "$_RP_HB_STARTED_AT" "$_now" \
         "$_RP_HB_LAST_PROGRESS" "$_RP_HB_PREV_SECONDS" "$WATERMARK_FILE" "$FLOOD_LOCKFILE" <<'PYEOF' \
         || log "WARN" "Failed to write receipt processor heartbeat (non-fatal)"
 import datetime, hashlib, json, os, sys, tempfile
@@ -565,7 +566,7 @@ _rp_hb_mark_progress() {
 # Close the cycle: its duration becomes last_cycle_seconds of the next write.
 _rp_hb_end_cycle() {
     [ -n "$_RP_HB_CYCLE_START" ] || return 0
-    _RP_HB_PREV_SECONDS="$(python3 -c 'import sys; print(round(max(0.0, float(sys.argv[1]) - float(sys.argv[2])), 3))' "$(_rp_hb_now)" "$_RP_HB_CYCLE_START")" \
+    _RP_HB_PREV_SECONDS="$("$VNX_PYTHON" -c 'import sys; print(round(max(0.0, float(sys.argv[1]) - float(sys.argv[2])), 3))' "$(_rp_hb_now)" "$_RP_HB_CYCLE_START")" \
         || _RP_HB_PREV_SECONDS="0.0"
 }
 
@@ -716,7 +717,7 @@ _rp_apply_bootstrap_protection() {
         # Find newest report mtime via Python for cross-platform compatibility.
         # Logic lives in scripts/lib/rp_find_newest_report_mtime.py (OI-1525/1524).
         local new_watermark
-        new_watermark=$(python3 "$SCRIPT_DIR/lib/rp_find_newest_report_mtime.py" "$UNIFIED_REPORTS" "$HEADLESS_REPORTS" "$now")
+        new_watermark=$("$VNX_PYTHON" "$SCRIPT_DIR/lib/rp_find_newest_report_mtime.py" "$UNIFIED_REPORTS" "$HEADLESS_REPORTS" "$now")
         [ -z "$new_watermark" ] && new_watermark="$now"
 
         local _old_watermark

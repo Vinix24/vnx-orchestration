@@ -8,7 +8,9 @@ first that reports 3.15 and cannot import yaml, the interpreter Homebrew relinke
 from __future__ import annotations
 
 import importlib
+import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -222,3 +224,183 @@ def test_direct_templates_resolve_their_interpreter_through_vnx_python(template:
     text = (LAUNCHD_DIR / f"{template}.plist").read_text(encoding="utf-8")
     assert "scripts/launchd/vnx_python.sh ${VNX_HOME}" in text
     assert 'exec "$PY"' in text
+
+
+def _probe_job(engine: Path) -> str:
+    (engine / "scripts" / "probe.sh").write_text('echo "VNX_PYTHON=$VNX_PYTHON"\n', encoding="utf-8")
+    return "scripts/probe.sh"
+
+
+def _launch_job(tmp_path: Path, home: Path, engine: Path, script: str, **extra: str):
+    env = {"HOME": str(home), "PATH": _path_with_bad_python3(tmp_path), "VNX_HOME": str(engine), **extra}
+    return subprocess.run(
+        ["bash", str(LAUNCHER), PROJECT, script], capture_output=True, text=True, env=env, timeout=120,
+    )
+
+
+def test_sh_job_sees_the_venv_of_the_engine_root_over_an_inherited_value(tmp_path: Path) -> None:
+    home, engine = _setup(tmp_path)
+    venv = _shim(engine / ".venv" / "bin" / "python", "3.12.9")
+
+    result = _launch_job(tmp_path, home, engine, _probe_job(engine), VNX_PYTHON="/inherited/python")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"VNX_PYTHON={venv}"
+
+
+def test_sh_job_without_a_venv_sees_the_resolver_pick(tmp_path: Path) -> None:
+    home, engine = _setup(tmp_path)
+    script = _probe_job(engine)
+    # the launcher resolves with its PATH plus ~/.local/bin
+    env = {"HOME": str(home), "PATH": f"{_path_with_bad_python3(tmp_path)}{os.pathsep}{home}/.local/bin"}
+    pick = subprocess.run(["bash", str(RESOLVER), str(engine)], capture_output=True, text=True, env=env, timeout=30)
+
+    result = _launch_job(tmp_path, home, engine, script, VNX_PYTHON="/inherited/python")
+
+    assert result.returncode == pick.returncode, (pick.stderr, result.stderr)
+    assert result.stdout.strip() == (f"VNX_PYTHON={pick.stdout.strip()}" if pick.returncode == 0 else "")
+
+
+def test_sh_job_is_refused_with_78_when_the_interpreter_is_outside_the_range(tmp_path: Path) -> None:
+    home, engine = _setup(tmp_path)
+    _shim(engine / ".venv" / "bin" / "python", "3.15.0")
+
+    result = _launch_job(tmp_path, home, engine, _probe_job(engine))
+
+    assert result.returncode == 78, result.stdout + result.stderr
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1, result.stderr
+
+
+REPORT = """---
+dispatch_id: dlv-cycle-0001
+model: sonnet
+provider: claude
+status: done
+terminal: T1
+---
+**Dispatch-ID**: dlv-cycle-0001
+**Model**: sonnet
+**Provider**: claude
+
+## Summary
+Delivered.
+
+## Changes
+- scripts/x.py
+
+## Verification
+pytest: 1 passed.
+
+## Open Items
+None
+"""
+
+
+def _cycle_world(tmp_path: Path, venv_version: str):
+    """An engine whose *.sh job runs one cycle of the real processor on a test store."""
+    home, engine = _setup(tmp_path)
+    data = tmp_path / "data"
+    reports = data / "unified_reports"
+    for path in (data / "state", reports):
+        path.mkdir(parents=True, exist_ok=True)
+    report = reports / "20261231-000000-T1-cycle.md"
+    report.write_text(REPORT, encoding="utf-8")
+    venv_log = tmp_path / "venv.log"
+    _shim(engine / ".venv" / "bin" / "python", venv_version, f'echo "$1" >> "{venv_log}"\nexec "{sys.executable}" "$@"')
+    (engine / "scripts" / "cycle.sh").write_text(
+        f'export _RP_LIB_MODE=1\nsource "{REPO}/scripts/receipt_processor.sh"\n'
+        'process_pending_reports\nrc=$?\nwait\nexit $rc\n',  # the brief runs in the background
+        encoding="utf-8",
+    )
+    bare_log = tmp_path / "bare.log"
+    bare = _shim(tmp_path / "recbin" / "python3", "3.12.9", f'echo "$*" >> "{bare_log}"; exit 1')
+    env = {
+        "HOME": str(home),
+        "PATH": f"{bare.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+        "VNX_HOME": str(engine),
+        "VNX_DATA_DIR": str(data),
+        "VNX_DATA_DIR_EXPLICIT": "1",
+        "VNX_STATE_DIR": str(data / "state"),
+    }
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), PROJECT, "scripts/cycle.sh"],
+        capture_output=True, text=True, env=env, timeout=150,
+    )
+    return result, report, data / "state" / "t0_receipts.ndjson", bare_log, venv_log
+
+
+def test_a_processor_cycle_delivers_the_receipt_without_bare_python3(tmp_path: Path) -> None:
+    result, report, ledger, bare_log, venv_log = _cycle_world(tmp_path, "3.12.9")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ledger.is_file(), result.stdout + result.stderr
+    lines = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line]
+    assert any(line.get("dispatch_id") == "dlv-cycle-0001" for line in lines), result.stderr
+    assert not bare_log.exists(), bare_log.read_text()
+    picked = venv_log.read_text(encoding="utf-8")
+    assert "append_receipt.py" in picked
+    assert "canonical_state_views.py" in picked  # a call of the background brief
+
+
+def test_a_refused_interpreter_leaves_the_report_and_the_ledger_untouched(tmp_path: Path) -> None:
+    result, report, ledger, bare_log, venv_log = _cycle_world(tmp_path, "3.15.0")
+
+    assert result.returncode == 78, result.stdout + result.stderr
+    assert report.read_text(encoding="utf-8") == REPORT
+    assert not ledger.exists()
+    assert not venv_log.exists()
+
+
+def test_the_supervisor_passes_vnx_python_to_the_processor(tmp_path: Path) -> None:
+    scripts = tmp_path / "scripts"
+    (scripts / "lib").mkdir(parents=True)
+    for entry in (REPO / "scripts" / "lib").iterdir():
+        (scripts / "lib" / entry.name).symlink_to(entry)
+    for name in ("singleton_enforcer.sh", "receipt_processor_supervisor.sh"):
+        (scripts / name).write_text((REPO / "scripts" / name).read_text(encoding="utf-8"), encoding="utf-8")
+    seen = tmp_path / "seen"
+    for folder in (scripts, scripts / "lib"):
+        (folder / "receipt_processor.sh").write_text(f'echo "$VNX_PYTHON" > "{seen}"\n', encoding="utf-8")
+    env = {"HOME": str(tmp_path), "PATH": os.environ.get("PATH", ""), "VNX_PYTHON": "/picked/python"}
+    for key in ("DATA", "STATE", "DISPATCH", "LOGS", "PIDS", "LOCKS", "REPORTS", "DB"):
+        env[f"VNX_{key}_DIR"] = str(tmp_path / key.lower())
+
+    proc = subprocess.run(
+        ["bash", str(scripts / "receipt_processor_supervisor.sh"), "--once"],
+        capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert seen.read_text(encoding="utf-8").strip() == "/picked/python"
+
+
+# python3 in command position; L2b can pass more files to the same search
+_BARE_PYTHON3 = re.compile(
+    r"(?:^|[;&|({]|\b(?:if|then|do|else|exec|command)\s|!\s)\s*(?:[A-Z_]+=\S*\s+)*python3(?=\s|$)"
+)
+
+
+def bare_python3_calls(text: str) -> list[str]:
+    return [
+        line.strip() for line in text.splitlines()
+        if not line.lstrip().startswith("#") and _BARE_PYTHON3.search(line)
+    ]
+
+
+def test_the_search_finds_a_bare_call_and_leaves_the_rest() -> None:
+    calls = ['python3 x.py', 'out=$(python3 -c "1")', 'echo y | python3 -', 'if ! python3 x.py; then']
+    left = ['# python3 x.py', 'log "helper python3 exited"', '"${VNX_PYTHON:-python3}" x.py', '"$VNX_PYTHON" x.py']
+
+    assert bare_python3_calls("\n".join(calls + left)) == calls
+
+
+def test_the_receipt_processor_files_hold_no_bare_python3() -> None:
+    scripts = REPO / "scripts"
+    files = [scripts / "receipt_processor.sh", scripts / "receipt_processor_supervisor.sh"]
+    files += sorted((scripts / "lib" / "receipt_processor").glob("*.sh"))
+    files += [scripts / "generate_t0_brief.sh", scripts / "lib" / "process_lifecycle.sh"]
+
+    found = {f.name: bare_python3_calls(f.read_text(encoding="utf-8")) for f in files}
+
+    assert {name: calls for name, calls in found.items() if calls} == {}
