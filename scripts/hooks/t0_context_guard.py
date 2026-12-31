@@ -166,6 +166,7 @@ _END_WORD_RE = re.compile(
     r"""(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\([\w.-]+)|([\w.-]+))(?=[ \t\n;&|<>]|$)""")
 _WORD = r"[^\s()<>|&;`]+"
 _CAT_TO_FILE_RE = re.compile(rf"\s*cat\s*>>?\s*(?!/dev/){_WORD}\s*")
+_QUOTED_DEV_RE = re.compile(r"""['"\\]/dev/""")  # the mask hides a quoted or escaped /dev/stdout
 # These two also write to stdout, so an open group around them could still pipe the body to a shell.
 _TEE_OR_SCRIPT_RE = re.compile(
     rf"\s*(?:tee(?:\s+{_WORD})+|(?:{_WORD}/)?python[0-9.]*\s+(?!-){_WORD}\.py(?:\s+{_WORD})*)"
@@ -216,6 +217,7 @@ def _without_heredoc_text(command: str) -> str:
         if end is None:
             break
         text = (_reads_as_text(code + masked[:op.start()], masked[word.end():eol])
+                and not _QUOTED_DEV_RE.search(rest, 0, eol)
                 and not (word.lastindex == 4 and _body_runs(rest[eol + 1:end.start()], end_re)))
         kept += rest[:eol + 1] if text else rest[:end.end()]
         code += masked[:eol + 1]

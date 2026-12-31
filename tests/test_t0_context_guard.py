@@ -870,6 +870,9 @@ COMMAND_BODIES = [
     "tee file <<EOF | bash\n@\nEOF", "cat > file <<EOF \\\n | bash\n@\nEOF",
     "{ tee file <<EOF\n@\nEOF\n} | bash", "if true; then\ntee file <<EOF\n@\nEOF\nfi | bash",
     "tee >(bash) <<EOF\n@\nEOF", "{ cat > /dev/stdout <<EOF\n@\nEOF\n} | bash",
+    # on a line of its own in the group, so only the path can refuse it
+    *(f"{{\ncat > {out} <<'EOF'\n@\nEOF\n}} | bash" for out in ("/dev/stdout", '"/dev/stdout"', "'/dev/fd/1'", r"\/dev/stdout")),
+    "{\ncat <<'EOF' > \"/dev/stdout\"\n@\nEOF\n} | bash",
     "python3 /dev/stdin <<EOF\n@\nEOF",
     # a command around the heredoc
     "@\ncat > file <<EOF\nx\nEOF", "cat > file <<EOF\nx\nEOF\n@", "cat > file <<EOF && @\nx\nEOF",
