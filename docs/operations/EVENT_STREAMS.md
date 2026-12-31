@@ -1,7 +1,7 @@
 # Event Streams
 
 **Status**: Active
-**Last Updated**: 2026-12-24
+**Last Updated**: 2026-12-31
 **Purpose**: Explain the lifecycle of the NDJSON event streams so that operators and future investigators don't misread a missing live file as a broken writer.
 
 ---
@@ -16,7 +16,7 @@ Every dispatch writes its own live file, on every terminal:
 
 At the end of the run that file moves into `.vnx-data/events/archive/{terminal}/{dispatch_id}.ndjson`. A move extends the archive the run already has and never replaces it; the live file goes away in the same locked step. No live file means: look in the archive.
 
-- **Shared file.** Only an event whose dispatch id is empty or not one file name goes to `.vnx-data/events/{terminal}.ndjson`. Lines of dispatches that an older version left there move into the archives of those dispatches at the first append or archive step on that terminal. Lines whose archive cannot be written stay.
+- **Shared file.** Only an event whose dispatch id is empty or not one file name goes to `.vnx-data/events/{terminal}.ndjson`. Lines of dispatches that an older version left there stay where they are: no dispatch moves or changes them, and a report still finds them there and puts all lines of its dispatch in the order of their timestamps (`EventStore.run_lines`). This ends when the shared file is emptied (`clear` without a dispatch id) or moved by its size rotation (below): a report does not look in `size-rotation-<ts>.ndjson`.
 - **Second attempt.** A second attempt of a dispatch writes behind the first in the same archive; this is to change, so that each attempt has its own file.
 - **Size.** Above 10 MB the lines move to the end of the run's own archive, in order; those of the shared file go to `size-rotation-<ts>.ndjson`. When that keeps failing up to 50 MB the stream is emptied, and its new first line is an event `stream_truncated` with `bytes_lost`.
 

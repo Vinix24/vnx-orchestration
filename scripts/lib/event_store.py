@@ -20,7 +20,6 @@ import logging
 import os
 import stat
 import tempfile
-import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Union
@@ -266,6 +265,35 @@ def _extend_archive(dest: Path, mode: int, content: bytes) -> bool:
     return True
 
 
+def _locked_lines(path: Path) -> List[str]:
+    """The lines of a live file, read under LOCK_SH; none when it does not exist."""
+    try:
+        f = open(path, "r", encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    with f:  # closing it releases the lock
+        fcntl.flock(f.fileno(), fcntl.LOCK_SH)
+        return f.read().split("\n")
+
+
+def _event_time(line: str) -> Optional[datetime]:
+    """The moment in a line's ``timestamp``, or None when it has no readable one."""
+    try:
+        moment = datetime.fromisoformat(json.loads(line)["timestamp"].replace("Z", "+00:00"))
+    except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _in_time_order(lines: List[str]) -> List[str]:
+    """*lines* by timestamp, stable; a line without one stays behind the line before it."""
+    keyed, moment = [], datetime.min.replace(tzinfo=timezone.utc)
+    for line in lines:
+        moment = _event_time(line) or moment
+        keyed.append((moment, line))
+    return [line for _, line in sorted(keyed, key=lambda pair: pair[0])]
+
+
 ARCHIVE_LOCK_NAME = ".archive.lock"
 
 
@@ -355,9 +383,6 @@ class EventStore:
         # patchable in tests even after the store is constructed.
         self._rotation_threshold_bytes = rotation_threshold_bytes
         self._sequences: Dict[str, int] = {}
-        # Terminals whose old shared file this instance already divided.
-        self._divided: Set[str] = set()
-        self._divide_lock = threading.Lock()
 
     def _terminal_path(self, terminal: str) -> Path:
         return self._events_dir / f"{terminal}.ndjson"
@@ -455,7 +480,7 @@ class EventStore:
                     # rotated while we waited, dropping the size back below the
                     # threshold.
                     size = os.fstat(f.fileno()).st_size
-                    if size <= threshold or os.fstat(f.fileno()).st_nlink == 0:  # no link: divided, nothing left here
+                    if size <= threshold:
                         return
                     f.seek(0)
                     first_line = b""
@@ -500,11 +525,11 @@ class EventStore:
                                   run_id or "", self._next_sequence(self._stream_key(terminal, run_id)))
         return json.dumps(envelope, separators=(",", ":")).encode("utf-8") + b"\n"
 
-    def _shared_line_owner(self, line: bytes, terminal: str) -> Optional[str]:
+    def _shared_line_owner(self, line: str, terminal: str) -> Optional[str]:
         """The dispatch a line of *terminal*'s shared file belongs to, else None.
 
         Only an event this store wrote for this terminal has one: a system
-        ledger in the same directory names dispatches too and stays whole.
+        ledger in the same directory names dispatches too and never counts.
         """
         try:
             event = json.loads(line)
@@ -513,50 +538,6 @@ class EventStore:
         if not isinstance(event, dict) or not self._is_agent_event(event) or event.get("terminal") != terminal:
             return None
         return self._run_id(event["dispatch_id"])
-
-    def _split_shared(self, terminal: str) -> None:
-        """Move the lines of an old shared file into the archives of the dispatches they name.
-
-        It is replaced in one step under LOCK_EX: an error there leaves every line. Lines without an
-        owner stay, and so do those of an archive that cannot be written; that error is then raised.
-        """
-        path = self._terminal_path(terminal)
-        try:
-            f = open(path, "rb+")
-        except FileNotFoundError:
-            return
-        failed: Dict[str, Exception] = {}
-        with f:  # closing it releases the lock
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            if os.fstat(f.fileno()).st_nlink == 0:  # another process divided it: look at the file that is there now
-                return self._split_shared(terminal)
-            mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
-            lines = [(self._shared_line_owner(line, terminal), line) for line in f]
-            owners = dict.fromkeys(owner for owner, _ in lines if owner)
-            for owner in owners:
-                try:
-                    _write_archive(self.archive_dir(terminal), owner, mode, b"".join(line for name, line in lines if name == owner))
-                except Exception as exc:
-                    failed[owner] = exc
-            if len(failed) < len(owners):
-                _replace_from_scratch(path, mode, *(line for name, line in lines if name is None or name in failed))
-        for exc in failed.values():
-            raise exc
-
-    def _divide_shared_stream(self, terminal: str) -> None:
-        """``_split_shared`` once per store instance; after a failure the lines stay where they are.
-
-        Another thread waits here until the division ended: a newer event it writes and rotates would
-        otherwise reach the archive before the older lines. The lock is free again before any event is written.
-        """
-        with self._divide_lock:
-            if terminal in self._divided:
-                return
-            try:
-                self._split_shared(terminal)
-            except Exception as exc:  # vnx-silent-except: old lines must never block a new run; logged, they stay in the shared file
-                logger.error("event_store: old lines left in %s: %s", self._terminal_path(terminal), exc, exc_info=True)
-            self._divided.add(terminal)
 
     def append(
         self,
@@ -590,7 +571,6 @@ class EventStore:
         path = self._stream_path(terminal, run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        self._divide_shared_stream(terminal)
         envelope = self._envelope(
             event, terminal, effective_dispatch_id,
             self._next_sequence(self._stream_key(terminal, run_id)),
@@ -777,20 +757,26 @@ class EventStore:
         """Every stored line of a run, in order: its archive, then its live stream.
 
         The live stream is read first, so a move into the archive in between
-        shows no gap; a line in both counts once. Raises when a file that
-        exists cannot be read. Without a usable id: the shared stream.
+        shows no gap. An older version left lines of the run in the terminal's
+        shared file; they stay there and count too, and then every line stands in
+        the order of its timestamp. A line in two places counts once. Raises when a
+        file that exists cannot be read. Without a usable id: the shared stream.
         """
-        try:
-            live = self.live_path(terminal, dispatch_id).read_text(encoding="utf-8", errors="replace").split("\n")
-        except FileNotFoundError:
-            live = []
-        archive = self.resolve_archive(terminal, dispatch_id) if self._run_id(dispatch_id) else None
-        if archive is None:
+        live = _locked_lines(self.live_path(terminal, dispatch_id))
+        run_id = self._run_id(dispatch_id)
+        if run_id is None:
             return live
-        with open_archive_text(archive) as f:
-            stored = f.read().split("\n")
-        held = set(stored)
-        return stored + [line for line in live if line not in held]
+        old = [line for line in _locked_lines(self._terminal_path(terminal))
+               if self._shared_line_owner(line, terminal) == run_id]
+        lines: List[str] = []
+        archive = self.resolve_archive(terminal, run_id)
+        if archive is not None:
+            with open_archive_text(archive) as f:
+                lines = f.read().split("\n")
+        for more in (old, live):
+            held = set(lines)
+            lines = lines + [line for line in more if line not in held]
+        return _in_time_order(lines) if old else lines
 
     def _terminals(self) -> Set[str]:
         """Every name with a live stream: a shared file or a directory of runs."""
@@ -819,7 +805,6 @@ class EventStore:
             return
         if dispatch_id or archive_dispatch_id:
             return
-        self._divide_shared_stream(terminal)
         path = self._terminal_path(terminal)
         self._sequences.pop(terminal, None)
 
@@ -832,8 +817,6 @@ class EventStore:
         with open(path, "rb+") as f:  # "w" would empty it before the lock
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
             try:
-                if os.fstat(f.fileno()).st_nlink == 0:  # replaced by a division while this waited
-                    return self.clear(terminal)
                 f.truncate(0)
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
@@ -888,7 +871,6 @@ class EventStore:
 
         Raises what ``_move_to_archive`` raises; the live file then stays.
         """
-        self._divide_shared_stream(terminal)
         dest = self._move_to_archive(
             self._stream_path(terminal, run_id),
             self.archive_dir(terminal) / f"{run_id}{ARCHIVE_SUFFIX}",

@@ -252,8 +252,8 @@ class TestAnArchiveTheRunAlreadyHas:
 
 
 class TestTheOldSharedFile:
-    def test_a_run_divides_it_and_loses_nothing(self):
-        """``events/ephemeral.ndjson`` from before the change moves into the archive of its dispatch."""
+    def test_a_run_never_truncates_it(self):
+        """``events/ephemeral.ndjson`` from before the change keeps its bytes: no run writes to it."""
         before = _write_old_shared_stream()
         first, second = _HeadlessRun(FIRST), _HeadlessRun(SECOND)
         first.start()
@@ -263,8 +263,8 @@ class TestTheOldSharedFile:
         second.teardown()
         first.teardown()
 
-        assert (_events_dir() / f"{TERMINAL}.ndjson").read_bytes() == b""
-        assert _archive_events(OLD) == [json.loads(line) for line in before.splitlines()]
+        assert (_events_dir() / f"{TERMINAL}.ndjson").read_bytes() == before
+        assert _archive_events(OLD) == []
         assert {e["dispatch_id"] for e in _archive_events(FIRST)} == {FIRST}
 
 

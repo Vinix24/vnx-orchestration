@@ -6,7 +6,6 @@ import gzip
 import json
 import multiprocessing
 import sys
-import threading
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -50,10 +49,22 @@ def _numbers(path):
     return [event["data"].get("n") for event in _read(path)]
 
 
-def _old_shared_file(events, *dispatch_ids):
-    events.mkdir(exist_ok=True)
-    (events / "T1.ndjson").write_text("".join(json.dumps(
-        {"type": "text", "dispatch_id": d, "terminal": "T1", "sequence": n, "data": {"n": n}}) + "\n" for n, d in enumerate(dispatch_ids)))
+def _line(n, dispatch_id=A, *, terminal="T1", at=None):
+    """An event as an older version wrote it, *at* seconds into a fixed minute; ``at=""`` leaves the time out."""
+    event = {"type": "text", "timestamp": f"2001-05-01T10:00:{n if at is None else at:0>2}+00:00", "dispatch_id": dispatch_id,
+             "terminal": terminal, "sequence": n, "data": {"n": n, "text": str(n)}}
+    return json.dumps({key: value for key, value in event.items() if key != "timestamp" or at != ""}) + "\n"
+
+
+def _put_file(path, *lines):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(lines))
+    return path
+
+
+def _run_numbers(events, dispatch_id=A, terminal="T1"):
+    lines = report_extraction.dispatch_events(events, terminal, dispatch_id)
+    return [json.loads(line)["data"]["n"] for line in lines if line]
 
 
 def _write_many(events, dispatch_id, start):
@@ -91,95 +102,93 @@ def test_an_event_without_a_usable_id_stays_in_the_shared_file(store, events):
     assert store.archive("T1", "../escape") is None and not (events / "archive").exists()
 
 
-def test_an_old_shared_file_is_divided_once(store, events):
-    _old_shared_file(events, A, B, A, "", B)
-    ledger = '{"type":"x","dispatch_id":"%s","sequence":1}\n' % A
-    (events / "decisions.ndjson").write_text(ledger)
-    for _ in range(2):
-        _put(EventStore(events_dir=events), A, 9)
-        assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [[0, 2], [1, 4]]
-        assert _numbers(events / "T1.ndjson") == [3]
-    assert (events / "decisions.ndjson").read_text() == ledger
+def test_a_report_finds_a_finished_dispatch_in_the_old_shared_file(events, tmp_path, monkeypatch):
+    """Nobody wrote on these terminals since the upgrade: the three callers of ``run_lines`` still find the run."""
+    monkeypatch.delenv("VNX_HAIKU_CLASSIFY", raising=False)  # 1 starts a real claude (OI-3835)
+    monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path))
+    shared = [_put_file(events / f"{t}.ndjson", *(_line(n, d, terminal=t) for n, d in enumerate((A, B, A, B)))) for t in ("T1", "T0")]
+    before = [path.read_bytes() for path in shared]
+    trigger = _put_file(tmp_path / "trigger.json", json.dumps({"dispatch_id": A, "terminal": "T1", "track": "A"}))
+    assembled = report_assembler.assemble_from_trigger(trigger, repo_path=tmp_path).report.extraction
+    for extraction in (assembled, report_extraction.run_extraction(A, "T1", "A", "", repo_path=tmp_path)):
+        assert (extraction.exit_summary, extraction.events.text_block_count) == ("2", 2)
+    assert [event["data"]["n"] for event in t0_decision_summarizer.load_session_events(A)] == [0, 2]
+    assert [path.read_bytes() for path in shared] == before and not (events / "archive").exists()
 
 
-def test_a_second_thread_waits_until_the_old_shared_file_is_divided(events, monkeypatch):
-    """Its newer event is rotated at once, so without the wait the archive holds 2 before 1."""
-    _old_shared_file(events, "", A)
+def test_only_the_events_of_this_run_and_this_terminal_count(events):
+    ledger = '{"type":"x","dispatch_id":"%s","sequence":1,"data":{"n":9}}\n' % A  # a system stream names no terminal
+    _put_file(events / "T1.ndjson", _line(1), _line(2, B), _line(3, terminal="T2"), _line(4, ""), ledger, "torn\n", _line(5))
+    _put_file(events / "decisions.ndjson", ledger)
+    assert _run_numbers(events) == [1, 5] and _run_numbers(events, terminal="decisions") == []
+
+
+def test_old_shared_lines_stand_in_the_order_of_their_time(events):
+    """The archive holds lines from before and after the old ones, so no fixed place of the old lines is right."""
+    _put_file(events / "archive" / "T1" / f"{A}.ndjson", _line(1), _line(6), _line(7, at=""))
+    shared = _put_file(events / "T1.ndjson", _line(1), _line(2).replace("+00:00", "Z"), _line(3, at="02.500"))
+    _put_file(events / "T1" / f"{A}.ndjson", _line(8))
+    assert _run_numbers(events) == [1, 2, 3, 6, 7, 8]  # 1 stands in two files and counts once; 7 has no time and stays behind 6
+    assert report_extraction.extract_exit_summary(report_extraction.dispatch_events(events, "T1", A), A) == "8"
+    shared.unlink()
+    assert _run_numbers(events) == [1, 6, 7, 8]
+
+
+@pytest.mark.parametrize("name", ["T1.ndjson", f"T1/{A}.ndjson", f"archive/T1/{A}.ndjson.gz"])
+def test_a_file_that_cannot_be_read_is_logged_and_gives_none(store, events, caplog, name):
+    _put_file(events / "T1.ndjson", _line(1))
+    if name.endswith(".gz"):
+        _put_file(events / name, "no gzip")
+    else:
+        (events / name).unlink(missing_ok=True)
+        (events / name).mkdir(parents=True)  # a directory cannot be read as a file, by any user
+    with pytest.raises(OSError):
+        store.run_lines("T1", A)
+    assert report_extraction.dispatch_events(events, "T1", A) == [] and "cannot read the events of" in caplog.text
+
+
+def test_a_lane_shows_its_old_shared_lines_and_a_run_that_writes_now_does_not(store, events):
+    _put_file(events / "T1.ndjson", _line(1), _line(2, B))
+    assert [event["data"]["n"] for event in store.tail_lane("T1")] == [1, 2] == [event["data"]["n"] for event in store.tail("T1")]
+    assert store.last_event("T1")["data"]["n"] == 2 and store.event_count("T1") == 2
+    assert [(lane["id"], lane["event_count"], lane["dispatch_id"], lane["runs"]) for lane in store.list_lanes()] == [("T1", 2, B, [])]
+    assert store.last_event("T1", A) is None and store.event_count("T1", A) == 0
+
+
+@pytest.mark.parametrize("teardown", [
+    lambda store: store.archive("T1", A), lambda store: store.archive_late_events("T1", A),
+    lambda store: store.archive_completed_stream("T1", A), lambda store: store.clear("T1", dispatch_id=A)])
+def test_a_run_leaves_the_old_shared_file_alone(store, events, teardown):
+    shared = _put_file(events / "T1.ndjson", _line(1), _line(2, B), _line(3))
+    before = shared.read_bytes()
+    _put(store, A, 4, 5)
+    assert shared.read_bytes() == before and _run_numbers(events) == [1, 3, 4, 5]
+    teardown(store)
+    assert shared.read_bytes() == before and _run_numbers(events) == [1, 3, 4, 5]
+    assert _numbers(store.resolve_archive("T1", A)) == [4, 5] and store.run_ids("T1") == []
+
+
+def test_an_event_without_an_id_goes_behind_the_old_lines_until_a_clear(store, events):
+    shared = _put_file(events / "T1.ndjson", _line(1), _line(2, B))
+    archive = _put_file(events / "archive" / "T1" / f"{B}.ndjson", _line(0, B))
+    _put(store, "", 3)
+    assert _numbers(shared) == [1, 2, 3] and _run_numbers(events) == [1]
+    store.clear("T1")
+    assert shared.read_bytes() == b"" and _numbers(archive) == [0] and _run_numbers(events) == []
+
+
+@pytest.mark.parametrize("disk_full", [False, True])
+def test_the_size_limits_take_the_whole_shared_file(events, monkeypatch, disk_full):
+    """The old lines go along to an archive a report does not read; docs/operations/EVENT_STREAMS.md names this limit."""
+    shared = _put_file(events / "T1.ndjson", _line(1), _line(2, B))
     store = EventStore(events_dir=events, rotation_threshold_bytes=1)
-    dividing, go_on, waits_or_wrote = threading.Event(), threading.Event(), threading.Event()
-    real, lock, waited = event_store._write_archive, threading.Lock(), []
-
-    class SeenLock:
-        def __enter__(self):
-            if not lock.acquire(blocking=False):
-                waited.append(threading.current_thread().name)
-                waits_or_wrote.set()
-                lock.acquire()
-
-        def __exit__(self, *_):
-            lock.release()
-
-    def held_write(*args):
-        if not dividing.is_set():  # the first write is the division's: line 1 on its way to the archive
-            dividing.set()
-            go_on.wait(30)
-        return real(*args)
-
-    def second():
-        _put(store, A, 2)
-        waits_or_wrote.set()
-
-    monkeypatch.setattr(store, "_divide_lock", SeenLock(), raising=False)
-    monkeypatch.setattr(event_store, "_write_archive", held_write)
-    threads = [threading.Thread(target=_put, args=(store, B, 7), daemon=True), threading.Thread(target=second, name="second", daemon=True)]
-    threads[0].start()
-    assert dividing.wait(30)
-    threads[1].start()
-    assert waits_or_wrote.wait(30)
-    go_on.set()
-    for thread in threads:
-        thread.join(30)
-    assert _numbers(store.resolve_archive("T1", A)) == [1, 2]
-    assert waited == ["second"] and _numbers(events / "T1.ndjson") == [0]
-
-
-def test_the_lines_of_an_archive_that_cannot_be_written_stay(store, events, caplog):
-    _old_shared_file(events, A, B)
-    (events / "archive" / "T1").mkdir(parents=True)
-    (events / "archive" / "T1" / f"{A}.ndjson.gz").write_bytes(b"no gzip")
-    _put(store, "other", 1)
-    assert _numbers(events / "T1.ndjson") == [0] and _numbers(store.resolve_archive("T1", B)) == [1]
-    assert store._divided == {"T1"}  # a failed division ended too: it is not tried again at every event
-    assert "old lines left in" in caplog.text and report_extraction.dispatch_events(events, "T1", A) == [] and "cannot read" in caplog.text
-
-
-def test_an_interrupted_split_leaves_the_shared_file_whole(store, events, tmp_path, monkeypatch, caplog):
-    _old_shared_file(events, A, B, "")
-    shared, before, real = events / "T1.ndjson", (events / "T1.ndjson").read_bytes(), event_store.os.replace
-    with monkeypatch.context() as patch:
-        patch.setattr(event_store.os, "replace", lambda src, dest: real(src, tmp_path if Path(dest) == shared else dest))
-        _put(store, "other", 1)
-    assert shared.read_bytes() == before and not list(events.glob("*.tmp")) and "old lines left in" in caplog.text
-    _put(EventStore(events_dir=events), "other", 2)
-    assert _numbers(store.live_path("T1", "other")) == [1, 2] and _numbers(shared) == [2]
-    assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [[0], [1]]
-
-
-@pytest.mark.parametrize("step, left", [("_split_shared", [2, 9]), ("_rotate_on_size", [2, 9]), ("clear", [])])
-def test_a_waiter_on_a_divided_shared_file_leaves_the_new_one_right(events, monkeypatch, step, left):
-    """While the step waits on the lock, another store divides the file and appends line 9."""
-    _old_shared_file(events, A, B, "")
-    waiter = EventStore(events_dir=events, rotation_threshold_bytes=1)
-    waiter._divided.add("T1")
-    real = event_store.fcntl.flock
-    def flock(fd, operation):
-        monkeypatch.setattr(event_store.fcntl, "flock", real)
-        _put(EventStore(events_dir=events), "", 9)
-        real(fd, operation)
-    monkeypatch.setattr(event_store.fcntl, "flock", flock)
-    getattr(waiter, step)("T1")
-    assert _numbers(events / "T1.ndjson") == left
-    assert {path.name: _numbers(path) for path in waiter.list_archive_ids("T1")} == {f"{A}.ndjson": [0], f"{B}.ndjson": [1]}
+    if disk_full:
+        monkeypatch.setattr(event_store, "_write_archive", Mock(side_effect=OSError("disk full")))
+        monkeypatch.setattr(event_store, "_SIZE_HARD_LIMIT_BYTES", 10)
+    _put(store, "", 3)
+    assert [event["type"] for event in _read(shared)] == ["stream_truncated"] * disk_full
+    assert [(p.name[:14], _numbers(p)) for p in store.list_archive_ids("T1")] == [("size-rotation-", [1, 2, 3])] * (not disk_full)
+    assert _run_numbers(events) == []
 
 
 @pytest.mark.parametrize("terminal", ["T1", "ephemeral"])
