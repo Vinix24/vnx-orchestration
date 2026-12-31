@@ -79,7 +79,7 @@ The next of these calls that finds an `intent` without its end first closes it, 
 
 **Keep counts promotions, not lines,** so cancellations and `install` lines cannot push a tree out. Three is fixed: enough to roll back twice. A promotion that was rolled back no longer counts, for keep and for the next rollback; without an earlier promotion `rollback` refuses (filled in here). An `install` is no promotion and never the target of a rollback, because no canary proved its tree. The last installed tree can still be one: the migration canary promotes it, and that promotion is the target. Before that, the way back from a bad release is to install one with the fix (decision 9).
 
-The history is `launcher-history.ndjson`, and nothing trims it. Every write to a pointer file is atomic, and a whole call runs under one lock, `~/.vnx-system/bin/.launcher.lock`. A cleanup of `versions/` exists: `_prune_old_versions` in `vnx_cli/commands/update.py`. L4b1 puts the keep check there; when a pointer file or the history cannot be read, it removes nothing, as that function already does for pins.
+The history is `~/.vnx-system/state/launcher-history.ndjson` (folder filled in here), and nothing trims it. Every write to a pointer file is atomic, and a whole call runs under one lock, `~/.vnx-system/bin/.launcher.lock`. A cleanup of `versions/` exists: `_prune_old_versions` in `vnx_cli/commands/update.py`. L4b1 puts the keep check there; when a pointer file or the history cannot be read, it removes nothing, as that function already does for pins.
 
 **The canary job** is `cleanup-reviewed-worktrees.vnx-dev`: daily at 04:00 local time, bound to a project, touches no ledger. A release can therefore be promoted only after a night. That is intended.
 

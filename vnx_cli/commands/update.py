@@ -959,6 +959,21 @@ def _scan_disk_for_pins(
     return protected
 
 
+def _load_launcher_trees(root: Path) -> dict:
+    """The releases that the launchd launcher names or can roll back to (ADR-111 decision 3), normalized."""
+    from vnx_cli import _engine
+    _engine.ensure_engine_on_path()
+    import launcher_state
+
+    protected: dict = {}
+    try:
+        for name, reasons in launcher_state.protected_trees(root).items():
+            protected.setdefault(_normalize_version(name), set()).update(reasons)
+    except (launcher_state.LauncherStateError, OSError) as exc:
+        raise ProtectionSetUnavailable(getattr(exc, "path", root), exc) from exc
+    return protected
+
+
 def _collect_protected_versions(
     root: Path,
     protect_pins: "str | list | None" = None,
@@ -975,14 +990,17 @@ def _collect_protected_versions(
     3. ``--protect-pins``: explicit comma-separated CLI argument.
     4. Disk scan (``_resolve_pin_scan_roots``): ``.vnx-version`` pins belonging to
        consumer projects that were never registered in source 1 (OI-1379).
+    5. The launchd launcher: ``launcher-tree``, ``launcher-canary`` and the last three
+       promotions that count (``scripts/lib/launcher_state.py``).
 
     Normalization matches ``vnx_cli._reexec._normalize_version`` so a pin of
     ``1.3.0`` protects the version dir ``v1.3.0`` (and vice versa).
     """
     protected = _load_fleet_pins(registry_path)
 
-    for norm, reasons in _scan_disk_for_pins(pin_scan_roots).items():
-        protected.setdefault(norm, set()).update(reasons)
+    for source in (_scan_disk_for_pins(pin_scan_roots), _load_launcher_trees(root)):
+        for norm, reasons in source.items():
+            protected.setdefault(norm, set()).update(reasons)
 
     pfile = protected_file or (root / PROTECTED_VERSIONS_FILE)
     if pfile.is_file():
