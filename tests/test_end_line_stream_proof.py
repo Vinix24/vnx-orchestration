@@ -274,7 +274,8 @@ def test_the_line_holds_no_absolute_path_and_the_schema_names_its_fields(state, 
     {"events_count": None}, {"events_count": 0}, {"events_count": True}, {"events_count": "1"}, {"events_sha256": None},
     {"events_sha256": "A" * 64}, {"events_path": None}, {"events_path": "archive/ephemeral/other.ndjson"},
     {"events_path": "archive/ephemeral"}, {"events_path": "../outside.ndjson"}, {"events_path": "/outside.ndjson"},
-    {"events_path": "archive/link.ndjson"}, {"events_unavailable": "no_stream"}])
+    {"events_path": "archive/link.ndjson"}, {"events_path": f"archive/{TERMINAL}/../{TERMINAL}/{DISPATCH}.ndjson"},
+    {"events_unavailable": "no_stream"}])
 def test_a_line_without_a_usable_proof_is_unreadable(state, events, change):
     line, archive = proven(state, events, 0)
     outside = state.parent / "outside.ndjson"
@@ -285,3 +286,13 @@ def test_a_line_without_a_usable_proof_is_unreadable(state, events, change):
     assert check(state, {**line, **change}) == "unreadable"
     assert check(state, {name: value for name, value in line.items() if name not in change}) == (
         "match" if "events_unavailable" in change else "unreadable")
+
+
+@pytest.mark.parametrize("damage", [
+    lambda raw: raw[:-12], lambda raw: raw[:12] + b"\xff" * 8 + raw[20:], lambda _raw: b"no gzip", None])
+def test_a_damaged_or_missing_archive_is_unreadable_and_never_raises(state, events, damage):
+    line, archive = proven(state, events, 0, 1)
+    gz = compress(archive)
+    assert check(state, line) == "match"
+    gz.unlink() if damage is None else gz.write_bytes(damage(gz.read_bytes()))
+    assert check(state, line) == "unreadable"
