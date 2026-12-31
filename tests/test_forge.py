@@ -71,6 +71,7 @@ OPEN = ["pr", "list", "--state", "open", "--json", "number", "--limit", "50"]
 DOOR = [
     ("change", (7, "state"), {}, _view("state")),
     ("change", (7, "state"), {"repo": "o/r"}, IN_REPO),
+    ("change", (7, "state"), {"repo": ""}, ["pr", "view", "7", "--repo", "", "--json", "state"]),
     ("of_branch", ("a/b", "url"), {}, [*BRANCH, "url"]),
     ("in_state", ("open", "number", "50"), {}, OPEN),
     ("auto_merge_allowed", (), {}, AUTO),

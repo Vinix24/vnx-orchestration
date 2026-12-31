@@ -57,9 +57,10 @@ def head_branch(number: Any) -> subprocess.CompletedProcess[str]:
     return _gh_pr("view", str(number), "--json", "headRefName", "--jq", ".headRefName")
 
 
-def change(number: Any, fields: str, *, repo: str = "", run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
-    """The ``fields`` of one change; ``repo`` names another repository than the one of the folder."""
-    named = ["--repo", repo] if repo else []
+def change(number: Any, fields: str, *, repo: Optional[str] = None, run: Optional[Callable[..., Any]] = None,
+           **start: Any) -> Any:
+    """The ``fields`` of one change in ``repo``; an empty name goes to ``gh`` too, never to the folder instead."""
+    named = [] if repo is None else ["--repo", repo]
     return _gh(["pr", "view", str(number), *named, "--json", fields], run, start)
 
 
