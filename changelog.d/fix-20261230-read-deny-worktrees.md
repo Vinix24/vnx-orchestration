@@ -1,1 +1,0 @@
-- The read deny for project files now holds in the main checkout and every linked worktree of the repository; a review does not start when the worktrees cannot be listed (OI-3841).
