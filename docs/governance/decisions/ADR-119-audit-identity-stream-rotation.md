@@ -87,7 +87,8 @@ The trail must answer for every dispatch: who, for which track, with which model
 
 **8. Every dispatch has its own stream.** The live file is `events/<terminal>/<dispatch_id>.ndjson` on every terminal, as it is now for `PER_RUN_TERMINALS`. Only an event without a usable dispatch id stays in `events/<terminal>.ndjson`.
 
-- **Second attempt.** The plain name is always the current attempt, so no writer needs to know the number. At the hand-over of attempt k above 1, after the refusal of a live predecessor, the door moves what is left of the live file into the archive. It then renames that archive to `<dispatch_id>.attempt-<k-1>.ndjson[.gz]`, under `.archive.lock`. If that fails the run starts, and its end line says `events_unavailable: previous_attempt_open`.
+- **Second attempt.** Attempt 1 has the plain name, attempt k above 1 `<dispatch_id>.attempt-<k>`, live and in the archive; nothing is ever renamed. At the hand-over, after the refusal of a live predecessor, the door archives what the predecessor left live and writes k to `events/<dispatch_id>.attempt`, which every writer and reader follows. If the archiving fails the run starts; if the number does not read back it is refused with `event_stream_attempt_unwritable`.
+- *Changed 2026-12-31 (programme decision 477):* the first design renamed the archive of the previous attempt, and a rename leaves ledger lines with an old name or a run that mixes two attempts.
 - **More than 10 MB.** Size rotation moves a run's lines into the run's own archive, in order. `size-rotation-<ts>` remains for the shared file only. The hard limit of 50 MB does the same. When even that archive write fails the stream is still emptied, so the lane does not block, and the new first line is an event `stream_truncated` with the number of bytes lost.
 - **Readers** with a hand-built path go through `EventStore`: `report_assembler.py`, `report_extraction.py` and `t0_decision_summarizer.py`. `event_analyzer.py` and `retroactive_backfill.py` read an attempt suffix as the same dispatch.
 
@@ -97,8 +98,8 @@ The trail must answer for every dispatch: who, for which track, with which model
 
 - **`events_count` is N**, the number of newline bytes (`0x0A`) in the decompressed archive of this attempt at that moment.
 - **`events_sha256` is the SHA-256, in lower-case hex, of the decompressed bytes from offset 0 up to and including the N-th newline.** Raw bytes: no parsing, no re-serialising, no key order. An unterminated tail is not covered.
-- **Teardown events** come after the end line. They are appended after line N and stay outside, by definition. A checker reads the first N lines and ignores the rest. For attempt k it takes the file with that suffix, else the plain one; the hash decides whether it is the right file.
-- **`events_unavailable: <reason>`** replaces both fields: `no_stream`, `archive_failed`, `previous_attempt_open` or `abandoned`. Never N = 0 for "not read". A failure here never stops the end line.
+- **Teardown events** come after the end line. They are appended after line N and stay outside, by definition. A checker reads the first N lines and ignores the rest. The line's own `events_path` names the file; the hash decides whether it is the right file.
+- **`events_unavailable: <reason>`** replaces both fields: `no_stream`, `archive_failed` or `abandoned`. Never N = 0 for "not read". A failure here never stops the end line.
 - The sweep does not hash: it does not own the stream. The file stays readable under its name.
 
 *Built by V-13. Proof: recompute from a plain and a `.gz` archive, before and after teardown events, above 10 MB, and for attempt 1 after attempt 2 has run; one changed byte in the first N lines fails.*
@@ -158,7 +159,7 @@ Archiving right after opening an epoch would leave readers of recent lines with 
 | ADR-034 § 4 | one lock, `append_receipt.lock` | unchanged; the rotation takes it too |
 | ADR-045 § 3 | the end line is searched from the byte offset of the intent | searched by key over all segments |
 | ADR-045 § 8 | `writer_sha` on three types; `track` stays; `requested_by` as built | six types; `track` leaves with V-11; `requested_by` names the requester |
-| ADR-081 decision 1 | one archive per id | one per id and attempt; the rename runs under its lock |
+| ADR-081 decision 1 | one archive per id | one per id and attempt |
 | ADR-083 decisions 1, 3 | the append reads the tail | the mirror does too |
 | ADR-083, writers that refuse | `compact_state.py` refuses a chained ledger | it rotates one at an epoch boundary; the other writers still refuse |
 

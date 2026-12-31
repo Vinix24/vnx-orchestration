@@ -18,11 +18,13 @@ import gzip
 import json
 import logging
 import os
+import re
 import stat
 import tempfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Union
+from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 if TYPE_CHECKING:
     from canonical_event import CanonicalEvent
@@ -65,6 +67,16 @@ def archive_id(path: Union[str, Path]) -> str:
         if name.endswith(suffix):
             return name[: -len(suffix)]
     return Path(name).stem
+
+
+_ATTEMPT_SUFFIX = ".attempt"
+_ATTEMPT_NUMBER = re.compile(r"[2-9]|[1-9][0-9]{1,8}")  # attempt 1 has the plain name and no number
+
+
+def split_attempt(name: str) -> Tuple[str, int]:
+    """Dispatch id and attempt of a stream name: ``<id>`` is attempt 1, ``<id>.attempt-<k>`` attempt k."""
+    dispatch_id, _, number = name.rpartition(f"{_ATTEMPT_SUFFIX}-")
+    return (dispatch_id, int(number)) if dispatch_id and _ATTEMPT_NUMBER.fullmatch(number) else (name, 1)
 
 
 def is_archive_file(path: Union[str, Path]) -> bool:
@@ -128,15 +140,26 @@ def list_archive_files(directory: Union[str, Path], recursive: bool = False) -> 
     return sorted(chosen.values(), key=lambda p: (str(p.parent), p.name))
 
 
+def archives_by_dispatch(directory: Union[str, Path]) -> Dict[str, List[Path]]:
+    """Every archive file under *directory* per dispatch id, its attempts in order."""
+    groups: Dict[str, List[Path]] = {}
+    for path in list_archive_files(directory, recursive=True):
+        groups.setdefault(split_attempt(archive_id(path))[0], []).append(path)
+    for paths in groups.values():
+        paths.sort(key=lambda path: split_attempt(archive_id(path))[1])
+    return groups
+
+
 def find_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optional[Path]:
     """Locate the archive of ``dispatch_id`` anywhere under ``directory``.
 
-    Exact id match wins over a substring match; plain wins over ``.gz``.
+    An id with an attempt number gives that attempt, one without the highest
+    attempt. Both win over a substring match; plain wins over ``.gz``.
     """
     files = list_archive_files(directory, recursive=True)
-    for path in files:
-        if archive_id(path) == dispatch_id:
-            return path
+    own = [path for path in files if dispatch_id in (archive_id(path), split_attempt(archive_id(path))[0])]
+    if own:
+        return max(own, key=lambda path: split_attempt(archive_id(path))[1])
     for path in files:
         if dispatch_id in archive_id(path):
             return path
@@ -392,9 +415,48 @@ class EventStore:
         """The run with a stream of its own: every dispatch id that names one file, else None (the shared stream)."""
         return dispatch_id if isinstance(dispatch_id, str) and is_single_name(dispatch_id) else None
 
+    def _stream_name(self, run_id: str) -> str:
+        """The one place a dispatch id becomes a stream name: that of its current attempt.
+
+        Read at each call: a store can live longer than an attempt. Raises ``OSError``
+        on a number file that cannot be read or holds no whole number above 1.
+        """
+        path = self._events_dir / f"{run_id}{_ATTEMPT_SUFFIX}"
+        try:
+            number = path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return run_id
+        if not _ATTEMPT_NUMBER.fullmatch(number):
+            raise OSError(f"event_store: {path} holds no attempt number above 1: {number[:40]!r}")
+        return f"{run_id}{_ATTEMPT_SUFFIX}-{number}"
+
+    def start_attempt(self, dispatch_id: str, attempt: int) -> None:
+        """Make *attempt* (above 1) the current one; the caller holds the hand-over lock.
+
+        What the previous attempt left live moves into its own archive first; when
+        that fails it is one warning, and the file keeps its name.
+        Raises ``OSError`` when the number is not on disk afterwards.
+        """
+        from atomic_io import atomic_write_text  # noqa: PLC0415
+
+        if self._run_id(dispatch_id) is None:
+            raise OSError(f"event_store: {dispatch_id!r} names no stream")
+        failed = []
+        for terminal in sorted(self._terminals()):
+            try:
+                self.archive(terminal, dispatch_id)
+            except (OSError, EOFError, zlib.error) as exc:
+                failed.append(f"{terminal}: {exc}")
+        if failed:
+            logger.warning("event_store: live events of %s before attempt %d are not archived: %s",
+                           dispatch_id, attempt, "; ".join(failed))
+        atomic_write_text(self._events_dir / f"{dispatch_id}{_ATTEMPT_SUFFIX}", str(attempt))
+        if split_attempt(self._stream_name(dispatch_id)) != (dispatch_id, attempt):
+            raise OSError(f"event_store: attempt {attempt} of {dispatch_id} does not read back")
+
     def _stream_path(self, terminal: str, run_id: Optional[str] = None) -> Path:
         if run_id:
-            return self._events_dir / terminal / f"{run_id}{ARCHIVE_SUFFIX}"
+            return self._events_dir / terminal / f"{self._stream_name(run_id)}{ARCHIVE_SUFFIX}"
         return self._terminal_path(terminal)
 
     @staticmethod
@@ -405,7 +467,7 @@ class EventStore:
     def live_path(self, terminal: str, dispatch_id: Optional[str] = None) -> Path:
         """The live file *terminal*'s events of *dispatch_id* are appended to.
 
-        ``events/<terminal>/<dispatch_id>.ndjson``, or ``events/<terminal>.ndjson``
+        ``events/<terminal>/<stream name>.ndjson``, or ``events/<terminal>.ndjson``
         without an id that names one file.
         """
         return self._stream_path(terminal, self._run_id(dispatch_id))
@@ -463,7 +525,7 @@ class EventStore:
         when the archive write fails: its new first line is then a
         ``stream_truncated`` event with the number of bytes lost.
 
-        Never raises: a failed rotation logs ERROR (visible) and leaves the
+        Raises only on an unreadable attempt number: a failed rotation logs ERROR (visible) and leaves the
         live file in place, so a broken log rotation never blocks the dispatch.
         The hard-limit backstop still bounds worst-case growth.
         """
@@ -486,7 +548,7 @@ class EventStore:
                     first_line = b""
                     try:
                         _write_archive(
-                            self.archive_dir(terminal), run_id or self._size_rotation_archive_id(),
+                            self.archive_dir(terminal), archive_id(path) if run_id else self._size_rotation_archive_id(),
                             stat.S_IMODE(os.fstat(f.fileno()).st_mode), f.read(),
                         )
                     except Exception as exc:
@@ -706,13 +768,20 @@ class EventStore:
         """Dispatch ids of the runs of *terminal* with a live stream, sorted.
 
         A run's stream is in this list from its first event until its teardown
-        moves it into its archive.
+        moves it into its archive. An unreadable attempt number is logged and left out.
         """
         directory = self._events_dir / terminal
         if not directory.is_dir():
             return []
-        ids = (archive_id(path) for path in directory.glob(f"*{ARCHIVE_SUFFIX}") if path.is_file())
-        return sorted(run_id for run_id in ids if self._run_id(run_id) == run_id)
+        ids = []
+        for name in (archive_id(path) for path in directory.glob(f"*{ARCHIVE_SUFFIX}") if path.is_file()):
+            run_id = split_attempt(name)[0]
+            try:
+                if self._run_id(run_id) == run_id and self._stream_name(run_id) == name:
+                    ids.append(run_id)
+            except OSError as exc:
+                logger.warning("event_store: run %s of %s is not listed: %s", name, terminal, exc)
+        return sorted(ids)
 
     def tail_lane(self, lane: str, since: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         """Yield the live events of lane *lane* since a timestamp, as the dashboard shows a lane.
@@ -733,7 +802,7 @@ class EventStore:
 
     def resolve_archive(self, terminal: str, dispatch_id: str) -> Optional[Path]:
         """Archive file of a dispatch in a terminal dir: plain, else ``.gz``."""
-        return resolve_archive_file(self.archive_dir(terminal), dispatch_id)
+        return resolve_archive_file(self.archive_dir(terminal), archive_id(self.live_path(terminal, dispatch_id)))
 
     def list_archive_ids(self, terminal: str) -> List[Path]:
         """Archive files of a terminal, one per dispatch id, plain preferred."""
@@ -754,22 +823,24 @@ class EventStore:
         return None if run_id is None else self._archive_run_stream(terminal, run_id, owned_only=False)
 
     def run_lines(self, terminal: str, dispatch_id: str) -> List[str]:
-        """Every stored line of a run, in order: its archive, then its live stream.
+        """Every stored line of a run's current attempt, in order: its archive, then its live stream.
 
         The live stream is read first, so a move into the archive in between
         shows no gap. An older version left lines of the run in the terminal's
-        shared file; they stay there and count too, and then every line stands in
+        shared file; those count for attempt 1, and then every line stands in
         the order of its timestamp. A line in two places counts once. Raises when a
         file that exists cannot be read. Without a usable id: the shared stream.
         """
-        live = _locked_lines(self.live_path(terminal, dispatch_id))
+        path = self.live_path(terminal, dispatch_id)
+        live = _locked_lines(path)
         run_id = self._run_id(dispatch_id)
         if run_id is None:
             return live
-        old = [line for line in _locked_lines(self._terminal_path(terminal))
+        name = archive_id(path)
+        old = [line for line in (_locked_lines(self._terminal_path(terminal)) if name == run_id else [])
                if self._shared_line_owner(line, terminal) == run_id]
         lines: List[str] = []
-        archive = self.resolve_archive(terminal, run_id)
+        archive = resolve_archive_file(self.archive_dir(terminal), name)
         if archive is not None:
             with open_archive_text(archive) as f:
                 lines = f.read().split("\n")
@@ -856,13 +927,12 @@ class EventStore:
         run_id = self._run_id(dispatch_id)
         if run_id is None:
             return None
-        path = self._stream_path(terminal, run_id)
         try:
             return self._archive_run_stream(terminal, run_id, owned_only=True)
         except Exception as exc:  # vnx-silent-except: an end-of-run archive must never break the run; logged, live file left in place
             logger.error(
                 "event_store: end-of-run archive failed for %s (dispatch %s): %s",
-                path, dispatch_id, exc, exc_info=True,
+                terminal, dispatch_id, exc, exc_info=True,
             )
             return None
 
@@ -871,12 +941,8 @@ class EventStore:
 
         Raises what ``_move_to_archive`` raises; the live file then stays.
         """
-        dest = self._move_to_archive(
-            self._stream_path(terminal, run_id),
-            self.archive_dir(terminal) / f"{run_id}{ARCHIVE_SUFFIX}",
-            run_id,
-            owned_only=owned_only,
-        )
+        path = self._stream_path(terminal, run_id)
+        dest = self._move_to_archive(path, self.archive_dir(terminal) / path.name, run_id, owned_only=owned_only)
         if dest is not None:
             self._sequences.pop(self._stream_key(terminal, run_id), None)
             self._remove_oversize_flag(terminal, run_id)
