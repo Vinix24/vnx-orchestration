@@ -207,6 +207,7 @@ def _cli_dispatch(tmp_path: Path, monkeypatch, folder: Path, *flags: str):
     ("no origin", (), ["no remote 'origin'", "git remote add origin", "git push -u origin HEAD:main"]),
     ("no origin", ("--work-ref", "no-such-branch"), ["origin/no-such-branch", "git remote add origin"]),
     ("main branch is master", (), ["'origin/main' does not resolve", "git push", "git fetch origin main"]),
+    ("no origin", ("--base-ref", "origin/develop"), ["git push -u origin HEAD:develop"]),
 ])
 def test_refusal_names_the_commands_and_writes_nothing(tmp_path, monkeypatch, capsys, name, flags, expected):
     folder = _layout(tmp_path, name)
@@ -217,6 +218,9 @@ def test_refusal_names_the_commands_and_writes_nothing(tmp_path, monkeypatch, ca
     err = capsys.readouterr().err
     assert rc == 1 and not door_called
     assert all(part in err for part in expected), err
+    assert not any("git add" in line and "git push" in line for line in err.splitlines()), err
+    if "  git add -A\n" in err:
+        assert -1 < err.find(".gitignore") < err.find("  git add -A\n") and "private repository" in err, err
     assert sorted(folder.rglob("*")) == before and not (folder / ".vnx-data").exists()
     assert not list(home.iterdir()), "a refusal left a claim or a bundle"
 
@@ -239,6 +243,25 @@ def test_git_that_does_not_answer_is_unmeasured_and_blocks_nothing(tmp_path, mon
     folder = _layout(tmp_path, "plain folder")
     with patch.object(git_readiness.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 5)):
         assert git_readiness.check_git(folder, "origin/main").reason == "unmeasured"
+    # Only the check's own git calls go silent: the CLI still resolves its root and reaches the check.
+    with patch.object(git_readiness, "_git", return_value=None):
         rc, door_called, _home = _cli_dispatch(tmp_path, monkeypatch, folder)
 
     assert rc == 0 and door_called
+
+
+def test_a_git_failure_other_than_no_repository_is_unmeasured(tmp_path):
+    from vnx_cli import git_readiness
+
+    (tmp_path / ".git").write_text("not a gitdir line\n")
+
+    assert git_readiness.check_git(tmp_path, "origin/main").reason == "unmeasured"
+
+
+def test_a_remote_that_does_not_answer_is_unmeasured(tmp_path):
+    from vnx_cli import git_readiness
+
+    work = _repo(tmp_path / "work")
+    _git(work, "remote", "add", "origin", str(tmp_path / "gone.git"))
+
+    assert git_readiness.check_git(work, "origin/main").reason == "unmeasured"

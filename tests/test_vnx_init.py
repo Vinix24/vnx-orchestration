@@ -1030,7 +1030,9 @@ def test_init_next_steps_lead_with_git_only_without_a_work_tree(daily_metrics_in
     if repository:
         assert steps == old
     else:
-        first, rest = steps.split("\n", 1)
-        assert first.startswith("  0. ") and "git init -b main && " in first
-        assert "git remote add origin <url of your GitHub repository>" in first
-        assert rest == old
+        assert steps.startswith("  0. ") and steps.endswith(old)
+        advice = steps[:-len(old)]
+        assert advice.index(".gitignore") < advice.index("     git init -b main\n") < advice.index("     git add -A\n")
+        assert "private repository" in advice
+        assert "     git remote add origin <url of your GitHub repository>\n" in advice
+        assert not any("git add" in line and "git push" in line for line in advice.splitlines())

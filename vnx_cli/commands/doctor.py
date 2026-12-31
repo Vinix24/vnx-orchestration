@@ -78,8 +78,7 @@ def _check_project_git(project_dir: Path) -> Check:
     state = git_readiness.check_git(project_dir, "origin/main")
     if state.reason == git_readiness.OK:
         return Check("project:git", PASS, state.headline)
-    refused = (git_readiness.NO_WORK_TREE, git_readiness.NO_COMMIT, git_readiness.NO_ORIGIN)
-    return Check("project:git", FAIL if state.reason in refused else WARN, state.one_line)
+    return Check("project:git", WARN, state.one_line)  # never FAIL: doctor exits 0 right after init
 
 
 CLAUDE_CLI_PROBE = "scripts/probe_claude_cli.sh"

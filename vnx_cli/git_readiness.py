@@ -22,13 +22,17 @@ class GitReadiness(NamedTuple):
     reason: str
     headline: str
     commands: "tuple[str, ...]" = ()
+    warning: str = ""  # set when the commands add files; it must be read before the first one
 
     @property
     def text(self) -> str:
-        return "\n".join([self.headline, *(f"  {command}" for command in self.commands)])
+        head = f"{self.headline} {self.warning}".rstrip()
+        return "\n".join([head, *(f"  {command}" for command in self.commands)])
 
     @property
     def one_line(self) -> str:
+        if self.warning:  # never a pasteable chain from `git add -A` to a push
+            return f"{self.headline} `vnx dispatch-agent` prints the commands."
         joiner = "  or  " if self.reason == BASE_UNRESOLVED else " && "
         return f"{self.headline} {joiner.join(self.commands)}".rstrip()
 
@@ -60,11 +64,13 @@ def _advice(reason: str, folder: Path, base_ref: Optional[str]) -> GitReadiness:
     commit = ('git add -A', 'git commit -m "first commit"')
     publish = ("git remote add origin <url of your GitHub repository>", f"git push -u origin HEAD:{branch}")
     create = "Create an empty repository on GitHub, then run in that folder:"
+    private = ("Put everything that must stay private, such as .env, in .gitignore first: `git add -A` takes "
+               "every other file. Create an empty private repository on GitHub, then run in that folder:")
     if reason == NO_WORK_TREE:
-        return GitReadiness(reason, f"{folder} is in no git work tree. {create}",
-                            ("git init -b main", *commit, *publish))
+        return GitReadiness(reason, f"{folder} is in no git work tree.",
+                            ("git init -b main", *commit, *publish), private)
     if reason == NO_COMMIT:
-        return GitReadiness(reason, f"The repository in {folder} has no commit. {create}", (*commit, *publish))
+        return GitReadiness(reason, f"The repository in {folder} has no commit.", (*commit, *publish), private)
     if reason == NO_ORIGIN:
         return GitReadiness(reason, f"The repository in {folder} has no remote 'origin', and the base is "
                                     f"{base}. {create}", publish)

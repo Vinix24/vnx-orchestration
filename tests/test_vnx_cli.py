@@ -198,9 +198,9 @@ def _publish_git_repo(folder: Path, *, remote: bool = True) -> None:
 
 
 @pytest.mark.parametrize("state, status, detail", [
-    ("plain", "FAIL", "git init -b main"),
-    ("no commit", "FAIL", "has no commit"),
-    ("no origin", "FAIL", "git remote add origin"),
+    ("plain", "WARN", "`vnx dispatch-agent` prints the commands"),
+    ("no commit", "WARN", "has no commit"),
+    ("no origin", "WARN", "git remote add origin"),
     ("published", "PASS", ""),
 ])
 def test_doctor_project_git_row(tmp_path, capsys, state, status, detail):
@@ -215,6 +215,7 @@ def test_doctor_project_git_row(tmp_path, capsys, state, status, detail):
     rows = {c["name"]: c for c in json.loads(out[out.index("{"):])["checks"]}
     assert rows["project:git"]["status"] == status
     assert (detail or str(tmp_path.resolve())) in rows["project:git"]["detail"]
+    assert not ("git add" in out and "git push" in out)
 
 
 def test_doctor_json_output(tmp_path):

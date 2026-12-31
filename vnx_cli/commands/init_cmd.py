@@ -1060,7 +1060,7 @@ def _print_next_steps_header(project_dir: Path) -> None:
     print("Next steps:")
     state = git_readiness.check_git(project_dir)
     if state.reason == git_readiness.NO_WORK_TREE:
-        print(f"  0. {state.one_line}")
+        print("  0. " + state.text.replace("\n", "\n   "))
 
 
 def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) -> int:
