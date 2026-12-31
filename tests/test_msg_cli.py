@@ -214,3 +214,24 @@ def test_the_help_of_a_text_option_names_its_limit(capsys, command, option, limi
     actions = msg_cli._parser()._subparsers._group_actions[0].choices[command]._actions
     text = next(a.help for a in actions if option in a.option_strings)
     assert f"at most {limit} bytes" in text
+
+
+def test_a_codex_session_takes_an_own_message_and_sees_no_client_text(machine):
+    (machine.home / ".vnx" / "content_boundary.json").write_text(json.dumps({"version": 1, "provider_class_rules": [
+        {"provider": "codex", "classes": ["public", "own"], "projects": ["alpha"], "decision": "B-20261222-9b71eea2"}]}))
+    own, client = sent(), sent("k2", data_class="client", body="client-text")
+    put(machine.box, ON, own, client)
+    beta = machine.root / "beta"
+    env = {"VNX_MSG_ENABLED": "1", "VNX_MSG_CROSS_ACCOUNT": "1", "VNX_MSG_DOORBELL": "0", "CODEX_SANDBOX": "seatbelt",
+           "CODEX_THREAD_ID": "0199-thread", "CODEX_SESSION_ID": "0199-thread"}
+    done = machine(beta, "listen", **env)
+    assert (done.returncode, done.stderr.split()[0]) == (3, "account_not_allowed")
+    env["VNX_MSG_CODEX_ROLES"] = "beta/t0"
+    assert machine(beta, "listen", **env).returncode == 0
+    done = machine(beta, "inbox", **env)
+    assert "hello" in done.stdout and "client-text" not in done.stdout + done.stderr
+    assert f"{client['message_id']} from alpha/t0: withheld, class_not_enabled" in done.stdout
+    assert machine(beta, "ack", own["message_id"], **env).returncode == 0
+    done = machine(beta, "ack", client["message_id"], **env)
+    assert (done.returncode, done.stderr.split()[0]) == (3, "class_not_enabled")
+    assert [m.state for m in am.read_fold(machine.box).messages.values()] == ["taken", "new"]

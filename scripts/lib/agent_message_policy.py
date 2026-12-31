@@ -140,6 +140,14 @@ def names_restricted(sender_dir: Path, texts: Sequence[str]) -> bool:
         return True
 
 
+def _known_account(sender: "Listener", book: "RoleBook") -> bool:
+    """An account that has a name, or a Codex session (account ``unknown``) on a role that is opened for it."""
+    if sender.account in _ACCOUNTS:
+        return True
+    from agent_message_roles import open_codex_pair
+    return open_codex_pair(sender.harness, sender.account, sender.role, book) is True
+
+
 def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_last_hour: int,
                rate_limit: int, cross_account: bool) -> str:
     """``"allow"``, or the first reason code. ``message["data_class"]`` is the answer of ``effective_class``;
@@ -148,7 +156,7 @@ def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_l
         from_role, to_role, data_class = message["from_role"], message["to_role"], message["data_class"]
         if from_role not in book.roles or to_role not in book.roles:
             return "role_unknown"
-        if sender.role != from_role or sender.account not in _ACCOUNTS or sender.harness not in _HARNESSES:
+        if sender.role != from_role or sender.harness not in _HARNESSES or not _known_account(sender, book):
             return "sender_unknown"
         ends = (from_role, to_role)  # every t0 to operating and back; any other route stands in the roles file
         both_t0 = from_role != to_role and all(role.partition("/")[2] == "t0" for role in ends)

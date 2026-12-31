@@ -68,6 +68,13 @@ While the switch is off, `send`, `ack`, `update` and `listen` refuse and write n
 `release` and `sweep` keep working. The first write after turning it on needs a sweep by a named runner of at most
 `VNX_MSG_SWEEP_FRESH_S` seconds old.
 
+## A Codex session as holder
+
+The operator names the role in `VNX_MSG_CODEX_ROLES` (several: separated by commas; a name that is no role closes all) and
+turns `VNX_MSG_CROSS_ACCOUNT` on. The Codex session then runs `vnx msg listen` in the folder of the role and holds it, also
+with its window closed, until `vnx msg release`. A subagent, a dispatch and a shell with the variables of Claude Code are
+`session_unknown`. An older engine can read the lines of such a session, and refuses its messages as `account_crosses`.
+
 ## The round over the agent sessions
 
 After the messages, also when that round failed, `vnx msg sweep` writes pointers to the turns of agent sessions, never
