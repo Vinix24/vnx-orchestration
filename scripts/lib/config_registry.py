@@ -347,6 +347,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_MSG_ROLES_FILE", "string", "", "dispatch",
         "Path of the roles file; empty means one t0 role per registered project.",
         scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_MSG_CODEX_ROLES": _e(
+        "VNX_MSG_CODEX_ROLES", "string", "", "dispatch",
+        "Roles that a Codex session may hold, separated by commas; empty means none. A name that is no role closes all.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_MSG_RING_AFTER_S": _e(
         "VNX_MSG_RING_AFTER_S", "integer", "120", "dispatch",
         "Seconds without an acknowledgement before the next ring.",

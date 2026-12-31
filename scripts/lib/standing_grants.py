@@ -533,8 +533,9 @@ def enabled(project_id: str, state_dir: Path) -> bool:  # True only for the exac
 
 def caller(cwd: Path) -> Tuple[str, str]:  # (role, session) when this session is the listener of the role of `cwd`.
     try:
-        role = roles.role_for(cwd, roles.load_roles()).role
-        return role, roles.current_listener(am.read_fold(am.msg_dir()), role, roles.current_session()).session
+        role, session = roles.role_for(cwd, roles.load_roles()).role, roles.current_session()
+        _refuse((session.harness == "codex", "a role that is opened for Codex is opened for messages only"))
+        return role, roles.current_listener(am.read_fold(am.msg_dir()), role, session).session
     except Exception:  # its text can hold a path or a role
         raise Refused("role_unknown") from None
 

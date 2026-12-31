@@ -156,11 +156,27 @@ def _claude_harness() -> str:
     return "deepseek_harness" if endpoint.rstrip("/") == DEEPSEEK_ANTHROPIC_BASE_URL else "unknown"
 
 
+def _codex_session() -> Session:
+    """The Codex thread of this shell (measured, ADR-115). Its account is not known and it has no process to follow."""
+    from actor_class import DISPATCH_MARKERS
+    from agent_message_bell import _THREAD
+    env, thread = os.environ, os.environ.get("CODEX_THREAD_ID", "")
+    if not _THREAD.fullmatch(thread):
+        raise _refused("session_unknown", "CODEX_THREAD_ID is absent or has no valid form")
+    if env.get("CODEX_SESSION_ID", thread) != thread:
+        raise _refused("session_unknown", "CODEX_SESSION_ID is not this thread: a subagent or a fork holds no role")
+    if any(name in env for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID")):
+        raise _refused("session_unknown", "this shell has variables of Codex and of Claude Code, so it is not clear whose it is")
+    if any(name in env for name in DISPATCH_MARKERS):
+        raise _refused("session_unknown", "a Codex session of a dispatch holds no role")
+    return Session(thread, "codex", "unknown", None, None)
+
+
 def current_session() -> Session:
     """The session that runs this command, or ``Refused(session_unknown)``."""
-    # Codex first: its thread id in a shell is not measured (ADR-115), and it may inherit Claude's variables.
-    if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SANDBOX"):
-        raise _refused("session_unknown", "a Codex session cannot name its own thread yet")
+    # Codex first: a Claude that Codex started, or the other way round, has the variables of both.
+    if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_SANDBOX"):
+        return _codex_session()
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
     pid_text = os.environ.get("CLAUDE_PID") or ""
     if not session or not re.fullmatch(r"[1-9][0-9]{0,9}", pid_text):
@@ -332,8 +348,22 @@ def _decide(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: 
                                 f"{prior.account}, process {prior.pid}, generation {prior.generation})")
 
 
-def _require_account(role: Role, session: Session) -> None:
-    if session.account not in role.accounts:
+def open_codex_pair(harness: Any, account: Any, role: Any, book: RoleBook) -> bool:
+    """True only for harness ``codex`` with account ``unknown`` on a role that ``VNX_MSG_CODEX_ROLES`` names. One
+    name in the value that is no role of ``book``, or a value that cannot be read, closes every role."""
+    if (harness, account) != ("codex", "unknown"):
+        return False
+    try:
+        import config_registry
+        value, _ = config_registry.resolve_with_source("VNX_MSG_CODEX_ROLES", strict_resolver=True)
+        names = [name.strip() for name in value.split(",")]
+        return role in names and all(name in book.roles for name in names)
+    except Exception:  # vnx-silent-except: False is closed, and every caller then refuses with its reason code
+        return False
+
+
+def _require_account(book: RoleBook, role: Role, session: Session) -> None:
+    if session.account not in role.accounts and not open_codex_pair(session.harness, session.account, role.role, book):
         raise _refused("account_not_allowed", f"account {session.account} may not hold {role.role}")
 
 
@@ -363,7 +393,7 @@ def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) 
         role = role_for(cwd, book)
         acting.append(role)
         session = current_session()
-        _require_account(role, session)
+        _require_account(book, role, session)
 
         def build(fold: "Fold") -> List[dict]:
             offered = None if _reuses_own_run(fold, book, role, session, run_id) else run_id
@@ -388,7 +418,7 @@ def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Option
         acting.append(book.roles[name])
         session = current_session() if role is None else None
         if session:
-            _require_account(book.roles[name], session)
+            _require_account(book, book.roles[name], session)
         if (role, decision) != (None, None) and not _DECISION_RE.fullmatch(decision or ""):
             raise _refused("decision_missing", "releasing a named role needs a decision id B-<date>-<8 hex>")
 

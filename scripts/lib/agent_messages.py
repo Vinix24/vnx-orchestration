@@ -759,7 +759,8 @@ def _receiver_reads(fold: Fold, book: Any, from_role: str, to_role: str) -> bool
                        book.roles[from_role].dir, ())
     try:
         _check_receiver(fold, {"message_id": None, "project_id": sender.project_id, "from_role": from_role,
-                               "from_account": sender.account, "to_role": to_role, "data_class": data_class}, book)
+                               "from_account": sender.account, "from_harness": sender.harness, "to_role": to_role,
+                               "data_class": data_class}, book)
     except Refused as exc:
         if exc.code not in READ_CODES:
             raise

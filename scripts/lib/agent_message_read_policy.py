@@ -43,12 +43,20 @@ def check_read(message: Message, *, reader: Listener, book: RoleBook, cross_acco
         return FAILED
 
 
+def _known(harness: object, account: object, role: object, book: RoleBook) -> bool:
+    """An account that has a name, or a Codex session (account ``unknown``) on a role that is opened for it."""
+    if account in _ACCOUNTS:
+        return True
+    from agent_message_roles import open_codex_pair
+    return open_codex_pair(harness, account, role, book) is True
+
+
 def _judge(message: Message, reader: Optional[Listener], book: RoleBook, cross_account: bool) -> str:
     # A field that is absent reads as None, and None passes none of the tests below.
     role_name, account, harness = (getattr(reader, n, None) for n in ("role", "account", "harness"))
     role = book.roles.get(role_name)
-    if role is None or account not in _ACCOUNTS or account not in role.accounts \
-            or not isinstance(harness, str) or harness not in _HARNESSES:
+    if role is None or not isinstance(harness, str) or harness not in _HARNESSES \
+            or not _known(harness, account, role_name, book) or (account in _ACCOUNTS and account not in role.accounts):
         return "reader_unknown"
     provider, ceiling = _HARNESSES[harness]
     if role_name not in (message.from_role, message.to_role):
@@ -57,7 +65,10 @@ def _judge(message: Message, reader: Optional[Listener], book: RoleBook, cross_a
         return "private_refused"
     if message.data_class not in _ENABLED:
         return "class_not_enabled"
-    if message.from_account not in _ACCOUNTS or (account != message.from_account and cross_account is not True):
+    # Two unknown accounts are not shown to be the same one, so ``unknown`` always crosses.
+    crosses = account != message.from_account or account not in _ACCOUNTS
+    if not _known(getattr(message, "from_harness", None), message.from_account, message.from_role, book) \
+            or (crosses and cross_account is not True):
         return "account_crosses"
     wanted = _CLASSES.index(message.data_class)
     if role.max_class not in _CLASSES or wanted > min(map(_CLASSES.index, (role.max_class, ceiling))):

@@ -1,0 +1,1 @@
+- feat(msg): a Codex session can hold a message role that the operator opens for it with `VNX_MSG_CODEX_ROLES` (empty by default); messages of such a session need `VNX_MSG_CROSS_ACCOUNT` (ADR-115).

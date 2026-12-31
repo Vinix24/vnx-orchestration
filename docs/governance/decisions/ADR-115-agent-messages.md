@@ -330,7 +330,7 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 - An absent `ring` or one that fails never undoes a send: the message stands, the attempt is `failed`, and the exit code is 0. `msg_cli.py` rings for the ids that `listen` and `release` return.
 - `agent_messages.py` imports the other five `agent_message_*` modules and `content_class.py` only inside functions. Those five import only names of this contract from it and test against a stand-in with these signatures until MSG-1 is merged.
 - `check_read` asks `content_class.provider_may_read`. Absent, or anything but `True`, is `provider_closed`; an exception is `boundary_unreadable`. A malformed key raises `BoundaryRuleError`; when one reaches the core, the core maps it to `boundary_unreadable`, not to `policy_unavailable`. `effective_class` catches every exception of `sender_may_declare_own` itself: that means no exception for the sender, as decision 8 says.
-- For `current_session`, a Claude Code process with a redirected model endpoint is `deepseek_harness` only when that is positively known, else `unknown`. How a Codex shell learns its own thread id was not measured: MSG-2a measures it first, and until then a Codex session is `session_unknown`.
+- For `current_session`, a Claude Code process with a redirected model endpoint is `deepseek_harness` only when that is positively known, else `unknown`. A Codex shell names its own thread in `CODEX_THREAD_ID` (measured on 23 December 2026, see the amendment of 31 December 2026).
 
 ## Amendment of 23 December 2026: who listens
 
@@ -414,3 +414,15 @@ A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `mov
 - **A heartbeat per session:** a silent session is healthy, so a heartbeat would only make false deaths.
 - **Message text in the bell:** it puts one agent's text into another session as if it were an instruction, before the read check.
 - **Retrying `unknown` automatically:** nobody knows whether the work was done.
+
+## Amendment of 31 December 2026: a Codex session can hold a role
+
+**Measured** on 23 December 2026 with Codex 0.177.0, sandbox read-only, each case once: `CODEX_THREAD_ID` in the shell equals the id in `thread.started` (`codex exec`) and the `id` in the rollout file (interactive). Both shells also carry `CODEX_SESSION_ID`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_VERSION` and `CODEX_TOOL_CALL_ID`. Not measured: a session without a sandbox, a resumed or forked session, what a subagent sees, and a Claude started from Codex or the other way round. Measured on 31 December 2026, once: with Codex 0.177.0, `codex exec` and sandbox read-only, `CODEX_SESSION_ID` equals `CODEX_THREAD_ID` and `current_session` gives the Codex session. Also measured then, once: with a ledger that a Codex holder wrote, 1.14.1 and 1.15.1 read it without damage, send to that role, keep a Claude session off it as `role_held` and withhold the messages of the Codex session as `account_crosses`.
+
+**What stays `session_unknown`:** a thread id that is absent or that the bell would not accept; a `CODEX_SESSION_ID` that differs from it, because a subagent or a fork may not take the role of its parent; a shell that also holds `CLAUDE_CODE_SESSION_ID` or `CLAUDE_PID`, because it cannot tell which of the two runs the command; and a shell with the marker of a dispatch, because a builder or a review never holds a role.
+
+**A role is closed for Codex until the operator opens it.** `VNX_MSG_CODEX_ROLES` (scope `global`, needs approval, empty) holds the names of those roles, separated by commas; for any other role `listen` is `account_not_allowed`. A name in it that is no known role, or a value that cannot be read, closes every role. Closing a role also stops its holder: it reads and sends nothing, its messages are withheld, and `release --role <role> --decision <id>` frees the role.
+
+**In the ledger stands harness `codex` with account `unknown`**, and `null` for the process. Both checks accept that pair on an opened role and no other `unknown`. It counts as another account than `vnx`, `sm` and another Codex session, so every message needs `VNX_MSG_CROSS_ACCOUNT` 1. The ceiling `own` and the provider rules stay. A standing grant (ADR-116) still refuses a Codex session as `role_unknown`.
+
+**No new account value and no new field, in the ledger or in the roles file.** Engines 1.14.1 and 1.15.1 read both files on the same machine. An unknown account is a damaged line to them, and it makes them refuse the whole roles file; either stops the messages of every project. They can read this pair, and refuse the message itself as `account_crosses`.

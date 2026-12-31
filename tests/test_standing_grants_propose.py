@@ -178,3 +178,11 @@ def test_a_check_that_cannot_run_and_a_folder_swapped_for_a_link_refuse(box, mon
         refused(box, "boundary_unreadable")
     monkeypatch.setattr(sg.secret_patterns, "find", lambda text: 1 / 0)
     refused(box, "input_invalid")
+
+
+def test_a_codex_holder_of_an_opened_role_is_no_caller(box, monkeypatch):
+    monkeypatch.setenv("VNX_OVERRIDE_MSG_CODEX_ROLES", "operating/t0")
+    monkeypatch.setattr(roles, "current_session", lambda: roles.Session("t-1", "codex", "unknown", None, None))
+    assert roles.listen(am.msg_dir(), cwd=box.root, run_id=None, now=NOW)[0].session == "t-1"
+    with pytest.raises(sg.Refused, match="role_unknown"):
+        sg.caller(box.root)
