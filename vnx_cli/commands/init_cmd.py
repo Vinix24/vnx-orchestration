@@ -750,12 +750,24 @@ def vnx_init(args) -> int:
     # a refusal (hostile/escaping symlink in the target tree) aborts init with
     # a clear error instead of writing outside the project root.
     try:
-        return _vnx_init_scaffold(
+        rc = _vnx_init_scaffold(
             project_dir, template, force, set_version, project_id
         )
+        _print_store_split(project_dir)
+        return rc
     except (OSError, RuntimeError) as exc:
         print(f"\n  error: scaffold write refused: {exc}", file=sys.stderr)
         return 1
+
+
+def _print_store_split(project_dir: Path) -> None:
+    """The ``store:split`` line of doctor, once; init moves nothing (OI-3843)."""
+    _engine.ensure_engine_on_path()
+    from store_split import check_store_split
+
+    status, detail = check_store_split(project_dir)
+    if status != "PASS":
+        print(f"  {status} store:split: {detail}")
 
 
 def _install_root_refused(engine_root: Path, plist_name: str) -> bool:

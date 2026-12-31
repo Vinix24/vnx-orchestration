@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from vnx_cli import _engine
-from vnx_cli.commands.init_cmd import _anchor_tenant_marker, _bootstrap_runtime_dbs
+from vnx_cli.commands.init_cmd import _anchor_tenant_marker, _bootstrap_runtime_dbs, _write_project_id_marker
 
 #: Central store layout ``.../.vnx-data/<pid>/`` — anchors the tenant on the data path.
 _DATA_PATH_PID_RE = re.compile(r"(?:^|/)\.vnx-data/([a-z0-9][a-z0-9._-]{0,63})/?$")
@@ -316,6 +316,52 @@ def _refuse_symlinks(source: Path) -> None:
                     "first, then re-run.", 2)
 
 
+def _drop_shell_guesses(*stores: Path) -> None:
+    """``bin/vnx`` exports the store it guessed; that guess is no operator override."""
+    if os.environ.get("VNX_DATA_DIR_EXPLICIT") == "1":
+        return
+    for key in ("VNX_DATA_DIR", "VNX_STATE_DIR"):
+        value = os.environ.get(key)
+        if value and any(Path(value).resolve().is_relative_to(s.resolve()) for s in stores):
+            del os.environ[key]
+
+
+def _adopt_staged_bundles(target: Path, staged_store: Path) -> None:
+    if target.exists():
+        for path in (p for p in target.rglob("*") if p.is_file()):
+            copy = staged_store / path.relative_to(target)
+            if copy.exists() and copy.read_bytes() != path.read_bytes():
+                raise RuntimeError(f"{path} differs from the same file in the own store")
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, copy)
+
+
+def _swap_in(staged_store: Path, target: Path) -> "Path | None":
+    """Publish with a rename; a target with only staged bundles is set aside, not removed."""
+    aside = None
+    if target.exists():
+        import store_split
+
+        if not store_split.only_staged_bundles(target):
+            raise RuntimeError(f"{target} appeared during the relocation")
+        aside = staged_store.parent / "staged-before-relocation"
+        os.rename(target, aside)
+    os.rename(staged_store, target)
+    return aside
+
+
+def _swap_out(staged_store: Path, target: Path, aside: "Path | None") -> None:
+    os.rename(target, staged_store)
+    if aside is not None:
+        os.rename(aside, target)
+
+
+def _mark_own_project(project_dir: Path, source: Path, project_id: str) -> None:
+    """The root marker is what makes both sides read the central store from now on."""
+    if source == (project_dir / ".vnx-data").resolve():
+        _write_project_id_marker(project_dir, project_id)
+
+
 def _relocate_preflight(project_dir: Path, legacy_path, project_id: str) -> tuple[Path, Path]:
     """Rule 1: refuse before writing anything. Returns ``(source, target)``."""
     if not legacy_path:
@@ -331,22 +377,29 @@ def _relocate_preflight(project_dir: Path, legacy_path, project_id: str) -> tupl
     if not PROJECT_ID_RE.match(project_id):
         raise _RelocateRefused(
             f"invalid --project-id {project_id!r}: must match {PROJECT_ID_RE.pattern}", 2)
-    _refuse_ambient_tenant(project_id)
     import legacy_store_path
+    import store_split
     import vnx_paths
 
     source = Path(legacy_path).expanduser().resolve()
+    own = source == (project_dir / ".vnx-data").resolve()
+    if own:
+        _drop_shell_guesses(source, vnx_paths.resolve_central_data_dir(project_id))
+        root_pid = _read_marker_pid(project_dir)
+        if root_pid and root_pid != project_id:
+            raise _RelocateRefused(f"{project_dir} is marked {root_pid!r}, not {project_id!r}")
+    _refuse_ambient_tenant(project_id)
     if not source.is_dir():
         raise _RelocateRefused(f"legacy store {source} is not a directory", 2)
     _refuse_symlinks(source)
-    if not (source / legacy_store_path.RUNTIME_DB_RELPATH).is_file():
+    if not own and not (source / legacy_store_path.RUNTIME_DB_RELPATH).is_file():
         raise _RelocateRefused(
             f"{source} holds no state/runtime_coordination.db — not a store (or only an "
             "empty skeleton), so there is nothing to relocate.")
     shadow = project_dir / ".vnx-data" / "state"
     # Any file in it means a repo-local store: header detection cannot recognise a
     # database this store has not written yet, so presence is the evidence here.
-    if shadow.is_dir() and any(shadow.iterdir()):
+    if not own and shadow.is_dir() and any(shadow.iterdir()):
         raise _RelocateRefused(
             f"{project_dir} has its own repo-local store at {shadow.parent}; it would "
             "shadow the central target. Relocate or remove it first.")
@@ -360,7 +413,7 @@ def _relocate_preflight(project_dir: Path, legacy_path, project_id: str) -> tupl
             f"the legacy store's .vnx-project-id names {marker!r}, not {project_id!r}; "
             "refusing to relabel another project's store.")
     target = vnx_paths.resolve_project_data_root(project_id)
-    if target.exists():
+    if target.exists() and not (own and store_split.only_staged_bundles(target)):
         raise _RelocateRefused(
             f"the central store {target} already exists; refusing to overwrite it. "
             "Move it aside first if the legacy copy is the one to keep.")
@@ -536,19 +589,19 @@ def relocate_legacy(args) -> int:
         _copy_store_consistent(source, staged_store)
         # Row parity between source and copy, before the upgrade rewrites the copy.
         _verify_integrity(staged_store, source=source)
+        _adopt_staged_bundles(target, staged_store)
         _upgrade_staging(staged_store, project_id)
         _write_relocate_record(staged_store, source, project_id, stamps, assume_owner)
-        if target.exists():  # appeared while staging: never overwrite it
-            raise RuntimeError(f"{target} appeared during the relocation")
-        os.rename(staged_store, target)  # rule 5: one rename publishes the store
+        aside = _swap_in(staged_store, target)  # rule 5: one rename publishes the store
         # The receipt goes to the published ledger: written to the staging path
         # instead, the append writer's central mirror would create the not-yet-
         # published target as a side effect. No receipt, no store: un-publish.
         try:
             _book_ownership_receipt(target, project_id, source, stamps, assume_owner)
         except Exception:
-            os.rename(target, staged_store)
+            _swap_out(staged_store, target, aside)
             raise
+        _mark_own_project(project_dir, source, project_id)
     except Exception as exc:  # every step is fatal; the staging dir is kept
         print(f"\n  error: relocation failed: {exc}", file=sys.stderr)
         print(f"  staging dir kept for inspection: {staging}", file=sys.stderr)

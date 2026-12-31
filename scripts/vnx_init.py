@@ -939,6 +939,11 @@ def main() -> int:
         else:
             print(f"\n{GREEN}[init] Done. Runtime root: {paths['VNX_DATA_DIR']}{RESET}")
             print(f"[init] Next: vnx doctor")
+        if not args.step:
+            sys.path.insert(0, str(SCRIPT_DIR.parent))  # the tree's own vnx_cli
+            from vnx_cli.commands.init_cmd import _print_store_split
+
+            _print_store_split(Path(paths["PROJECT_ROOT"]))
 
     return 1 if any(r.status == FAIL for r in results) else 0
 

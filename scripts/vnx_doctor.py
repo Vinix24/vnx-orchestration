@@ -1217,6 +1217,12 @@ def _run_check(check, paths: Dict[str, str]) -> List[CheckResult]:
     return found if isinstance(found, list) else [found]
 
 
+def check_store_split(paths: Dict[str, str]) -> List[CheckResult]:
+    from store_split import check_store_split as measure
+
+    return [CheckResult("store:split", *measure(Path(paths["PROJECT_ROOT"])))]
+
+
 def run_doctor(paths: Dict[str, str], *,
                package_check: bool = False,
                runtime: bool = False,
@@ -1236,7 +1242,7 @@ def run_doctor(paths: Dict[str, str], *,
         check_state_root_location, check_dream_cycle, check_steering_report,
         check_learning_loop_beacon, check_cost_ledger_files,
         check_project_id_refusals, check_unusable_claims, check_t0_state_freshness,
-        check_branch_protection_drift,
+        check_branch_protection_drift, check_store_split,
     ):
         results.extend(_run_check(check, paths))
 

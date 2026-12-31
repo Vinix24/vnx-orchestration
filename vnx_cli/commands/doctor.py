@@ -541,6 +541,13 @@ def _check_legacy_store(project_id: str, central_dir: Path) -> Check:
                 "docs/operations/LEGACY-XDG-STORE-MIGRATION.md")
 
 
+def _check_store_split(project_dir: Path) -> Check:
+    _engine.ensure_engine_on_path()
+    from store_split import check_store_split
+
+    return Check("store:split", *check_store_split(project_dir))
+
+
 def _central_store_dir(project_id: str) -> Path:
     """Return ``~/.vnx-data/<project_id>`` — the central store this project uses.
 
@@ -1841,6 +1848,7 @@ def vnx_doctor(args) -> int:
     checks.append(
         _check_legacy_store(legacy_project_id, _central_store_dir(legacy_project_id))
     )
+    checks.append(_check_store_split(project_dir))
     checks.append(_check_dual_install(project_dir))
     checks.extend(_check_schema_versions(data_root))
     checks.append(_check_skill_coverage(project_dir, data_root, strict=strict))
