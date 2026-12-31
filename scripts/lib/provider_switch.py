@@ -411,7 +411,6 @@ REASON_SWITCHED_OFF = "provider_switched_off"
 # refused as a builder and as an executable reviewer seat. Not an operator switch: no
 # `vnx providers on` brings it back.
 REASON_LANE_UNSANDBOXED = "lane_unsandboxed"
-# ADR-131 decision 7: the codes of the vendor policy, each the reason of its own refusal.
 VENDOR_REASONS = ("vendors_unreadable", "vendor_unnamed", "vendor_unknown", "vendor_not_configured")
 SOURCE_VENDOR_POLICY = "vendor-policy"
 SOURCE_LANE_UNSANDBOXED = "lane-unsandboxed"
@@ -514,10 +513,8 @@ def resolve_project(project_id: Optional[str] = None) -> Optional[str]:
 
 
 def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None, state_dir: Optional[Path] = None) -> SwitchDecision:
-    """Decide whether ``identifier`` may be called now: the switch, then the vendor policy. Never raises.
-
-    Under a single vendor a family of another maker, claude and codex included, is refused with one of VENDOR_REASONS.
-    """
+    """Decide whether ``identifier`` may be called now: the switch, then the vendor policy, which under a single vendor
+    refuses a family of another maker, claude and codex included, with one of VENDOR_REASONS (ADR-131). Never raises."""
     decision = _switch_decision(identifier, consumer=consumer, project_id=project_id)
     if not decision.allowed or decision.family in (TOOLING, UNRESOLVED):  # no model, or a lane that is checked
         return decision

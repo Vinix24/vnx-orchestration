@@ -66,8 +66,7 @@ def test_exactly_the_starts_of_the_vendor_get_through(store, monkeypatch, tmp_pa
                                                ("openai", 0, "vendor_not_configured"), ("openai", 1, "provider_switched_off")])
 def test_the_kill_switch_keeps_its_own_code(store, monkeypatch, vendor, off, code):  # noqa: F811
     monkeypatch.setenv("VNX_OVERRIDE_PROVIDER_KIMI", "off" if off else "on")
-    if vendor:
-        single(store, vendor)
+    vendor and single(store, vendor)
     decision = ps.decide("kimi", consumer="t")
     assert (None if decision.allowed else decision.refusal_reason) == code
 
