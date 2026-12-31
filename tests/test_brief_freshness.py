@@ -104,6 +104,43 @@ def test_a_named_path_that_changed(world, text):
     assert world.assess(_commit(world.repo, {"docs/README.md": "2\n"}), text="Update README.md") is None  # two such files
 
 
+@pytest.mark.parametrize("text", ["Write docs/new.md", "Write new.md"])
+def test_a_named_file_that_main_added_after_the_brief(world, text):
+    main = _commit(world.repo, {"docs/new.md": "n"})
+    assert world.assess(main, text=text) == "brief_path_changed: docs/new.md"
+
+
+def test_a_second_file_of_that_name_on_main_does_not_hide_the_first(world):
+    main = _commit(world.repo, {"docs/guide.md": "2\n", "tests/guide.md": "n"})
+    assert world.assess(main, text="Open guide.md") == "brief_path_changed: docs/guide.md"
+
+
+@pytest.mark.parametrize("text", ["scripts/lib/a.py::some_function", "`scripts/lib/a.py::f`.",
+                                  "scripts/lib/a.py:23,111", "v1.2:scripts/lib/a.py", "(HEAD~1:scripts/lib/a.py)"])
+def test_a_named_path_with_something_attached_by_a_colon(world, text):
+    main = _commit(world.repo, {"scripts/lib/a.py": "z = 1\n"})
+    assert world.assess(main, text=text) == "brief_path_changed: scripts/lib/a.py"
+
+
+@pytest.mark.parametrize("line, module", [
+    ("import pkg.helper", "pkg/helper.py"), ("from pkg import helper", "pkg/helper.py"),
+    ("import gate", "scripts/gate.py"), ("import deep", "packages/x/lib/deep.py"),
+    ("from fix.tool import run", "tests/fixtures/fix/tool.py"), ("import box", "vendor/box/__init__.py")])
+def test_an_import_from_the_root_from_scripts_and_from_another_folder(world, line, module):
+    world.base = _commit(world.repo, {"w/m.py": f"{line}\n", module: ""})
+    main = _commit(world.repo, {module: "y = 2\n"})
+    assert world.assess(main, paths=("w/m.py",)) == f"brief_import_changed: {module}"
+
+
+@pytest.mark.parametrize("line, changed", [
+    ("import helper", "vendor/helper.py"), ("from helper import thing", "vendor/helper/thing.py"),
+    ("import json", "other/json.py"), ("from . import helper", "scripts/lib/helper.py"),
+    ("from .helper import x", "scripts/helper.py"), ("from . import deep", "vendor/deep.py")])
+def test_an_import_that_does_not_reach_the_changed_file_is_fresh(world, line, changed):
+    world.base = _commit(world.repo, {"w/m.py": f"{line}\n", changed: ""})
+    assert world.assess(_commit(world.repo, {changed: "y = 2\n"}), paths=("w/m.py",)) is None
+
+
 def test_a_rename_counts_for_the_old_name(world):
     _git(world.repo, "mv", "docs/guide.md", "docs/manual.md")
     assert world.assess(_commit(world.repo, {}), text="docs/guide.md") == "brief_path_changed: docs/guide.md"

@@ -9,6 +9,7 @@ import json
 import re
 import sqlite3
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -23,7 +24,6 @@ FETCH_NOT_RECENT = "fetch_not_recent"
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _OPENING, _CLOSING = "`'\"([{<*", "`'\")]}>*.,;:!?"
-_LINE_SUFFIX = re.compile(r"(:[0-9]+([-:][0-9]+)*)$")
 
 
 class _Unmeasured(Exception):
@@ -107,21 +107,27 @@ def _covered(entries: list, name: str) -> bool:
 
 
 def _word(raw: str) -> str:
-    """A word of the brief without its quotes, brackets, closing punctuation and line number."""
-    bare = _LINE_SUFFIX.sub("", raw.lstrip(_OPENING).rstrip(_CLOSING))
-    return raw if bare == raw else _word(bare)
+    """A word of the brief without its quotes, brackets and closing punctuation."""
+    return raw.lstrip(_OPENING).rstrip(_CLOSING)
 
 
-def _named(instruction: str, tracked: list) -> set:
-    by_name: dict = {}
-    for path in tracked:
-        by_name.setdefault(PurePosixPath(path).name, []).append(path)
-    words = {_word(w) for w in re.split(r"\s+|\]\(", instruction)}
-    bare = {by_name[word][0] for word in words if "/" not in word and len(by_name.get(word, ())) == 1}
-    return bare | {word for word in words if "/" in word and word in set(tracked)}
+def _named(instruction: str, *listings: list) -> set:
+    """The files the brief names: per listing (one commit each) by path, or by a bare name that is unique there.
+
+    A word is tried whole and as each of its parts between colons (``ref:path``, ``path::name``, ``path:1,2``).
+    """
+    words = {_word(part) for raw in re.split(r"\s+|\]\(", instruction) for part in (raw, *_word(raw).split(":"))}
+    named: set = set()
+    for tracked in listings:
+        by_name: dict = {}
+        for path in tracked:
+            by_name.setdefault(PurePosixPath(path).name, []).append(path)
+        named |= {by_name[word][0] for word in words if "/" not in word and len(by_name.get(word, ())) == 1}
+        named |= {word for word in words if "/" in word} & set(tracked)
+    return named
 
 
-def _changed_path(spec: dict, changed: list, tracked: list) -> "str | None":
+def _changed_path(spec: dict, changed: list, tracked: list, on_main: list) -> "str | None":
     entries = [path for path, _ in _dispatch_paths(spec)]
     hit = next((name for name in changed if _covered(entries, name)), None)
     if hit:
@@ -129,33 +135,55 @@ def _changed_path(spec: dict, changed: list, tracked: list) -> "str | None":
     source = spec.get("instruction_file")
     if not isinstance(source, str) or not source:
         raise _Unmeasured("instruction_file")
-    return next(filter(_named(Path(source).read_text(encoding="utf-8"), tracked).__contains__, changed), None)
+    return next(filter(_named(Path(source).read_text(encoding="utf-8"), tracked, on_main).__contains__, changed), None)
 
 
-def _imported_files(source: bytes, path: str) -> set:
-    """The files the direct imports of one Python file may be: beside it or in ``scripts/lib/``."""
+def _module_files(roots: tuple, module: str) -> set:
+    return {f"{root.joinpath(*module.split('.'))}{end}" for root in roots for end in (".py", "/__init__.py")}
+
+
+def _elsewhere(module: str, tracked: set) -> set:
+    """Every tracked file in another folder that may be the module; none for a standard library name."""
+    if module.split(".")[0] in sys.stdlib_module_names:
+        return set()
+    stem = module.replace(".", "/")
+    ends = (f"/{stem}.py", f"/{stem}/__init__.py")
+    return {name for name in tracked if name.endswith(ends)}
+
+
+def _imported_files(source: bytes, path: str, tracked: set) -> set:
+    """The files the direct imports of one Python file may be.
+
+    A relative import: at its own place only. An absolute one: beside the file, in ``scripts/lib/``, ``scripts/``
+    or the root; when none of those holds it (``tracked``, the base commit), in any folder.
+    """
     here, found = PurePosixPath(path).parent, set()
+    places = (here, PurePosixPath("scripts/lib"), PurePosixPath("scripts"), PurePosixPath("."))
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
-        roots, modules = (here, PurePosixPath("scripts/lib")), [a.name for a in node.names]
+        absolute, roots, groups = True, places, [(alias.name,) for alias in node.names]
         if isinstance(node, ast.ImportFrom):
             if node.level:
-                roots = ([here, *here.parents][min(node.level - 1, len(here.parents))],)
-            modules = [f"{node.module}.{name}" if node.module else name for name in modules]
-            modules += [node.module] if node.module else []
-        found.update(f"{r.joinpath(*m.split('.'))}{end}" for r in roots for m in modules for end in (".py", "/__init__.py"))
+                absolute, roots = False, ([here, *here.parents][min(node.level - 1, len(here.parents))],)
+            if node.module:  # ``from x import y``: y may be a module of x, or a name in x
+                groups = [(f"{node.module}.{alias.name}", node.module) for alias in node.names]
+        for group in groups:
+            candidates = set().union(*(_module_files(roots, module) for module in group))
+            found |= candidates
+            if absolute and not candidates & tracked:
+                found.update(*(_elsewhere(module, tracked) for module in group))
     return found
 
 
 def _changed_import(spec: dict, repo_root: Path, base: str, changed: list, tracked: list) -> "str | None":
     writes = [path for path, write in _dispatch_paths(spec) if write]
-    unreadable = None
+    unreadable, at_base = None, set(tracked)
     for path in tracked:
         if not path.endswith(".py") or not _covered(writes, path):
             continue
         try:
-            imported = _imported_files(_git(repo_root, "show", f"{base}:{path}")[1], path)
+            imported = _imported_files(_git(repo_root, "show", f"{base}:{path}")[1], path, at_base)
         except (SyntaxError, ValueError, RecursionError):
             unreadable = unreadable or path
             continue
@@ -189,7 +217,8 @@ def _judge(spec_file: Path, repo_root: Path, state_dir: Path, project_id: str, m
     tracked = _listed(repo_root, "ls-tree", "-r", "--name-only", "-z", base)
     checks = (
         (BRIEF_PREDECESSOR_MERGED, lambda: _predecessor(spec, repo_root, state_dir, project_id, base)),
-        (BRIEF_PATH_CHANGED, lambda: _changed_path(spec, changed, tracked)),
+        (BRIEF_PATH_CHANGED, lambda: _changed_path(spec, changed, tracked,
+                                                  _listed(repo_root, "ls-tree", "-r", "--name-only", "-z", main_sha))),
         (BRIEF_IMPORT_CHANGED, lambda: _changed_import(spec, repo_root, base, changed, tracked)),
     )
     unmeasured = None
