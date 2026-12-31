@@ -3,6 +3,7 @@
 
 import json
 import sys
+import subprocess
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
@@ -175,12 +176,46 @@ def test_doctor_passes_valid_project(tmp_path, capsys, monkeypatch):
     (tmp_path / "agents" / "T1").mkdir(parents=True)
 
     _mock_launchd_agents_loaded(tmp_path, monkeypatch)
+    _publish_git_repo(tmp_path)
 
     rc = vnx_doctor(_doctor_args(tmp_path))
 
     assert rc == 0
     captured = capsys.readouterr()
     assert "FAIL" not in captured.out
+
+
+def _publish_git_repo(folder: Path, *, remote: bool = True) -> None:
+    """A repository on ``main`` with one commit; with ``remote`` its origin/main resolves."""
+    def git(*args):
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "first")
+    if remote:
+        git("remote", "add", "origin", str(folder))
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+@pytest.mark.parametrize("state, status, detail", [
+    ("plain", "WARN", "`vnx dispatch-agent` prints the commands"),
+    ("no commit", "WARN", "has no commit"),
+    ("no origin", "WARN", "git remote add origin"),
+    ("published", "PASS", ""),
+])
+def test_doctor_project_git_row(tmp_path, capsys, state, status, detail):
+    if state == "no commit":
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    elif state != "plain":
+        _publish_git_repo(tmp_path, remote=state == "published")
+
+    vnx_doctor(_doctor_args(tmp_path, json_flag=True))
+
+    out = capsys.readouterr().out
+    rows = {c["name"]: c for c in json.loads(out[out.index("{"):])["checks"]}
+    assert rows["project:git"]["status"] == status
+    assert (detail or str(tmp_path.resolve())) in rows["project:git"]["detail"]
+    assert not ("git add" in out and "git push" in out)
 
 
 def test_doctor_json_output(tmp_path):

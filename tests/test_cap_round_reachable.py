@@ -16,6 +16,8 @@ from review_stack_support import BRANCH  # also puts scripts/ and scripts/lib on
 from test_r2a_cap_tiebreaker import PID, _clean_config_registry, env, model  # noqa: F401  (cap-suite fixtures)
 
 
+pytestmark = pytest.mark.usefixtures("git_ready")
+
 def _pending(env, name: str) -> Path:
     return env["state_dir"].parent / "dispatches" / "pending" / name
 

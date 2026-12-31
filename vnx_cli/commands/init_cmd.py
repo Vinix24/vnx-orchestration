@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
-from vnx_cli import _engine, __version__
+from vnx_cli import _engine, __version__, git_readiness
 
 # Mirror of the char-class check in templates/vnx_shim.sh.tpl's pin validation
 # (`[[ "$pin" =~ ^[A-Za-z0-9._-]+$ ]]`). Kept local to init_cmd because the
@@ -1055,6 +1055,14 @@ def _prepare_daily_metrics(vnx_home: str, project_id: str, project_dir: Path, da
     )
 
 
+def _print_next_steps_header(project_dir: Path) -> None:
+    """``Next steps:``, led by the git commands when the folder is in no work tree (F9)."""
+    print("Next steps:")
+    state = git_readiness.check_git(project_dir)
+    if state.reason == git_readiness.NO_WORK_TREE:
+        print("  0. " + state.text.replace("\n", "\n   "))
+
+
 def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) -> int:
     """Scaffold body of vnx_init (split out so OSError refusals fail clean)."""
     # --- tracked, in-project config (tiny footprint) ----------------------
@@ -1220,7 +1228,7 @@ def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) ->
     print()
     print("VNX project initialised.")
     print()
-    print("Next steps:")
+    _print_next_steps_header(project_dir)
     print("  1. Edit .claude/terminals/T0/CLAUDE.md for project-specific T0 instructions")
     print("  2. Run `vnx doctor` to validate your setup")
     print(f"  3. `vnx track new <id> --project-id {project_id} --title '...' --goal '...'`")

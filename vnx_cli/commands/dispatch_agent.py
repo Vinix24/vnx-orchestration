@@ -7,7 +7,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from vnx_cli import _engine
+from vnx_cli import _engine, git_readiness
 
 
 def _resolve_agent_path(project_dir: Path, agent: str) -> Path | None:
@@ -209,6 +209,29 @@ def _resolve_provider(explicit_model, agent_config, model) -> str:
     return _infer_provider_for_model(model)
 
 
+def _git_refused(args) -> bool:
+    """F9: refuse, before any claim, a folder in which the door cannot resolve this dispatch's base."""
+    _engine.ensure_engine_on_path()
+    try:
+        from dispatch_worktree_isolation import resolve_consumer_project_root  # type: ignore[import]
+        from pr_enforcement import _normalize_work_ref  # type: ignore[import]
+        folder = resolve_consumer_project_root()  # where the door resolves the base
+    except Exception:  # vnx-silent-except: the door resolves the same root and refuses with its own reason
+        return False
+    base_ref, work_ref, pr_id = (
+        (getattr(args, name, None) or "").strip() for name in ("base_ref", "work_ref", "pr_id"))
+    local_work_ref = None
+    if not base_ref and work_ref:
+        base_ref, local_work_ref = f"origin/{_normalize_work_ref(work_ref)}", work_ref
+    elif not base_ref and not pr_id.isdecimal():  # a PR number's base is only known on GitHub
+        base_ref = "origin/main"
+    state = git_readiness.check_git(folder, base_ref or None, local_work_ref)
+    if state.reason in (git_readiness.OK, git_readiness.UNMEASURED):
+        return False
+    print(f"Error: {state.text}", file=sys.stderr)
+    return True
+
+
 def vnx_dispatch_agent(args) -> int:
     agent = args.agent
     instruction = getattr(args, "instruction", None)
@@ -216,11 +239,8 @@ def vnx_dispatch_agent(args) -> int:
     explicit_model = model  # user's raw --model override, if any (captured before defaulting)
     project_dir = Path(getattr(args, "project_dir", ".")).resolve()
 
-    # --deadline-seconds passthrough (interim unblock, 20260716-deadline-passthrough):
-    # unset (None) preserves exactly the current behavior — the door/bundle default of
-    # 3600s (dispatch_bridge.deliver_via_door -> stage_spec_bundle). An explicit value
-    # is validated here (not silently clamped) so an out-of-range request fails loudly
-    # before any dispatch is staged.
+    # Unset keeps the door's default of 3600s; an out-of-range value fails here
+    # (never clamped), before any dispatch is staged.
     deadline_seconds = getattr(args, "deadline_seconds", None)
     if deadline_seconds is not None and not (
         _DEADLINE_SECONDS_MIN <= deadline_seconds <= _DEADLINE_SECONDS_MAX
@@ -240,6 +260,8 @@ def vnx_dispatch_agent(args) -> int:
             f"Expected: agents/{agent}/CLAUDE.md or examples/{agent}/CLAUDE.md",
             file=sys.stderr,
         )
+        return 1
+    if _git_refused(args):
         return 1
 
     # Add the packaged engine to sys.path so subprocess_dispatch is importable
@@ -342,9 +364,7 @@ def vnx_dispatch_agent(args) -> int:
 
     # OI-1390: --base-ref / --work-ref / --pr-id passthrough — a consumer fix-forward onto an
     # existing PR branch. Staging fills an unset base_ref (stage_origin.resolve_round_base, OI-3575).
-    base_ref = getattr(args, "base_ref", None)
-    work_ref = getattr(args, "work_ref", None)
-    pr_id = getattr(args, "pr_id", None)
+    base_ref, work_ref, pr_id = (getattr(args, name, None) for name in ("base_ref", "work_ref", "pr_id"))
 
     # Derive the project_id from the TARGET project (--project-dir), not the
     # CLI/engine cwd. Without this the door falls back to _resolve_project_id()

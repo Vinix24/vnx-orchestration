@@ -52,7 +52,7 @@ def test_a_filled_work_ref_refuses_no_given_parent(tmp_path, monkeypatch, given,
     (["--work-ref", HEAD], ON_HEAD, HEAD, 0), ([], ON_HEAD, HEAD, 0), (["--base-ref", "origin/main"], "origin/main", None, 1),
     (["--work-ref", HEAD, "--base-ref", "origin/main"], "origin/main", HEAD, 1),
 ])
-def test_dispatch_agent_writes_the_round_base(tmp_path, monkeypatch, capsys, flags, base, ref, warns):
+def test_dispatch_agent_writes_the_round_base(git_ready, tmp_path, monkeypatch, capsys, flags, base, ref, warns):
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1"), monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "d"))
     _make_agent(tmp_path, "backend-developer")
     args = _build_dispatch_agent_parser().parse_args(["dispatch-agent", "--agent", "backend-developer", "--project-dir", str(tmp_path), "--pr-id", "14", *flags])
