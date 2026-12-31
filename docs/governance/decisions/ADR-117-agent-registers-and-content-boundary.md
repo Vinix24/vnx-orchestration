@@ -127,6 +127,7 @@ The last five never count as good, and the report shows each of them apart. `qua
 - **A tool the harness does not offer** cannot be attempted. Its proof is the `tools` list of the `init` event: the control run has the tool, the run under the boundary does not, the prompt asked for it, and the effect is absent.
 - **The boundary digest is that of the lane:** the builder policy for `claude_headless` and `claude_subprocess`, `codex_review_argv.review_boundary_digest()` for `codex`. The seat proof of ADR-100 A8.5 is the record of the DeepSeek seat (`deepseek_harness`).
 - **`--proof` of `probe_agent_layout.sh` writes only the cell it measures** (built in AO-5c, `dlv-19f5a352a38e`).
+- **The probe of a codex review** is `scripts/probes/permission_proof_codex.py`: it runs `codex sandbox` with the options of a review start, in a scratch folder with its own boundary file (AO-5d).
 
 **The account per group.** The nightly analysis runs the work of a client group on the Claude login that the operator names for it in `session_accounts` of the boundary file. The rows of a session are those of every client path its text names and, for a client session, that of its folder. A path or client folder without a row, rows with different config dirs, an unreadable transcript or a row whose config dir is missing defers the session; groups on one login share it. A deferred session never falls back to the default login, a second account or another provider.
 
