@@ -106,6 +106,12 @@ def test_the_named_command_ends_the_split(env, staged_first):
 
     assert done.returncode == 0, done.stderr
     del env["env"]["VNX_DATA_DIR"]
+    asides = list((env["home"] / ".vnx-data").glob(".staging-*/staged-before-relocation"))
+    assert len(asides) == staged_first
+    for aside in asides:
+        assert f"not removed: {aside.resolve()}" in done.stdout
+        assert (aside / "dispatches/pending/d-before/dispatch-spec.json").is_file()
+    assert ("set aside" in done.stdout) == staged_first
     assert _row(env)["status"] == "PASS"
     assert {n: (env["central"] / n).read_bytes() for n in before} == before
     with sqlite3.connect(env["central"] / "state" / "quality_intelligence.db") as conn:
@@ -132,3 +138,116 @@ def test_init_prints_the_line_once_and_moves_nothing(env, capsys, monkeypatch):
     assert init_cmd.vnx_init(args) == 0
     assert capsys.readouterr().out.count("store:split") == 1
     assert local.is_dir() and not env["central"].exists()
+
+
+def _unimportable(env, tmp_path, *modules):
+    """The same environment, on a Python where *modules* cannot be imported.
+
+    A ``None`` in ``sys.modules``, not a fake file: the CLI puts ``scripts/lib`` first on
+    ``sys.path`` while it runs, which would get past a file on ``PYTHONPATH``.
+    """
+    fake = tmp_path / "unimportable"
+    fake.mkdir()
+    (fake / "sitecustomize.py").write_text(
+        "import os, sys\nfrom importlib import machinery, util\n"
+        f"sys.modules.update(dict.fromkeys({list(modules)!r}))\n"
+        # Homebrew adds its site-packages in a sitecustomize of its own: run that one too.
+        "spec = machinery.PathFinder.find_spec('sitecustomize', "
+        "[p for p in sys.path if p != os.path.dirname(__file__)])\n"
+        "if spec:\n    spec.loader.exec_module(util.module_from_spec(spec))\n")
+    path = f"{fake}{os.pathsep}{env['env']['PYTHONPATH']}"
+    return {**env, "env": {**env["env"], "PYTHONPATH": path}}
+
+
+def _doctor_and_init(env):
+    proj = str(env["proj"])
+    doctor = _cli(env, "-m", "vnx_cli.main", "doctor", "--project-dir", proj, "--json")
+    rows = {c["name"]: c for c in json.loads(doctor.stdout)["checks"]}
+    return rows, _cli(env, "-m", "vnx_cli.main", "init", "--project-dir", proj)
+
+
+def test_the_row_needs_no_dispatch_door(env, tmp_path):
+    _as_1_15_1_left_it(env)
+
+    rows, init = _doctor_and_init(_unimportable(env, tmp_path, "jsonschema", "envelope_prepare"))
+
+    assert rows["store:split"]["status"] == "FAIL", rows["store:split"]["detail"]
+    assert "--relocate-legacy" in rows["store:split"]["detail"]
+    assert init.returncode == 0, init.stderr
+    assert "FAIL store:split: the store is split" in init.stdout
+
+
+def test_an_unimportable_measurement_is_a_warning(env, tmp_path):
+    _as_1_15_1_left_it(env)
+    usual = _row_names(env)
+
+    rows, init = _doctor_and_init(_unimportable(env, tmp_path, "store_split"))
+
+    assert rows["store:split"]["status"] == "WARN"
+    assert "could not measure" in rows["store:split"]["detail"]
+    assert "import of store_split halted" in rows["store:split"]["detail"]
+    assert set(rows) == usual
+    assert init.returncode == 0, init.stderr
+    assert "WARN store:split: could not measure" in init.stdout
+
+
+def _row_names(env):
+    out = _cli(env, "-m", "vnx_cli.main", "doctor", "--project-dir", str(env["proj"]), "--json")
+    return {c["name"] for c in json.loads(out.stdout)["checks"]}
+
+
+def _snapshot(*roots):
+    return {str(p): os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None
+            for root in roots for p in [root, *root.rglob("*")]}
+
+
+@pytest.mark.parametrize("case,message", [
+    ("foreign-marker", "is marked 'otherproj'"),
+    ("differing-bundle", "differs from the same file in the own store"),
+    ("symlinked-bundle", "already exists"),
+    ("receipt-fails", "ownership receipt")])
+def test_a_refused_move_changes_neither_store(env, case, message):
+    local = _as_1_15_1_left_it(env)
+    bundle = Path("dispatches/pending/d-1/dispatch-spec.json")
+    (env["central"] / bundle).parent.mkdir(parents=True)
+    (env["central"] / bundle).write_text("central")
+    if case == "foreign-marker":
+        (env["proj"] / ".vnx-project-id").write_text("otherproj\n")
+    if case == "differing-bundle":
+        (local / bundle).parent.mkdir(parents=True)
+        (local / bundle).write_text("own")
+    if case == "symlinked-bundle":
+        (env["central"] / bundle).with_name("link").symlink_to(env["home"])
+    if case == "receipt-fails":
+        (local / "state" / "t0_receipts.ndjson").mkdir()  # the append cannot open a directory
+    before = _snapshot(local, env["central"])
+
+    done = _cli(env, "-m", "vnx_cli.main", "migrate", "--relocate-legacy", "--legacy-path", str(local),
+                "--project-id", PID, "--project-dir", str(env["proj"]),
+                "--assume-owner", "own store of this project")
+
+    assert done.returncode != 0
+    assert message in done.stderr
+    assert _snapshot(local, env["central"]) == before
+    assert not list((env["home"] / ".vnx-data").glob(".staging-*/staged-before-relocation"))
+
+
+@pytest.mark.parametrize("flag", [None, "0", "1"])
+@pytest.mark.parametrize("directory", [None, "", "plain", "link"])
+def test_the_stage_dir_is_the_one_of_the_door(tmp_path, monkeypatch, flag, directory):
+    import dispatch_cli
+    import store_split
+
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "plain")
+    (tmp_path / ".vnx-data").symlink_to(tmp_path / "plain")  # a linked central home
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    for key in ("VNX_PROJECT_ID", "VNX_STATE_DIR", "VNX_DATA_DIR", "VNX_DATA_DIR_EXPLICIT"):
+        monkeypatch.delenv(key, raising=False)
+    if flag is not None:
+        monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", flag)
+    if directory is not None:
+        monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / directory) if directory else "")
+
+    assert store_split._stage_dir(PID) == dispatch_cli._resolve_data_dir(PID)

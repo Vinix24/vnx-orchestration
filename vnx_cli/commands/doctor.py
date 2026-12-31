@@ -543,7 +543,7 @@ def _check_legacy_store(project_id: str, central_dir: Path) -> Check:
 
 def _check_store_split(project_dir: Path) -> Check:
     _engine.ensure_engine_on_path()
-    from store_split import check_store_split
+    from store_split_row import check_store_split
 
     return Check("store:split", *check_store_split(project_dir))
 

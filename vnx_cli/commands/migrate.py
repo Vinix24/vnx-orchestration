@@ -544,8 +544,10 @@ def _book_ownership_receipt(
             f"the ownership receipt was not appended to {ledger} (append result {status!r})")
 
 
-def _print_relocate_success(target: Path, source: Path, project_dir: Path) -> None:
+def _print_relocate_success(target: Path, source: Path, project_dir: Path, aside: "Path | None") -> None:
     print(f"\nRelocated into the central store: {target}\n  source left untouched: {source}\n")
+    if aside is not None:
+        print(f"The staged bundles that were there before are set aside, not removed: {aside}\n")
     print("Verify it:\n  vnx doctor --project-dir " + shlex.quote(str(project_dir)) + "\n")
     print("The legacy copy is NOT removed. Remove it yourself once the check passes:")
     print(f"  rm -rf -- {shlex.quote(str(source))}")
@@ -610,7 +612,7 @@ def relocate_legacy(args) -> int:
         os.rmdir(staging)  # our empty scratch dir; the store already moved out
     except OSError:  # vnx-silent-except: an empty scratch dir is not a failure
         pass
-    _print_relocate_success(target, source, project_dir)
+    _print_relocate_success(target, source, project_dir, aside)
     return 0
 
 

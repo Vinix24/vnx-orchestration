@@ -763,7 +763,7 @@ def vnx_init(args) -> int:
 def _print_store_split(project_dir: Path) -> None:
     """The ``store:split`` line of doctor, once; init moves nothing (OI-3843)."""
     _engine.ensure_engine_on_path()
-    from store_split import check_store_split
+    from store_split_row import check_store_split
 
     status, detail = check_store_split(project_dir)
     if status != "PASS":

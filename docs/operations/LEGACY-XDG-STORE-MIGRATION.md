@@ -84,7 +84,7 @@ target.
    unset: a relocation publishes into the *central* store, and an override would
    split the store. `VNX_PROJECT_ID`, when set, must equal `--project-id`.
 3. **No repo-local shadow store.** The project directory must not have its own
-   `.vnx-data/state` holding files; it would shadow the central target.
+   `.vnx-data/state` holding files; it would shadow the central target. Exception: that store itself is the `--legacy-path`.
 4. **Quiesce writers.** Stop anything that writes the project's store (dispatcher,
    receipt processor) before the copy; the copy is consistent, but a writer that
    keeps writing the *old* store afterwards is not migrated by it.
@@ -155,7 +155,7 @@ The middle of the run prints the bootstrap and migration steps (staging path,
 | `VNX_PROJECT_ID` differs from `--project-id` | The fail-closed tenant resolver would refuse mid-run; refuse before any write instead. |
 | Symlink anywhere in the source | `copytree` follows it while database detection does not, so a linked database would be copied raw (losing committed WAL frames) or twice. |
 | No `state/runtime_coordination.db` in the source | An empty skeleton is not a store; there is nothing to move. |
-| Project has its own `.vnx-data/state` with files | It would shadow the central target, so the migrated store would still be invisible. |
+| Project has its own `.vnx-data/state` with files | It would shadow the central target, so the migrated store would still be invisible. Not refused when that store is the source. |
 | `.vnx-project-id` marker empty/unreadable | The tenant the marker meant cannot be guessed. |
 | `.vnx-project-id` names another project | Refuses to relabel another project's store. |
 | Target `~/.vnx-data/<project_id>` exists | Never overwrites a store, in any form. |

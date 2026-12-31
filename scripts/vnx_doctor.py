@@ -1218,7 +1218,7 @@ def _run_check(check, paths: Dict[str, str]) -> List[CheckResult]:
 
 
 def check_store_split(paths: Dict[str, str]) -> List[CheckResult]:
-    from store_split import check_store_split as measure
+    from store_split_row import check_store_split as measure
 
     return [CheckResult("store:split", *measure(Path(paths["PROJECT_ROOT"])))]
 
