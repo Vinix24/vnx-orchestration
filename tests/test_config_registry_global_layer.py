@@ -129,6 +129,7 @@ _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is Fa
     "VNX_PUBLICATION_NAME_CHECK",  # ADR-100 A2: public|refuse|off
     "VNX_MERGE_RESULT_MODE",  # ADR-109: off|enforce
     "VNX_TEST_STABILITY_MODE",  # ADR-129: off|warn|require
+    "VNX_VENDORS", "VNX_SINGLE_VENDOR",  # ADR-131: multi|single, anthropic|openai
     "VNX_BUSINESS",  # ADR-118: off|shadow|trial|on
     "VNX_T0_ROTATE_EFFORT",  # rotation: low|medium|high|xhigh|max
     "VNX_TRACK_CLOSEOUT_GATE",  # CG-4: off|warn|refuse
