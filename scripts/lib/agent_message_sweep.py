@@ -1,5 +1,6 @@
 """``vnx msg sweep`` (ADR-115, MSG-3b): ring again, report to the operator once, stamp the round. No model.
 
+A round rings a role once: it collects what is due, claims it all and then rings.
 The claim is written before the bell, so one attempt has one ringer. The report point is opened before the
 ``report`` line; its id follows from message, reason and count, so a repeat after a crash gives the same point.
 """
@@ -88,26 +89,49 @@ class _Round:
         self.directory, self.now = Path(directory), now
         self.rung, self.reported = 0, 0
         self.errors: List[str] = []
+        self.due: Dict[str, List[Tuple[str, str, int]]] = {}  # role -> (message, about, attempt)
         self.fold = am.read_fold(self.directory)
         self.times = _line_times(self.directory)
 
-    def ring(self, mid: str, about: str, attempt: int, role: str) -> None:
-        claim = am.claim_ring(self.directory, mid, about, attempt, role, now=self.now)
-        if claim is None:
+    def ring_due(self) -> None:
+        for role in sorted(self.due):
+            self._ring_role(role, self.due[role])
+
+    def _ring_role(self, role: str, due: List[Tuple[str, str, int]]) -> None:
+        """All claims first, then one ring whose result is recorded on each of them."""
+        claims = []
+        for mid, about, attempt in due:
+            try:
+                claim = am.claim_ring(self.directory, mid, about, attempt, role, now=self.now)
+            except am.Refused as exc:
+                self.errors.append(f"{mid}: {exc.code}")
+                continue
+            if claim is not None:
+                claims.append((mid, claim))
+        if not claims:
             return
+        outcome, detail, fault = self._bell(role)
+        if fault:
+            self.errors.append(f"{role}: {fault}, {len(claims)} message(s)")
+        self.rung += outcome == "unverified"
+        for mid, claim in claims:
+            try:
+                am.record_ring(self.directory, mid, claim, outcome, detail, now=self.now)
+            except am.Refused as exc:
+                self.errors.append(f"{mid}: {exc.code}")
+
+    def _bell(self, role: str) -> Tuple[str, str, Optional[str]]:
+        """(outcome, detail, fault); a fault means the attempt failed. The claims stay used."""
         try:
             import agent_message_bell
             outcome, detail = agent_message_bell.ring(self.directory, self.fold.listeners[role])
             if outcome not in ("failed", "unverified") or detail not in _DETAILS:
                 raise ValueError("the bell gave an answer outside the contract")
         except ImportError:
-            outcome, detail = "failed", "command_missing"
-            self.errors.append(f"{mid}: no bell module")
-        except Exception as exc:  # the claim stays used; the failure is in the ledger and in errors
-            outcome, detail = "failed", "command_failed"
-            self.errors.append(f"{mid}: bell failed ({type(exc).__name__})")
-        am.record_ring(self.directory, mid, claim, outcome, detail, now=self.now)
-        self.rung += outcome == "unverified"
+            return "failed", "command_missing", "no bell module"
+        except Exception as exc:  # the failure is in the ledger and in errors
+            return "failed", "command_failed", f"bell failed ({type(exc).__name__})"
+        return outcome, detail, None
 
     def unanswered(self, message: am.Message, bell: bool, after_s: int, max_attempt: int) -> None:
         """A request or blocker still ``new``: the next ring when due, else the report after the last wait."""
@@ -119,7 +143,7 @@ class _Round:
             self.errors.append(f"{message.message_id}: age unknown")
         elif bell and highest < max_attempt and message.to_role in self.fold.listeners:
             if age >= after_s:
-                self.ring(message.message_id, message.state_about, highest + 1, message.to_role)
+                self.due.setdefault(message.to_role, []).append((message.message_id, message.state_about, highest + 1))
         elif age >= (max(max_attempt - highest, 0) + 1) * after_s:
             self.report(message, "no_ack", message.occurrences.get("new", 1),
                         _age(self.times, message.state_about, self.now))
@@ -158,7 +182,7 @@ class _Round:
         mid = message.message_id
         for about in message.outcomes_unseen:  # decision 11: an outcome nobody claimed a ring for
             if bell and message.from_role in self.fold.listeners and (mid, about, 1) not in self.fold.claims:
-                self.ring(mid, about, 1, message.from_role)
+                self.due.setdefault(message.from_role, []).append((mid, about, 1))
         if message.state == "unknown":
             age = _age(self.times, message.state_about, self.now)
             self.report(message, "unknown", message.occurrences.get("unknown", 1), age)
@@ -191,7 +215,7 @@ def _open_point(project: str, message: am.Message, reason: str, occurrence: int,
 
 
 def sweep(directory: Path, *, runner: Optional[str], now: datetime) -> Dict[str, Any]:
-    """One round: ``{"rung", "reported", "errors"}``. ``runner`` names a scheduled runner, None an ordinary call.
+    """One round: ``{"rung", "reported", "errors"}``; ``rung`` counts rings, not messages. ``runner`` names a scheduled runner, None an ordinary call.
 
     With messages off it only writes its stamp and, when needed, the ``switch`` line for off. An unreadable or
     unwritable ledger raises; a failure of one message is named in ``errors``.
@@ -208,6 +232,7 @@ def sweep(directory: Path, *, runner: Optional[str], now: datetime) -> Dict[str,
                 round_.message(message, bell, after_s, max_attempt, stale_s)
             except am.Refused as exc:
                 round_.errors.append(f"{message.message_id}: {exc.code}")
+        round_.ring_due()
     stamp = {"message_id": None, "event": "sweep", "project_id": None, "runner": runner or None,
              "rung": round_.rung, "reported": round_.reported}
     off = {"message_id": None, "event": "switch", "project_id": None, "state": "off"}

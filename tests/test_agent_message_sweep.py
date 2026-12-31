@@ -52,19 +52,19 @@ def put(box, when, *lines):
     return am.transact(box, lambda fold: lines, now=when)
 
 
-def sent(box, ident="k1", kind="request", when=T0):
-    mid = am.message_id_for(A, ident)
-    put(box, when, {"message_id": mid, "event": "sent", "project_id": "alpha", "from_role": A, "to_role": B,
+def sent(box, ident="k1", kind="request", when=T0, frm=A, to=B):
+    mid = am.message_id_for(frm, ident)
+    put(box, when, {"message_id": mid, "event": "sent", "project_id": frm.split("/")[0], "from_role": frm, "to_role": to,
                     "from_session": "sa", "from_account": "vnx", "from_harness": "claude_code", "generation": 1,
                     "idempotency_key": ident, "kind": kind, "data_class": "own", "body": SECRET_BODY,
                     "ref": None, "reply_to": None})
     return mid
 
 
-def move(box, mid, start, to, when):
+def move(box, mid, start, to, when, by=B):
     cause = {"taken": "ack", "unknown": "release"}.get(to, "update")
-    put(box, when, {"message_id": mid, "event": "transition", "project_id": "beta", "from": start, "to": to,
-                    "by_role": B, "session": "s", "generation": 1, "cause": cause, "note": None, "decision": None})
+    put(box, when, {"message_id": mid, "event": "transition", "project_id": by.split("/")[0], "from": start, "to": to,
+                    "by_role": by, "session": "s", "generation": 1, "cause": cause, "note": None, "decision": None})
 
 
 def listen(box, role=B):
@@ -226,3 +226,96 @@ def test_the_real_bell_answers_within_the_contract(box):
     sent(box)
     assert run(box, at(seconds=120))["errors"] == []
     assert set(am.read_fold(box).rings.values()) <= {"failed", "unverified"}
+
+
+C = "gamma/t0"
+# The fields per line as the reader on main has them: an older version refuses anything else.
+HEAD = "message_id event schema event_id ts project_id"
+OLD_FIELDS = {
+    "sent": "from_role to_role from_session from_account from_harness generation idempotency_key kind data_class "
+            "body ref reply_to",
+    "transition": "from to by_role session generation note cause decision",
+    "listener": "role session harness action account pid pid_started generation run_id decision",
+    "ring_claimed": "about target_role attempt", "ring": "claim outcome detail",
+    "report": "reason occurrence point_ref", "sweep": "runner rung reported",
+}
+
+
+def unknown(box, ident, frm=A):
+    mid = sent(box, ident, frm=frm)
+    move(box, mid, "new", "taken", T0)
+    move(box, mid, "taken", "unknown", T0)
+    return mid
+
+
+def test_forty_three_outcomes_give_one_ring_per_sender_and_none_after(box, bell, tmp_path):
+    (tmp_path / ".vnx-data" / "gamma" / "state").mkdir(parents=True)
+    listen(box, C)
+    listen(box, A)
+    for number in range(43):
+        unknown(box, f"k{number}", frm=A if number < 40 else C)
+    result = run(box, at(seconds=1))
+    assert bell == [A, C] and result["rung"] == 2 and result["errors"] == []
+    fold = am.read_fold(box)
+    assert len(fold.claims) == 43 and list(fold.rings.values()) == ["unverified"] * 43
+    assert run(box, at(seconds=2))["rung"] == 0 and len(bell) == 2
+    for raw in (box / am.LEDGER).read_text().splitlines():
+        line = sw.json.loads(raw)
+        assert set(line) == set(f"{HEAD} {OLD_FIELDS[line['event']]}".split())
+
+
+def test_a_second_ring_and_an_outcome_of_one_role_share_the_ring(box, bell):
+    listen(box)
+    sent(box)
+    other = sent(box, "back", frm=B, to=A)
+    move(box, other, "new", "taken", T0, by=A)
+    move(box, other, "taken", "done", T0, by=A)
+    assert run(box, at(seconds=120))["rung"] == 1 and bell == [B]
+    assert attempts(box) == [1, 2]
+
+
+def test_a_failed_bell_fails_every_claim_and_gives_one_error_with_the_count(box, monkeypatch):
+    monkeypatch.setitem(sys.modules, "agent_message_bell",
+                        types.SimpleNamespace(ring=lambda *a, **k: 1 / 0))
+    listen(box, A)
+    for number in range(5):
+        unknown(box, f"k{number}")
+    result = run(box, at(seconds=1))
+    assert result["rung"] == 0 and result["errors"] == [f"{A}: bell failed (ZeroDivisionError), 5 message(s)"]
+    assert list(am.read_fold(box).rings.values()) == ["failed"] * 5
+
+
+@pytest.mark.parametrize("state", ["done", "declined", "new"])
+def test_a_sender_that_settles_its_own_request_is_not_rung_for_it(box, bell, state):
+    listen(box, A)
+    mid = unknown(box, "k1")
+    put(box, T0, {"message_id": mid, "event": "transition", "project_id": "alpha", "from": "unknown", "to": state,
+                  "by_role": A, "session": "sa", "generation": 1, "cause": "decision", "note": None,
+                  "decision": "B-20261222-0a1b2c3d"})
+    am.notify(box, [mid], now=T0)
+    assert run(box, at(seconds=1))["rung"] == 0 and bell == []
+    assert am.read_fold(box).messages[mid].outcomes_unseen == () and am.read_fold(box).claims == {}
+
+
+def test_a_done_from_the_receiver_still_rings_the_sender(box, bell):
+    listen(box, A)
+    mid = sent(box)
+    move(box, mid, "new", "taken", T0)
+    move(box, mid, "taken", "done", T0)
+    am.notify(box, [mid], now=T0)
+    assert bell == [A] and len(am.read_fold(box).messages[mid].outcomes_unseen) == 1
+
+
+def test_a_crash_after_the_claims_uses_up_every_attempt_of_that_ring(box, bell, monkeypatch):
+    def crash(directory, listener, *, timeout_s=10.0):
+        raise SystemExit("died")
+
+    listen(box, A)
+    for number in range(3):
+        unknown(box, f"k{number}")
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "agent_message_bell", types.SimpleNamespace(ring=crash))
+        with pytest.raises(SystemExit):
+            run(box, at(seconds=1))
+    assert len(am.read_fold(box).claims) == 3 and am.read_fold(box).rings == {}
+    assert run(box, at(seconds=2))["rung"] == 0 and bell == []
