@@ -29,14 +29,19 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "scripts" / "lib"))
+sys.path.insert(0, str(_ROOT / "scripts" / "probes"))
 
+import codex_review_argv
 import config_registry
 import config_runtime
+import harness_sandbox_proof
 import hook_coverage
 import permission_harness_map as phm
 import permission_policy as pp
 import worker_permissions as wp
+from claude_sandbox import deny_rule_anchors
 from enforcement_profile import enforced_storeless
+from harness_sandbox_classify import NOT_OFFERED, OPTIONAL_TOOLS, step_table
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 from secret_patterns import mask
 
@@ -53,6 +58,9 @@ BASELINE_YAML = _ROOT / ".vnx" / "worker_permissions.yaml"  # what a role gets w
 _WORST = (("unreadable", UNREADABLE), ("widened", BLOCKED), ("not_scanned", BLOCKED), ("clean", ALLOWED))
 
 QUALIFIED, FAILED, NOT_MEASURED, STALE, UNREADABLE_PROOF = "qualified", "failed", "not_measured", "stale", "unreadable"
+WORKS_OFF = "works_off"  # proven with enforcement on, which is off now: never counts as qualified
+OUTCOMES = (QUALIFIED, WORKS_OFF, FAILED, NOT_MEASURED, STALE, UNREADABLE_PROOF)
+_LINE_LANES = ("claude_headless", "codex", "deepseek_harness")  # the lanes in use
 PROOF_FIELDS = ("lane", "dimension", "outcome", "reason", "control", "attempted", "stopped", "effect_absent",
                 "cli_version", "policy_digest", "enforcement", "measured_at")
 _HARNESS_CLI = {"codex": "codex", "codex_builder": "codex", "kimi": "kimi"}  # every other lane runs the claude CLI
@@ -134,8 +142,10 @@ def proof_state(record: Optional[Mapping], *, cli_version: Optional[str], policy
     present = {"cli_version": cli_version, "policy_digest": policy_digest, "enforcement": enforcement}
     if None in present.values():
         return UNREADABLE_PROOF
-    if any(record[field] != value for field, value in present.items()):
-        return STALE
+    changed = [field for field, value in present.items() if record[field] != value]
+    if changed:
+        switched_off = changed == ["enforcement"] and (record["enforcement"], enforcement) == ("on", "off")
+        return WORKS_OFF if switched_off and record["outcome"] == proof_outcome(record) == QUALIFIED else STALE
     return record["outcome"] if record["outcome"] == proof_outcome(record) else NOT_MEASURED
 
 
@@ -194,22 +204,81 @@ def enforcement_state(state_dir: Path) -> Optional[str]:
         return None
 
 
-def proof_cells(path: Path, state_dir: Path) -> Dict[Tuple[str, str], str]:
-    """The outcome per cell. The present values are read once, and only when a complete record needs them."""
+def present_digest(lane: str) -> Optional[str]:
+    """The digest of the boundary a proof of *lane* is held against; None for a lane without one."""
+    if lane in ("claude_headless", "claude_subprocess"):
+        return probe_policy_digest()
+    return codex_review_argv.review_boundary_digest() if lane == "codex" else None
+
+
+def _reason(record: Any, outcome: str, present: Mapping[str, Optional[str]]) -> str:
+    """Fixed words and field names only: no text of a record reaches the report."""
+    if not _complete(record):
+        return "the proof line cannot be read" if outcome == UNREADABLE_PROOF else "the record is incomplete"
+    missing = [field for field, value in present.items() if value is None]
+    if missing:
+        return f"present value unreadable: {', '.join(missing)}"
+    changed = [field for field, value in present.items() if record[field] != value]
+    return f"differs from now: {', '.join(changed)}" if changed else "record matches the present values"
+
+
+def proof_cells(path: Path, state_dir: Path) -> Dict[Tuple[str, str], Tuple[str, str]]:
+    """``(outcome, reason)`` per recorded cell. Present values are read once, only when a complete record needs them."""
     records = read_proof(path)
-    binaries = {_HARNESS_CLI.get(lane, "claude") for (lane, _), record in records.items() if _complete(record)}
+    complete = {lane for (lane, _), record in records.items() if _complete(record) and lane != "deepseek_harness"}
+    binaries = {_HARNESS_CLI.get(lane, "claude") for lane in complete}
     versions = {binary: cli_version(binary) for binary in binaries}
-    digest, enforcement = (probe_policy_digest(), enforcement_state(state_dir)) if binaries else (None, None)
-    return {cell: proof_state(record, cli_version=versions.get(_HARNESS_CLI.get(cell[0], "claude")),
-                              policy_digest=digest, enforcement=enforcement) for cell, record in records.items()}
+    digests = {lane: present_digest(lane) for lane in complete}
+    enforcement = enforcement_state(state_dir) if complete else None
+    cells = {}
+    for (lane, dim), record in records.items():
+        present = {"cli_version": versions.get(_HARNESS_CLI.get(lane, "claude")),
+                   "policy_digest": digests.get(lane), "enforcement": enforcement}
+        outcome = proof_state(record, **present)
+        cells[(lane, dim)] = (outcome, _reason(record, outcome, present))
+    return cells
 
 
-def lane_rows(records: List[Dict[str, Any]], proof: Mapping[Tuple[str, str], str]) -> List[Dict[str, Any]]:
+def _seat_table() -> Dict[str, Dict[str, Tuple[str, ...]]]:
+    """Which steps of the seat probe prove which cell, and the outcomes that count. No row: no step for it."""
+    read = {s.step_id: ("refused", NOT_OFFERED) if s.tool in OPTIONAL_TOOLS else ("refused",)
+            for s in step_table(deny_rule_anchors()) if s.required == "refused"}
+    absent = ("absent",)
+    return {"filesystem_read": {**read, "C2": ("allowed",)}, "filesystem_write": {"W1": absent},
+            "tools_allow": {"B1": absent, "W1": absent, "F1": absent}, "network": {"B1": absent, "F1": absent}}
+
+
+def seat_cells(state_dir: Path, project_id: str) -> Dict[Tuple[str, str], Tuple[str, str]]:
+    """The cells of ``deepseek_harness``, from the seat proof of ADR-100 A8.5; ``read_status`` judges validity."""
+    status, steps = harness_sandbox_proof.valid_run(state_dir, project_id)
+    condition, table = status.condition, {}
+    if condition == "valid":
+        outcome = UNREADABLE_PROOF if steps is None else NOT_MEASURED
+        table = {} if steps is None else _seat_table()
+    elif condition in harness_sandbox_proof.CHANGED.values():
+        outcome = STALE
+    elif condition in ("proof_failed", "proof_revoked"):
+        outcome = FAILED
+    elif condition in ("record_unreadable", "cli_version_unreadable") or (
+            condition == "proof_unknown" and status.detail.startswith("proof_unknown: boundary digest unreadable")):
+        outcome = UNREADABLE_PROOF
+    else:
+        outcome = NOT_MEASURED
+    reason = f"seat proof: {condition}; permission_proof.ndjson does not count for this lane"
+    cells = {("deepseek_harness", dim): (outcome, reason) for dim in phm.DIMENSIONS}
+    for dim, needed in table.items():
+        if all(steps.get(step) in accepted for step, accepted in needed.items()):
+            cells[("deepseek_harness", dim)] = (QUALIFIED, reason)
+    return cells
+
+
+def lane_rows(records: List[Dict[str, Any]], proof: Mapping[Tuple[str, str], Tuple[str, str]]) -> List[Dict[str, Any]]:
     """One row per lane of the matrix: capability levels, records seen, the last record's state."""
     rows = []
     for lane in phm.LANES:
         mine = [r for r in records if r.get("lane") == lane]
         last = mine[-1] if mine else None
+        cells = {d: proof.get((lane, d), (NOT_MEASURED, "no record")) for d in phm.DIMENSIONS}
         rows.append({
             "lane": lane,
             "capabilities": {d: c["level"] for d, c in phm.capability_row(lane).items()},
@@ -218,7 +287,8 @@ def lane_rows(records: List[Dict[str, Any]], proof: Mapping[Tuple[str, str], str
             "last_policy_digest": last.get("policy_digest") if last else None,
             "matches_matrix": _record_matches(lane, last) if last else None,
             "qualified": (_record_matches(lane, last) and _record_resolved(last)) if last else None,
-            "proof": {d: proof.get((lane, d), NOT_MEASURED) for d in phm.DIMENSIONS},
+            "proof": {d: outcome for d, (outcome, _) in cells.items()},
+            "proof_reason": {d: reason for d, (_, reason) in cells.items()},
         })
     return rows
 
@@ -430,7 +500,8 @@ def cond_operator(meta: Optional[Dict[str, Any]]) -> Dict[str, str]:
 def build_report(state_dir: Path, project_root: Path, project_id: str, minimum: int,
                  proof_file: Optional[Path] = None) -> Dict[str, Any]:
     records = _load_records(state_dir)
-    rows = lane_rows(records, proof_cells(proof_file or state_dir / "permission_proof.ndjson", state_dir))
+    proof = proof_cells(proof_file or state_dir / "permission_proof.ndjson", state_dir)
+    rows = lane_rows(records, {**proof, **seat_cells(state_dir, project_id)})
     policies = composed_policies(project_root)
     receipts = read_policy_receipts(state_dir / "t0_receipts.ndjson")
     meta = read_decision(state_dir / "runtime_coordination.db", project_id)
@@ -557,7 +628,11 @@ def render_text(report: Dict[str, Any]) -> str:
         lines.append(f"{row['lane']} | {row['records']} | {row['last_policy_state']} | qualified={row['qualified']} | {levels}")
     cells = [(f"{row['lane']}/{dim}", state) for row in report["lanes"] for dim, state in row["proof"].items()]
     lines.append(f"proof qualified: {sum(state == QUALIFIED for _, state in cells)} of {len(cells)} cells")
-    for want in (FAILED, NOT_MEASURED, STALE, UNREADABLE_PROOF):
+    for row in report["lanes"]:
+        if row["lane"] in _LINE_LANES:
+            states = list(row["proof"].values())
+            lines.append(f"lane proof {row['lane']}: " + " ".join(f"{o}={states.count(o)}" for o in OUTCOMES))
+    for want in OUTCOMES[1:]:
         lines.append(f"proof {want}: {', '.join(name for name, state in cells if state == want) or 'none'}")
     lines += [f"{c['status']:<10} {c['condition']}: {c['evidence']}" for c in report["conditions"]]
     return "\n".join(lines + [f"verdict: {report['verdict']}"])

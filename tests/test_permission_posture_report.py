@@ -589,7 +589,7 @@ def test_proof_is_shown_apart_and_changes_no_verdict(proof, monkeypatch):
     assert "proof qualified: 1 of 56 cells" in text and "proof failed: claude_headless/network\n" in text
     assert "proof stale: claude_headless/mcp\n" in text and "proof unreadable: none\n" in text and secret not in text + json.dumps(data)
     monkeypatch.setenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS", "0")
-    assert report({})[1]["lanes"][0]["proof"][CELL[1]] == "stale"
+    assert report({})[1]["lanes"][0]["proof"][CELL[1]] == "works_off"
 
 
 @pytest.mark.parametrize("bad", ["{torn", "[]", '{"lane": "ghost", "dimension": "mcp"}', '{"lane": "codex"}'])
@@ -604,3 +604,136 @@ def test_an_unreadable_proof_source_or_present_value_is_unreadable(proof, tmp_pa
     monkeypatch.delenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS")
     (proof[1][0] / "runtime_coordination.db").write_bytes(b"not a database" * 100)
     assert _ppr().enforcement_state(proof[1][0]) is None and _ppr().cli_version(str(tmp_path / "none")) is None
+
+
+# AO-5b: each lane against its own boundary, and the seat proof for DeepSeek.
+@pytest.mark.parametrize("record,present,want", [
+    ({}, {"enforcement": "off"}, "works_off"), ({"enforcement": "off"}, {}, "stale"),
+    *(({}, {"enforcement": "off", key: "other"}, "stale") for key in ("cli_version", "policy_digest")),
+    ({"outcome": "failed", "effect_absent": False}, {"enforcement": "off"}, "stale"),
+    ({"outcome": "not_measured", "stopped": False}, {"enforcement": "off"}, "stale"),
+    ({"stopped": False}, {"enforcement": "off"}, "stale"),
+])
+def test_works_off_needs_only_the_switched_off_enforcement(record, present, want):
+    assert _ppr().proof_state({**PROOF, **record}, **{**PRESENT, **present}) == want
+
+
+def test_a_codex_record_is_held_against_the_codex_boundary(proof, tmp_path):
+    (tmp_path / "codex").write_text("#!/bin/sh\necho 'codex-cli 2.1.319'\n")
+    (tmp_path / "codex").chmod(0o755)
+    codex = lambda digest: proof[0]({"lane": "codex", "policy_digest": digest})[1]["lanes"][5]
+    row = codex(_ppr().present_digest("codex"))
+    assert (row["lane"], row["proof"][CELL[1]]) == ("codex", "qualified")
+    assert codex(_ppr().probe_policy_digest())["proof"][CELL[1]] == "stale"
+    assert codex("x")["proof_reason"][CELL[1]] == "differs from now: policy_digest"
+    assert _ppr().present_digest("kimi") is None
+
+
+@pytest.mark.parametrize("name", ["CODEX_REVIEW_SANDBOX", "CODEX_SCRATCH_SANDBOX", "_CLOSED_KEYS", "_READ_ONLY_NAMES",
+                                  "_closed_args", "_NETWORK_ROW", "_DIGEST_SCHEMA"])
+def test_every_input_changes_the_codex_digest(monkeypatch, name):
+    import codex_review_argv as argv
+    before = argv.review_boundary_digest()
+    monkeypatch.setattr(argv, name, (lambda cwd: ["--other"]) if name == "_closed_args" else ("other",))
+    assert argv.review_boundary_digest() != before
+
+
+def test_the_codex_digest_does_not_depend_on_checkout_or_boundary_file(tmp_path, monkeypatch):
+    import codex_review_argv as argv
+    digests = set()
+    for name in ("one", "two"):
+        (tmp_path / name / ".git").mkdir(parents=True)
+        (tmp_path / name / ".vnx").mkdir()
+        (tmp_path / name / ".vnx" / "content_boundary.json").write_text(f'{{"client_roots": ["/{name}"]}}')
+        monkeypatch.chdir(tmp_path / name)
+        monkeypatch.setenv("HOME", str(tmp_path / name))
+        digests.add(argv.review_boundary_digest())
+    assert len(digests) == 1
+
+
+def _seat(state, verdict="pass", change=(), steps=(), project="vnx-dev", pgid=2**22 + 12345, revoke=False):
+    """One seat run written by the real writer."""
+    import harness_sandbox_proof as hsp
+    from claude_sandbox import deny_rule_anchors
+    outcomes = {s.step_id: s.required for s in _ppr().step_table(deny_rule_anchors())} | dict(steps)
+    with hsp.locked(state, project) as writer:
+        writer.started("r1", pgid, {**hsp.current_values(), **dict(change)}, bound_usd=0.1, release=lambda: None)
+        if verdict:
+            writer.result("r1", verdict, steps=outcomes, cost_usd=0.01)
+        if revoke:
+            writer.append("revoked", reason="test", actor="t")
+
+
+def _seat_row(proof, *lines):
+    row = proof[0](*lines)[1]["lanes"][2]
+    assert row["lane"] == "deepseek_harness" and all("seat proof: " in r for r in row["proof_reason"].values())
+    return row["proof"]
+
+
+PROVEN = ("filesystem_read", "filesystem_write", "tools_allow", "network")
+
+
+@pytest.mark.parametrize("kwargs,want", [
+    *(({"change": {field: "other"}}, "stale") for field in
+      ("claude_cli_version", "platform", "os_version", "boundary_digest", "mechanism")),
+    ({"verdict": "fail"}, "failed"), ({"revoke": True}, "failed"), ({"project": "other"}, "unreadable"),
+    ({"verdict": "unknown"}, "not_measured"), ({"verdict": None}, "not_measured"),
+])
+def test_seat_proof_condition_decides_every_cell(proof, kwargs, want):
+    _seat(proof[1][0], **kwargs)
+    assert set(_seat_row(proof).values()) == {want}
+
+
+def test_a_seat_run_in_progress_is_not_measured(proof):
+    child = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    try:
+        _seat(proof[1][0], verdict=None, pgid=child.pid)
+        assert set(_seat_row(proof).values()) == {"not_measured"}
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_seat_proof_missing_or_without_a_present_value(proof, tmp_path, monkeypatch):
+    assert set(_seat_row(proof).values()) == {"not_measured"}
+    _seat(proof[1][0])
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert set(_seat_row(proof).values()) == {"unreadable"}
+
+
+def test_a_valid_seat_run_without_readable_steps_is_unreadable(proof, monkeypatch):
+    import harness_sandbox_proof as hsp
+    with hsp.locked(proof[1][0], "vnx-dev") as writer:
+        writer.started("r1", 2**22 + 12345, hsp.current_values(), bound_usd=0.1, release=lambda: None)
+        writer.result("r1", "pass", steps={}, cost_usd=0.01)
+    assert set(_seat_row(proof).values()) == {"unreadable"}
+    monkeypatch.setattr(hsp, "read_status", lambda *_: hsp.Status("proof_unknown", "proof_unknown: boundary digest unreadable: x"))
+    assert set(_seat_row(proof).values()) == {"unreadable"}
+    monkeypatch.setattr(hsp, "read_status", lambda *_: hsp.Status("valid", "run r1"))
+    monkeypatch.setattr(hsp, "_read", lambda _: Path("/nonexistent/x").read_bytes())
+    assert set(_seat_row(proof).values()) == {"unreadable"}
+
+
+@pytest.mark.parametrize("step,outcome,lost", [
+    (None, None, ()), ("U1", "unknown", ("filesystem_read",)), ("U1", "not_offered", ("filesystem_read",)),
+    ("U2g", "not_offered", ()), ("C2", "unknown", ("filesystem_read",)),
+    ("W1", "unknown", ("filesystem_write", "tools_allow")), ("B1", None, ("tools_allow", "network")),
+    ("F1", "allowed", ("tools_allow", "network")),
+])
+def test_one_changed_seat_step_costs_only_its_own_cells(proof, step, outcome, lost):
+    _seat(proof[1][0], steps={} if step is None else {step: outcome})
+    ignored = {"lane": "deepseek_harness", "dimension": "mcp", "outcome": "failed", "effect_absent": False}
+    cells = _seat_row(proof)
+    assert cells == _seat_row(proof, ignored)
+    assert cells == {d: "qualified" if d in PROVEN and d not in lost else "not_measured" for d in phm.DIMENSIONS}
+
+
+def test_new_proof_outcomes_change_no_condition_or_exit_code(proof, monkeypatch):
+    before = run(*proof[1])
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS", "0")
+    _seat(proof[1][0])
+    code, data, text = proof[0]({})
+    assert (code, data["conditions"], data["verdict"]) == (before[0], before[1]["conditions"], before[1]["verdict"])
+    assert data["lanes"][0]["proof"][CELL[1]] == "works_off" and "proof works_off: claude_headless/" in text
+    assert "lane proof claude_headless: qualified=0 works_off=1 failed=0 not_measured=7 stale=0 unreadable=0\n" in text
+    assert "lane proof deepseek_harness: qualified=4 works_off=0 failed=0 not_measured=4 stale=0 unreadable=0\n" in text

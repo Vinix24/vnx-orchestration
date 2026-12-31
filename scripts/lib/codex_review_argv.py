@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -41,6 +42,8 @@ _CLOSED_KEYS = (
 _PROFILE = "vnx-review"
 PROFILE_FS_KEY = f"permissions.{_PROFILE}.filesystem"
 _READ_ONLY_NAMES = (".git", ".codex", ".agents", ".aws")  # what workspace-write protects by itself
+_NETWORK_ROW = f"permissions.{_PROFILE}.network={{enabled=false}}"
+_DIGEST_SCHEMA = 1
 _CHECK_TIMEOUT = 10
 _CHECK_PROVEN = 42  # no exit code of codex, sh or ls, so only a check that ran to its end gives it
 _CHECK = ('/bin/ls "$1" >/dev/null || exit 3; shift; '
@@ -123,7 +126,16 @@ def _profile_args(deny: ReadDeny, cwd: Path, scratch: Optional[Path]) -> list[st
         denies.update({p: "deny" for name in _READ_ONLY_NAMES if deny.covers(p := os.path.join(tree, name), tree)})
     rows = ",".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(a)}" for p, a in (table | denies).items())
     return ["-c", f'default_permissions="{_PROFILE}"', "-c", f"{PROFILE_FS_KEY}={{{rows}}}",
-            "-c", f"permissions.{_PROFILE}.network={{enabled=false}}"]
+            "-c", _NETWORK_ROW]
+
+
+def review_boundary_digest() -> str:
+    """sha256 of what decides a review's boundary on any checkout: no path and no root of this machine."""
+    parts = {"schema": _DIGEST_SCHEMA, "sandbox": [CODEX_REVIEW_SANDBOX, CODEX_SCRATCH_SANDBOX],
+             "closed_keys": _CLOSED_KEYS, "read_only_names": _READ_ONLY_NAMES,
+             "closed_args": _closed_args(Path("/")), "network": _NETWORK_ROW}  # "/" is the same everywhere
+    canonical = json.dumps(parts, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def review_profile(argv: Sequence[str]) -> Optional[dict[str, str]]:
