@@ -174,7 +174,8 @@ def _script_world(tmp_path: Path, name: str):
     (scripts / "singleton_enforcer.sh").write_text("enforce_singleton() { :; }\n", encoding="utf-8")
     bare_log, picked_log = tmp_path / "bare.log", tmp_path / "picked.log"
     recbin = tmp_path / "recbin"
-    _shim(recbin / "python3", "3.12.9", f'echo "$*" >> "{bare_log}"; exit 1')
+    # bin/vnx picks its own interpreter: its config_cli.py call is not a call of the script
+    _shim(recbin / "python3", "3.12.9", f'[[ "${{1:-}}" == */scripts/config_cli.py ]] || echo "$*" >> "{bare_log}"; exit 1')
     _shim(recbin / "pgrep", "0", "exit 0")
     picked = _shim(tmp_path / "picked" / "python", "3.12.9", f'echo "$*" >> "{picked_log}"; echo "{{}}"')
     data = tmp_path / "data"
@@ -185,6 +186,14 @@ def _script_world(tmp_path: Path, name: str):
         "VNX_DATA_DIR_EXPLICIT": "1", "VNX_STATE_DIR": str(data / "state"),
     }
     return scripts / name, env, picked, bare_log, picked_log
+
+
+def test_the_recorder_leaves_out_only_the_cli_of_bin_vnx(tmp_path: Path) -> None:
+    _script, _env, _picked, bare_log, _log = _script_world(tmp_path, "generate_valid_dashboard.sh")
+    for args in (["/r/scripts/config_cli.py", "get"], ["/r/scripts/other.py", "/r/scripts/config_cli.py"]):
+        subprocess.run([str(tmp_path / "recbin" / "python3"), *args], timeout=30)
+
+    assert bare_log.read_text(encoding="utf-8") == "/r/scripts/other.py /r/scripts/config_cli.py\n"
 
 
 def test_the_nightly_pipeline_leaves_the_bare_python3_unused(tmp_path: Path) -> None:
