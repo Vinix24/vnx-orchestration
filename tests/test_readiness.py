@@ -1,11 +1,5 @@
 """The four stages of ADR-131 decision 3 and the first step after `vnx init`. No real store, provider, gh or launchctl."""
-import importlib.util
-import json
-import logging
-import re
-import shlex
-import subprocess
-import sys
+import importlib.util, json, logging, re, shlex, subprocess, sys  # noqa: E401
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatch
 from pathlib import Path
@@ -32,8 +26,8 @@ def ready(tmp_path, monkeypatch):
     assert R, "scripts/lib/readiness.py is not there"
     for name in ("_platform", "_contract", "_box", "_origin", "_ci_workflow"):
         monkeypatch.setattr(R, name, lambda *_: [])
-    monkeypatch.setattr(R, "_plan_seats", lambda: [("anthropic", "opus")])
-    monkeypatch.setattr(R, "_review_seats", lambda *_: [("openai", "gpt-x")])
+    monkeypatch.setattr(R, "_needed", lambda *of: {
+        "plan": [("anthropic", "opus")], "build": [R.BUILDER], "review": [("openai", "gpt-x")]}[of[3]])
     (tmp_path / ".vnx-project-id").write_text("demo\n")
     [(tmp_path / name).mkdir(parents=True) for name in ("state", ".claude/terminals/T0")]
     (tmp_path / ".claude/terminals/T0/CLAUDE.md").write_text("T0")
@@ -121,6 +115,12 @@ def test_origin_and_the_login_of_gh(tmp_path, monkeypatch):
     assert R and R._origin(tmp_path)[0].name == "origin_missing:repository"
     git = lambda *args: subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
     git("init", "-q"), git("remote", "add", "origin", "https://example.invalid/github.com/x")
+    [monkeypatch.setenv(f"GIT_{who}_{what}", "a@example.invalid") for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")]
+    (tmp_path / ".vnx").mkdir()
+    [(tmp_path / name).write_text("x") for name in (".gitignore", ".vnx/project.yml", ".env")]
+    stage = R.Stage("dispatch-ready", "not reached", ("project:git", R._origin(tmp_path)[0].name))
+    subprocess.run(R.command(stage), shell=True, cwd=tmp_path, check=True, capture_output=True)  # what doctor prints, as it stands
+    assert stage.missing[1] == "origin_missing:commit" and git("ls-files").stdout.split() == [b".gitignore", b".vnx/project.yml"]
     assert R._origin(tmp_path)[0].name == "origin_missing"
     git("remote", "set-url", "origin", "git@github.com:a/b.git")
     for answer, expected in ((0, []), (1, [("gh_not_logged_in", True)]), (OSError, [("gh_not_logged_in", False)])):
@@ -147,10 +147,11 @@ def test_an_empty_project_from_init_to_the_first_track(machine, tmp_path):
     assert contract.is_file() and "project.yml" not in (tmp_path / "shop" / ".gitignore").read_text()
     contract.write_text(f"goal: {SECRET}\n")
     assert (machine("init").returncode, machine("init", "--force").returncode, contract.read_text()) == (1, 0, f"goal: {SECRET}\n")
-    assert "/shop/.claude/terminals/T0 && claude`" in (tmp_path / "shop" / "CLAUDE.md").read_text()
+    root_text = (tmp_path / "shop" / "CLAUDE.md").read_text()  # a file of the repository: no path of this computer in it
+    assert "`cd .claude/terminals/T0 && claude`" in root_text and str(tmp_path) not in root_text
     listed = machine("horizon", "list").stdout
     (printed,) = re.findall(r"`(vnx horizon add .*)`", first.stdout)
-    assert printed in listed and printed in (tmp_path / "shop" / "CLAUDE.md").read_text() and "scripts/" not in listed
+    assert printed in listed and printed in root_text and "scripts/" not in listed
     assert machine(*shlex.split(printed)[1:]).returncode == 0 and "first-track" in machine("horizon", "list").stdout
     text, data = machine("doctor"), json.loads(machine("doctor", "--json").stdout)
     assert SECRET not in text.stdout + text.stderr + json.dumps(data)

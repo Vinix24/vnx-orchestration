@@ -23,7 +23,6 @@ import logging
 import os
 import plistlib
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -724,11 +723,6 @@ def _write_contract(project_dir: Path) -> bool:
     return written
 
 
-def _first_steps(project_dir: Path) -> dict:
-    from plan_scope import FIRST_TRACK_COMMAND
-    return {"first_track": FIRST_TRACK_COMMAND, "t0_folder": shlex.quote(str(project_dir / ".claude/terminals/T0"))}
-
-
 @contextlib.contextmanager
 def _quiet_tables():
     """Holds back what the bootstrap says, and the warning that an index waits for its table; a failure shows it all."""
@@ -1192,10 +1186,11 @@ def _vnx_init_scaffold(project_dir, template, force, set_version, project_id) ->
 
     # --- A-11: .claude/ skeleton, local .vnx-data/, version pin, CLAUDE.md -
     print()
+    from plan_scope import FIRST_TRACK_COMMAND
     tmpl_root = _templates_root(template)
     ctx = {
         "project_name": project_dir.name,
-        "project_id": project_id, **_first_steps(project_dir),
+        "project_id": project_id, "first_track": FIRST_TRACK_COMMAND,
         "vnx_version": __version__,
         "engine_root": str(_engine.engine_root()),
     }

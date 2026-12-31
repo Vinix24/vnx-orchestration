@@ -29,13 +29,15 @@ _SENTENCES = {
     "installed": "VNX is not complete on this computer.", "project-ready": "This project has no goal yet.",
     "plan-ready": "No model can read your plan yet.", "dispatch-ready": "Planning works. Building does not yet.",
 }
+_EMBEDDED = Path(".claude", "vnx-system")  # the old copy of VNX inside a project
 _COMMANDS = {  # what is missing -> the command that goes on; what is absent here has none in this version
     "tool:python3": "xcode-select --install", "tool:git": "xcode-select --install", "platform_not_supported": "wsl --install",
     "install:mode": "pip install --force-reinstall vnx-orchestration", "schema": "vnx migrate", "dir:data-root": "vnx migrate",
-    "install:dual": "mv .claude/vnx-system .claude/vnx-system.old", "dir:.vnx": "vnx init", "contract_missing": "vnx init",
+    "install:dual": f"mv {_EMBEDDED} {_EMBEDDED}.old", "dir:.vnx": "vnx init", "contract_missing": "vnx init",
     "contract": "${EDITOR:-vi} .vnx/project.yml", "hooks:path-resolution": "${EDITOR:-vi} .claude/settings.json",
     "tool:worker-cli": "npm install -g @anthropic-ai/claude-code", "claude:login": "claude auth login",
-    "origin_missing:repository": "git init -b main", "project:git": "git push -u origin HEAD:main",
+    "origin_missing:repository": "git init -b main",
+    "origin_missing:commit": "git add .gitignore .vnx/project.yml && git commit -m 'first commit'", "project:git": "git push -u origin HEAD:main",
     "origin_missing": "gh repo create --private --source . --remote origin --push", "gh_not_logged_in": "gh auth login",
 }
 Stage = namedtuple("Stage", "name state missing")
@@ -187,6 +189,9 @@ def _origin(project_dir: Path) -> List[_Item]:
     remote = git_readiness._git(project_dir, "remote", "get-url", "origin")
     if remote is None or remote.returncode == 128:
         return [_Item("origin_missing:repository", False) if remote is None else _Item("origin_missing:repository")]
+    head = git_readiness._git(project_dir, "rev-parse", "--verify", "--quiet", "HEAD")
+    if head is None or head.returncode != 0:  # without a commit no push can work, with or without an origin
+        return [_Item("origin_missing:commit", head is not None)]
     github = r"(https://([^/@]+@)?|ssh://git@|git@)github\.com[:/][^/]+/[^/]+"
     if remote.returncode != 0 or not re.fullmatch(github, remote.stdout.strip()):
         return [_Item("origin_missing")]

@@ -136,9 +136,9 @@ def test_every_other_written_file_matches_origin_main(tmp_path, monkeypatch):
     project.mkdir()
 
     base = _load_init_cmd_at(_BASE_SHA)
-    from vnx_cli.commands.init_cmd import _first_steps  # the templates of today name two values the old module lacks
+    from plan_scope import FIRST_TRACK_COMMAND  # the templates of today name a value the old module lacks
     render = base._render_template
-    base._render_template = lambda path, ctx: render(path, {**_first_steps(project), **ctx})
+    base._render_template = lambda path, ctx: render(path, {"first_track": FIRST_TRACK_COMMAND, **ctx})
     assert base.vnx_init(_args(project)) == 0
     baseline = _snapshot(project)
     _empty(project)
