@@ -142,7 +142,7 @@ def test_a_stream_above_the_rotation_threshold_has_one_proof_over_everything(sta
 
 def test_attempt_1_still_holds_after_attempt_2_has_run(state, events):
     first, _archive = proven(state, events, 1)
-    second, _archive = proven(state, events, 1, 2)
+    second, _archive = proven(state, events, 2, 3)
     assert (first["attempt"], second["attempt"]) == (1, 2)
     assert [Path(line["events_path"]).name for line in (first, second)] == [
         f"{DISPATCH}.ndjson", f"{DISPATCH}.attempt-2.ndjson"]
