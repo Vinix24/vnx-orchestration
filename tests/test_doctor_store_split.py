@@ -205,7 +205,8 @@ def _snapshot(*roots):
     ("foreign-marker", "is marked 'otherproj'"),
     ("differing-bundle", "differs from the same file in the own store"),
     ("symlinked-bundle", "already exists"),
-    ("receipt-fails", "ownership receipt")])
+    ("receipt-fails", "ownership receipt"),
+    ("marker-fails", "relocation failed")])
 def test_a_refused_move_changes_neither_store(env, case, message):
     local = _as_1_15_1_left_it(env)
     bundle = Path("dispatches/pending/d-1/dispatch-spec.json")
@@ -220,6 +221,9 @@ def test_a_refused_move_changes_neither_store(env, case, message):
         (env["central"] / bundle).with_name("link").symlink_to(env["home"])
     if case == "receipt-fails":
         (local / "state" / "t0_receipts.ndjson").mkdir()  # the append cannot open a directory
+    if case == "marker-fails":
+        (env["proj"] / ".vnx-project-id").unlink(missing_ok=True)
+        (env["proj"] / ".vnx-project-id").mkdir()  # the last step of the move cannot write it
     before = _snapshot(local, env["central"])
 
     done = _cli(env, "-m", "vnx_cli.main", "migrate", "--relocate-legacy", "--legacy-path", str(local),
