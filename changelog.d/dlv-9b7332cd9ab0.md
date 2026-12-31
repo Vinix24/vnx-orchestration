@@ -1,0 +1,1 @@
+- A `*.sh` launchd job and the receipt processor run on the Python the launcher picks, exported as `VNX_PYTHON` (OI-2975).

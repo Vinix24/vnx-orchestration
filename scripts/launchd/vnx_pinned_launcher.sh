@@ -11,7 +11,8 @@
 #
 # The interpreter comes from the script's own extension: *.py runs the interpreter
 # vnx_python.sh picks for the engine root (inside requires-python), *.sh runs
-# bash, anything else exits 78 with one line naming the script.
+# bash, anything else exits 78 with one line naming the script. Every job gets that
+# pick exported as VNX_PYTHON, replacing an inherited value; a failed pick exits 78.
 #
 # The script runs as "$ENGINE_ROOT/<relative-script>" with cwd = the project checkout and
 # PROJECT_ROOT / VNX_PROJECT_ROOT = that checkout; VNX_HOME stays the engine. A checkout
@@ -87,10 +88,10 @@ export VNX_PROJECT_ROOT="$PROJECT_CHECKOUT"
 # python3 this job depends on.
 export PATH="$PATH:${HOME:?HOME is not set}/.local/bin"
 
-if [ "$INTERPRETER" = resolve ]; then
-    if ! INTERPRETER="$(bash "$SCRIPT_DIR/vnx_python.sh" "$ENGINE_ROOT")"; then
-        exit 78
-    fi
+if ! VNX_PYTHON="$(bash "$SCRIPT_DIR/vnx_python.sh" "$ENGINE_ROOT")"; then
+    exit 78
 fi
+export VNX_PYTHON
+[ "$INTERPRETER" != resolve ] || INTERPRETER="$VNX_PYTHON"
 
 exec "$INTERPRETER" "$ENGINE_ROOT/$RELATIVE_SCRIPT" "$@"
