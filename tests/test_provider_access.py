@@ -103,4 +103,4 @@ def test_a_reader_gets_a_probe_of_one_week_at_most(ask, tmp_path, hours, want):
     assert ask(A, call="last_probe", now=NOW + timedelta(hours=hours))[:2] == want
     ledger = tmp_path / "provider_probes.ndjson"
     for line, reason in ((ledger.read_text().replace('"p1"', '"p2"').replace("2030", "2029"), None), ("{torn\n", BAD)):
-        assert ledger.open("a").write(line) and ask(A, call="last_probe").reason == reason
+        assert ledger.write_text(ledger.read_text() + line) and ask(A, call="last_probe").reason == reason
