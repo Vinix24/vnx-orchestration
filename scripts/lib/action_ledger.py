@@ -118,6 +118,7 @@ _SECOND = {event: {**_FIELDS.get(event, {}), **_CHANGED.get(event, {})} for even
 _FORMS = {PROPOSAL: _FIELDS, PROBE: _FIELDS, "action_proposal/2": _SECOND, "action_probe/2": _SECOND}
 _ONLY_IN = {"probe_result": PROBE, "day_checked": PROPOSAL, "day_accepted": PROPOSAL}  # these are about no proposal
 OFFERED, OFFERED_PRODUCER = _FIELDS["offered"], _PRODUCER  # field to check, for ``action_offer``
+DAY_CHECKED = _SECOND["day_checked"]  # the same for ``action_proof``
 REVISABLE = ("open", "approved", "rejected", "expired", "dead_letter")  # what a successor may refer to
 _RESULTS = {"executed": (None,), "dead_letter": ("service_refused", "thread_gone", "login_failed"),
             "unknown": ("readback_missing", "readback_unreadable", "readback_differs", "executor_unsure")}

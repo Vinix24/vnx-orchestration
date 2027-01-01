@@ -1,0 +1,1 @@
+- `vnx action proof-check` records the daily check of a business process: whether it ran yesterday and how many items it had, as one line in the ledger of the approval box that cannot be replaced (ADR-123 decision 13).
