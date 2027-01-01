@@ -31,13 +31,26 @@ def records(log):
     return [json.loads(line) for f in log.glob("runs-*.ndjson") for line in f.read_text().splitlines() if line]
 
 
+def copy_with(tmp_path, old, new):
+    """The same file, first line and mode included, with one constant changed."""
+    source, copy = SCRIPT.read_text(), tmp_path / "copy.py"
+    assert source.count(old) == 1
+    copy.write_text(source.replace(old, new))
+    copy.chmod(SCRIPT.stat().st_mode)
+    return copy
+
+
 def with_ps(tmp_path, body):
-    """The same file, with another ps: the only way to make a sample fail or answer on demand."""
-    ps, copy = tmp_path / "ps", tmp_path / "copy.py"
+    """Another ps: the only way to make a sample fail or answer on demand."""
+    ps = tmp_path / "ps"
     ps.write_text("#!/bin/sh\n" + body)
     ps.chmod(0o755)
-    copy.write_text(SCRIPT.read_text().replace('PS = "/bin/ps"', "PS = %r" % str(ps)))
-    return copy
+    return copy_with(tmp_path, 'PS = "/bin/ps"', "PS = %r" % str(ps))
+
+
+def unsampled(tmp_path):
+    """No sample within a test: one still running when a short command ends adds a notice."""
+    return copy_with(tmp_path, "= 0.25, 5.0,", "= 3600.0, 5.0,")
 
 
 def load(path):
@@ -54,13 +67,14 @@ def test_default_log_dir_is_the_darwin_store():
 
 @pytest.mark.parametrize("account", ["own", "client"])
 def test_known_accounts_are_recorded_as_given(tmp_path, account):
-    r = heavy(tmp_path, "true", opts=("--project", "vnx", "--account", account))
+    r = heavy(tmp_path, "true", opts=("--project", "vnx", "--account", account), script=unsampled(tmp_path))
     assert (r.returncode, r.stderr, [rec["account"] for rec in records(tmp_path)]) == (0, b"", [account] * 2)
 
 
 @pytest.mark.parametrize("code", [0, 1, 75, 78])
 def test_exit_code_streams_and_a_single_start(tmp_path, code):
-    r = heavy(tmp_path, *SH, f"echo x >> ran; cat; echo err >&2; exit {code}", input=b"in\0put", cwd=tmp_path)
+    r = heavy(tmp_path, *SH, f"echo x >> ran; cat; echo err >&2; exit {code}", input=b"in\0put", cwd=tmp_path,
+              script=unsampled(tmp_path))
     assert (r.returncode, r.stdout, r.stderr) == (code, b"in\0put", b"err\n")
     assert (tmp_path / "ran").read_text() == "x\n"
     start, end = records(tmp_path)
@@ -98,7 +112,7 @@ def test_unusable_log_gives_one_notice_and_the_same_outcome(tmp_path, kind):
         target = log / time.strftime("runs-%Y-%m.ndjson", time.gmtime())
         {"read-only": lambda: log.chmod(0o500), "symlink": lambda: target.symlink_to(victim),
          "fifo": lambda: os.mkfifo(target)}[kind]()
-    r = heavy(log, *SH, "exit 3")
+    r = heavy(log, *SH, "exit 3", script=unsampled(tmp_path))
     assert r.returncode == 3 and r.stderr.count(b"vnx-heavy-run:") == 1 == r.stderr.count(b"\n")
     assert victim.read_text() == "" and log.exists() == (kind != "missing")
 
@@ -127,7 +141,7 @@ def test_parallel_writers_and_a_torn_line_lose_no_line(tmp_path):
     ("wait-reason", "bored", "wait_reason", "unknown"), ("workers", "", "workers", None),
     ("ready-since", "nan", "waited_s", None), ("ready-since", "9999999999", "waited_s", None)])
 def test_wrong_metadata_never_stops_the_work(tmp_path, option, value, field, want):
-    r = heavy(tmp_path, "true", opts=("--project", "vnx", "--" + option, value))
+    r = heavy(tmp_path, "true", opts=("--project", "vnx", "--" + option, value), script=unsampled(tmp_path))
     assert r.returncode == 0 and [rec[field] for rec in records(tmp_path)] == [want] * 2
     assert r.stderr.count(b"\n") == (0 if want == "abcdef012345" else 1)
     assert not value or value not in r.stderr.decode() + next(tmp_path.glob("runs-*")).read_text() or "9999" in value
@@ -149,7 +163,7 @@ def test_installed_form_is_stdlib_only_and_keeps_the_environment(tmp_path):
     assert "ImportFrom" not in ast.dump(ast.parse(SCRIPT.read_text())) and names <= set(sys.stdlib_module_names)
     # Running the file itself also shows that /usr/bin/python3 (3.9 on macOS) compiles it.
     env = {"PATH": "/usr/bin:/bin", "SDKROOT": "/no sdk", "CPATH": "/a b", "PYTHONHOME": "/nowhere"}
-    r = subprocess.run([str(SCRIPT), "gate", "--project", "vnx", "--log-dir", str(tmp_path), "--", "/usr/bin/env"],
+    r = subprocess.run([str(unsampled(tmp_path)), "gate", "--project", "vnx", "--log-dir", str(tmp_path), "--", "/usr/bin/env"],
                        env=env, capture_output=True, text=True)
     seen = dict(line.split("=", 1) for line in r.stdout.splitlines())
     seen.pop("__CF_USER_TEXT_ENCODING", None)  # macOS adds it to every process that uses CoreFoundation
