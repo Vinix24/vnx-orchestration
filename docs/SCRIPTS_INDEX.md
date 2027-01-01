@@ -183,7 +183,7 @@ Common operational/support scripts:
 Enforcement of the 500K T0 rotation, and the successor spawner. Contract and exit codes: `docs/operations/T0_CONTEXT_ROTATION.md`.
 
 - `scripts/vnx_guard.py` — `vnx guard install` and `vnx guard check`
-- `scripts/hooks/t0_context_guard.py` — the guard hook (prompt, tool call, Stop)
+- `scripts/hooks/t0_context_guard.py` — the guard hook (prompt, tool call, Stop, PreCompact)
 - `scripts/t0_rotate_spawn.sh` — open the successor T0 window after `/build-log wrap`
 - `scripts/lib/t0_context_budget.py` — context size from the transcript and the rotation band
 - `scripts/lib/compaction_brief.py` — was the brief read again after the last compaction

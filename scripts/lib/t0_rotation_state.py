@@ -332,13 +332,13 @@ def _ledger_beside(file: Any) -> Optional[Path]:
     return None
 
 
-def emit_event(trigger: str, *, file: str, **fields: Any) -> bool:
+def emit_event(trigger: str, *, file: str, lock_timeout: Optional[float] = None, **fields: Any) -> bool:
     """Append a ``state_mutation`` receipt for a rotation transition: the ADR-005 ledger append
     (``t0_receipts.ndjson`` of the store ``file`` lies in). True when the ledger holds the event (freshly appended, or already
     there under the same idempotency key). A failure is reported on stderr and returned as
     False; it never raises, so the guard and the rotation carry on. What a False means for the
     state file that follows is the caller's call: the pending marker waits for a retry, the
-    latch is written anyway."""
+    latch is written anyway. ``lock_timeout`` bounds the wait on the append lock, in seconds."""
     receipt: Dict[str, Any] = {
         "timestamp": _utc_now_iso(),
         "event_type": "state_mutation",
@@ -357,6 +357,7 @@ def emit_event(trigger: str, *, file: str, **fields: Any) -> bool:
             receipt,
             receipts_file=os.environ.get(RECEIPTS_FILE_ENV) or (str(beside) if beside else None),
             skip_enrichment=True,
+            lock_timeout=lock_timeout,
         )
         return True
     except Exception as exc:  # vnx-silent-except: receipt write is best-effort, reported on stderr

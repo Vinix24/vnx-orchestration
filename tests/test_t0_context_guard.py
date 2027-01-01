@@ -12,6 +12,8 @@ about a project without one of them.
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -956,3 +958,144 @@ def test_the_hook_lets_a_handoff_through_and_refuses_the_same_text_for_bash(tmp_
     body = "<<'EOF'\n1. vnx dispatch 20261231-x\nEOF"
     assert _bash_pre(tmp_path, env_base, 520_000, f"cat > handoff.md {body}") is None
     assert _denied(_bash_pre(tmp_path, env_base, 520_000, f"bash {body}"))
+
+
+# ── PreCompact: may this compaction go through (dlv-2c1a4b172632) ─────────────
+
+T = 1_800_000_000
+KEEP = "Keep the work rules, the decisions with their numbers, the open questions and the next steps"
+CHECK = "so check the state before acting"
+NO_CHILD = """import runpy, sys
+def _hook(event, args):
+    if event in ("subprocess.Popen", "os.posix_spawn", "os.fork", "os.forkpty", "os.exec", "os.system"):
+        sys.stderr.write("STARTED A PROCESS\\n")
+sys.addaudithook(_hook)
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+
+
+def _size(at: int, tokens: int, *blocks) -> dict:
+    return {"type": "assistant", "timestamp": f"2027-01-15T08:00:{at:02}.000Z", "message": {
+        "model": "claude-opus-5-6", "content": list(blocks), "usage": {"input_tokens": tokens}}}
+
+
+def _wrote(brief: Path, now: int, name: str = "Write") -> list:
+    """The brief was written at second 11 with 100.000 tokens; the context is ``now``."""
+    os.utime(brief, (T + 11, T + 11))
+    call = {"type": "tool_use", "id": "w", "name": name, "input": {"file_path": str(brief), "content": "SECRET-IN-BRIEF"}}
+    return [_size(10, 100_000, call), {"type": "user", "timestamp": "2027-01-15T08:00:12.000Z", "message": {
+        "content": [{"type": "tool_result", "tool_use_id": "w", "content": "SECRET-IN-BRIEF"}]}}, _size(20, now)]
+
+
+def _precompact(tmp_path, env, lines, trigger="auto", shell=None, cwd=None):
+    """(stdout, stderr) of the hook; ``lines`` None is a transcript that does not exist. No child process, ever.
+    The JSON log lines of the receipt writer (a tmp store has no config database) are left out of stderr."""
+    transcript = tmp_path / "pre.jsonl"
+    if lines is not None:
+        transcript.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    cwd = cwd or tmp_path / "project"
+    payload = {"hook_event_name": "PreCompact", "trigger": trigger, "session_id": SESSION,
+               "transcript_path": str(transcript), "cwd": str(cwd)}
+    proc = subprocess.run([sys.executable, "-c", NO_CHILD, str(HOOK)], input=json.dumps(payload), env=env,
+                          cwd=shell or cwd, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0 and "STARTED A PROCESS" not in proc.stderr, proc.stderr
+    assert "SECRET-IN-BRIEF" not in proc.stdout + proc.stderr
+    return proc.stdout, "".join(line for line in proc.stderr.splitlines(True) if not line.startswith('{"code":'))
+
+
+@pytest.mark.parametrize("trigger, has_brief, now, reason, code", [
+    ("manual", False, 110_000, "typed", None), ("auto", True, 110_000, "fresh", None),
+    ("auto", True, 200_000, "hold", "grown"), ("auto", True, 590_000, "ceiling", "grown"),
+    ("auto", False, 110_000, "hold", "brief_missing"), ("auto", True, None, "unreadable", "no_transcript")])
+def test_precompact_answers_and_books_what_it_lets_through(tmp_path, env_base, brief, trigger, has_brief, now, reason, code):
+    env = {**env_base, "VNX_T0_ROTATE_HARD_TOKENS": "590000"}
+    lines = _wrote(brief, now) if now else None
+    if not has_brief:
+        brief.unlink()
+    out, err = _precompact(tmp_path, env, lines, trigger)
+    assert err.splitlines() == ([f"t0_context_guard: compaction let through without a check: {code}"]
+                                if reason == "unreadable" else [])
+    assert not Path(env["VNX_T0_ROTATION_STATE_DIR"]).exists()  # no pending marker, no latch
+    if reason == "hold":
+        answer = json.loads(out)
+        assert set(answer) == {"decision", "reason"} and answer["decision"] == "block"
+        assert f"write the brief at {brief} with Write or Edit" in answer["reason"]
+        assert _receipts(env) == []
+        return
+    assert not out.startswith("{") and KEEP in out and (CHECK in out) is (reason == "ceiling")
+    assert (f"read {brief} completely" in out) is has_brief and (str(tmp_path) in out) is has_brief
+    [receipt] = _receipts(env)
+    measured = {"tokens": now, "growth": now - 100_000, "ceiling": 590_000} if now and trigger == "auto" else {}
+    expected = {"trigger": "t0_compaction_allowed", "receipt_kind": "state_mutation", "session_id": SESSION,
+                "compaction_trigger": trigger, "reason": reason, **({"code": code} if code else {}), **measured}
+    if has_brief:
+        expected.update(brief="daily-log/handoff.md", brief_sha256=hashlib.sha256(brief.read_bytes()).hexdigest())
+    names = ("code", "tokens", "growth", "ceiling", "brief", "brief_sha256")
+    assert {k: v for k, v in receipt.items() if k in expected or k in names} == expected
+    assert "SECRET-IN-BRIEF" not in json.dumps(receipt)
+
+
+def test_precompact_says_per_code_what_to_do_and_a_repeated_hold_books_nothing(tmp_path, env_base, brief):
+    boundary = {"type": "system", "subtype": "compact_boundary", "timestamp": "2027-01-15T08:00:15.000Z"}
+    wrote, texts = _wrote(brief, 110_000), set()
+    for lines in (_wrote(brief, 110_000, "Bash"), [*wrote[:2], boundary, wrote[2]], _wrote(brief, 200_000)):
+        answers = {_precompact(tmp_path, env_base, lines)[0] for _ in range(3)}
+        assert len(answers) == 1
+        text = json.loads(answers.pop())["reason"]
+        assert f"write the brief at {brief} with Write or Edit" in text
+        assert ("Bash does not count, and one Edit is enough" in text) is (not texts)  # only not_written_here
+        texts.add(text)
+    assert len(texts) == 3 and _no_rotation_recorded(env_base)
+
+
+def test_precompact_is_silent_outside_a_guarded_session(tmp_path, env_base, brief):
+    cases = [(label, env, cwd) for label, env, cwd in _worker_cases(tmp_path, env_base)]
+    for label, env, cwd in [*cases, ("no T0", env_base, _vnx_project(tmp_path / "plain", t0=False))]:
+        (cwd or tmp_path).mkdir(parents=True, exist_ok=True)
+        for trigger in ("auto", "manual"):
+            assert _precompact(tmp_path, env, [_size(1, 110_000)], trigger, cwd=cwd) == ("", ""), label
+    covered = _covering_project(tmp_path, {"PreCompact": [{"hooks": [_direct(HOOK)]}]})
+    assert _precompact(tmp_path, _user_env(env_base, covered), [_size(1, 110_000)]) == ("", "")
+    assert _no_rotation_recorded(env_base)
+
+
+@pytest.mark.parametrize("kind", ["no folder", "locked"])
+def test_precompact_goes_on_without_its_receipt(tmp_path, env_base, brief, kind):
+    ledger = tmp_path / "ledger" / "t0_receipts.ndjson"
+    if kind == "no folder":
+        ledger.parent.write_text("a file where the folder should be", encoding="utf-8")
+        out, err = _precompact(tmp_path, {**env_base, "VNX_T0_ROTATION_RECEIPTS_FILE": str(ledger)}, _wrote(brief, 110_000))
+    else:
+        ledger.parent.mkdir()
+        with open(ledger.parent / "append_receipt.lock", "w") as held:  # by another writer, for longer than the hook has
+            fcntl.flock(held, fcntl.LOCK_EX)
+            out, err = _precompact(tmp_path, {**env_base, "VNX_T0_ROTATION_RECEIPTS_FILE": str(ledger)}, _wrote(brief, 110_000))
+    assert f"read {brief} completely" in out and len(err.splitlines()) == 1 and "t0_compaction_allowed not written" in err
+    assert not ledger.exists()
+
+
+def test_precompact_books_in_the_ledger_of_the_project_of_the_session(tmp_path, env_base, brief):
+    env = {k: v for k, v in env_base.items() if not k.startswith("VNX_T0_ROTATION")}
+    other = _vnx_project(tmp_path / "other", "neighbour")
+    assert KEEP in _precompact(tmp_path, env, _wrote(brief, 110_000), shell=other)[0]
+    data = Path(env["HOME"]) / ".vnx-data"
+    [line] = (data / "consumer" / "state" / "t0_receipts.ndjson").read_text(encoding="utf-8").splitlines()
+    assert json.loads(line)["trigger"] == "t0_compaction_allowed" and not (data / "neighbour").exists()
+
+
+def test_precompact_hashes_what_it_can_and_an_exception_lets_it_through(tmp_path, env_base, brief, monkeypatch, capsys):
+    guard, booked = _guard_module(), []
+    monkeypatch.setattr(guard.rotation_state, "emit_event", lambda name, **fields: booked.append(fields))
+    gone = brief.with_name("gone.md")
+    guard._record_compaction(brief.parents[1], {}, guard.compaction_gate.Decision(True, "typed"), gone)
+    assert booked[0]["brief"] == "daily-log/gone.md" and booked[0]["brief_sha256"] is None
+    assert "brief not hashed" in capsys.readouterr().err
+
+    def broken(*_, **__):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(guard.rotation_state, "state_dir", broken)
+    assert KEEP in guard._pre_compact({"trigger": "manual"}, brief.parents[1])
+    assert capsys.readouterr().err.splitlines() == ["t0_context_guard: compaction receipt not written: broken"]
+    monkeypatch.setattr(guard, "handle", broken)
+    monkeypatch.setattr(sys, "stdin", open(os.devnull))
+    assert guard.main() == 0 and capsys.readouterr() == ("", "t0_context_guard: broken\n")
