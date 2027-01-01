@@ -97,12 +97,13 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
         opened_by: str, now: Optional[str] = None, state_dir: Optional[Path] = None,
         ceiling: Optional[int] = None, reason: Optional[str] = None,
         data_root: Optional[Path] = None, question_class: Optional[str] = None,
-        advice: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        advice: Optional[str] = None, about: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Open a point of source promote (1), besluit (2) or vraag (8); None when it already exists.
     A ``pr:<n>`` point needs ``ceiling`` and ``reason`` (ADR-088 decision 6, see ``_ask_pr``).
     A ``dlv:<id>`` ref on a dispatch past ``proposed`` is refused (``_dlv_refusal``); ``data_root`` locates its state db.
     A ``grant:<proposal_sha256>`` ref opens only with the texts of a proposal in the grants ledger (``_grant_refusal``).
     ``question_class`` and ``advice`` are recorded only, and are no part of the point id; a blank advice is none.
+    ``about`` is the proposal the question is about (ADR-123 decision 10, see ``_about_refusal``).
     Raises RefRefused (bad ref or bron/ref mismatch) or operator_queue.QueueRefused (secret, bad field)."""
     if bron not in BRON:
         raise RefRefused("bron is one of: " + ", ".join(BRON))
@@ -120,6 +121,9 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
     extra: Dict[str, Any] = {} if question_class is None else {"question_class": question_class}
     if advice is not None and advice.strip():
         extra["advice"] = advice
+    if about is not None:
+        _about_refusal(project_id, about, state_dir)
+        extra["about"] = about
     if kind == "pr":
         if bron != "besluit":
             raise RefRefused("a pr:<n> ref opens only with bron besluit")
@@ -133,6 +137,25 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
     return oq.open_point(project_id, bron=BRON[bron], ref=ref, vraag=vraag, sluit_bij=sluit_bij,
                          kopieerblok=kopieerblok, opened_by=opened_by, now=now, state_dir=state_dir,
                          extra=extra)
+
+def _about_refusal(project_id: str, proposal_id: str, state_dir: Optional[Path]) -> None:
+    """Only a proposal in the approval ledger of this project's box is taken; each failure has its own words."""
+    if not oq.PROPOSAL_ID.fullmatch(proposal_id):
+        raise RefRefused("--action is not a proposal id (A- and 16 hex characters)")
+    try:
+        box = importlib.import_module("action_list")  # lazy: it imports operator_queue
+        ledger = (Path(state_dir) if state_dir is not None else oq.state_dir_for(project_id)) / box._LEDGER
+        ledger.lstat()
+        held = box.w.read(ledger, project_id)
+    except FileNotFoundError:
+        raise RefRefused("--action: this project has no approval ledger; no point opened") from None
+    except Exception as exc:  # its text can hold a path, so only the code or the type goes on
+        raise RefRefused(f"--action: the approval ledger cannot be read ({getattr(exc, 'code', type(exc).__name__)}); "
+                         "no point opened") from None
+    if held.code:
+        raise RefRefused(f"--action: the approval ledger cannot be read ({held.code}); no point opened")
+    if proposal_id not in held.proposals:
+        raise RefRefused("--action: the approval ledger does not know this proposal; no point opened")
 
 def _grant_proposal(project_id: str, sha: str, state_dir: Optional[Path]) -> Tuple[str, str, str]:
     """``(expires_at, question, copy block)`` of a proposal in the grants ledger beside this inbox (ADR-116).

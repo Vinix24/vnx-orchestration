@@ -327,3 +327,30 @@ def test_the_class_list_is_closed_short_and_holds_the_operator_eight():
              "agent_authority"}
     assert getattr(oq, "OPERATOR_CLASSES", None) == eight and eight < classes and len(classes) <= 15
     assert not oq.OPERATOR_CLASSES & oq.OTHER_CLASSES
+
+
+ABOUT = "A-0123456789abcdef"
+
+
+@pytest.mark.parametrize("ref,about", [("oi:OI-1", None), ("oi:OI-1", ""), ("oi:OI-1", 7), ("oi:OI-1", ABOUT[:-1]),
+                                       ("oi:OI-1", ABOUT + "\n"), (f"action:{ABOUT}", ABOUT),
+                                       (f"revision:{ABOUT}", ABOUT)])
+def test_a_bad_about_is_refused_on_write_and_damages_the_line_on_read(tmp_path, ref, about):
+    with pytest.raises(oq.QueueRefused, match="about"):
+        _open(tmp_path, ref=ref, extra={"about": about})
+    assert _ledger(tmp_path) == ""
+    _open(tmp_path, ref=ref)
+    path = tmp_path / oq.LEDGER_FILENAME
+    path.write_text(json.dumps({**json.loads(path.read_text()), "about": about}) + "\n")
+    state = oq.read_state(P, state_dir=tmp_path)
+    assert (state["status"], state["line"]) == ("unknown", 1) and "about" in state["reason"]
+
+
+def test_about_is_only_on_an_opened_line_and_a_line_without_it_stays_as_it_was(tmp_path):
+    point = _open(tmp_path)["point_id"]
+    before = _ledger(tmp_path)
+    with pytest.raises(oq.QueueRefused, match="about"):
+        oq.append_line(P, "answer", {"point_id": point, "citaat": "ja", "vastgelegd_door": "T0", "about": ABOUT},
+                       state_dir=tmp_path)
+    assert _ledger(tmp_path) == before and "about" not in before
+    assert oq.read_state(P, state_dir=tmp_path)["points"][point]["about"] is None

@@ -91,7 +91,8 @@ def _view(point: Dict[str, Any], counts: Mapping[str, int], blocks: Mapping[str,
     return {"point_id": pid, "bron": point["bron"], "ref": point["ref"], "vraag": point["vraag"],
             "asked_at": point["asked_at"], "age_seconds": seconds, "age": _age(seconds),
             "presented": counts.get(pid, 0), "kopieerblok": blocks.get(pid, ""), "unknown_reden": shown,
-            "question_class": point["question_class"], "advice": point["advice"]}
+            "question_class": point["question_class"], "advice": point["advice"],
+            "about": point["about"]}
 
 
 def show(project_id: str, *, limit: int = 5, now: Any = None, state_dir: Optional[Path] = None,
