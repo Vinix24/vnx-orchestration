@@ -116,7 +116,7 @@ class Measurement:
         return self.source == SOURCE_COMPACT_BOUNDARY
 
 
-def _read_lines_backwards(path: Path) -> Iterator[bytes]:
+def read_lines_backwards(path: Path) -> Iterator[bytes]:
     """Yield the file's lines last-first, reading fixed-size blocks from the end."""
     with open(path, "rb") as fh:
         fh.seek(0, os.SEEK_END)
@@ -173,7 +173,7 @@ def has_auto_compact(transcript_path: Union[str, Path, None]) -> bool:
     if not transcript_path:
         return False
     try:
-        for raw in _read_lines_backwards(Path(transcript_path).expanduser()):
+        for raw in read_lines_backwards(Path(transcript_path).expanduser()):
             if b"compact_boundary" not in raw:
                 continue
             try:
@@ -204,7 +204,7 @@ def measure(transcript_path: Union[str, Path, None]) -> Measurement:
         return Measurement(None, None)
     path = Path(transcript_path).expanduser()
     try:
-        for raw in _read_lines_backwards(path):
+        for raw in read_lines_backwards(path):
             try:
                 entry = json.loads(raw)
             except (json.JSONDecodeError, UnicodeDecodeError):

@@ -742,13 +742,14 @@ def test_is_t0_session_identity(cwd, env, expected):
 
 
 def _compacted_run(tmp_path, env, event, trigger, post_tokens=21_789, **extra):
-    """A transcript whose last entry is a compact boundary with ``trigger`` and a small count."""
+    """A transcript with a compact boundary with ``trigger`` and a small count, then ``after``."""
+    after = extra.pop("after", ())
     project = _vnx_project(tmp_path / "project")
     boundary = {"type": "system", "subtype": "compact_boundary", "isSidechain": False,
                 "compactMetadata": {"trigger": trigger, "preTokens": 400_000, "postTokens": post_tokens}}
     transcript = tmp_path / "c.jsonl"
-    transcript.write_text(json.dumps({"type": "user"}) + "\n" + json.dumps(boundary) + "\n",
-                          encoding="utf-8")
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in (
+        {"type": "user", "message": {"content": "SECRET-IN-BRIEF"}}, boundary, *after)), encoding="utf-8")
     payload = {"hook_event_name": event, "session_id": SESSION, "cwd": str(project),
                "transcript_path": str(transcript)}
     payload.update(extra)
@@ -791,6 +792,72 @@ def test_a_latched_auto_compacted_session_is_silent(tmp_path, env_base):
     assert _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto") is None
     assert _compacted_run(tmp_path, env_base, "PreToolUse", "auto", tool_name="Bash",
                           tool_input={"command": "vnx dispatch --id x"}) is None
+
+
+# ── after any compaction new work waits until the brief was read (dlv-e63540065943) ─────────────
+
+ASKING = [("UserPromptSubmit", {"prompt": "status"}), ("UserPromptSubmit", {"prompt": "/goal x"}),
+          ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "vnx dispatch --id x"}}), ("Stop", {})]
+
+
+@pytest.fixture
+def brief(tmp_path) -> Path:
+    path = _vnx_project(tmp_path / "project").resolve() / "daily-log" / "handoff.md"
+    path.parent.mkdir()
+    path.write_text("SECRET-IN-BRIEF\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("trigger", ["manual", "auto", None, "unknown"])
+def test_an_unread_brief_is_asked_for_after_any_compaction(tmp_path, env_base, brief, trigger):
+    for event, extra in ASKING:
+        out = _compacted_run(tmp_path, env_base, event, trigger, **extra)
+        text = _reason(out)
+        assert "This session was compacted" in text and f" {brief} " in text
+        assert text.endswith("the brief counts.") and "SECRET-IN-BRIEF" not in json.dumps(out)
+        assert ("automatisch gecompact" in text) is (trigger == "auto")
+        assert (out.get("decision") == "block") is (event == "Stop" or extra.get("prompt") == "/goal x")
+        assert _denied(out) if event == "PreToolUse" else True
+
+
+def test_unread_finishing_work_and_a_second_stop_pass(tmp_path, env_base, brief):
+    for command in ("git status", "python3 scripts/pr_merge.py --dispatch-id x 1"):
+        assert _compacted_run(tmp_path, env_base, "PreToolUse", "manual", tool_name="Bash",
+                              tool_input={"command": command}) is None
+    assert _compacted_run(tmp_path, env_base, "Stop", "manual", stop_hook_active=True) is None
+    sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
+    rotation_state.write_latch(sdir, session_id=SESSION, pane="", old_window="@1", new_window="@2")
+    assert _compacted_run(tmp_path, env_base, "Stop", "manual") is None
+
+
+def test_a_complete_read_ends_the_request(tmp_path, env_base, brief):
+    call = {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": str(brief)}}
+    read = [{"type": "assistant", "message": {"content": [call]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}]
+    for event, extra in ASKING:
+        assert _compacted_run(tmp_path, env_base, event, "manual", **extra) is not None
+        assert _compacted_run(tmp_path, env_base, event, "manual", after=read, **extra) is None
+
+
+@pytest.mark.parametrize("tokens", [450_000, 510_000, 610_000])
+def test_a_band_speaks_first_and_the_brief_last_in_one_answer(tmp_path, env_base, brief, tokens):
+    usage = {"type": "assistant", "message": {"model": "m", "usage": {"input_tokens": tokens}}}
+    for event, extra in ASKING:
+        band = _run(tmp_path, env_base, event, tokens, **extra)
+        text = _reason(_compacted_run(tmp_path, env_base, event, "manual", after=[usage], **extra))
+        assert text.startswith(_reason(band) + "\n\n[VNX" if band else "[VNX T0 context-guard] This")
+        assert text.endswith("the brief counts.")
+
+
+@pytest.mark.parametrize("kind", ["missing", "empty", "folder", "symlink outside"])
+def test_without_a_usable_brief_nothing_is_asked(tmp_path, env_base, brief, kind):
+    assert _compacted_run(tmp_path, env_base, "Stop", "manual") is not None
+    brief.unlink()
+    (tmp_path / "outside.md").write_text("x", encoding="utf-8")
+    {"missing": lambda: None, "empty": brief.touch, "folder": brief.mkdir,
+     "symlink outside": lambda: brief.symlink_to(tmp_path / "outside.md")}[kind]()
+    for event, extra in ASKING:
+        assert _compacted_run(tmp_path, env_base, event, "manual", **extra) is None
 
 
 # ── after an automatic compaction the text names the compaction (OI-3578) ────
