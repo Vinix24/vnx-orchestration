@@ -147,6 +147,38 @@ def test_a_pointer_changed_by_hand_after_an_intent_is_refused(row, store: Path) 
     assert _files(store) == files
 
 
+def _refused(store: Path, step: str, match: str) -> None:
+    files = _files(store)
+    with pytest.raises(ls.LauncherStateError, match=match):
+        _run(store, step)
+    assert _files(store) == files
+
+
+def test_an_intent_after_an_open_intent_is_refused_and_is_no_repair(store: Path) -> None:
+    _run(store, "install v1")
+    _stop(store, "install v2", "intent")
+    with (store / ls.HISTORY).open("ab") as history:
+        history.write((store / ls.HISTORY).read_bytes().splitlines(keepends=True)[-1])
+    _refused(store, "install v3", "record 4 is no history line, or not in its place")
+
+
+def test_an_open_promote_with_another_canary_in_the_file_is_refused(store: Path) -> None:
+    _run(store, "install v1", "stage v2")
+    _stop(store, "promote", "between")
+    (store / ls.CANARY).write_text(stub._canary(tree="v2"))  # the same tree, another staging
+    _refused(store, "install v3", "not the promoted .* changed by hand")
+
+
+@pytest.mark.parametrize("step", ["promote", "cancel", "stage v3"])
+@pytest.mark.parametrize("change", ["staging", "tree"])
+def test_a_canary_that_the_history_does_not_name_is_refused(step, change, store: Path) -> None:
+    _run(store, "install v1", "stage v2")
+    named = ls.read_canary(store)._asdict()
+    named.update({"staging_id": "s-1"} if change == "staging" else {"tree": "v8"})
+    (store / ls.CANARY).write_text(stub._canary(**named))
+    _refused(store, step, "the history says .* changed by hand")
+
+
 def test_a_torn_last_line_counts_as_not_written_and_the_next_write_stands_alone(store: Path, monkeypatch) -> None:
     _run(store, "install v1")
     whole = (store / ls.HISTORY).read_bytes()

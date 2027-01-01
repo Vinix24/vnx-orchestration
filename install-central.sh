@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #     versions/v1.0.0/     (immutable, content-addressed install)
 #     current -> versions/...   (symlink, atomic switch)
 #     bin/vnx                   (shim that reads .vnx-version from project root)
+#     bin/vnx_pinned_launcher.sh  (frozen launchd stub, written once; ADR-111)
+#     bin/launcher-tree         (the release that supplies the launchd launcher)
 
 VERSION="v1.0.0"
 TARGET_DIR="${HOME}/.vnx-system"
@@ -50,8 +52,8 @@ while [ $# -gt 0 ]; do
     --dry-run)
       DRY_RUN=true; shift ;;
     --materialize-only)
-      # Produce versions/<version>/ only: skip the current-symlink swap, shim
-      # install, and post-install verification. Used by `vnx release publish`,
+      # Produce versions/<version>/, the launchd stub and launcher-tree: skip the
+      # current-symlink swap, shim install, and post-install verification. Used by `vnx release publish`,
       # which owns the (optional, --set-current-gated) cutover itself.
       MATERIALIZE_ONLY=true; shift ;;
     -h|--help)
@@ -63,7 +65,7 @@ Options:
   --version <ver>   Version to install (default: v1.0.0)
   --source <url>    Git source URL (default: github.com/Vinix24/vnx-orchestration)
   --dry-run         Print steps without touching filesystem
-  --materialize-only  Only materialize versions/<version>/ (no current flip, no shim)
+  --materialize-only  Only versions/<version>/ and the launchd files (no current flip, no shim)
   -h, --help        Show this help
 
 Examples:
@@ -328,6 +330,60 @@ install_shim() {
   success "Shim installed: ${shim_path}"
 }
 
+# ---------------------------------------------------------------------------
+# The frozen launchd stub and launcher-tree (ADR-111 decisions 2 and 3)
+# ---------------------------------------------------------------------------
+STUB_SOURCE="${SCRIPT_DIR}/scripts/launchd/vnx_pinned_launcher_stub.sh"
+
+# Refuses anything but the stub of this checkout in its place; nothing there is fine.
+check_stub() {
+  local stub="${TARGET_DIR}/bin/vnx_pinned_launcher.sh" why
+  [ -f "$STUB_SOURCE" ] || die "Launchd stub not found: ${STUB_SOURCE}"
+  if [ -L "$stub" ]; then
+    why="is a link"
+  elif [ ! -e "$stub" ] || { [ -f "$stub" ] && cmp -s "$STUB_SOURCE" "$stub"; }; then
+    return 0
+  elif [ -f "$stub" ]; then
+    why="cannot be read or has other bytes than ${STUB_SOURCE}"
+  else
+    why="is not a file"
+  fi
+  echo "[install-central] [x] ${stub} ${why}. It is frozen and never overwritten: a changed stub gets a new file name (vnx_pinned_launcher-2.sh) and a migration round (ADR-111 decision 2)" >&2
+  exit 78  # EX_CONFIG
+}
+
+install_stub() {
+  local stub="${TARGET_DIR}/bin/vnx_pinned_launcher.sh" stub_tmp
+  if [ -e "$stub" ]; then
+    check_stub
+    info "Launchd stub already stands at ${stub}"
+    return 0
+  fi
+  if [ "$DRY_RUN" = "true" ]; then
+    echo "  [dry-run] write launchd stub to ${stub} (mode 0755)"
+    return 0
+  fi
+  mkdir -p "${TARGET_DIR}/bin"
+  stub_tmp=$(mktemp "${stub}.tmp.XXXXXX")
+  cat "$STUB_SOURCE" > "$stub_tmp"
+  chmod 0755 "$stub_tmp"
+  # ln and not mv: it never replaces what another install put there meanwhile.
+  ln "$stub_tmp" "$stub" || warn "Launchd stub not linked into place"
+  rm -f "$stub_tmp"
+  check_stub
+  [ -f "$stub" ] || die "Launchd stub could not be written: ${stub}"
+  success "Launchd stub installed: ${stub}"
+}
+
+# No job depends on launcher-tree before the migration, so a fault here is a warning. The
+# `||` also keeps the ERR trap, which puts `current` back, from firing on it.
+follow_launcher_tree() {
+  set -- "$TARGET_DIR" "$VERSION"
+  if [ "$DRY_RUN" = "true" ]; then set -- --dry-run "$@"; fi
+  PYTHONDONTWRITEBYTECODE=1 python3 "${SCRIPT_DIR}/scripts/lib/launcher_install.py" "$@" \
+    || warn "The launcher step did not finish for ${VERSION}; the install itself is not affected"
+}
+
 # Runs in a subshell of its own: no VNX_* value of the operator's shell may steer
 # the check towards a real project or store.
 _run_schema_check() (
@@ -437,9 +493,12 @@ main() {
   echo ""
 
   check_prereqs
+  check_stub
   clone_version
+  install_stub
 
   if [ "$MATERIALIZE_ONLY" = "true" ]; then
+    follow_launcher_tree
     success "Materialized ${VERSION} at ${TARGET_DIR}/versions/${VERSION} (no current flip, no shim)"
     return 0
   fi
@@ -450,6 +509,7 @@ main() {
   swap_symlink "${TARGET_DIR}/current" "${TARGET_DIR}/versions/${VERSION}"
   install_shim
   verify_install
+  follow_launcher_tree
 
   echo ""
   success "VNX ${VERSION} installed successfully"

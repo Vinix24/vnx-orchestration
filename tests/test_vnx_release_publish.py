@@ -359,7 +359,7 @@ def test_publish_real_install_central_materialize_only(
     assert (target_dir / INSTALL_MODE_MARKER).is_file()
     # Materialize-only: no cutover, no shim, no verify-install artifacts.
     assert not (central_root / "current").exists()
-    assert not (central_root / "bin").exists()
+    assert not (central_root / "bin" / "vnx").exists()
 
 
 # ---------------------------------------------------------------------------

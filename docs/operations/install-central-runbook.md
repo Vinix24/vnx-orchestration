@@ -201,6 +201,29 @@ echo '<version>' > /path/to/project/.vnx-version
 
 The `current` symlink points to the newly installed version after each successful run.
 
+## The launchd stub and launcher-tree
+
+Every install, `--materialize-only` and `vnx release publish` included, also keeps two files in
+`~/.vnx-system/bin` (ADR-111). No job reads them before the migration of the launchd jobs.
+
+- `vnx_pinned_launcher.sh`: the frozen stub, written once (`Launchd stub installed`, later
+  `Launchd stub already stands at`).
+- `launcher-tree`: the release that supplies the launcher. It follows each installed release
+  (`launcher-tree names <version>`); `~/.vnx-system/state/launcher-history.ndjson` holds every write.
+
+| The installer prints | Exit | What operating does |
+|---|---|---|
+| `vnx_pinned_launcher.sh is a link`, `is not a file` or `cannot be read or has other bytes` | 78, nothing installed | Find out who changed it. Damaged, and no job starts through it: move it away and install again. A wanted change gets a new file name and a migration round. |
+| `<version> is not staged` with a migration promotion or a canary | 0 | Nothing for this install: `launcher-tree` keeps its release. |
+| `is still held by another process` | 0 | Let the other install or cleanup end, then run the command below. |
+| `is missing although the history says that it holds '<version>'` | 0 | Put the file back as one line with that version, then run the command below. |
+| `the history was lost` | 0 | Put `launcher-history.ndjson` back from a backup. Do not start a new one. |
+| `was changed by hand`, or a file that `cannot be read`, `cannot be used` or `holds an unknown key` | 0 | Repair the file that the line names; for `changed by hand` the line also names the old and the new value. |
+| `is no release with scripts/launchd/vnx_pinned_launcher.sh` | 0 | The release is too old to supply the launcher; the next one is taken again. |
+
+With exit 0 the release itself is installed. This runs only the skipped step again:
+`bash install-central.sh --version <version> --materialize-only`.
+
 ## Before a rollout
 
 `preflight` is a verb of the pip `vnx` (`vnx_cli`), and the central shim
