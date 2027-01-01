@@ -15,7 +15,6 @@ from typing import List, Optional
 
 import launcher_state as ls
 
-RUNS = "state/launcher-canary-runs.ndjson"  # the evidence of the canary (ADR-111 decision 4)
 
 
 def _say(line: str, dry_run: bool) -> None:
@@ -43,8 +42,8 @@ def follow(store: Path, release: str, dry_run: bool) -> None:
         state, closed = ls.preview(store) if dry_run else ls.close_intent(held)
         if closed:
             _say(f"close the {closed['action']} that stopped halfway: {closed['phase']}", dry_run)
-        if not state.rows and ls._present(store / RUNS):
-            raise ls.LauncherFileInvalid(store / ls.HISTORY, f"holds no line although {RUNS} exists: the history was lost")
+        if not state.rows and ls._present(store / ls.RUNS):
+            raise ls.LauncherFileInvalid(store / ls.HISTORY, f"holds no line although {ls.RUNS} exists: the history was lost")
         if reasons := _held_back(state):
             _warn(f"launcher-tree stays at {state.tree}: {' and '.join(reasons)}. {release} is not staged")
         elif state.tree == release:
