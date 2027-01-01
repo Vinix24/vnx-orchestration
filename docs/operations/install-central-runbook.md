@@ -370,6 +370,21 @@ Four steps stay operator actions. VNX does not do them for you:
    user-level registration: an event that a project's own settings answer is a failure. The registration and the hook entries are described in
    `docs/operations/T0_CONTEXT_ROTATION.md`.
 
+## When launchd jobs follow a release without a reload
+
+A changed `.vnx-version` takes effect in three steps
+([ADR-111](../governance/decisions/ADR-111-launchd-jobs-follow-a-release.md), section 7):
+
+1. **The merge is the approval.** The gate judges the new pin in the PR.
+2. **The pin becomes active** when the registered checkout of the project is fast-forwarded to
+   that merge.
+3. **Each job follows at its next start.** A run in progress ends on its old tree.
+
+`vnx gate` names this as its last line on a PR that changes the `.vnx-version` in the repo root.
+
+A job whose plist carries a version path still needs a reload (step 3 of the operator actions
+above). That changes only after the migration round that ADR-111 describes.
+
 ## Rollback procedure
 
 ### Migrations in release v1.16.0

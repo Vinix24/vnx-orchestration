@@ -57,6 +57,7 @@ GATE_LIB_MODULES = (
     "gate_status.py",
     "gate_depth.py",
     "gate_seat_line.py",
+    "pin_change_note.py",  # gate.sh prints its line last
 )
 
 PROVIDER_SWITCH_LIB_MODULES = (
@@ -116,6 +117,11 @@ def install_gate_lib_modules(lib_dir: Path) -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / "scripts" / relative, target)
     for name in (*GATE_LIB_MODULES, *PROVIDER_SWITCH_LIB_MODULES):
-        shutil.copy2(REPO_ROOT / "scripts" / "lib" / name, lib_dir / name)
+        source = REPO_ROOT / "scripts" / "lib" / name
+        # CI's "Red on base" copies this helper onto a tree without the pin module;
+        # gate.sh then names the failed check itself, so the tests fail on an assertion.
+        if name == "pin_change_note.py" and not source.exists():
+            continue
+        shutil.copy2(source, lib_dir / name)
     for name in PROVIDER_SWITCH_SCRIPTS:
         shutil.copy2(REPO_ROOT / "scripts" / name, scripts_dir / name)

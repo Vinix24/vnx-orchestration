@@ -166,3 +166,60 @@ def test_d_diff_truncated_is_shown(harness) -> None:
 def test_bash_syntax_is_clean() -> None:
     result = subprocess.run(["bash", "-n", str(GATE_SH)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+# ── the engine-pin line (ADR-111 section 7): last, on both branches, never the exit code ──
+
+PIN_LINE = "merging is the approval"
+
+
+def _pin_run(harness, *, files, rc: int, only: bool) -> subprocess.CompletedProcess:
+    """cmd_gate with a request record for this run's head; stderr merged, so order is the terminal's."""
+    home = harness["vnx_home"]
+    state = home.parent / "state"
+    (state / "review_gates" / "requests" / "pr-7-deepseek_gate.json").write_text(
+        json.dumps({"commit_sha": "head-1", "changed_files": files}), encoding="utf-8",
+    )
+    (home / "scripts" / "gate_profile_cli.py").write_text("print('deepseek_gate')\n", encoding="utf-8")
+    if not only:
+        driver = harness["driver"]
+        driver.write_text(driver.read_text(encoding="utf-8").replace(" --only deepseek", ""), encoding="utf-8")
+    entry = _entry("deepseek_gate")
+    entry["head_sha"] = "head-1"
+    entry["passed"] = rc == 0
+    report_file = home.parent / "stub_report.json"
+    report_file.write_text(json.dumps(_report(entry), indent=2), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_")}
+    env["PATH"] = f"{harness['bin_dir']}:{env['PATH']}"
+    env["VNX_PROVIDER_SWITCH_FILE"] = str(home.parent / "switch" / "providers.json")
+    env.update(STUB_REPORT=str(report_file), STUB_RC=str(rc))
+    return subprocess.run(
+        ["bash", str(harness["driver"])], env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+    )
+
+
+@pytest.mark.parametrize("only", [True, False])
+@pytest.mark.parametrize("rc", [0, 1])
+def test_pin_line_is_last_on_pass_and_fail(harness, only: bool, rc: int) -> None:
+    proc = _pin_run(harness, files=[".vnx-version"], rc=rc, only=only)
+    assert proc.returncode == rc, proc.stdout
+    assert PIN_LINE in proc.stdout.rstrip().splitlines()[-1], proc.stdout
+
+
+@pytest.mark.parametrize("only", [True, False])
+def test_no_pin_line_without_a_pin_change(harness, only: bool) -> None:
+    proc = _pin_run(harness, files=["a.py"], rc=0, only=only)
+    assert proc.returncode == 0, proc.stdout
+    assert PIN_LINE not in proc.stdout and "Pin check" not in proc.stdout
+
+
+@pytest.mark.parametrize("only", [True, False])
+@pytest.mark.parametrize("rc", [0, 1])
+def test_a_failing_pin_module_is_named_and_keeps_the_exit_code(harness, only: bool, rc: int) -> None:
+    (harness["vnx_home"] / "scripts" / "lib" / "pin_change_note.py").write_text(
+        "raise SystemExit(3)\n", encoding="utf-8",
+    )
+    proc = _pin_run(harness, files=[".vnx-version"], rc=rc, only=only)
+    assert proc.returncode == rc, proc.stdout
+    assert "Pin check was not possible (exit 3)" in proc.stdout.rstrip().splitlines()[-1], proc.stdout
