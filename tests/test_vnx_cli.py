@@ -29,6 +29,12 @@ def _doctor_args(project_dir, *, json_flag=False):
     return Namespace(project_dir=str(project_dir), json=json_flag)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """`vnx init` and `vnx doctor` read the accounts under HOME: never the machine's."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("account_home")))
+
+
 def _init_args(project_dir):
     return Namespace(project_dir=str(project_dir))
 

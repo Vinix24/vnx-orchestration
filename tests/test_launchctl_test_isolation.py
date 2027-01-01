@@ -183,6 +183,7 @@ def _fake_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     home = tmp_path / "fake-home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("HOME", str(tmp_path / "account-home"))
     # The install guard (OI-1942) judges the engine root before the launchctl backstop
     # is reached. The fake engine is a registered primary checkout under the patched
     # home, so these tests still exercise the backstop.

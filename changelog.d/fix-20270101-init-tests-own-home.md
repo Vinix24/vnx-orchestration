@@ -1,0 +1,1 @@
+- The tests of `vnx init` set `HOME` to their stand-in home, so they no longer read the Claude Code accounts of the machine.

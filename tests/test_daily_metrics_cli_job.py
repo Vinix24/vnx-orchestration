@@ -38,6 +38,7 @@ def _fake_home(tmp_path: Path, monkeypatch) -> Path:
     home = tmp_path / "home"
     (home / "Library" / "LaunchAgents").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("HOME", str(tmp_path / "account-home"))
     return home
 
 

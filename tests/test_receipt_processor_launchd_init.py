@@ -174,6 +174,7 @@ class TestReceiptProcessorInstalled:
         `sqlite_autoindex_dispatches_1` and no composite index. Left as a
         real, separate defect for `## Open Items` — out of scope here."""
         monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path / "account-home"))
         monkeypatch.setattr(init_cmd, "_bootstrap_runtime_dbs", MagicMock(return_value=None))
         spy = MagicMock(return_value=True)
         monkeypatch.setattr(init_cmd, "_install_receipt_processor_runner", spy)
