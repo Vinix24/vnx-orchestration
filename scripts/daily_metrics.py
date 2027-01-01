@@ -32,6 +32,9 @@ _LIB_DIR = Path(__file__).resolve().parent / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
+# With scripts/ in front of scripts/lib this file is found under the name of the package; then it leads to the package.
+__path__ = [str(_LIB_DIR / "daily_metrics")]
+
 from daily_metrics import collect as collect_mod  # noqa: E402
 from daily_metrics import days  # noqa: E402
 from daily_metrics import store as store_mod  # noqa: E402
