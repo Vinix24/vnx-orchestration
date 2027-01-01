@@ -1,0 +1,1 @@
+- Tests: the pip command no longer leaves a call recorder behind that outlives its test, and three new cases cover the installer step of launcher-tree.

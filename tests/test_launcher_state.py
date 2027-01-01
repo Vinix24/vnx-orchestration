@@ -126,6 +126,8 @@ def test_a_promote_that_reached_the_tree_is_finished_and_removes_the_canary(kind
     _stop(store, "promote", place)
     assert _shown(store) == (candidate, candidate)
     assert "launcher promotion" in ls.protected_trees(store)[candidate][-1]  # it counts before the repair
+    files, (state, closed) = _files(store), ls.preview(store)
+    assert (state.tree, state.canary, closed["phase"], _files(store)) == (candidate, None, "finished", files)
     with pytest.raises(ls.LauncherStateError, match="needs a canary"):
         _run(store, "cancel")
     [counted] = ls.promotions(store)

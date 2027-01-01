@@ -138,6 +138,10 @@ _PROVIDER_SWITCH_ISOLATION_FILE = Path(_CONFTEST_ISOLATION_TMP) / "provider-swit
 os.environ["VNX_PROVIDER_SWITCH_FILE"] = str(_PROVIDER_SWITCH_ISOLATION_FILE)
 for _env_key in [k for k in os.environ if k.startswith("VNX_OVERRIDE_PROVIDER_")]:
     del os.environ[_env_key]
+# The pip command writes its call down in a detached child (`_recorded` in vnx_cli/main.py). That child can outlive
+# its test and make folders in the same numbered tmp_path of the next one: `home.mkdir()` then failed on a file that
+# exists (VNX CI run 53078643335). With the id of this process the command sees that its parent records the call.
+os.environ["VNX_CLI_RECORDED"] = str(os.getpid())
 # ---------------------------------------------------------------------------
 # git auto-maintenance guard (D3-9, ci-profile-a-xdist)
 # ---------------------------------------------------------------------------
