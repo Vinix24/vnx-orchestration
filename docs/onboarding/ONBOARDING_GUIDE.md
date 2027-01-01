@@ -25,8 +25,14 @@ vnx version
 The checkout also holds the repo-local operator surface of Part 2.
 
 **Prerequisites.** VNX drives existing coding CLIs as subprocesses — it does not run models itself.
-The default dispatch lane needs an **installed + authenticated `claude` CLI** on your PATH (other
-lanes: `codex`, `gemini`, `kimi`), and using it incurs that provider's subscription/credit usage.
+The default dispatch lane needs an **installed + authenticated `claude` CLI** on your PATH, and using
+it incurs that provider's subscription/credit usage.
+
+**Which CLI builds.** By default only `claude` builds. Codex builds too after you turn on
+`VNX_CODEX_BUILDER` for your project, from a checkout of VNX:
+`./bin/vnx config set VNX_CODEX_BUILDER 1 --project-id <id> --approval-id <id> --reason "<why>"`.
+The dispatch door refuses `kimi` as a builder.
+
 `vnx dispatch-agent` (Step 3) fails at spawn without one; `vnx doctor` flags this as a
 `tool:worker-cli` warning.
 
@@ -111,6 +117,11 @@ through the single-entry door (`./bin/vnx dispatch`, the `claude_headless` lane
 for claude/Opus/Sonnet), not as pre-opened panes. A terminal can opt into a
 terminal-pinned worker instead with `VNX_ADAPTER_T{n}=subprocess`. See
 `docs/core/DISPATCH_RULES.md` §8 for the lane mechanics.
+
+Four settings shape the terminals. `VNX_T1_SKIP_PERMISSIONS` and `VNX_T2_SKIP_PERMISSIONS` (default
+`0`): set to `1`, that terminal starts without the permission prompts of its CLI, so it acts without
+asking you. `VNX_T2_PROVIDER` and `VNX_T3_PROVIDER` name the provider of terminal T2 or T3; left
+empty, the worker registry decides.
 
 ### Step 4: Queue and Gate Workflow
 
@@ -212,7 +223,9 @@ list.
   set: `init`, `doctor`, `fabric-audit`, `status`, `subsystems`,
   `dispatch-agent`, `track`, `pool`, `role`, `update`, `release`, `migrate`,
   `attest`, `horizon` (alias `objective`), `deliverable`, `handoff`,
-  `learning`, `dream`, `gate-check`, `pr-ready`, `worktree-release`, `version`.
+  `learning`, `dream`, `gate-check`, `pr-ready`, `worktree-release`, `version`,
+  `review`, `providers`, `costs`, `guard`, `preflight`, `daily-metrics`, `msg`,
+  `agents`, `action`, `receipt`.
   Run `vnx --help` for the authoritative, versioned list.
 - **`./bin/vnx`** (the bash CLI in a cloned repo checkout). Operator +
   automation surface: `start`, `stop`, `new-worktree`, `finish-worktree`,

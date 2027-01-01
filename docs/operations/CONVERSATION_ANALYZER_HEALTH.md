@@ -66,6 +66,12 @@ error. A dry run writes nothing. The last line of the nightly log names every fa
 
 Analyzer, digest, receipt-classifier and Ollama settings resolve through `config_runtime`:
 override > project (for project-scoped keys) > global > environment > default.
+`VNX_ANALYZER_LLM` chooses which model does the deep analysis of sessions that are not restricted:
+`auto`, `claude-only`, `ollama-only` or `deepseek-harness`. `VNX_ANALYZER_RESTRICTED_CLAUDE_CAP`
+caps how many restricted sessions go to Claude per night (empty: 20).
+The receipt classifier is off until `VNX_RECEIPT_CLASSIFIER_ENABLED` is `1`.
+`VNX_RECEIPT_CLASSIFIER_MODE` is `batch` (default), `per_receipt` or `failures_direct`, and
+`VNX_RECEIPT_CLASSIFIER_PROVIDER` names its provider (default `haiku`).
 The analyzer strategy defaults to `auto`; its plist still selects `deepseek-harness`
 unless a stored global value or override wins. Registered values are read when used.
 The nightly scripts use the repository's `vnx config get --raw`; an unavailable command

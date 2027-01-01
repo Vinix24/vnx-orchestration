@@ -1,6 +1,6 @@
 # Safeguards: dispatch
 
-126 safeguards between a staged spec and a torn-down worktree, read against `72d30c317` and re-checked against the base of this page. How to read a row: `docs/core/SAFEGUARDS.md`. Depth on the chain: `docs/core/ENFORCEMENT_CHAIN.md` and `docs/core/DISPATCH_RULES.md`.
+128 safeguards between a staged spec and a torn-down worktree, read against `72d30c317` and re-checked against the base of this page. How to read a row: `docs/core/SAFEGUARDS.md`. Depth on the chain: `docs/core/ENFORCEMENT_CHAIN.md` and `docs/core/DISPATCH_RULES.md`.
 
 Nothing in this area is judged by a model. The worker is an LLM and is treated as untrusted from the moment it spawns: the lane never reads its PR text, report path or git config as fact (D-57 to D-66). The one human gate in the area is the operator's promotion of a staging bundle (D-11, D-21); every other human part is an override with a reason.
 
@@ -104,6 +104,7 @@ The lanes run the worker and then publish what it made. These rows guard against
 | <a id="d-73"></a>D-73 | An uncaught spawn exception leaves no trace, so a missing result looks like a lost report. | `_route_to_provider_handler` books a `deliver_failed` receipt (not a delivered one) and returns 1. | deterministic | closed: exit 1 | `scripts/lib/provider_dispatch.py::_route_to_provider_handler` | `tests/test_golf_schoon_r37_characterisation.py::test_main_spawn_exception_records_deliver_failed` | ADR-005 |
 | <a id="d-74"></a>D-74 | A provider failure is invisible to the router and is retried into the same wall (OI-1263). | `_maybe_record_provider_lane_cooldown` writes a cooldown only for the two unambiguous provider failure classes; a switch refusal never cools a lane. | deterministic | open: other classes write nothing | `scripts/lib/provider_dispatch.py::_maybe_record_provider_lane_cooldown` | `tests/test_provider_switch_dispatch_path.py::test_a_switch_refusal_never_cools_the_lane_or_marks_it_unreachable` | - |
 | <a id="d-75"></a>D-75 | A provider run is believed refused or successful with no evidence of a launch refusal. | `_cli_spawn_refused` takes only the spawn's own `spawn_refused` string as evidence; no usage is not evidence. | deterministic | closed: only explicit evidence counts | `scripts/lib/provider_dispatch.py::_cli_spawn_refused` | none | - |
+| <a id="d-128"></a>D-128 | A run leaves a repository inside its worktree, and the lane publishes a link to it or reads the worktree as clean (OI-3819). | The lane looks for a folder with `.git` below the worktree before its first git command. A run that left one fails with `nested_repository`, publishes nothing and keeps the worktree. | deterministic | closed: `nested_repository` | `scripts/lib/nested_repository.py::find_nested_repository`, `scripts/lib/dispatch_envelope.py::_refuse_nested` | `tests/test_nested_repository.py::test_a_tree_with_a_nested_repository_is_never_read_as_clean` | - |
 
 ## The worktree and tmp dirs
 
@@ -181,6 +182,18 @@ Spend is capped and recorded before it happens, not after. These rows guard agai
 | <a id="d-115"></a>D-115 | A backfill double-counts a run or a booked transcript. | The ledger refuses a backfill charge on an existing run id or a booked transcript. | deterministic | closed: `BackfillRunIdTaken`, `BackfillTranscriptBooked` | `scripts/lib/cost_ledger.py::BackfillRunIdTaken`; `scripts/lib/cost_ledger.py::BackfillTranscriptBooked` | `tests/test_k6b3_backfill_apply.py::test_a_backfill_charge_on_an_existing_run_id_is_refused_and_writes_nothing` | - |
 | <a id="d-116"></a>D-116 | A ledger reader sees a half-written append of an older writer, or a stuck lock hangs the reader. | Readers take a shared flock with a bounded retry; a lock that stays taken raises `_LockBusy`. | deterministic | closed | `scripts/lib/cost_ledger.py::_shared_lock`; `scripts/lib/cost_ledger.py::_read_the_ledger`; `scripts/lib/cost_ledger.py::_LockBusy` | `tests/test_cost_ledger_one_lock.py` (file; no single test named) | - |
 | <a id="d-117"></a>D-117 | A settlement or charge that could not reach the ledger is lost. | A refused or failed write goes to a spool; `replay_spool` books it later under bounded lock waits; the settle result is `settled` or `settlement_spooled`. | deterministic | open for the write (spooled); closed for the replay | `scripts/lib/cost_ledger.py::replay_spool` | `tests/test_cost_ledger_replay.py::test_the_run_is_back_on_its_own_line_and_its_spool_file_is_gone` | - |
+
+## Settings an operator types
+
+| setting | default | what it does |
+|---|---|---|
+| `VNX_MORNING_PAUSE_START` | `07:00` | From this time, starting and merging wait for the open morning points, once a morning round has started that day. |
+| `VNX_MORNING_PAUSE_DEADLINE` | `09:00` | After this time the pause no longer holds anything. |
+| `VNX_MORNING_PAUSE_TZ` | `Europe/Amsterdam` | The time zone of those two times. |
+| `VNX_BUILDER_WAIT_WARN_SECONDS` | `3600` | A silent builder that waits this long gives a warning; it is not stopped. From 600 to 86400. |
+| `VNX_SALVAGE_PUSH_TIMEOUT_S` | `900` | Seconds the door's push of a dispatch branch may take. On a timeout the worktree is kept. |
+| `VNX_AUTO_REPORT` | `1` | The hook at the end of a session writes a report automatically. |
+| `VNX_CODEX_INSTRUCTION_SOURCES` | empty | Files under the Claude config folder that may be copied into the rules Codex gets. Everything listed is sent to OpenAI. |
 
 ## Known gaps
 

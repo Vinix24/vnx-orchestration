@@ -1,7 +1,7 @@
 # VNX Scripts Index
 
 **Status**: Active  
-**Last Updated**: 2026-10-18  
+**Last Updated**: 2027-01-01  
 **Owner**: VNX Maintainer  
 **Purpose**: High-level map of the active script surface in this repository.
 
@@ -47,6 +47,60 @@ Metadata, track-linkage, decision-ref and PR-receipt backfills use `--project-id
 and `VNX_PROJECT_ID` must agree (env alone is valid); refusal exits 2. F39 context and FPC require a store project source.
 Unresolved tenants yield observability HTTP 500 or planning's degraded HTTP 200; both record `project_id_unresolved`
 and name `vnx init`/`VNX_PROJECT_ID`. Planning never selects by row count.
+
+## Commands By Name
+
+### In `vnx` (pip)
+
+`vnx objective` is another name for `vnx horizon`, and `vnx deliverable` for `vnx horizon deliverable`.
+
+| command | what it does |
+|---|---|
+| `vnx horizon set-goal`, `vnx objective set-goal` | set what done looks like for a track |
+| `vnx horizon set-horizon`, `vnx objective set-horizon` | put a track in now, next or later |
+| `vnx horizon set-lane-hint`, `vnx objective set-lane-hint` | note which lane a track leans to |
+| `vnx horizon set-autonomous-promotion`, `vnx objective set-autonomous-promotion` | say whether a track may be promoted without you |
+| `vnx horizon reconcile-review`, `vnx objective reconcile-review` | record your verdict on a reconcile run |
+| `vnx horizon reconcile-streak`, `vnx objective reconcile-streak` | show the streak of reviewed reconcile runs |
+| `vnx horizon closeout`, `vnx horizon drift`, `vnx horizon sync`, `vnx horizon list`, `vnx horizon resolve-finding`, `vnx horizon plan-gate status` | close out a track, show drift, sync with the roadmap file, list tracks, close a finding, show the plan gate |
+| `vnx objective add`, `vnx objective show`, `vnx objective set-plan-scope` | add a track, show one, set its plan scope |
+| `vnx objective remove-dependency`, `vnx objective unlink-pr`, `vnx objective unmark-delivery` | take back a dependency, a linked pull request or a delivery mark |
+| `vnx horizon deliverable add`, `vnx horizon deliverable list`, `vnx horizon deliverable set`, `vnx horizon deliverable close`, `vnx horizon deliverable withdraw` | add, list, change, close or withdraw a deliverable |
+| `vnx horizon deliverable depend`, `vnx horizon deliverable undepend`, `vnx horizon deliverable deps`, `vnx deliverable undepend`, `vnx deliverable deps` | set, remove and show what a deliverable waits for |
+| `vnx horizon deliverable fireable`, `vnx horizon deliverable retarget`, `vnx horizon deliverable end-attempt` | list what can start now, change the target of a deliverable, end an attempt |
+| `vnx track list`, `vnx track show`, `vnx track set-goal`, `vnx track activate`, `vnx track park`, `vnx track unpark`, `vnx track dispatch` | list, show, steer and dispatch feature tracks |
+| `vnx learning steering`, `vnx learning decide-steering` | read the steering proposals and decide on one |
+| `vnx attest mandate`, `vnx attest mandate issue`, `vnx attest mandate revoke` | sign or revoke a delegation mandate |
+
+### In `./bin/vnx` only
+
+Read `vnx` in this table as `./bin/vnx`, run from a checkout.
+
+| command | what it does |
+|---|---|
+| `vnx setup`, `vnx install-check`, `vnx install-validate` | set up a project, check the prerequisites, check an installation |
+| `vnx regen-worker-permissions` | write or check `.vnx/worker_permissions.yaml` |
+| `vnx roadmap` | load a roadmap and step through its features |
+| `vnx dispatch-cleanup` | move old staged bundles aside (dry run unless `--apply`) |
+| `vnx gate-reanchor` | carry a review verdict to a new head when the reviewed input is the same |
+| `vnx pre-push-check` | run what CI would run on the files you touched |
+| `vnx snapshot`, `vnx restore`, `vnx quiesce-check` | save `.vnx-data`, put it back, check that it is safe to do so |
+| `vnx worktree-status`, `vnx worktree-refresh`, `vnx worktree-stop` | show worktrees, refresh the intelligence of one, merge it back and clean up; the first two take no options |
+| `vnx memory` | bind, scan and check the memory of a project |
+| `vnx insights` | read-only view of how dispatches behave |
+| `vnx rework-attribution` | run or schedule the nightly job that traces rework |
+| `vnx slot` | take and release capacity on this machine for heavy work |
+| `vnx slot report` | read the log of heavy runs and give an advice; it changes nothing |
+| `vnx slot note-turn` | `vnx slot note-turn <project>` writes down that you took a turn for a project; the report counts turns per week |
+
+`vnx slot report` gives an advice only after `VNX_SLOT_REPORT_MIN_DAYS` days with a log (14) and
+`VNX_SLOT_REPORT_MIN_GATES` gate runs (30) from at least two projects. It advises to go on when a project waits longer than
+`VNX_SLOT_REPORT_WAIT_MINUTES` for a turn (10, 75th percentile), when `VNX_SLOT_REPORT_RED_THEN_GREEN`
+gates were red next to other work and green later (2), or, for a next part, from
+`VNX_SLOT_REPORT_TURNS_PER_WEEK` noted turns per week (10).
+
+`./bin/vnx main-window status` shows whether main is ready. A main run that is still queued or busy
+after `VNX_MAIN_RUN_MAX_AGE_MIN` minutes (40) counts as not ready.
 
 ## Runtime And Dispatch
 

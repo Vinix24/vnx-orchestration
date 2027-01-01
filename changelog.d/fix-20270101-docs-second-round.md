@@ -1,0 +1,1 @@
+- Docs: the onboarding guide, maturity page, dispatch safeguards, scripts index and analyzer health page follow what is on main, including the commands and settings that had no line.
