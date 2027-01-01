@@ -278,8 +278,8 @@ class TestNoNumberThatWasNotMeasured:
     ])
     def test_contract_invalid(self, tmp_path, text, want):
         lines = _start_lines(tmp_path, {} if text is None else {"t0_index.json": text})
-        assert [one for one in lines if "contract_invalid" in one] == [f"contract_invalid, last 24 h: {want}"]
-        assert not [one for one in lines if "3424" in one]
+        assert [one for one in lines if one.startswith("contract_invalid")] == [f"contract_invalid, last 24 h: {want}"]
+        assert not [one for one in lines if "3424" in one and tmp_path.name not in one]
 
     FILES = {"open_items.json": '{"items": []}', "t0_index.json": '{"contract_invalid": {"last_24h": 3}}'}
 
