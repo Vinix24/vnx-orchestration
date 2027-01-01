@@ -61,6 +61,8 @@ from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Seq
 
 import yaml
 
+import forge
+
 # ---------------------------------------------------------------------------
 # States
 # ---------------------------------------------------------------------------
@@ -696,9 +698,7 @@ def fetch_required_checks(
     misconfiguration, and this function refuses to paper over it by inventing
     a default list.
     """
-    payload = _gh_json(
-        ["api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection"], project_root, timeout
-    )
+    payload = forge.branch_protection(branch, run=lambda args: _gh_json(args, project_root, timeout))
     if not isinstance(payload, dict):
         raise CIContextsError(f"branch protection payload is {type(payload).__name__}, expected a mapping")
     required = payload.get("required_status_checks") or {}
@@ -729,16 +729,7 @@ def fetch_check_runs(project_root: Path, head_sha: str, timeout: int = 20, attem
     # commit at per_page=5 — four pages, and json.loads fails with "Extra data"
     # at char 15511. --slurp wraps the pages in an outer array instead, which is
     # the shape the loop below already expects.
-    payload = _gh_json(
-        [
-            "api",
-            f"repos/{{owner}}/{{repo}}/commits/{head_sha}/check-runs?per_page=100&filter={attempts}",
-            "--paginate",
-            "--slurp",
-        ],
-        project_root,
-        timeout,
-    )
+    payload = forge.check_runs(head_sha, attempts, run=lambda args: _gh_json(args, project_root, timeout))
     runs: List[Dict[str, Any]] = []
     for page in payload if isinstance(payload, list) else [payload]:
         if isinstance(page, dict):
@@ -776,11 +767,7 @@ def fetch_commit_statuses(project_root: Path, head_sha: str, timeout: int = 20) 
     conclusion, so a future state value holds the verdict at "running" instead
     of silently passing or failing.
     """
-    payload = _gh_json(
-        ["api", f"repos/{{owner}}/{{repo}}/commits/{head_sha}/status?per_page=100"],
-        project_root,
-        timeout,
-    )
+    payload = forge.commit_statuses(head_sha, run=lambda args: _gh_json(args, project_root, timeout))
     if not isinstance(payload, dict):
         raise CIContextsError(f"commit status payload is {type(payload).__name__}, expected a mapping")
     seen: Set[str] = set()
@@ -808,11 +795,7 @@ def fetch_commit_statuses(project_root: Path, head_sha: str, timeout: int = 20) 
 
 def fetch_workflow_runs(project_root: Path, head_sha: str, timeout: int = 20) -> List[Dict[str, Any]]:
     """The workflow runs on ``head_sha``, with id/name/status/conclusion."""
-    payload = _gh_json(
-        ["api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={head_sha}&per_page=100"],
-        project_root,
-        timeout,
-    )
+    payload = forge.workflow_runs(head_sha, run=lambda args: _gh_json(args, project_root, timeout))
     if not isinstance(payload, dict):
         raise CIContextsError(f"actions/runs payload is {type(payload).__name__}, expected a mapping")
     return [r for r in (payload.get("workflow_runs") or []) if isinstance(r, dict)]
@@ -820,11 +803,7 @@ def fetch_workflow_runs(project_root: Path, head_sha: str, timeout: int = 20) ->
 
 def fetch_run_jobs(project_root: Path, run_id: Any, timeout: int = 20) -> List[Dict[str, Any]]:
     """The jobs of one workflow run, with name/status/conclusion."""
-    payload = _gh_json(
-        ["api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=100"],
-        project_root,
-        timeout,
-    )
+    payload = forge.run_jobs(run_id, run=lambda args: _gh_json(args, project_root, timeout))
     if not isinstance(payload, dict):
         raise CIContextsError(f"actions/runs/{run_id}/jobs payload is {type(payload).__name__}")
     return [j for j in (payload.get("jobs") or []) if isinstance(j, dict)]

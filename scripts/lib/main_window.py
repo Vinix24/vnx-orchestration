@@ -57,6 +57,7 @@ if str(_CI_DIR) not in sys.path:
     sys.path.insert(0, str(_CI_DIR))
 
 import classify_ci_profile  # noqa: E402
+import forge  # noqa: E402
 
 PROFILE_HEAVY = "heavy"
 PROFILE_LIGHT = "light"
@@ -407,9 +408,7 @@ def _read_commits(
 ) -> Tuple[List[str], Dict[str, str], Optional[str]]:
     """``(shas newest first, {sha: committer date}, failure)``. A line without a
     date keeps the sha and has no date, which a commit without a run reads as old."""
-    argv = [gh_bin, "api", f"repos/{{owner}}/{{repo}}/commits?sha={branch}&per_page={limit}",
-            "--jq", ".[] | [.sha, .commit.committer.date] | @tsv"]
-    out, failure = _gh_stdout(runner, argv, root)
+    out, failure = forge.commits(branch, limit, run=lambda args: _gh_stdout(runner, [gh_bin, *args], root))
     if failure:
         return [], {}, f"commits_{failure}"
     commits: List[str] = []
@@ -435,8 +434,7 @@ def make_profile_reader(runner: Runner, root: str, gh_bin: str) -> ProfileOf:
             return memo[sha]
         if len(memo) >= MAX_PROFILE_LOOKUPS:
             return PROFILE_UNKNOWN
-        argv = [gh_bin, "api", f"repos/{{owner}}/{{repo}}/commits/{sha}", "--jq", ".files[].filename"]
-        out, failure = _gh_stdout(runner, argv, root)
+        out, failure = forge.commit_files(sha, run=lambda args: _gh_stdout(runner, [gh_bin, *args], root))
         paths = [] if failure else [line for line in (out or "").splitlines() if line.strip()]
         memo[sha] = profile_from_files(paths)
         return memo[sha]
@@ -447,12 +445,9 @@ def make_profile_reader(runner: Runner, root: str, gh_bin: str) -> ProfileOf:
 def _read_runs(
     runner: Runner, root: str, gh_bin: str, branch: str, workflow: str, limit: int
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    argv = [
-        gh_bin, "run", "list", "--branch", branch, "--workflow", workflow, "--event", "push",
-        "--limit", str(limit + RUN_LIMIT_EXTRA),
-        "--json", "databaseId,headSha,status,conclusion,createdAt,attempt",
-    ]
-    out, failure = _gh_stdout(runner, argv, root)
+    out, failure = forge.runs_on_branch(
+        branch, workflow, str(limit + RUN_LIMIT_EXTRA), "databaseId,headSha,status,conclusion,createdAt,attempt",
+        event="push", run=lambda args: _gh_stdout(runner, [gh_bin, *args], root))
     if failure:
         return [], f"runs_{failure}"
     try:

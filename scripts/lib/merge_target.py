@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Tuple
 
+import forge
 from vnx_paths import resolve_paths
 
 #: Written by ``install-central.sh`` into a version directory. The same marker
@@ -84,10 +85,8 @@ def is_central_install(engine_root: Path) -> bool:
 def resolve_target_repo(project_root: Path, *, gh_bin: str = "gh") -> str:
     """``owner/name`` of the repo ``gh`` resolves inside ``project_root``."""
     try:
-        proc = subprocess.run(
-            [gh_bin, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
-            cwd=str(project_root), capture_output=True, text=True, timeout=GH_REPO_VIEW_TIMEOUT,
-        )
+        proc = forge.repository_name(run=lambda args: subprocess.run(
+            [gh_bin, *args], cwd=str(project_root), capture_output=True, text=True, timeout=GH_REPO_VIEW_TIMEOUT))
     except FileNotFoundError as exc:
         raise MergeTargetError(f"gh CLI niet beschikbaar: {exc}") from exc
     except subprocess.TimeoutExpired as exc:

@@ -44,6 +44,8 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+import forge
+
 _LOG = logging.getLogger(__name__)
 
 DEFAULT_BASE_REF = "origin/main"
@@ -200,10 +202,8 @@ def _fetch_merged_pr_branches(repo: Optional[Path], *, run_timeout: float = DEFA
     like "gh found no merged PR for any branch", never a false negative.
     """
     try:
-        proc = _run(
-            ["gh", "pr", "list", "--state", "merged", "--json", "headRefName", "--limit", str(_GH_LIST_LIMIT)],
-            repo=repo, check=False, timeout=run_timeout,
-        )
+        proc = forge.in_state("merged", "headRefName", str(_GH_LIST_LIMIT), run=lambda args: _run(
+            ["gh", *args], repo=repo, check=False, timeout=run_timeout))
     except OSError:
         return set()
     if proc.returncode != 0:

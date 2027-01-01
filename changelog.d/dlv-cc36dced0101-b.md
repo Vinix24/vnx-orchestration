@@ -1,0 +1,1 @@
+- refactor(forge): the checks before a merge ask `scripts/lib/forge.py` about the tests on a commit, the commits and files of main, the files of a change, the protection of a branch and which repository it is, with the start of `gh` they had (ADR-124, LF-3 part B).

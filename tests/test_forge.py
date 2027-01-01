@@ -20,10 +20,13 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 MOVED = ["gate_runner.py", "gate_reanchor_cli.py", *(f"lib/{name}.py" for name in (
     "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer")),
          "pr_merge.py", "pre_merge_gate.py", "closure_verifier.py", *(f"lib/{name}.py" for name in (
-             "pr_readiness", "operator_queue_grant", "pr_queue_state", "forge_gate_publisher"))]
+             "pr_readiness", "operator_queue_grant", "pr_queue_state", "forge_gate_publisher", "ci_contexts",
+             "merge_preflight_ci_check", "main_window", "merge_preflight_adr_check", "file_scope_overlap", "merge_target"))]
 # What a moved file still says to ``gh`` itself: a runner without a question, and questions about something else.
 KEPT = {"pr_merge.py": ["api", "api repos/{owner}/{repo}/commits/main", "gh"], "closure_verifier.py": ["gh"],
-        "lib/pr_queue_state.py": ["gh"], "pre_merge_gate.py": ["gh run"]}
+        "lib/pr_queue_state.py": ["gh"], "lib/ci_contexts.py": ["gh"], "lib/merge_preflight_ci_check.py": ["gh", "gh auth"],
+        "lib/main_window.py": ["gh"] * 3, "lib/merge_preflight_adr_check.py": ["gh"] * 2, "lib/file_scope_overlap.py": ["gh"],
+        "lib/merge_target.py": ["gh"]}
 STAT = "additions,deletions,changedFiles,files"
 CFG = NS(name="x", level=1)
 DIFF = ["pr", "diff", "7"]
@@ -68,7 +71,32 @@ MERGE = ["pr", "merge", "7", "--squash", "--match-head-commit", "abc"]
 IN_REPO = ["pr", "view", "7", "--repo", "o/r", "--json", "state"]
 BRANCH = ["pr", "list", "--head", "a/b", "--state", "all", "--json"]
 OPEN = ["pr", "list", "--state", "open", "--json", "number", "--limit", "50"]
+
+
+def _api(path, *more):
+    return ["api", f"repos/{{owner}}/{{repo}}{path}", *more]
+
+
+CHECK_RUNS = _api("/commits/abc/check-runs?per_page=100&filter=all", "--paginate", "--slurp")
+STATUSES, RUNS = _api("/commits/abc/status?per_page=100"), _api("/actions/runs?head_sha=abc&per_page=100")
+JOBS, PROTECTION = _api("/actions/runs/9/jobs?per_page=100"), _api("/branches/dev/protection")
+ON_COMMIT = ["run", "list", "--commit", "abc", "--workflow", "CI", "--limit", "10", "--json"]
+ON_BRANCH = ["run", "list", "--branch", "a/b", "--workflow", "CI"]
+COMMITS = _api("/commits?sha=dev&per_page=5", "--jq", ".[] | [.sha, .commit.committer.date] | @tsv")
+COMMIT_FILES = _api("/commits/abc", "--jq", ".files[].filename")
+PR_FILES, AT_REF = _api("/pulls/7/files", "--paginate", "--slurp"), _api("/contents/docs/x?ref=a%2Fb")
+MERGED = ["pr", "list", "--state", "merged", "--json"]
+REPO_NAME = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
 DOOR = [
+    ("check_runs", ("abc", "all"), {}, CHECK_RUNS), ("commit_statuses", ("abc",), {}, STATUSES),
+    ("workflow_runs", ("abc",), {}, RUNS), ("run_jobs", (9,), {}, JOBS), ("branch_protection", ("dev",), {}, PROTECTION),
+    ("runs_on_commit", ("abc", "CI", "10", "url"), {}, [*ON_COMMIT, "url"]),
+    ("runs_on_branch", ("a/b", "CI", "3", "url"), {}, [*ON_BRANCH, "--limit", "3", "--json", "url"]),
+    ("runs_on_branch", ("a/b", "CI", "3", "url"), {"event": "push"},
+        [*ON_BRANCH, "--event", "push", "--limit", "3", "--json", "url"]),
+    ("commits", ("dev", 5), {}, COMMITS), ("commit_files", ("abc",), {}, COMMIT_FILES),
+    ("contents_at", ("docs/x", "a/b"), {}, AT_REF),
+    ("files_with_status", (7,), {}, PR_FILES), ("repository_name", (), {}, REPO_NAME),
     ("change", (7, "state"), {}, _view("state")),
     ("change", (7, "state"), {"repo": "o/r"}, IN_REPO),
     ("change", (7, "state"), {"repo": ""}, ["pr", "view", "7", "--repo", "", "--json", "state"]),
@@ -143,8 +171,30 @@ PR_FIELDS = "number,title,state,headRefName,baseRefName,headRefOid,mergedAt,merg
 FACTS = "number,state,isDraft,title,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus"
 BRANCH_FIELDS = "number,url,state,mergeStateStatus,mergeCommit,statusCheckRollup,headRefName,baseRefName"
 BUDGET = NS(run=lambda call, args, label: (call(args, timeout=9), ""))
+RUN_FIELDS = "conclusion,headSha,status,databaseId"
+NAMED_GH = [  # (module, timeout, question, argument lists); the caller can name another program than ``gh``
+    ("merge_preflight_ci_check", 15, lambda m, t, gh="gh": m._query_commit_runs(t, gh, "abc", "CI"),
+        [*ON_COMMIT, RUN_FIELDS + ",createdAt"]),
+    ("main_window", 15, lambda m, t, gh="gh": m._read_commits(m._subprocess_runner, t, gh, "dev", 5), COMMITS),
+    ("main_window", 15, lambda m, t, gh="gh": m.make_profile_reader(m._subprocess_runner, t, gh)("abc"), COMMIT_FILES),
+    ("main_window", 15, lambda m, t, gh="gh": m._read_runs(m._subprocess_runner, t, gh, "a/b", "CI", 5), [*ON_BRANCH,
+        "--event", "push", "--limit", "25", "--json", "databaseId,headSha,status,conclusion,createdAt,attempt"]),
+    ("merge_preflight_adr_check", 20, lambda m, t, gh="gh": m.get_pr_added_adr_files(7, gh_bin=gh, project_root=t), PR_FILES),
+    ("merge_preflight_adr_check", 20, lambda m, t, gh="gh": m.get_main_adr_numbers(
+        gh_bin=gh, project_root=t, base_ref="a/b"), _api("/contents/docs/governance/decisions?ref=a%2Fb")),
+    ("merge_target", 15, lambda m, t, gh="gh": m.resolve_target_repo(t, gh_bin=gh), REPO_NAME),
+]
+CHECKS = [*NAMED_GH,
+    ("ci_contexts", 20, lambda m, t: m.fetch_required_checks(t, "dev"), PROTECTION),
+    ("ci_contexts", 20, lambda m, t: m.fetch_check_runs(t, "abc", attempts="all"), CHECK_RUNS),
+    ("ci_contexts", 20, lambda m, t: m.fetch_commit_statuses(t, "abc"), STATUSES),
+    ("ci_contexts", 20, lambda m, t: m.fetch_workflow_runs(t, "abc"), RUNS),
+    ("ci_contexts", 20, lambda m, t: m.fetch_run_jobs(t, 9), JOBS),
+    ("pre_merge_gate", 15, lambda m, t: m._query_ci_runs(t, "a/b", "CI"), [*ON_BRANCH, "--limit", "10", "--json", RUN_FIELDS]),
+    ("file_scope_overlap", 30, lambda m, t: m._fetch_merged_pr_branches(t), [*MERGED, "headRefName", "--limit", "5000"])]
 # (module, question, what gh says with exit 0 or None for a failure, argument lists, timeout, folder of the caller)
 DOOR_CALLERS = [
+    *((module, ask, "{}", argvs, timeout, "there") for module, timeout, ask, *argvs in CHECKS),
     ("pr_merge", lambda m, t: m._query_pr(7), None, [_view(PR_FIELDS)], 30, "there"),
     ("pr_merge", lambda m, t: m._do_merge(7, "squash", "abc"), None, [AUTO, MERGE], 30, "there"),
     ("pr_merge", lambda m, t: m._do_merge(7, "squash", "abc"), "false", [AUTO, MERGE, _view(PR_FIELDS)], 30, "there"),
@@ -176,6 +226,15 @@ def test_the_door_asks_the_same_question_as_before_the_move(
     assert (gh.limits(), gh.output()) == ([(timeout, False)] * len(argvs), {(True, True)})
 
 
+@pytest.mark.parametrize("module,ask", [(row[0], row[2]) for row in NAMED_GH])
+def test_a_check_starts_the_program_that_its_caller_names(gh, tmp_path, monkeypatch, module, ask):
+    loaded, start = importlib.import_module(module), mock.Mock(return_value=NS(returncode=0, stdout="{}", stderr=""))
+    monkeypatch.setattr(subprocess, "run", start)
+    with contextlib.suppress(Exception):  # as above: the start is the subject
+        ask(loaded, tmp_path, "other-gh")
+    assert {call.args[0][0] for call in start.call_args_list} == {"other-gh"}
+
+
 def test_the_door_checks_its_own_copy_of_forge(gh):
     """The door merges through ``forge.py``, so a changed copy of it has to refuse the merge as well."""
     assert "scripts/lib/forge.py" in importlib.import_module("pr_merge")._DOOR_INTEGRITY_PATHS
@@ -205,7 +264,8 @@ def _said_to_gh(name):
     """The first words of each list for ``gh``, and each ``"pr", "<word>"`` among the arguments of a call."""
     for node in ast.walk(ast.parse((SCRIPTS / name).read_text(encoding="utf-8"))):
         items = node.elts if isinstance(node, (ast.List, ast.Tuple)) else node.args if isinstance(node, ast.Call) else []
-        words = [item.value if isinstance(item, ast.Constant) else None for item in items]
+        words = [item.value if isinstance(item, ast.Constant) else "gh" if getattr(item, "id", "") == "gh_bin" else None
+                 for item in items]
         if "pr" in words[:-1] and isinstance(words[words.index("pr") + 1], str):
             yield " ".join(words[words.index("pr"):][:2])
         elif not isinstance(node, ast.Call) and words[:1] in (["gh"], ["api"], ["pr"]):

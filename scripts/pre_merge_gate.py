@@ -1085,17 +1085,8 @@ def _query_ci_runs(
     """List the workflow's runs on *branch*; ``(runs, None)`` or ``(None, skipped-result)``."""
     # ── Query gh for workflow runs ─────────────────────────────────────────
     try:
-        result = subprocess.run(
-            [
-                "gh", "run", "list",
-                "--branch", branch,
-                "--workflow", resolved_workflow_name,
-                "--limit", "10",
-                "--json", "conclusion,headSha,status,databaseId",
-            ],
-            cwd=str(project_root),
-            capture_output=True, text=True, timeout=15,
-        )
+        result = forge.runs_on_branch(branch, resolved_workflow_name, "10", "conclusion,headSha,status,databaseId",
+                                      cwd=str(project_root), timeout=15)
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return None, {
             "check": "ci_workflow",
