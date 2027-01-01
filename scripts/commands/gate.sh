@@ -189,6 +189,21 @@ _g_print_seat_lines() {
   done
 }
 
+_g_print_pin_note() {
+  # The very last line of a gate run: when a changed .vnx-version takes effect
+  # (ADR-111 section 7). Informational only: it always returns 0, so it never
+  # changes the exit code of `vnx gate`, and a failing module is still named.
+  local pr="$1" result="$2" note rc=0
+  note=$(printf '%s\n' "$result" | PYTHONPATH="$VNX_HOME/scripts/lib:${VNX_HOME}/scripts${PYTHONPATH:+:$PYTHONPATH}" \
+    python3 "$VNX_HOME/scripts/lib/pin_change_note.py" --pr "$pr" --state-dir "$VNX_STATE_DIR") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    log "[gate] Pin check was not possible (exit $rc). Check by hand whether this PR changes .vnx-version."
+  elif [ -n "$note" ]; then
+    log "[gate] $note"
+  fi
+  return 0
+}
+
 _g_show_results() {
   local pr="$1"
   local gate_dir="${VNX_STATE_DIR}/review_gates/results"
@@ -437,6 +452,7 @@ HELP
     if [ "$exit_code" -ne 0 ] || [ "$seat_exit" -ne 0 ]; then
       exit_code=1
     fi
+    _g_print_pin_note "$pr_number" "$result"
     return "$exit_code"
 
   else
@@ -484,6 +500,7 @@ HELP
     else
       err "[gate] One or more gates did not PASS for PR $pr_number (exit $exit_code)"
     fi
+    _g_print_pin_note "$pr_number" "$result"
     return "$exit_code"
   fi
 }
