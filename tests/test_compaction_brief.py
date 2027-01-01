@@ -69,6 +69,16 @@ def test_a_complete_read_after_the_boundary_counts_also_through_a_symlink(tmp_pa
         assert _unread(tmp_path, brief, [BOUNDARY, *_call(path, result={"is_error": False}), {"type": "user"}]) is False
 
 
+@pytest.mark.parametrize("file,unread", [
+    ({"numLines": 20, "totalLines": 96}, True), ({"numLines": 96, "totalLines": 96}, False), ({}, False),
+    (None, False), ("text", False), ({"numLines": 20}, False), ({"numLines": "20", "totalLines": 96}, False),
+    ({"numLines": None, "totalLines": 96}, False), ({"numLines": True, "totalLines": 96}, False)])
+def test_a_read_that_gave_only_the_first_page_does_not_count(tmp_path, brief, file, unread):
+    call, answer = _call(brief)
+    assert _unread(tmp_path, brief, [BOUNDARY, call, {**answer, "toolUseResult": {"type": "text", "file": file}}]) is unread
+    assert _unread(tmp_path, brief, [BOUNDARY, call, {**answer, "toolUseResult": "text"}]) is False
+
+
 def test_without_a_boundary_or_a_readable_transcript_nothing_is_asked(tmp_path, brief):
     assert _unread(tmp_path, brief, [{**BOUNDARY, "isSidechain": True}]) is False
     for transcript in ("", tmp_path / "gone.jsonl", tmp_path):

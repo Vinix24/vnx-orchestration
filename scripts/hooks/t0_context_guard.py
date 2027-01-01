@@ -339,17 +339,6 @@ def _force_context(tokens: int, th: budget.Thresholds, level: str) -> str:
     )
 
 
-def _auto_compact_context(tokens: int, refused: Optional[BlockedStart] = None) -> str:
-    """The one text after an automatic compaction, for every event: it never names a band limit."""
-    refusal = f"Geweigerd: {refused.name} {refused.why}. " if refused else ""
-    return (
-        f"[VNX T0 context-guard] {refusal}Deze T0 is automatisch gecompact in plaats van geroteerd; de "
-        f"context ({_k(tokens)} tokens) is nu een samenvatting met verlies. Voer de rotatie NU "
-        f"uit. Start niets nieuws (geen dispatch, geen staging, geen gh pr create, geen nieuwe "
-        f"/goal). {ROTATE_HOW}"
-    )
-
-
 def _deny_reason(rule: BlockedStart, tokens: int, th: budget.Thresholds) -> str:
     return (
         f"[VNX T0 context-guard] Geweigerd: {rule.name} {rule.why}. Context is {_k(tokens)} "
@@ -377,7 +366,8 @@ def _unread_brief_text(brief: Path) -> str:
     return (
         "[VNX T0 context-guard] This session was compacted, and the summary loses work rules. Before you start "
         "new work (a dispatch, staging, gh pr create, a new /goal), read the brief completely, with one Read "
-        f"without offset or limit: {brief} . Where the summary and the brief differ, the brief counts."
+        f"without offset or limit: {brief} . Where the summary and the brief differ, the brief counts. "
+        "When one Read cannot hold the whole brief, shorten the brief first and then read it."
     )
 
 
@@ -450,41 +440,27 @@ def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
     tokens = budget.context_tokens(transcript_path)
     th = budget.thresholds(root)
     level = budget.level(tokens, th)
-    auto_compacted = (level in (budget.LEVEL_OK, budget.LEVEL_WARN)
-                      and budget.has_auto_compact(transcript_path))
-    if auto_compacted:
-        # An automatic compaction replaced the rotation: the post-compact count is small, so no
-        # band fires. Treat the session as FORCE until a rotation latch exists.
-        level = budget.LEVEL_FORCE
-        tokens = tokens or 0
 
     pending = level in (budget.LEVEL_FORCE, budget.LEVEL_HARD)
     session_id = str(payload.get("session_id") or "")
     pane = env.get("TMUX_PANE", "")
     latched = _mark_pending(root, session_id, pane, tokens, level, transcript_path) if pending else False
-    if auto_compacted and latched:
-        return None
     decision = (None if level == budget.LEVEL_OK or tokens is None
-                else _band_decision(event, payload, tokens, th, level, auto_compacted, latched))
+                else _band_decision(event, payload, tokens, th, level, latched))
     return _with_unread_brief(decision, event, payload, root,
                               lambda: latched if pending else rotation_state.is_latched(
                                   rotation_state.state_dir(str(root)), session_id=session_id, pane=pane))
 
 
 def _band_decision(event: str, payload: dict, tokens: int, th: budget.Thresholds, level: str,
-                   auto_compacted: bool, latched: bool) -> Optional[dict]:
-    """What the band, or the rule for an automatic compaction, says at this event."""
+                   latched: bool) -> Optional[dict]:
+    """What the band says at this event."""
     pending = level in (budget.LEVEL_FORCE, budget.LEVEL_HARD)
     if event == "UserPromptSubmit":
         if pending and _is_goal_prompt(str(payload.get("prompt") or "")):
             goal = BLOCKED_STARTS[-1]
-            return {"decision": "block",
-                    "reason": (_auto_compact_context(tokens, goal) if auto_compacted
-                               else _deny_reason(goal, tokens, th))}
-        if auto_compacted:
-            text = _auto_compact_context(tokens)
-        else:
-            text = _force_context(tokens, th, level) if pending else _warn_context(tokens, th)
+            return {"decision": "block", "reason": _deny_reason(goal, tokens, th)}
+        text = _force_context(tokens, th, level) if pending else _warn_context(tokens, th)
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                        "additionalContext": text}}
 
@@ -497,17 +473,14 @@ def _band_decision(event: str, payload: dict, tokens: int, th: budget.Thresholds
                              tool_input if isinstance(tool_input, dict) else {})
         if rule is None:
             return None
-        reason = (_auto_compact_context(tokens, rule) if auto_compacted
-                  else _deny_reason(rule, tokens, th))
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                        "permissionDecision": "deny",
-                                       "permissionDecisionReason": reason}}
+                                       "permissionDecisionReason": _deny_reason(rule, tokens, th)}}
 
     if event == "Stop":
         if latched or payload.get("stop_hook_active"):
             return None
-        return {"decision": "block", "reason": (
-            _auto_compact_context(tokens) if auto_compacted else _stop_reason(tokens, th, level))}
+        return {"decision": "block", "reason": _stop_reason(tokens, th, level)}
 
     return None
 

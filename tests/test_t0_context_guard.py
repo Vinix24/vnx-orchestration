@@ -738,7 +738,7 @@ def test_is_t0_session_identity(cwd, env, expected):
     assert t0_context_guard._is_t0_session(cwd, env) is expected
 
 
-# ── auto-compact rule (dispatch fix-20261202-t0-autocompact-window) ─────────────────────────────
+# ── a transcript with a compaction ─────────────────────────────
 
 
 def _compacted_run(tmp_path, env, event, trigger, post_tokens=21_789, **extra):
@@ -760,44 +760,14 @@ def _compacted_run(tmp_path, env, event, trigger, post_tokens=21_789, **extra):
     return json.loads(out) if out else None
 
 
-def test_an_auto_compacted_session_gets_the_force_context(tmp_path, env_base):
-    out = _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto")
-    text = out["hookSpecificOutput"]["additionalContext"]
-    assert "automatisch gecompact" in text and "Voer de rotatie NU uit" in text
-
-
-def test_an_auto_compacted_session_may_not_start_a_dispatch(tmp_path, env_base):
-    out = _compacted_run(tmp_path, env_base, "PreToolUse", "auto", tool_name="Bash",
-                         tool_input={"command": "vnx dispatch --id x"})
-    assert _denied(out)
-
-
-def test_an_auto_compact_marks_the_rotation_pending_as_at_force(tmp_path, env_base):
-    _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto")
-    sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
-    assert rotation_state.pending_session_id(sdir, PANE) == SESSION
-    assert [r.get("level") for r in _receipts(env_base)] == ["force"]
-
-
-@pytest.mark.parametrize("trigger", ["manual", None, "unknown"])
-def test_a_manual_or_unknown_trigger_is_silent(tmp_path, env_base, trigger):
-    assert _compacted_run(tmp_path, env_base, "UserPromptSubmit", trigger) is None
-    assert _denied(_compacted_run(tmp_path, env_base, "PreToolUse", trigger, tool_name="Bash",
-                                  tool_input={"command": "vnx dispatch --id x"})) is False
-
-
-def test_a_latched_auto_compacted_session_is_silent(tmp_path, env_base):
-    sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
-    rotation_state.write_latch(sdir, session_id=SESSION, pane="", old_window="@1", new_window="@2")
-    assert _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto") is None
-    assert _compacted_run(tmp_path, env_base, "PreToolUse", "auto", tool_name="Bash",
-                          tool_input={"command": "vnx dispatch --id x"}) is None
-
-
 # ── after any compaction new work waits until the brief was read (dlv-e63540065943) ─────────────
 
 ASKING = [("UserPromptSubmit", {"prompt": "status"}), ("UserPromptSubmit", {"prompt": "/goal x"}),
-          ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "vnx dispatch --id x"}}), ("Stop", {})]
+          ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "vnx dispatch --id x"}}),
+          ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "gh pr create"}}),
+          ("PreToolUse", {"tool_name": "Skill", "tool_input": {"skill": "goal"}}), ("Stop", {})]
+TRIGGERS = ["manual", "auto", None, "unknown"]
+LAST_WORDS = "When one Read cannot hold the whole brief, shorten the brief first and then read it."
 
 
 @pytest.fixture
@@ -808,16 +778,27 @@ def brief(tmp_path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("trigger", ["manual", "auto", None, "unknown"])
+def _read_of(brief: Path) -> list:
+    call = {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": str(brief)}}
+    return [{"type": "assistant", "message": {"content": [call]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}]
+
+
+def _no_rotation_recorded(env) -> bool:
+    return not _receipts(env) and not list(Path(env["VNX_T0_ROTATION_STATE_DIR"]).glob("**/*"))
+
+
+@pytest.mark.parametrize("trigger", TRIGGERS)
 def test_an_unread_brief_is_asked_for_after_any_compaction(tmp_path, env_base, brief, trigger):
     for event, extra in ASKING:
         out = _compacted_run(tmp_path, env_base, event, trigger, **extra)
         text = _reason(out)
         assert "This session was compacted" in text and f" {brief} " in text
-        assert text.endswith("the brief counts.") and "SECRET-IN-BRIEF" not in json.dumps(out)
-        assert ("automatisch gecompact" in text) is (trigger == "auto")
+        assert text.startswith("[VNX T0 context-guard] This session") and text.endswith("counts. " + LAST_WORDS)
+        assert "SECRET-IN-BRIEF" not in json.dumps(out) and not re.search("rotat|roteer", text, re.I)
         assert (out.get("decision") == "block") is (event == "Stop" or extra.get("prompt") == "/goal x")
         assert _denied(out) if event == "PreToolUse" else True
+    assert _no_rotation_recorded(env_base)
 
 
 def test_unread_finishing_work_and_a_second_stop_pass(tmp_path, env_base, brief):
@@ -830,13 +811,20 @@ def test_unread_finishing_work_and_a_second_stop_pass(tmp_path, env_base, brief)
     assert _compacted_run(tmp_path, env_base, "Stop", "manual") is None
 
 
-def test_a_complete_read_ends_the_request(tmp_path, env_base, brief):
-    call = {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": str(brief)}}
-    read = [{"type": "assistant", "message": {"content": [call]}},
-            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}]
+@pytest.mark.parametrize("trigger", ["manual", "auto"])
+def test_a_complete_read_ends_the_request(tmp_path, env_base, brief, trigger):
     for event, extra in ASKING:
-        assert _compacted_run(tmp_path, env_base, event, "manual", **extra) is not None
-        assert _compacted_run(tmp_path, env_base, event, "manual", after=read, **extra) is None
+        assert _compacted_run(tmp_path, env_base, event, trigger, **extra) is not None
+        assert _compacted_run(tmp_path, env_base, event, trigger, after=_read_of(brief), **extra) is None
+    assert _no_rotation_recorded(env_base)
+
+
+def test_after_an_automatic_compaction_the_force_band_follows_the_size(tmp_path, env_base, brief):
+    usage = {"type": "assistant", "message": {"model": "m", "usage": {"input_tokens": 510_000}}}
+    for event, extra in ASKING:
+        out = _compacted_run(tmp_path, env_base, event, "auto", after=[*_read_of(brief), usage], **extra)
+        assert out is not None and out == _run(tmp_path, env_base, event, 510_000, **extra)
+    assert [r["level"] for r in _receipts(env_base)] == ["force"]
 
 
 @pytest.mark.parametrize("tokens", [450_000, 510_000, 610_000])
@@ -846,43 +834,26 @@ def test_a_band_speaks_first_and_the_brief_last_in_one_answer(tmp_path, env_base
         band = _run(tmp_path, env_base, event, tokens, **extra)
         text = _reason(_compacted_run(tmp_path, env_base, event, "manual", after=[usage], **extra))
         assert text.startswith(_reason(band) + "\n\n[VNX" if band else "[VNX T0 context-guard] This")
-        assert text.endswith("the brief counts.")
+        assert text.endswith(LAST_WORDS)
 
 
 @pytest.mark.parametrize("kind", ["missing", "empty", "folder", "symlink outside"])
 def test_without_a_usable_brief_nothing_is_asked(tmp_path, env_base, brief, kind):
-    assert _compacted_run(tmp_path, env_base, "Stop", "manual") is not None
+    assert _compacted_run(tmp_path, env_base, "Stop", "auto") is not None
     brief.unlink()
     (tmp_path / "outside.md").write_text("x", encoding="utf-8")
     {"missing": lambda: None, "empty": brief.touch, "folder": brief.mkdir,
      "symlink outside": lambda: brief.symlink_to(tmp_path / "outside.md")}[kind]()
     for event, extra in ASKING:
-        assert _compacted_run(tmp_path, env_base, event, "manual", **extra) is None
-
-
-# ── after an automatic compaction the text names the compaction (OI-3578) ────
+        for trigger in TRIGGERS:
+            assert _compacted_run(tmp_path, env_base, event, trigger, **extra) is None
+    assert _no_rotation_recorded(env_base)
 
 
 def _reason(decision: dict) -> str:
     specific = decision.get("hookSpecificOutput", {})
     return (decision.get("reason") or specific.get("permissionDecisionReason")
             or specific["additionalContext"])
-
-
-@pytest.mark.parametrize("event,extra,refused", [
-    ("UserPromptSubmit", {"prompt": "status"}, ""),
-    ("UserPromptSubmit", {"prompt": "/goal x"}, "Geweigerd: /goal "),
-    ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "gh pr create"}},
-     "Geweigerd: gh pr create "),
-    ("Stop", {}, ""),
-])
-def test_after_an_auto_compact_every_text_names_the_compaction(tmp_path, env_base, event, extra,
-                                                               refused):
-    text = _reason(_compacted_run(tmp_path, env_base, event, "auto", post_tokens=158_076, **extra))
-    assert text.startswith(f"[VNX T0 context-guard] {refused}")
-    assert ("Deze T0 is automatisch gecompact in plaats van geroteerd; de context (158.076 tokens) "
-            "is nu een samenvatting met verlies. Voer de rotatie NU uit.") in text
-    assert "boven" not in text and "grens" not in text and "500.000" not in text
 
 
 def test_the_ordinary_force_and_hard_texts_are_unchanged(tmp_path, env_base):

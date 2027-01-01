@@ -113,6 +113,8 @@ Compaction replaces the transcript with a summary inside the same session. Compa
 
 That is not acceptable for a T0. The fabric already decided so for Claude: an automatic compaction on a guarded T0 is treated as FORCE until a rotation latch exists (`scripts/hooks/t0_context_guard.py:344-349`, the rule from the operator decision of 2026-09-25). Option B would make the codex T0 the one T0 for which that rule does not hold, which is the drift this track removes.
 
+*Added 2027-01-01:* the Claude rule named here and in the table row "compaction detection" is replaced by [ADR-132](ADR-132-compaction-with-a-read-brief.md); decision 8 stays as it is for a codex T0, because its compaction has no event that was measured.
+
 #### What option A reuses, unchanged
 
 | Mechanism | Where | Codex path |

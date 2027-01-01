@@ -42,6 +42,15 @@ def _blocks(entry: dict, kind: str) -> list:
     return [b for b in content if isinstance(b, dict) and b.get("type") == kind] if isinstance(content, list) else []
 
 
+def _only_a_first_page(entry: dict) -> bool:
+    """Claude Code says on the line of the result that the ``Read`` returned fewer lines than the file has.
+    Without two whole numbers nothing is known about a page, and the read counts."""
+    result = entry.get("toolUseResult")
+    file = result.get("file") if isinstance(result, dict) else None
+    got, total = (file.get("numLines"), file.get("totalLines")) if isinstance(file, dict) else (None, None)
+    return type(got) is int and type(total) is int and got < total
+
+
 def unread_since_compaction(transcript_path: Union[str, Path], brief: Path) -> bool:
     """True when the newest compaction, whatever its trigger, has no complete read of ``brief`` after it.
     No compaction, or a transcript that cannot be read: False, the guard never blocks on missing data."""
@@ -59,6 +68,8 @@ def unread_since_compaction(transcript_path: Union[str, Path], brief: Path) -> b
             if not isinstance(entry, dict) or entry.get("isSidechain") not in (None, False):
                 continue
             if entry.get("type") == "user":
+                if _only_a_first_page(entry):
+                    continue
                 succeeded.update(b["tool_use_id"] for b in _blocks(entry, "tool_result")
                                  if isinstance(b.get("tool_use_id"), str) and b.get("is_error") in (None, False))
             elif entry.get("type") == "assistant" and any(

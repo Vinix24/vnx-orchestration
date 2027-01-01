@@ -234,30 +234,3 @@ def test_the_cli_prints_the_claude_settings_on_one_line(monkeypatch, capsys):
     monkeypatch.setenv(budget.HARD_KEY, "650000")
     assert budget.main(["--claude-settings"]) == 0
     assert capsys.readouterr().out == '{"autoCompactWindow":750000,"idleCompaction":false}\n'
-
-
-def _trigger_boundary(trigger) -> dict:
-    meta = {"preTokens": 165374, "postTokens": 9000}
-    if trigger is not _ABSENT:
-        meta["trigger"] = trigger
-    return {"type": "system", "subtype": "compact_boundary", "isSidechain": False,
-            "compactMetadata": meta}
-
-
-def test_an_auto_boundary_is_detected_even_after_later_requests(tmp_path):
-    path = _write(tmp_path / "t.jsonl", [_trigger_boundary("auto"), _assistant(1, 100, 0)])
-    assert budget.has_auto_compact(path) is True
-
-
-@pytest.mark.parametrize("trigger", ["manual", None, 7, "AUTO", "", _ABSENT])
-def test_anything_but_an_auto_trigger_is_not_an_auto_compact(tmp_path, trigger):
-    path = _write(tmp_path / "t.jsonl", [_trigger_boundary(trigger), _assistant(1, 100, 0)])
-    assert budget.has_auto_compact(path) is False
-
-
-def test_a_sidechain_auto_boundary_and_unreadable_transcripts_are_not_auto(tmp_path):
-    side = _trigger_boundary("auto")
-    side["isSidechain"] = True
-    assert budget.has_auto_compact(_write(tmp_path / "s.jsonl", [side])) is False
-    assert budget.has_auto_compact(tmp_path / "missing.jsonl") is False
-    assert budget.has_auto_compact(None) is False

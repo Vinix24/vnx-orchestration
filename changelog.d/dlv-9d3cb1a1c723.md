@@ -1,0 +1,1 @@
+- An automatic compaction no longer forces a T0 to rotate: the guard asks only for a complete read of the brief, and a `Read` that returned only the first page does not count (ADR-132).

@@ -729,13 +729,9 @@ about an hour and holds more than `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is summa
 `autoCompactWindow` says. A T0 waits for builds, so it is off for a T0. A T0 started by hand with
 plain `claude` does not have this setting, nor the window.
 
-Auto-compaction at `autoCompactWindow` stays on as a safety net. If it fires anyway, the transcript holds a compact
-boundary with `compactMetadata.trigger == "auto"` (a manual `/compact` writes `"manual"` and does not
-count). A guarded T0 with such a boundary and no rotation latch for the session is treated as FORCE
-whatever the post-compact count: the prompt context says the session auto-compacted instead of
-rotating, new work is refused as at FORCE, and the pending rotation is marked. The refusals and the
-Stop block name the compaction too, and no band limit, because the count is below it. The rotation latch
-ends the rule.
+A T0 that reaches `autoCompactWindow` compacts itself and goes on, and that asks for no rotation
+([ADR-132](../governance/decisions/ADR-132-compaction-with-a-read-brief.md)). The bands follow the measured
+size only, before and after a compaction. What the guard asks after one is the brief, below.
 
 **After a compaction the brief is read again.** A summary loses work rules, so after any compaction
 (automatic, by hand, or with an unknown trigger) the guard asks a T0 to read `daily-log/handoff.md` of
@@ -744,9 +740,11 @@ refused (finishing, reading and merging stay allowed), every prompt carries the 
 is refused, and the end of a turn is blocked once, never for a latched session.
 
 One `Read` of the absolute path in the text, without `offset` or `limit`, satisfies it, once its result
-came back without an error. `cat`, a partial read, a subagent's read and a read before the newest
+came back without an error. `cat`, a partial read, a read that returned only the first
+page (`toolUseResult.file.numLines` below `.totalLines`), a subagent's read and a read before the newest
 compaction do not count. Without a brief (missing, empty, no regular file, or a symlink out of the
-project) the guard asks nothing. A band's text comes first. Check: `scripts/lib/compaction_brief.py`.
+project) the guard asks nothing. A band's text comes first. When one `Read` cannot hold
+the whole brief, shorten the brief first: the request says so. Check: `scripts/lib/compaction_brief.py`.
 
 ## The retired worker monitor
 
