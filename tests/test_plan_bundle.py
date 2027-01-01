@@ -27,7 +27,7 @@ NEW["tracks[0].track_id"]["tracks[1].depends_on"], NEW["tracks[0].plan_scope"]["
 
 def make(changes=(), **more):
     assert P, "scripts/lib/plan_bundle.py is not there"
-    data = copy.deepcopy(BASE)
+    data = json.loads(json.dumps(BASE))  # a deepcopy would keep the one deliverable that both tracks share
     for place, value in {**dict(changes), **more}.items():
         *way, last = [int(part) if part.isdigit() else part for part in re.findall(r"\w+", place)]
         root = data
