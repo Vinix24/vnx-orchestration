@@ -24,6 +24,8 @@ TREE, CANARY, LOCK = "bin/launcher-tree", "bin/launcher-canary", "bin/.launcher.
 HISTORY = "state/launcher-history.ndjson"
 RUNS = "state/launcher-canary-runs.ndjson"  # the evidence of the canary (ADR-111 decision 4)
 LAUNCHER = "scripts/launchd/vnx_pinned_launcher.sh"
+# The one job that takes a candidate first (ADR-111 decision 3), as the stub compares it with its first two arguments.
+CANARY_PAIR = {"project_id": "vnx-dev", "script": "scripts/cleanup_reviewed_worktrees.py"}
 KINDS, KEPT_PROMOTIONS = ("release", "migration"), 3
 ARGUMENTS = {"install": {"tree"}, "stage": {"tree", "kind", "project_id", "script"},
              "promote": set(), "cancel": set(), "rollback": set()}

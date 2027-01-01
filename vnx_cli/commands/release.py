@@ -126,7 +126,12 @@ def _check_version_matches_tag(repo: str, tag: str) -> "tuple[bool, str, str]":
     return (tree_version == tag_version, tree_version, tag_version)
 
 
-def _materialize_from_tag(root: Path, repo: str, tag: str) -> Path:
+def _installer_flags(args) -> "list[str]":
+    """The flags of ``install-central.sh`` for a publish; ``--replace-canary`` is passed on (ADR-111 decision 3)."""
+    return ["--materialize-only", *(["--replace-canary"] if getattr(args, "replace_canary", False) else [])]
+
+
+def _materialize_from_tag(root: Path, repo: str, tag: str, flags: "list[str]") -> Path:
     """Materialize ``versions/<tag>/`` from ``repo``'s tag via install-central.sh.
 
     Clones the source repo into a temp dir, checks out the tag, then runs
@@ -153,7 +158,7 @@ def _materialize_from_tag(root: Path, repo: str, tag: str) -> Path:
                 "--version", tag,
                 "--source", str(checkout),
                 "--target", str(root),
-                "--materialize-only",
+                *flags,
             ],
             check=True,
         )
@@ -629,7 +634,7 @@ def vnx_release_publish(args) -> int:
         )
         print(
             f"[dry-run] Would materialize tag '{tag}' from {repo} -> {target_dir} "
-            f"(install-central.sh --version {tag} --materialize-only)"
+            f"(install-central.sh --version {tag} {' '.join(_installer_flags(args))})"
         )
         print(f"[dry-run] Would write {INSTALL_MODE_MARKER}=central into {target_dir}")
         if set_current:
@@ -654,7 +659,7 @@ def vnx_release_publish(args) -> int:
         return 0
 
     try:
-        target_dir = _materialize_from_tag(root, repo, tag)
+        target_dir = _materialize_from_tag(root, repo, tag, _installer_flags(args))
     except FileNotFoundError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

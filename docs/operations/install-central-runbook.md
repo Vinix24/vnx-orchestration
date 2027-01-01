@@ -204,17 +204,20 @@ The `current` symlink points to the newly installed version after each successfu
 ## The launchd stub and launcher-tree
 
 Every install, `--materialize-only` and `vnx release publish` included, also keeps two files in
-`~/.vnx-system/bin` (ADR-111). No job reads them before the migration of the launchd jobs.
+`~/.vnx-system/bin` (ADR-111). No job reads them before the migration of the launchd jobs; from then on a
+third file, `launcher-canary`, names the release that is being tried.
 
 - `vnx_pinned_launcher.sh`: the frozen stub, written once (`Launchd stub installed`, later
   `Launchd stub already stands at`).
-- `launcher-tree`: the release that supplies the launcher. It follows each installed release
-  (`launcher-tree names <version>`); `~/.vnx-system/state/launcher-history.ndjson` holds every write.
+- `launcher-tree`: the release that supplies the launcher. Before the migration it follows each
+  installed release (`launcher-tree names <version>`), after it only `vnx launcher promote` and
+  `vnx launcher rollback` change it. `~/.vnx-system/state/launcher-history.ndjson` holds every write.
 
 | The installer prints | Exit | What operating does |
 |---|---|---|
 | `vnx_pinned_launcher.sh is a link`, `is not a file` or `cannot be read or has other bytes` | 78, nothing installed | Find out who changed it. Damaged, and no job starts through it: move it away and install again. A wanted change gets a new file name and a migration round. |
-| `<version> is not staged` with a migration promotion or a canary | 0 | Nothing for this install: `launcher-tree` keeps its release. |
+| `<version> is not staged` with a canary of the kind `release` | 0 | Another release waits for its night. Promote that one first, or replace it: see below. |
+| `<version> is not staged` with a canary of the kind `migration` | 0 | Finish the migration round, or end its canary with `vnx launcher cancel`. `--replace-canary` does not replace it. |
 | `is still held by another process` | 0 | Let the other install or cleanup end, then run the command below. |
 | `is missing although the history says that it holds '<version>'` | 0 | Put the file back as one line with that version, then run the command below. |
 | `the history was lost` | 0 | Put `launcher-history.ndjson` back from a backup. Do not start a new one. |
@@ -223,6 +226,24 @@ Every install, `--materialize-only` and `vnx release publish` included, also kee
 
 With exit 0 the release itself is installed. This runs only the skipped step again:
 `bash install-central.sh --version <version> --materialize-only`.
+
+### After the migration: a night for each release
+
+`vnx launcher` comes with a later part of ADR-111, before the migration. From the migration on:
+
+1. **The release.** The installer prints `staged <version> in launcher-canary`. `launcher-tree` stays, so every
+   job keeps its launcher; only `cleanup-reviewed-worktrees.vnx-dev` takes the new one, at 04:00.
+2. **The morning after.** Look at the last line of `~/.vnx-system/state/launcher-canary-runs.ndjson`. With the new
+   version as `tree`, `exit_code` 0 and `end_line` true, run `vnx launcher promote`: every job takes the new
+   launcher at its next start. Otherwise find the cause in the log of the job, run `vnx launcher cancel` and
+   publish a release with the fix. Until then the other jobs run on the old launcher.
+3. **A release that came while another one waited** is not staged later by itself. After the promote or the cancel,
+   run the command above for it. To try it at once, add `--replace-canary` to that command: the waiting
+   candidate is dropped and the new one needs its own night. `vnx release publish` takes the flag too, for a version
+   that is not installed yet.
+
+An install of an older version is staged too. Cancel that canary when the version is only there for a pin.
+The launcher is not the engine: the pin of a project picks its release, also during this night.
 
 ## Before a rollout
 

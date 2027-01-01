@@ -301,3 +301,4 @@ be2cc2e702bae232	vnx_cli/commands/dispatch_agent.py	vnx-dev	1	legacy_tenant_read
 88062b870a416144	vnx_cli/commands/init_cmd.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 ea29be4f9eee8380	vnx_cli/commands/init_cmd.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 ff556a5ae7b65a75	scripts/quality_db_init.py	vnx-dev	1	legacy_tenant_reader	QI bootstrap reconcile: runs the three-phase tenant migration only when the owning pid is not the vnx-dev sentinel	
+6e4877e2b9782517	scripts/lib/launcher_state.py	vnx-dev	1	legacy_tenant_reader	The one canary job of ADR-111 decision 3, which the stub compares by project and script; no default for a project	

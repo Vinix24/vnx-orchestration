@@ -446,6 +446,11 @@ def _register_release_subparser(subparsers: argparse.Action) -> None:
         help="also flip current -> <tag> (default OFF: publish without cutover)",
     )
     publish_parser.add_argument(
+        "--replace-canary",
+        action="store_true",
+        help="stage the tag in the place of the launcher candidate that waits now (ADR-111)",
+    )
+    publish_parser.add_argument(
         "--cutover-reason",
         dest="cutover_reason",
         default=None,

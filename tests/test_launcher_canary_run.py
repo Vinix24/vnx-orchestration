@@ -171,6 +171,16 @@ def test_a_run_that_is_no_evidence_starts_as_any_other_job(staging_id, tree, hom
     assert not (home / RUNS).exists()
 
 
+def test_a_start_that_did_not_come_through_the_stub_is_no_evidence(home: Path) -> None:
+    _job(home, WHO + "raise SystemExit(3)\n")
+    store = home / ".vnx-system"  # VNX_HOME_ROOT: a line of evidence would land in this store
+    process = _start(home, entry=store / "versions" / "v2" / LAUNCHER, VNX_CANARY_STAGING_ID="s-1",
+                     VNX_CANARY_TREE="v2", VNX_HOME_ROOT=str(store))
+    assert _finish(process) == (3, "")
+    assert _added(home) == f"{process.pid} []\n"
+    assert not (home / RUNS).exists()
+
+
 def test_a_line_that_cannot_be_written_keeps_the_exit_code(home: Path) -> None:
     (home / ".vnx-system" / "state").write_text("a file, no folder", encoding="utf-8")
     _job(home, "raise SystemExit(3)\n")
@@ -203,7 +213,7 @@ def test_a_child_that_cannot_be_started_is_78_and_says_so(home: Path, tmp_path: 
 @pytest.mark.parametrize("locale", [{}, {"LC_CTYPE": "C", "__CF_USER_TEXT_ENCODING": "0x1F5:0x8:0x5"}])
 def test_the_child_gets_the_same_start_as_without_the_canary(locale, home: Path) -> None:
     script, pointer = "scripts/start.sh", home / ".vnx-system" / "bin" / "launcher-canary"
-    _job(home, 'pwd\nprintf "<%s>" "$@"\necho open >&"$1"\ntrap\nenv | sort\n', script)
+    _job(home, 'pwd\nprintf "<%s>" "$@"\necho open >&"$1"\ntrap\nkill -HUP $$\necho "still here"\nenv | sort\n', script)
     seen = []
     with (home / "extra").open("wb") as extra:
         number = str(extra.fileno())
@@ -213,6 +223,7 @@ def test_the_child_gets_the_same_start_as_without_the_canary(locale, home: Path)
             assert _finish(_start(home, number, "a b", script=script, ignored=[signal.SIGHUP],
                                   pass_fds=[extra.fileno()], **locale)) == (0, "")
             seen.append(_added(home))
+    assert "still here\n" in seen[0]  # bash 3.2 does not list a signal that was ignored when it started
     assert seen[0] == seen[1] and f"<{number}><a b>" in seen[0]
     assert (home / "extra").read_text(encoding="utf-8") == "open\n" * 2
     assert not [name for name in SEVEN if f"{name}=" in seen[0]]
