@@ -16,13 +16,19 @@ def _raise(error: OSError) -> None:
 
 
 def _is_behind(source: Path, copy: Path) -> bool:
-    """True when a file of *source* is missing from *copy* or differs. A read that fails raises."""
+    """True when SKILL.md is missing from *copy*, or a file that stands in both differs. A read that fails raises.
+
+    The other files of a copy are generated and ignored by git (.gitignore): a fresh checkout has none of
+    them, a folder in use has them all. So a missing one says nothing, and the list would differ per folder.
+    """
+    if not (copy / "SKILL.md").is_file():
+        return True
     for folder, dirs, files in os.walk(source, onerror=_raise, followlinks=True):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         for name in files:
             mine = Path(folder) / name
             theirs = copy / mine.relative_to(source)
-            if not theirs.is_file() or theirs.read_bytes() != mine.read_bytes():
+            if theirs.is_file() and theirs.read_bytes() != mine.read_bytes():
                 return True
     return False
 
@@ -72,11 +78,14 @@ SAME = {"SKILL.md": "x"}
         (SAME, {"SKILL.md": "y"}, set(), "Add 'a' to"),
         (SAME, {"SKILL.md": "y"}, {"a"}, ""),
         (SAME, SAME, {"a"}, "Take 'a' out"),
-        ({**SAME, "references/new.md": "n"}, SAME, set(), "Add 'a' to"),
+        ({**SAME, "references/new.md": "n"}, SAME, set(), ""),
+        ({**SAME, "references/r.md": "n"}, {**SAME, "references/r.md": "o"}, set(), "Add 'a' to"),
+        ({**SAME, "references/r.md": "n"}, {"references/r.md": "n"}, set(), "Add 'a' to"),
         (SAME, {**SAME, "own.md": "o"}, set(), ""),
         (SAME, SAME, {"gone"}, "Take 'gone' out"),
     ],
-    ids=["equal", "differs", "differs-listed", "equal-listed", "extra-in-source", "extra-in-copy", "unknown-name"],
+    ids=["equal", "differs", "differs-listed", "equal-listed", "only-in-source", "reference-differs", "no-skill-file",
+         "extra-in-copy", "unknown-name"],
 )
 def test_drift(tmp_path, source, copy, listed, expected):
     problems = _drift(_tree(tmp_path, source, copy), listed)
