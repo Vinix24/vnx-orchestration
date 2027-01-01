@@ -40,6 +40,17 @@ Keys are consumed by `_litellm_runner.py` subprocess — they never reach VNX wo
 The repo-level secret scan (gitleaks, `.gitleaks.toml`, wired into
 `.github/workflows/public-ci.yml`) covers leak prevention.
 
+## How a project reaches Claude and Codex
+
+Three settings describe this access and the one real call that checks it (`scripts/lib/provider_access.py`).
+No command starts that call today. Set them with `vnx config` from the operator CLI
+(`./bin/vnx` in a checkout), after `vnx init --operator` in the project:
+`./bin/vnx config set <KEY> <VALUE> --project-id <project-id> --reason "<why>"`.
+
+- `VNX_PROVIDER_ACCESS`: JSON per vendor that says how the project reaches it, for example `{"anthropic": {"access": "subscription"}}`; `access` is `subscription`, `own_key` (with `secret_name`, the name of an environment variable, never the key) or `not_used`. Default empty: nothing is configured. Setting it with `vnx config set` also needs `--approval-id <id>`.
+- `VNX_PROVIDER_PROBE_TIMEOUT_SECONDS`: the time limit of one probe call, default `120` seconds; set it with `vnx config set`.
+- `VNX_PROVIDER_PROBE_MAX_AGE_HOURS`: a probe result older than this counts as `probe_stale`, default `168` hours; set it with `vnx config set`.
+
 ## Model registry
 
 `scripts/lib/providers/wave7_models.yaml` is the SSOT for model names, pricing, and feature
