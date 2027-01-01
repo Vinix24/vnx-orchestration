@@ -64,7 +64,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote
+
+import forge
 
 # Matches an ADR file's repo-relative path, e.g.
 # "docs/governance/decisions/ADR-038-receipt-outcome-identity.md".
@@ -174,17 +175,8 @@ def get_pr_added_adr_files(
     number in ``filename`` against the one in ``previous_filename`` — only a
     CHANGED number counts.
     """
-    result, err = _capture(
-        [
-            gh_bin,
-            "api",
-            f"repos/{{owner}}/{{repo}}/pulls/{pr_number}/files",
-            "--paginate",
-            "--slurp",
-        ],
-        timeout=GH_PR_FILES_TIMEOUT,
-        cwd=str(project_root) if project_root else None,
-    )
+    result, err = forge.files_with_status(pr_number, run=lambda args: _capture(
+        [gh_bin, *args], timeout=GH_PR_FILES_TIMEOUT, cwd=str(project_root) if project_root else None))
     if err == "missing":
         return None, _no_go("gh CLI niet beschikbaar: ADR-preflight is niet toetsbaar")
     if err == "timeout":
@@ -274,16 +266,8 @@ def get_main_adr_numbers(
     it is known so a PR targeting something other than main is compared
     against its real base instead of silently assuming main.
     """
-    encoded_base_ref = quote(base_ref, safe="")
-    result, err = _capture(
-        [
-            gh_bin,
-            "api",
-            f"repos/{{owner}}/{{repo}}/contents/{ADR_DECISIONS_DIR}?ref={encoded_base_ref}",
-        ],
-        timeout=GH_CONTENTS_TIMEOUT,
-        cwd=str(project_root) if project_root else None,
-    )
+    result, err = forge.contents_at(ADR_DECISIONS_DIR, base_ref, run=lambda args: _capture(
+        [gh_bin, *args], timeout=GH_CONTENTS_TIMEOUT, cwd=str(project_root) if project_root else None))
     if err == "missing":
         return None, _no_go(
             "gh CLI niet beschikbaar: ADR-preflight is niet toetsbaar (base-ref-listing)"

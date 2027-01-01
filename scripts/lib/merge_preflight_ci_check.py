@@ -87,6 +87,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import forge
+
 # CI workflow name queried via `gh run list --workflow` when neither the caller
 # nor the project names one — same resolution order as pre_merge_gate.
 DEFAULT_CI_WORKFLOW_NAME = "VNX CI"
@@ -361,16 +363,9 @@ def _query_commit_runs(
     Returns ``(runs, None)`` with the parsed gh output, or ``(None, verdict)``
     with the NO-GO for a missing, hanging, failing or unparseable query.
     """
-    run_list, run_err = _capture(
-        [
-            gh_bin, "run", "list",
-            "--commit", head_sha,
-            "--workflow", resolved_workflow,
-            "--limit", str(RUN_LIST_LIMIT),
-            "--json", "conclusion,headSha,status,databaseId,createdAt",
-        ],
-        timeout=GH_RUN_LIST_TIMEOUT,
-        cwd=str(project_root),
+    run_list, run_err = forge.runs_on_commit(
+        head_sha, resolved_workflow, str(RUN_LIST_LIMIT), "conclusion,headSha,status,databaseId,createdAt",
+        run=lambda args: _capture([gh_bin, *args], timeout=GH_RUN_LIST_TIMEOUT, cwd=str(project_root)),
     )
     if run_err == "missing":
         return None, _no_go("gh_missing",

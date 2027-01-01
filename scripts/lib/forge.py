@@ -15,6 +15,7 @@ import argparse
 import subprocess
 import sys
 from typing import Any, Callable, Optional
+from urllib.parse import quote
 
 
 def _gh_pr(*args: str, **run: Any) -> subprocess.CompletedProcess[str]:
@@ -88,6 +89,71 @@ def merge(number: Any, method: str, *, head: str, auto: bool, run: Optional[Call
     if auto:
         args += ["--auto"]
     return _gh(args, run, start)
+
+
+def check_runs(sha: str, attempts: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The check runs on a commit, every page; ``attempts`` is ``latest`` or ``all``."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page=100&filter={attempts}",
+                "--paginate", "--slurp"], run, start)
+
+
+def commit_statuses(sha: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The commit statuses on a commit."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status?per_page=100"], run, start)
+
+
+def workflow_runs(sha: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The runs of every workflow on a commit."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100"], run, start)
+
+
+def run_jobs(run_id: Any, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The jobs of one run."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=100"], run, start)
+
+
+def runs_on_commit(sha: str, workflow: str, limit: str, fields: str, *,
+                   run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """At most ``limit`` runs of one workflow on a commit, on whatever branch."""
+    return _gh(["run", "list", "--commit", sha, "--workflow", workflow, "--limit", limit, "--json", fields], run, start)
+
+
+def runs_on_branch(branch: str, workflow: str, limit: str, fields: str, *, event: Optional[str] = None,
+                   run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """At most ``limit`` runs of one workflow on a branch; ``event`` names what started them."""
+    return _gh(["run", "list", "--branch", branch, "--workflow", workflow, *([] if event is None else ["--event", event]),
+                "--limit", limit, "--json", fields], run, start)
+
+
+def commits(branch: str, limit: int, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The newest commits of a branch: sha, tab and committer date per line."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/commits?sha={branch}&per_page={limit}",
+                "--jq", ".[] | [.sha, .commit.committer.date] | @tsv"], run, start)
+
+
+def commit_files(sha: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The names of the files of a commit, one per line."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/commits/{sha}", "--jq", ".files[].filename"], run, start)
+
+
+def contents_at(path: str, ref: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """A file, or the listing of a folder, at ``ref``."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={quote(ref, safe='')}"], run, start)
+
+
+def files_with_status(number: Any, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The files of a change with their status and old name, every page."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/pulls/{number}/files", "--paginate", "--slurp"], run, start)
+
+
+def repository_name(*, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """``owner/name`` of the repository, as plain text."""
+    return _gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], run, start)
+
+
+def branch_protection(branch: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The protection of a branch."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection"], run, start)
 
 
 def main() -> int:
