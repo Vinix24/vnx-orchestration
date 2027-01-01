@@ -48,6 +48,8 @@ def gh(tmp_path, monkeypatch):
                     'printf "%s" "${GH_SAYS-answer}"; echo reason >&2; exit ${GH_EXIT-3}\n', encoding="utf-8")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(stub.parent), prepend=":")
+    monkeypatch.setenv("HOME", str(tmp_path))  # no list of private names of this machine: a comment is read against none
+    monkeypatch.delenv("VNX_PRIVATE_NAMES_FILE", raising=False)
     monkeypatch.chdir(tmp_path)
     spy = mock.Mock(wraps=REAL_RUN)
     monkeypatch.setattr(subprocess, "run", spy)
