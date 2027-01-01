@@ -41,7 +41,7 @@ VNX takes a different route. I do not ask the agents to govern themselves. I put
 | CLI or model | Builds | Reviews | Billing |
 |---|:---:|:---:|---|
 | **Claude Code** (Opus, Sonnet) | yes | yes | your Claude subscription |
-| **Codex CLI** | off by default, you switch it on | yes, default first reviewer | your ChatGPT subscription |
+| **Codex CLI** | no, unless you switch it on | yes, default first reviewer | your ChatGPT subscription |
 | **Gemini CLI** | no, analysis only | no | your Google plan or credits |
 | **Kimi CLI** (K2, K3) | no | no, plan reviews only | your Kimi subscription |
 | **DeepSeek V4 family**, inside Claude Code with your own key | no | yes, default second reviewer | your DeepSeek key |
