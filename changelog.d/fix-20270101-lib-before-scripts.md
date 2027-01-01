@@ -1,0 +1,1 @@
+- Six more scripts put `scripts/lib` in front of `scripts/`, so a later import finds the package `daily_metrics` instead of `scripts/daily_metrics.py`.

@@ -7,6 +7,8 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS, LIB = ROOT / "scripts", ROOT / "scripts" / "lib"
 # A script without argparse would run for real on --help, so it is only loaded.
@@ -51,3 +53,14 @@ def test_every_script_that_bin_vnx_starts_can_be_imported(tmp_path):
         else:
             broken[name] = error.group()
     assert broken == {}
+
+
+@pytest.mark.parametrize("name", ["backfill_receipt_id", "intelligence_backfill", "pr_merge", "producer_freshness_monitor",
+                                  "reconcile_provenance", "rework_report"])
+def test_the_package_is_found_after_a_script_is_loaded(tmp_path, name):
+    """These scripts put both folders on the path; a later import of daily_metrics hit scripts/daily_metrics.py."""
+    # Twice: the first load also imports modules that put lib in front themselves.
+    code = "import runpy, sys\nfor _ in 'ab': runpy.run_path(sys.argv[1], run_name='load')\nimport daily_metrics.proposal_ledger"
+    done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS / f"{name}.py")], cwd=tmp_path, env=_env(tmp_path),
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr

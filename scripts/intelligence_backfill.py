@@ -22,8 +22,8 @@ from pathlib import Path
 # Resolve paths
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
-sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
+sys.path.insert(0, str(SCRIPT_DIR / "lib"))  # in front of scripts/, which holds daily_metrics.py
 
 from governance_signal_extractor import collect_governance_signals
 from identity_block import horizon_track
