@@ -200,7 +200,7 @@ def test_a_child_that_cannot_be_started_is_78_and_says_so(home: Path, tmp_path: 
     assert (line["exit_code"], line["end_line"]) == (78, False)
 
 
-@pytest.mark.parametrize("locale", [{}, {"LC_CTYPE": "C"}])
+@pytest.mark.parametrize("locale", [{}, {"LC_CTYPE": "C", "__CF_USER_TEXT_ENCODING": "0x1F5:0x8:0x5"}])
 def test_the_child_gets_the_same_start_as_without_the_canary(locale, home: Path) -> None:
     script, pointer = "scripts/start.sh", home / ".vnx-system" / "bin" / "launcher-canary"
     _job(home, 'pwd\nprintf "<%s>" "$@"\necho open >&"$1"\ntrap\nenv | sort\n', script)

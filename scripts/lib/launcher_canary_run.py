@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the canary job as a child and leave one line of evidence (ADR-111 decision 4).
 
-Usage: launcher_canary_run.py <store> <staging_id> <tree> <project_id> <script> <LC_CTYPE> <command> [args...]
+Usage: launcher_canary_run.py <store> <staging_id> <tree> <project_id> <script> <LC_CTYPE> <__CF_USER_TEXT_ENCODING>
+                              <command> [args...]
 
 ``scripts/launchd/vnx_pinned_launcher.sh`` ends in this file for a canary run only. Evidence never stops a job: a
 fault around the child is one stderr line, and the exit code is that of the child. Only the standard library is
@@ -107,16 +108,18 @@ def _record(store: Path, line: Dict[str, object]) -> None:
         _say(f"no evidence of this run, its line cannot be written under {store}: {type(exc).__name__}: {exc}")
 
 
-def _environment(lc_ctype: str) -> Dict[str, str]:
-    """The environment of the job. Python itself sets LC_CTYPE when it starts in the C locale (PEP 538)."""
-    environment = {name: value for name, value in os.environ.items() if name != "LC_CTYPE"}
-    return {**environment, "LC_CTYPE": lc_ctype} if lc_ctype else environment
+def _environment(before: Dict[str, str]) -> Dict[str, str]:
+    """The environment of the job: with the values of ``before``, where an empty one means that it was not set."""
+    environment = {name: value for name, value in os.environ.items() if name not in before}
+    return {**environment, **{name: value for name, value in before.items() if value}}
 
 
 def main(argv: List[str]) -> int:
-    store, staging_id, tree, project_id, script, lc_ctype, *command = argv
+    store, staging_id, tree, project_id, script, lc_ctype, cf_encoding, *command = argv
+    # Python sets these two itself when it starts: the first in the C locale (PEP 538), the second on macOS.
+    before = {"LC_CTYPE": lc_ctype, "__CF_USER_TEXT_ENCODING": cf_encoding}
     started_at, log = _now(), _log_before()
-    exit_code = _run(command, _environment(lc_ctype))
+    exit_code = _run(command, _environment(before))
     _record(Path(store), {
         "staging_id": staging_id, "tree": tree, "project_id": project_id, "script": script,
         "started_at": started_at, "ended_at": _now(), "exit_code": exit_code, "end_line": _end_line(log),

@@ -132,7 +132,7 @@ unset VNX_ENGINE_MODE VNX_ENGINE_PATH
 
 if [ -n "$canary_staging_id" ]; then
     exec "$RESOLVER_PYTHON" "$SCRIPT_DIR/../lib/launcher_canary_run.py" "$STORE_ROOT" "$canary_staging_id" \
-        "${DECLARED_HOME##*/}" "$PROJECT_ID" "$RELATIVE_SCRIPT" "${LC_CTYPE-}" \
+        "${DECLARED_HOME##*/}" "$PROJECT_ID" "$RELATIVE_SCRIPT" "${LC_CTYPE-}" "${__CF_USER_TEXT_ENCODING-}" \
         "$INTERPRETER" "$ENGINE_ROOT/$RELATIVE_SCRIPT" "$@"
 fi
 
