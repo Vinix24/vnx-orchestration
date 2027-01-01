@@ -33,12 +33,14 @@ def env(tmp_path, monkeypatch):
     store = review_stack_support.build_project_store(tmp_path, monkeypatch)
     review_stack_support.pin_legacy_review_config(monkeypatch)
     for name in (*MODEL_ENV.values(), *CODEX_ENV):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name, raising=False)  # after the pin: it sets the deepseek variable
     monkeypatch.setenv("VNX_PROVIDER_SWITCH_FILE", str(tmp_path / "providers.json"))
     monkeypatch.setattr(gate_request_handler, "get_pr_base_branch", lambda _pr: "")
     monkeypatch.setattr(gate_request_handler, "get_pr_head_sha", lambda _pr: HEAD)
     monkeypatch.setattr(gate_request_handler, "gate_is_available", lambda *a, **k: True)
     monkeypatch.setattr(review_gate_manager.ReviewGateManager, "_codex_headless_available", lambda _self: True)
+    # The door refuses kimi as a seat (ADR-100 decision 5); its line is still the emitter's to name.
+    monkeypatch.setattr(review_gate_manager.ReviewGateManager, "_seat_switch_refusal", lambda _self, _gate: None)
     return store
 
 
