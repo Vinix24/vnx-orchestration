@@ -863,6 +863,7 @@ TEXT_BODIES = [
     "cat > file <<EOF\nrun \\$(@)\nEOF", "cat > file <<EOF\nrun \\\\\\`@\\`\nEOF",
     "cd /repo && cat > a <<'A' && echo ok\n@\nA\ncat > b <<'B'\n@\nB\ngit status",
     "bash <<A\nls\nA\ncat > b <<'B'\n@\nB",
+    "tee file <<EOF\n@\nEOF\n| bash",  # no pipeline: the shell refuses a line that starts with a pipe
 ]
 COMMAND_BODIES = [
     # a reader that runs its input
@@ -904,6 +905,13 @@ def test_a_heredoc_body_is_text_only_for_a_reader_that_does_not_run_it(template,
     command = template.replace("@", start)
     rule = _guard_module().blocked_start("Bash", {"command": command})
     assert (rule is not None) is refused, command
+
+
+@pytest.mark.parametrize("template,runs", [(t, False) for t in TEXT_BODIES] + [("tee file <<EOF | bash\n@\nEOF", True)])
+def test_a_real_shell_does_not_run_a_body_that_is_text(template, runs, tmp_path):
+    (tmp_path / "script.py").write_text("", encoding="utf-8")
+    subprocess.run(["bash", "-c", template.replace("@", "touch ran")], cwd=tmp_path, capture_output=True, timeout=30)
+    assert (tmp_path / "ran").exists() is runs
 
 
 def test_the_hook_lets_a_handoff_through_and_refuses_the_same_text_for_bash(tmp_path, env_base):

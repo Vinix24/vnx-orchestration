@@ -182,7 +182,8 @@ def _mask(command: str) -> str:
 
 
 def _reads_as_text(before: str, after: str) -> bool:
-    """The command around a heredoc operator is a listed reader. Both sides are masked."""
+    """The command around a heredoc operator is a listed reader. Both sides are masked. ``after`` ends with the line of
+    the operator: a pipe can only stand there, because a line after the body that starts with ``|`` is a syntax error."""
     tail = re.split(r"(&&|\|\||[;|])", after, maxsplit=1)
     if len(tail) > 1 and tail[1] == "|":
         return False
