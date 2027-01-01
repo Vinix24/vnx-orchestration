@@ -51,6 +51,7 @@ def lane(env, tmp_path, monkeypatch):
     ("commit_message", "fix\n\nsee {}", "a.py", "x"), ("src/a.py", "fix", "src/a.py", "x\ny {} z\n"),
     ("src/<withheld>/b.py", "fix", "src/{}/b.py", "x")], ids=["title", "body", "branch", "earlier", "line", "path"])
 def test_each_place_refuses_and_the_name_is_shown_nowhere(env, lane, caplog, capsys, value, hit, where, message, name, text):
+    git(env["wt"], "reset", "-q", "--soft", env["base"])  # the commit below is the first: it gives the PR text
     commit_files(env, {name.format(value): text.format(value)}, message.format(value))
     if where == "commit_message":
         commit_files(env, {"later.py": "x"})

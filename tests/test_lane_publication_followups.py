@@ -155,7 +155,7 @@ def commit_with(env, message):
     # The message goes through a file: one argv string is capped at 128 KiB on Linux.
     msg_file = env["wt"].parent / "commit_msg.txt"
     msg_file.write_text(message)
-    git(env["wt"], "commit", "-q", "-F", str(msg_file))
+    git(env["wt"], "commit", "-q", "--amend", "-F", str(msg_file))
 
 
 def captured_pr(env):
@@ -185,7 +185,7 @@ def test_git_replace_ref_does_not_change_the_pr_title(env):
 def test_empty_subject_falls_back_to_the_auto_title(env):
     (env["wt"] / "d.txt").write_text("d")
     git(env["wt"], "add", "d.txt")
-    git(env["wt"], "commit", "-q", "--allow-empty-message", "-m", "")
+    git(env["wt"], "commit", "-q", "--amend", "--allow-empty-message", "-m", "")
     out, kw = captured_pr(env)
     assert kw["title"] == f"dispatch({DID}): auto-created by VNX envelope lane"
     assert f"`{DID}`" in kw["body"] and out.detail == "auto_title"
@@ -196,6 +196,58 @@ def test_title_and_body_are_bounded(env):
     _, kw = captured_pr(env)
     assert len(kw["title"]) == lp.PR_TITLE_MAX_CHARS
     assert len(kw["body"].encode()) <= lp.PR_BODY_MAX_BYTES and f"`{DID}`" in kw["body"]
+
+
+def test_pr_text_comes_from_the_first_of_two_commits(env):
+    commit_with(env, "feat(x): y\n\nthe first body")
+    commit_files(env, {"t.py": "t"}, "test(x): repair\n\nthe repair body")
+    _, kw = captured_pr(env)
+    assert kw["title"] == "feat(x): y"
+    assert "the first body" in kw["body"] and "the repair body" not in kw["body"]
+
+
+def test_empty_first_subject_falls_back_to_the_last_commit(env):
+    git(env["wt"], "commit", "-q", "--amend", "--allow-empty-message", "-m", "")
+    commit_files(env, {"t.py": "t"}, "test(x): repair")
+    out, kw = captured_pr(env)
+    assert kw["title"] == "test(x): repair" and out.detail == ""
+
+
+def test_a_merge_as_the_oldest_commit_gives_no_title(env):
+    own = git(env["wt"], "rev-parse", "HEAD")
+    git(env["wt"], "checkout", "-q", "--detach", env["base"])
+    commit_files(env, {"s.py": "s"}, "side work")
+    side = git(env["wt"], "rev-parse", "HEAD")
+    git(env["wt"], "checkout", "-q", f"dispatch/{DID}")
+    git(env["wt"], "reset", "-q", "--hard", env["base"])
+    git(env["wt"], "merge", "-q", "--no-ff", "-m", "merge side", side)
+    git(env["wt"], "cherry-pick", own)
+    commit_files(env, {"t.py": "t"}, "test(x): repair")
+    _, kw = captured_pr(env)
+    assert kw["title"] == "work"
+
+
+def test_a_commit_already_on_the_remote_main_gives_no_title(env):
+    commit_files(env, {"m.py": "m"}, "main work")
+    git(env["wt"], "push", "-q", "origin", "HEAD:main")
+    commit_files(env, {"t.py": "t"}, "feat(x): own")
+    commit_files(env, {"u.py": "u"}, "test(x): repair")
+    _, kw = captured_pr(env)
+    assert kw["title"] == "feat(x): own"
+
+
+def test_unreadable_range_falls_back_to_the_last_commit(env):
+    commit_files(env, {"t.py": "t"}, "test(x): repair")
+    head = git(env["wt"], "rev-parse", "HEAD")
+    with patch("lane_publication._published_range", side_effect=lp._ScanRefused("commit_list")):
+        title, _, _ = lp._pr_text(DID, env["wt"], env["base"], head, lp.read_remote_url(env["repo"]))
+    assert title == "test(x): repair"
+
+
+def test_secret_in_the_first_commit_message_refuses_as_pr_text(env):
+    commit_with(env, f"feat(x): y\n\n{CANARY}")
+    commit_files(env, {"t.py": "t"}, "test(x): repair")
+    assert "pr_body: github_token" in refused(env).detail
 
 
 # ---- S9a2: second secret check on what the push publishes (ADR-100 A2, OI-3275) ----
@@ -232,7 +284,7 @@ def test_secret_in_an_added_line_refuses_before_the_push(env, skip_pr):
     (f"feat: {CANARY}", "pr_title"), (f"feat: x\n\nuse {CANARY}", "pr_body")],
     ids=["subject", "body"])
 def test_secret_in_the_commit_message_refuses_as_pr_text(env, message, where):
-    commit_files(env, {}, message)
+    commit_with(env, message)
     assert f"{where}: github_token" in refused(env).detail
 
 
