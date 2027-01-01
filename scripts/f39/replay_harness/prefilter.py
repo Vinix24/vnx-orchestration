@@ -64,7 +64,7 @@ def _code_prefilter(receipt: dict[str, Any], state: dict[str, Any]) -> str | Non
     oi = state.get("open_items", {})
     if (
         pr.get("completion_pct", 0) >= 100
-        and oi.get("blocker_count", 0) == 0
+        and oi.get("blocker_count") == 0
         and state.get("queues", {}).get("pending_count", 0) == 0
     ):
         if _has_pending_gate_requests(state):

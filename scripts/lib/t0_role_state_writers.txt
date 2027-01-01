@@ -18,7 +18,6 @@ t0_index.json | scripts/build_t0_state.py | t0_index.json |
 t0_state.json | scripts/build_t0_state.py | t0_state.json |
 t0_state.json#terminals | scripts/build_t0_state.py | "terminals": | terminals
 t0_state.json#queues | scripts/build_t0_state.py | "queues": | queues
-t0_state.json#tracks | scripts/build_t0_state.py | "tracks": | tracks
 t0_state.json#open_items | scripts/build_t0_state.py | "open_items": | open items
 t0_state.json#recent_receipts | scripts/build_t0_state.py | "recent_receipts": | recent receipts
 t0_state.json#git_context | scripts/build_t0_state.py | "git_context": | git context

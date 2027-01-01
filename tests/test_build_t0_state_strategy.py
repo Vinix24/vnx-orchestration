@@ -323,7 +323,6 @@ class TestBuildIntegration:
             "schema_version",
             "generated_at",
             "queues",
-            "tracks",
             "open_items",
             "quality_digest",
             "live_work",

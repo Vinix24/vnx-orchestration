@@ -31,7 +31,6 @@ from vnx_paths import project_id_from_state_dir  # noqa: E402
 TRUE, UNTRUE, NOT_MEASURED = "true", "untrue", "not_measured"
 RUNTIME_DB, QUALITY_DB, LEDGER = "runtime_coordination.db", "quality_intelligence.db", "t0_receipts.ndjson"
 DAY, STALE_STAGED = timedelta(hours=24), timedelta(minutes=30)  # the limits of build_t0_state.py
-UPTIME_SLACK_SECONDS = 120  # the build goes on for a while after it reads panes.json
 WORDS = frozenset({"ok", "stale", "fail"})  # the only text of a store that may be shown
 DB_CODES = (("no such table", "source_table_absent"), ("no such column", "source_column_absent"),
             ("locked", "source_locked"), ("unable to open", "source_unreadable"))
@@ -51,8 +50,7 @@ def code_of(exc: Exception) -> str:
         return str(exc) if isinstance(exc, NotMeasured) else "source_absent" if isinstance(exc, FileNotFoundError) else "source_unreadable"
     if isinstance(exc, sqlite3.Error):
         return next((code for part, code in DB_CODES if part in str(exc)), "source_corrupt")
-    broken = isinstance(exc, (ValueError, RecursionError, KeyError, TypeError)) or type(exc).__module__.startswith("yaml.")
-    return "source_corrupt" if broken else "read_failed"
+    return "source_corrupt" if isinstance(exc, (ValueError, RecursionError, KeyError, TypeError)) else "read_failed"
 
 
 def need(good: Any, code: str) -> None:
@@ -162,12 +160,13 @@ class Store:
                     if (one.is_file() and one.suffix == ".md") or (one / "dispatch-spec.json").is_file()})
 
     def open_items(self, *severity: str) -> int:
-        return sum(one.get("status") == "open" and (not severity or one.get("severity") in severity)
+        return sum(one.get("status") == "open" and one.get("project_id") in (None, "", self.project_id)
+                   and (not severity or one.get("severity") in severity)
                    for one in rows_of(read_object(self.dir / "open_items.json").get("items")))
 
-    def in_flight(self, where: str = "1", *args: Any) -> int:
+    def in_flight(self) -> int:
         from coordination_db import IN_FLIGHT_DISPATCH_STATES as states
-        return self.count(RUNTIME_DB, "dispatches", f"{where} AND state IN ({','.join('?' * len(states))})", (*args, *sorted(states)))[0]
+        return self.count(RUNTIME_DB, "dispatches", f"state IN ({','.join('?' * len(states))})", (*sorted(states),))[0]
 
     def live_work(self, recorded: Any) -> Any:
         need(isinstance(recorded, dict) and all(type(one) is int for one in recorded.values()), "record_corrupt")
@@ -204,14 +203,12 @@ class Store:
 
     def open_outcomes(self, recorded: Any) -> int:
         import open_outcomes
-        from rework_metrics import _NOT_BUILD_PREFIXES as readings
         need(self.receipts and list(read_lines(self.dir / open_outcomes.DECISION_LOG_NAME)), "source_empty")  # its reader skips a bad line
         found = open_outcomes.build_open_outcomes(self.dir, project_id=self.project_id, limit=None)
         need(found.get("available") is True, "source_unreadable")
-        plans = sum(one["dispatch_id"].startswith((*readings, "review-cap-tiebreak-")) for one in found["items"])
-        if plans and recorded != found["total"] - plans:
-            raise Untrue("counts_plan_readings", recorded, found["total"] - plans)
-        return found["total"] - plans
+        if found["readings_left_out"] and recorded != found["total"]:
+            raise Untrue("counts_plan_readings", recorded, found["total"])
+        return found["total"]
 
     def beacons(self, _recorded: Any) -> str:
         from beacon_register import expected_component_names, parked_component_names
@@ -220,11 +217,6 @@ class Store:
         found = beacon_summary(self.health.parent, expected=expected_component_names(), parked=parked_component_names())
         need(not found["counts"].get("corrupt"), "source_corrupt")
         return found["overall"]
-
-    def uptime(self, recorded: Any) -> int:
-        read_object(self.dir / "panes.json")
-        age = int(self.built_at().timestamp() - (self.dir / "panes.json").stat().st_mtime)
-        return recorded if type(recorded) is int and abs(recorded - age) <= UPTIME_SLACK_SECONDS else age
 
     def autoclose(self, _recorded: Any) -> bool:
         summary = read_object(self.dir / "reconcile_summary.json")
@@ -289,22 +281,6 @@ class Store:
                  if (one.get("event_type") or one.get("event")) in COMPLETION_TYPES | {"quality_gate_verification"}]
         return sum(one is not None and built - timedelta(hours=1) <= one <= built for one in times)
 
-    def old_track(self, recorded: Any) -> Any:
-        """A section of a terminal is wrong when it names work that does not run or a receipt a day behind the ledger."""
-        last = recorded.get("last_receipt") if isinstance(recorded, dict) else None
-        need(isinstance(last, dict), "record_corrupt")
-        import yaml
-        need(isinstance(yaml.safe_load(read_text(self.dir / "progress_state.yaml")), dict), "source_corrupt")
-        if (active := recorded.get("active_dispatch_id")) and not self.in_flight("dispatch_id = ?", active):
-            raise Untrue("names_work_that_does_not_run", 1, 0)
-        newest = max(filter(None, (parse_ts(one.get("timestamp")) for one in self.own_receipts())), default=None)
-        need(newest, "source_without_time")
-        if shown := last.get("timestamp"):
-            need(parse_ts(shown), "record_corrupt")
-            if newest - parse_ts(shown) > DAY:
-                raise Untrue("behind_the_ledger", shown, newest.isoformat())
-        return recorded
-
     def dream(self, _recorded: Any) -> int:
         from dream_liveness import read_reviews
         rows_of([*(self.dir / "dream").iterdir()])
@@ -335,7 +311,6 @@ COMPARISONS = {
     "t0_index.health.db_initialized": (RUNTIME_DB, lambda s, r: bool(s.query(
         RUNTIME_DB, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'terminal_leases'"))),
     "t0_index.health.beacon_health.overall": ("../health", Store.beacons),
-    "t0_index.health.uptime_seconds": ("panes.json", Store.uptime),
     "t0_index.track_freshness.tracks": (RUNTIME_DB, lambda s, r: s.count(RUNTIME_DB, "tracks")[0]),
     "t0_index.track_freshness.autoclose_degraded": ("reconcile_summary.json", Store.autoclose),
     "t0_index.contract_invalid.total": (LEDGER, lambda s, r: s.contract_invalid()),
@@ -349,7 +324,6 @@ COMPARISONS = {
     "t0_state.queues.conflict_count": ("../dispatches/conflicts", lambda s, r: sum(
         one.is_file() and one.suffix == ".md" for one in rows_of([*(s.dir.parent / "dispatches" / "conflicts").iterdir()]))),
     "t0_state.queues.completed_last_hour": (LEDGER, Store.completed),
-    **{f"t0_state.tracks.{name}": ("progress_state.yaml", Store.old_track) for name in "ABC"},
     "t0_state.quality_digest.total_items": ("t0_quality_digest.json", lambda s, r: read_object(
         s.dir / "t0_quality_digest.json")["summary"]["total_recommendations"]),
     "t0_state.dream_reviews.pending_count": ("dream", Store.dream),

@@ -14,8 +14,7 @@ data it reads instead: `vnx status --json` (scripts/cli/vnx_status.py) folds
 session-staleness into `system_health.status` before the guard ever sees it,
 so the EXISTING gate refuses without any change to the guard itself.
 
-Session start is approximated by `state_dir/panes.json`'s mtime (the same
-file `_build_system_health` already reads for `uptime_seconds`).
+Session start is approximated by `state_dir/panes.json`'s mtime.
 """
 from __future__ import annotations
 

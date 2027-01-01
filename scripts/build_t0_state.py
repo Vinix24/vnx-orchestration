@@ -60,6 +60,11 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.10`` (B-20270101-4f10ea52): ``tracks`` (A, B, C) and ``uptime_seconds`` leave the
+    index, the state and the brief. ``open_outcomes`` leaves readings out and counts them in ``readings_left_out``. Open
+    items come from ``open_items.json``; an unreadable source gives ``queue.blocking_open_items: null`` plus an
+    ``open_items`` block with the reason. ``quality_digest`` says ``available``. ``git_checkout`` (``checkout`` in
+    ``git_context``) names the checkout that git was read in: ``main`` or the name of the worktree folder.
   - t0_index.json schema ``t0_index/1.9`` (ADR-131) adds ``setup_steps``: the T0 start line, empty without an open step.
   - t0_index.json schema ``t0_index/1.8`` (RA-1d, ADR-128) adds ``pr_chains``: the pr-carry chains that no longer run.
   - t0_index.json schema ``t0_index/1.7`` adds ``review_silence`` (OI-3660) and ``logins`` (OI-3664): status and line.
@@ -868,52 +873,6 @@ def _build_contract_invalid_summary(state_dir: Path) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Track state (from progress_state.yaml)
-# ---------------------------------------------------------------------------
-
-def _build_tracks(state_dir: Path) -> Dict[str, Any]:
-    progress_path = state_dir / "progress_state.yaml"
-    tracks: Dict[str, Any] = {}
-
-    yaml_data: Dict[str, Any] = {}
-    try:
-        import yaml
-    except ImportError as e:
-        log.debug("yaml not installed, skipping progress_state.yaml: %s", e)
-    else:
-        try:
-            with open(progress_path, encoding="utf-8") as f:
-                yaml_data = yaml.safe_load(f) or {}
-        except (OSError, yaml.YAMLError) as e:
-            log.debug("Failed to load progress_state.yaml: %s", e)
-
-    for track_id in ("A", "B", "C"):
-        t = (yaml_data.get("tracks") or {}).get(track_id) or {}
-        status = str(t.get("status") or "idle").strip()
-        active_dispatch_id = t.get("active_dispatch_id")
-        last_receipt = t.get("last_receipt") or {}
-
-        if status == "blocked":
-            health = "blocked"
-        elif status == "working" and active_dispatch_id:
-            health = "healthy"
-        elif status == "idle":
-            health = "healthy"
-        else:
-            health = "unknown"
-
-        tracks[track_id] = {
-            "current_gate": t.get("current_gate"),
-            "status": status,
-            "active_dispatch_id": active_dispatch_id,
-            "last_receipt": last_receipt if isinstance(last_receipt, dict) else {},
-            "health": health,
-        }
-
-    return tracks
-
-
-# ---------------------------------------------------------------------------
 # Auto-dream review queue (ADR-019 / OI-896)
 # ---------------------------------------------------------------------------
 #
@@ -975,39 +934,61 @@ def _build_dream_reviews(state_dir: Path, project_id: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Open items (reads existing digest)
+# Open items (open_items.json, the source; open_items_digest.json is a copy)
 # ---------------------------------------------------------------------------
 
-# Wave 1 shadow — _collect_open_items is the 3-state dispatcher; the original
-# _build_open_items logic lives in _collect_open_items_per_project.
+# Wave 1 shadow — _collect_open_items is the 3-state dispatcher; the read
+# itself lives in _collect_open_items_per_project.
 
-_OPEN_ITEMS_SQL_TEMPLATE = "open_items_digest.json"
+_OPEN_ITEMS_SQL_TEMPLATE = "open_items.json"
+_OPEN_ITEM_STATUSES = frozenset({"open", "done", "deferred", "wontfix"})
+_OPEN_ITEM_SEVERITIES = frozenset({"blocker", "warn", "info"})
+
+
+def _section_unavailable(reason: str) -> Dict[str, Any]:
+    """A section whose source gives no answer: the reason and no number."""
+    return {"available": False, "reason": reason}
 
 
 def _collect_open_items_per_project(project_id: str, state_dir: Path) -> Dict[str, Any]:
-    digest_path = state_dir / "open_items_digest.json"
+    """Counts and top blockers of this project's items in ``open_items.json``.
+
+    A source that is absent, empty or corrupt is ``available: false`` without a number. An item of another project
+    is left out (ADR-007). ``unknown_count``: open-or-not or the severity could not be told; absent when it is 0.
+    """
+    if not project_id:
+        return _section_unavailable("no project_id: open items are read per project (ADR-007)")
     try:
-        data = _safe_json(digest_path) if digest_path.exists() else None
-    except json.JSONDecodeError:
-        data = None
-    if not data:
-        return {"open_count": 0, "blocker_count": 0, "top_blockers": []}
-    summary = data.get("summary") or {}
+        if not (state_dir / "open_items.json").is_file():
+            return _section_unavailable("open_items.json is absent")
+        from open_items_manager import read_items
+        raw = read_items(state_dir).get("items")
+    except (Exception, SystemExit) as exc:  # vnx-silent-except: returned as unavailable with its kind
+        return _section_unavailable(f"open_items.json is unreadable, empty or corrupt ({type(exc).__name__})")
+    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+        return _section_unavailable("open_items.json holds no valid list of items")
+    own = [item for item in raw if item.get("project_id") in (None, "", project_id)]
+    still_open = [item for item in own if item.get("status") == "open"]
+    blockers = [item for item in still_open if item.get("severity") == "blocker"]
+    unknown = sum(str(item.get("status")) not in _OPEN_ITEM_STATUSES for item in own)
+    unknown += sum(str(item.get("severity")) not in _OPEN_ITEM_SEVERITIES for item in still_open)
     return {
-        "open_count": int(summary.get("open_count") or 0),
-        "blocker_count": int(summary.get("blocker_count") or 0),
-        "top_blockers": (data.get("top_blockers") or [])[:3],
+        "available": True,
+        "open_count": len(still_open),
+        "blocker_count": len(blockers),
+        "top_blockers": [{key: item.get(key) for key in ("id", "title", "pr_id")} for item in blockers[:3]],
+        **({"unknown_count": unknown} if unknown else {}),
     }
 
 
 def _collect_open_items_central(project_id: str) -> Dict[str, Any]:
     if not project_id or resolve_central_data_dir is None:
-        return {"open_count": 0, "blocker_count": 0, "top_blockers": []}
+        return _section_unavailable("the central store cannot be resolved")
     try:
         central_state = resolve_central_data_dir(project_id) / "state"
-        return _collect_open_items_per_project(project_id, central_state)
-    except Exception:
-        return {"open_count": 0, "blocker_count": 0, "top_blockers": []}
+    except Exception as exc:  # vnx-silent-except: returned as unavailable with its kind
+        return _section_unavailable(f"the central store cannot be resolved ({type(exc).__name__})")
+    return _collect_open_items_per_project(project_id, central_state)
 
 
 def _collect_open_items(project_id: str, state_dir: Path) -> Dict[str, Any]:
@@ -1017,7 +998,7 @@ def _collect_open_items(project_id: str, state_dir: Path) -> Dict[str, Any]:
     if flag == "1":
         return _collect_open_items_central(project_id)
     # flag == "shadow": read both, compare via metric 4; metric 1 skipped because
-    # open_items_digest.json rows carry no project_id field to scope-check against.
+    # a section is counts, without a project_id field to scope-check against.
     legacy_result = _collect_open_items_per_project(project_id, state_dir)
     central_result = _collect_open_items_central(project_id)
     if _shadow_verifier is not None:
@@ -1039,33 +1020,27 @@ def _collect_open_items(project_id: str, state_dir: Path) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _build_quality_digest(state_dir: Path) -> Dict[str, Any]:
-    _empty: Dict[str, Any] = {
-        "operational_defects": 0,
-        "prompt_tuning_items": 0,
-        "governance_health_items": 0,
-        "total_items": 0,
-        "critical_high_count": 0,
-        "generated_at": None,
-    }
+    """Counts of ``t0_quality_digest.json``; absent, empty or corrupt is ``available: false`` and no zeros."""
     digest_path = state_dir / "t0_quality_digest.json"
     if not digest_path.exists():
-        return _empty
+        return _section_unavailable("t0_quality_digest.json is absent")
     try:
         data = _safe_json(digest_path)
-    except json.JSONDecodeError:
-        return _empty
-    if not data:
-        return _empty
-    summary = data.get("summary") or {}
-    sections = summary.get("sections") or {}
-    return {
-        "operational_defects": int(sections.get("operational_defects") or 0),
-        "prompt_tuning_items": int(sections.get("prompt_config_tuning") or 0),
-        "governance_health_items": int(sections.get("governance_health") or 0),
-        "total_items": int(summary.get("total_recommendations") or 0),
-        "critical_high_count": int(summary.get("critical_or_high_count") or 0),
-        "generated_at": data.get("run_at"),
-    }
+        summary = data["summary"]
+        sections = summary["sections"]
+        counts = {
+            "operational_defects": sections["operational_defects"],
+            "prompt_tuning_items": sections["prompt_config_tuning"],
+            "governance_health_items": sections["governance_health"],
+            "total_items": summary["total_recommendations"],
+            "critical_high_count": summary["critical_or_high_count"],
+        }
+    except (ValueError, KeyError, TypeError) as exc:
+        return _section_unavailable(f"t0_quality_digest.json is unreadable, empty or corrupt ({type(exc).__name__})")
+    if any(type(count) is not int for count in counts.values()):
+        return _section_unavailable("t0_quality_digest.json holds a count that is no number")
+    # the writer names its time ``updated_at`` in this file and ``run_at`` in the NDJSON one
+    return {"available": True, **counts, "generated_at": data.get("updated_at") or data.get("run_at")}
 
 
 # ---------------------------------------------------------------------------
@@ -1490,6 +1465,7 @@ def _open_outcomes_index_summary(oo: Optional[Dict[str, Any]]) -> Dict[str, Any]
         "by_outcome": oo.get("by_outcome") or {},
         "by_kind": oo.get("by_kind") or {},
         "more": oo.get("more", 0),
+        "readings_left_out": oo.get("readings_left_out"),
         "items": [
             {
                 "dispatch_id": i.get("dispatch_id"),
@@ -1626,6 +1602,14 @@ def _outcome_view(outcome: Dict[str, Any], own: List[Dict[str, Any]]) -> Dict[st
 # Git context
 # ---------------------------------------------------------------------------
 
+def _checkout_name(rev_parse: str) -> str:
+    """``main``, the folder name of a linked worktree, or ``unknown``; never a path. Reads git dir, common dir, top."""
+    lines = rev_parse.splitlines()
+    if len(lines) != 3:
+        return "unknown"
+    return "main" if lines[0] == lines[1] else Path(lines[2]).name
+
+
 def _build_git_context() -> Dict[str, Any]:
     def _run(*cmd: str) -> str:
         try:
@@ -1644,6 +1628,8 @@ def _build_git_context() -> Dict[str, Any]:
 
     return {
         "branch": branch,
+        "checkout": _checkout_name(_run("git", "rev-parse", "--path-format=absolute", "--git-dir",
+                                        "--git-common-dir", "--show-toplevel")),
         "last_5_commits": commits,
         "uncommitted_changes": uncommitted,
     }
@@ -2146,14 +2132,6 @@ def _build_system_health(
     db_reason: Optional[str] = None,
     migration_skip: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    uptime_seconds = 0
-    panes_path = state_dir / "panes.json"
-    if panes_path.exists():
-        try:
-            uptime_seconds = int(time.time() - panes_path.stat().st_mtime)
-        except OSError as e:
-            log.debug("Could not stat panes.json for uptime: %s", e)
-
     # R6.1: DB health (locked/malformed) takes precedence over other signals.
     if db_health in ("failed", "degraded"):
         status = db_health
@@ -2251,7 +2229,6 @@ def _build_system_health(
     result: Dict[str, Any] = {
         "status": status,
         "db_initialized": db_initialized,
-        "uptime_seconds": uptime_seconds,
     }
     if reasons:
         result["degraded_reasons"] = reasons
@@ -3005,7 +2982,6 @@ def build_t0_state(
 
     queues = _build_queues(dispatch_dir, state_dir)
     stale_staged = _build_stale_staged(dispatch_dir, state_dir)  # OI-1553
-    tracks = _build_tracks(state_dir)
     dream_reviews = _build_dream_reviews(state_dir, project_id)  # auto-dream cycles awaiting T0 review (OI-896)
     contract_invalid = _build_contract_invalid_summary(state_dir)  # contract_invalid receipt counters (OI-1638)
     open_items = _collect_open_items(project_id, state_dir)
@@ -3039,7 +3015,6 @@ def build_t0_state(
         # staleness_seconds removed (R6.4): call compute_staleness_seconds() at read time
         "queues": queues,
         "stale_staged": stale_staged,
-        "tracks": tracks,
         "track_freshness": track_freshness,
         "dream_reviews": dream_reviews,
         "contract_invalid": contract_invalid,
@@ -3109,19 +3084,17 @@ def _state_to_brief(state: Dict[str, Any]) -> Dict[str, Any]:
             "completed_last_hour": queues.get("completed_last_hour", 0),
             "conflicts": queues.get("conflict_count", 0),
         },
-        "tracks": state.get("tracks", {}),
         "active_work": active_work,
         "recent_receipts": state.get("recent_receipts", []),
         "blockers": blockers,
         "next_gates": next_gates,
         "open_items_summary": {
-            "open_count": oi.get("open_count", 0),
-            "blocker_count": oi.get("blocker_count", 0),
+            "open_count": oi.get("open_count"),  # null: not measured
+            "blocker_count": oi.get("blocker_count"),
             "top_blockers": (oi.get("top_blockers") or [])[:2],
         },
         "system_health": {
             "status": sh.get("status", "unknown"),
-            "uptime_seconds": sh.get("uptime_seconds", 0),
             "warnings": [],
             "db_initialized": sh.get("db_initialized", False),
             "beacon_health": sh.get("beacon_health"),
@@ -3174,7 +3147,6 @@ def _slim_health_for_index(system_health: Dict[str, Any]) -> Dict[str, Any]:
     slim: Dict[str, Any] = {
         "status": system_health.get("status"),
         "db_initialized": system_health.get("db_initialized"),
-        "uptime_seconds": system_health.get("uptime_seconds"),
     }
     if system_health.get("db_reason"):
         slim["db_reason"] = system_health["db_reason"]
@@ -3223,14 +3195,15 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.9",
+        "schema": "t0_index/1.10",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
+        "git_checkout": git_ctx.get("checkout") or "unknown",
         "queue": {
             "pending": queues.get("pending_count", 0),
             "open_prs": None if pr_unavailable else len(pr_queue.get("open_prs") or []),
-            "blocking_open_items": open_items.get("blocker_count", 0),
+            "blocking_open_items": open_items.get("blocker_count"),
         },
         "live_work": _live_work_index_summary(state.get("live_work")),  # D5: replaces terminals and queue.active
         "pr_chains": _pr_chains_index_summary(state.get("pr_chains")),
@@ -3253,6 +3226,10 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     }
     if pr_unavailable:
         index["pr_queue_unavailable"] = pr_queue.get("reason") or "unknown"
+    if open_items.get("blocker_count") is None:
+        index["open_items"] = _section_unavailable(open_items.get("reason") or "open_items missing from the state")
+    elif open_items.get("unknown_count"):
+        index["open_items"] = {"available": True, "unknown_count": open_items["unknown_count"]}
     return index
 
 

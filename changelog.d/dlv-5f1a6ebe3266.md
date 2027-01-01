@@ -1,0 +1,1 @@
+- Changed: `t0_index.json` (schema 1.10) and `t0_state.json` no longer carry the old tracks A, B and C or `uptime_seconds`; open outcomes leave out plan-gate, panel and tie-break readings and count them apart, open items are counted from `open_items.json`, and a source that cannot be read gives a reason instead of 0.

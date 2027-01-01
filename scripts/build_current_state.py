@@ -3,7 +3,8 @@
 
 Seven-section schema per PROJECT_STATE_DESIGN §4.2. Idempotent: timestamps are
 derived from input-file mtime, never from datetime.now(). Two consecutive runs
-on unchanged inputs produce byte-identical output.
+on unchanged inputs produce byte-identical output. The clock decides one thing:
+whether ``live_work`` is too old to say what runs.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from project_root import resolve_data_dir  # noqa: E402
+from session_state_freshness import T0_STATE_STALE_AFTER_HOURS, _parse_ts  # noqa: E402
 from strategy.roadmap import Roadmap, Phase, Wave, load_roadmap, next_actionable_wave, RoadmapValidationError  # noqa: E402
 from strategy.decisions import recent_decisions, Decision  # noqa: E402
 
@@ -36,6 +38,10 @@ SECTION_HEADERS = [
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
 
 def _mtime(p: Path) -> float:
     try:
@@ -188,20 +194,30 @@ def _render_in_flight(prs: list[dict], t0_state: dict) -> list[str]:
 
     lines.append("")
 
-    tracks = t0_state.get("tracks", {})
-    active = [(tid, t) for tid, t in tracks.items() if t.get("active_dispatch_id")]
-    if active:
-        lines.append("**Active dispatches:**")
-        for tid, t in sorted(active):
-            dispatch_id = t.get("active_dispatch_id", "?")
-            status = t.get("status", "?")
-            gate = t.get("current_gate", "?")
-            lines.append(f"- {tid}: `{dispatch_id}` ({status}, gate: {gate})")
-    else:
-        lines.append("_No active dispatches._")
-
+    lines += _render_running(t0_state)
     lines.append("")
     return lines
+
+
+def _render_running(t0_state: dict) -> list[str]:
+    """What runs, from ``live_work``. Without a fresh measurement it says so, never "nothing running"."""
+    live_work = t0_state.get("live_work")
+    if not isinstance(live_work, dict) or live_work.get("available") is not True:
+        reason = live_work.get("reason") if isinstance(live_work, dict) else "t0_state.json holds no live_work"
+        return [f"_Running dispatches not measured: {reason or 'no reason given'}._"]
+    built = _parse_ts(t0_state.get("generated_at"))
+    if built is None:
+        return ["_Running dispatches not measured: t0_state.json has no readable build time._"]
+    if _now() - built > datetime.timedelta(hours=T0_STATE_STALE_AFTER_HOURS):
+        return [f"_Running dispatches not known: live_work is stale, built at {built.isoformat()}._"]
+    buckets = ("live", "starting", "stale", "unmeasured")
+    if not all(isinstance(live_work.get(name), list) for name in buckets):
+        return ["_Running dispatches not measured: live_work is incomplete._"]
+    rows = [
+        f"- `{item.get('dispatch_id', '?')}` ({name}, state: {item.get('state', '?')}, gate: {item.get('gate') or '?'})"
+        for name in buckets for item in live_work[name]
+    ]
+    return ["**Active dispatches** (stale: lock released; unmeasured: lock not readable):", *rows] if rows else ["_No active dispatches._"]
 
 
 def _render_last_3_decisions(decisions: list[Decision]) -> list[str]:

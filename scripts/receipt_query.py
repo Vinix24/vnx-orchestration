@@ -630,6 +630,8 @@ def _print_open_outcomes(result: Dict[str, Any], project_id: str) -> None:
               f"[{item['kind']}] {item.get('reason') or ''}{column}")
     if result["more"]:
         print(f"  ... and {result['more']} more")
+    if result.get("readings_left_out"):
+        print(f"  ({result['readings_left_out']} reading(s) of a plan gate, a panel or a tie break left out: no outcome)")
     if result.get("ignored"):
         print(f"  ({result['ignored']} .md in dispatches/active/ without a [[TARGET:...]] "
               "marker ignored: no dispatch; check_active_drain.py names them)")
