@@ -1,1 +1,2 @@
 - Tests now fail on broken versions of the standstill alarm, the review vendor rule, finish-worktree and the report converter that stayed green, and the impact shadow step test compares with the merge base (OI-3879).
+- `daily_metrics` is the package in `scripts/lib`, also when `scripts/` stands in front of it on the path; the import failed with a circular import (OI-2696).
