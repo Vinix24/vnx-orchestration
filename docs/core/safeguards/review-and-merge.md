@@ -189,6 +189,39 @@ After a merge, rework is traced back to the commit that caused it. These rows gu
 | <a id="r-104"></a>R-104 | A failed git, registry, ledger or watermark read yields a half-attributed window. | Bad input stops the run; the watermark stays at the last fully processed commit; the first run needs `--since`. | deterministic | closed: `BlameRunError` | `scripts/lib/rework_blame_edges.py::_start_point`, `scripts/lib/rework_blame_edges.py::_load_registry` | `tests/test_rework_blame_edges.py::test_failure_on_second_commit_keeps_watermark_and_first_commits_edges` | ADR-071 |
 | <a id="r-105"></a>R-105 | A rework statistic with too few cases, a young origin or a missing merge fact reads as a trend. | A cell below `MIN_N` (20) carries `pct: None`; immature origins are excluded; no merge fact is `unattributed`; never a commit date. | deterministic | closed: the value is withheld | `scripts/lib/rework_metrics.py::compute_metrics` (`MIN_N`) | `tests/test_rework_report.py::test_no_proposal_below_n_20_or_small_difference` | ADR-071 |
 
+## Settings an operator types
+
+Review seats:
+
+| setting | default | what it does | what you see when it stops something |
+|---|---|---|---|
+| `VNX_CLAUDE_GATE_TIMEOUT_SECONDS` | `900` | Base seconds for one review by the claude seat. A large diff adds time: 600 s for every started 100,000 characters above the first 100,000, up to 3600 s in total. A value that is not a positive whole number counts as 900. | No verdict; reason `timeout`, with the seconds and the diff size. |
+| `VNX_DEEPSEEK_GATE_TIMEOUT_SECONDS` | `900` | The same, for the deepseek seat. | The same. |
+| `VNX_GLM_GATE_TIMEOUT_SECONDS` | `900` | The same, for the glm seat. | The same. |
+| `VNX_KIMI_GATE_TIMEOUT_SECONDS` | `900` | The same, for the kimi seat. | The same. |
+| `VNX_CODEX_REVIEW_EFFORT` | empty | Reasoning effort of the codex seat: `low`, `medium`, `high`, `xhigh` or `max`. Empty means `high` for a high or critical risk PR and `medium` otherwise. Only the environment variable is read; a project config row does nothing. | Any other value: codex does not start, the seat is `unavailable` with `codex_review_effort_invalid`. |
+| `VNX_HARNESS_SEAT_ADMISSION` | `observe` | Whether the deepseek and glm seats need a valid sandbox proof. `observe` runs the seat and reports a missing proof (health file, inbox). `enforce` refuses a seat without one; glm never has one. Any other value counts as `observe`. | Under `enforce`: `lane_unsandboxed`. Another reviewer may take the seat over. |
+| `VNX_REVIEW_TAKEOVER_FULL_FILL` | empty | Comma-separated `gate:model` pairs. A clean PASS by such a reviewer, who took over seat 1, counts as seat 1 itself. This matters only under the signal seat rule (`VNX_REVIEW_SEAT_RULE`). A malformed entry approves nobody. | Nothing is refused by this setting. Without a matching pair every seat stays required. A pair that counted is named in the merge reason. |
+
+PR size, in lines added plus removed:
+
+| setting | default | what it does | what you see when it stops something |
+|---|---|---|---|
+| `VNX_PR_SIZE_WARN` | `450` | `vnx gate-check` reports a PR above this as large. The merge door does not read it. | Nothing stops; the detail says `warn threshold`. |
+| `VNX_PR_SIZE_HOLD` | `450` | The limit of `vnx gate-check` and of the merge door. For `vnx gate-check`, a bad value, or a warn above the hold, puts both back on 450. At the door a bad value refuses. | `gate-check`: `HOLD`. Door: `pr_size_above_limit`, or `pr_size_config_unreadable` for a bad value. |
+| `VNX_PR_SIZE_HOLD_SECURITY` | `300` | The door's limit when a changed path is a security path. | `pr_size_above_limit`; the record says `limit_kind: security`. |
+| `VNX_SECURITY_PATHS` | empty | Comma-separated path prefixes your project adds to the built-in security paths. It only adds. A hit also asks for a review when a light-scope track closes. | The lower security limit applies to those paths. |
+
+The merge door refuses a PR for being too large only when `VNX_PR_SIZE_ENFORCE` is `refuse`. The default `warn` records it and merges; `off` measures nothing.
+
+Making the size gate looser (ADR-088):
+
+- You can raise `VNX_PR_SIZE_HOLD` or `VNX_PR_SIZE_HOLD_SECURITY`, or lower the enforce mode. For the whole project the operator does this in the project config (or the global config), with an approval id.
+- While that approved mode is `refuse`, an environment variable or override cannot loosen the door: it refuses with `pr_size_config_loosened`. While it is `warn` or `off`, they apply without approval.
+- `vnx gate-check` has no such floor: there an environment variable can raise `VNX_PR_SIZE_WARN` and `VNX_PR_SIZE_HOLD`.
+- For one PR, ask with `vnx inbox ask --bron besluit --ref pr:<n> --ceiling <lines> --reason <reason>`. Only the operator or T0 can grant it.
+- `VNX_SECURITY_PATHS` cannot shorten the built-in list, nor drop a prefix from the approved config.
+
 ## Known gaps
 
 Mechanisms with no test that names them (searched `tests/` for the symbol and its reason code). Each is a row with proof `none`:
