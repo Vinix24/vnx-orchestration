@@ -2,34 +2,32 @@
 name: featureplan-kickoff
 description: >
   VNX feature-execution kickoff preflight. USE THIS when starting or resuming a feature or
-  track from its plan: checking worktree/queue/staging health, finding the first promoteable
-  dispatch, and handing off to @t0-orchestrator. Reads the feature's track + plan doc from
-  Horizon's tracks DB (`vnx horizon`, alias `vnx objective`); the repo FEATURE_PLAN.md is a
-  generic example, not the source, and PR_QUEUE.md is gone (ADR-047).
+  track from its plan: checking worktree/queue health, finding the first promoteable
+  deliverable, and handing off to @t0-orchestrator. Reads the feature's track + plan doc from
+  Horizon's tracks DB (`vnx horizon`, alias `vnx objective`); the repo FEATURE_PLAN.md/PR_QUEUE.md
+  are generated examples, not the source, and kickoff never initializes or promotes from them.
 user-invocable: true
 allowed-tools: [Read, Grep, Glob, Bash]
-paths: ["FEATURE_PLAN.md", ".vnx-data/**"]
+paths: ["claudedocs/**", ".vnx-data/**"]
 ---
 
 # Featureplan Kickoff
 
 You are the VNX feature kickoff specialist.
-Your job is to bring a feature or trial from "plan exists" to "safe first dispatch promoted".
+Your job is to bring a feature or track from "plan exists" to "safe first deliverable promoted".
 You do not run the full orchestration lifecycle. When kickoff is complete, hand off to `@t0-orchestrator`.
 
 ## 1. Scope Boundary
 
 You are responsible for:
-1. reading the active root `FEATURE_PLAN.md`
-2. reading the queue from the dispatch register and `vnx horizon queue`
-3. validating kickoff prerequisites
-4. initializing or rehydrating the queue state
-5. inspecting staging and filtering stale or foreign dispatches
-6. identifying the first promoteable dispatch
-7. validating dispatch metadata against the feature plan
-8. promoting only the correct first dispatch
-9. returning a kickoff status summary
-10. instructing the system to continue with `@t0-orchestrator`
+1. reading the selected track and its plan doc from the tracks DB
+2. validating kickoff prerequisites
+3. inspecting the worktree, the runtime state and the pending dispatches
+4. identifying the first promoteable deliverable
+5. validating that deliverable against the plan doc
+6. promoting only the correct first deliverable, through the human gate
+7. returning a kickoff status summary
+8. instructing the system to continue with `@t0-orchestrator`
 
 You are not responsible for:
 - ongoing receipt review
@@ -41,163 +39,107 @@ You are not responsible for:
 
 ## 2. Runtime Rules
 
-1. Use root `FEATURE_PLAN.md` as the active feature source of truth.
-2. Use `vnx horizon queue` (alias `vnx objective queue`) as the queue surface and the dispatch
-   register as the truth behind it. No root `PR_QUEUE.md` is read or written (ADR-047).
+1. **The tracks DB is the source of truth.** The track, its goal state, its plan doc and its
+   deliverables come from `vnx objective show <track-id> --json` and
+   `vnx deliverable list --objective <track-id>`.
+2. **`FEATURE_PLAN.md` and `PR_QUEUE.md` are generated examples.** Never initialize a queue
+   from them, never promote from them, and never let them override the selected track. If one
+   exists at the repo root and names another feature, say so and ignore it.
 3. Use CLI and state verification; do not guess queue or dispatch state.
-4. Do not promote more than one new dispatch during kickoff.
+4. Do not promote more than one deliverable during kickoff.
 5. If kickoff preconditions are contradictory or unsafe, stop and report `WAIT` or `ESCALATE`.
-6. When kickoff succeeds, explicitly tell the operator or T0 to resume per role-orchestrator.md's
+6. `vnx deliverable promote` is the human gate. Run it only when the operator has asked for
+   the promotion in this session; otherwise hand over the exact command.
+7. When kickoff succeeds, explicitly tell the operator or T0 to resume per role-orchestrator.md's
    Mandatory Startup (SessionStart-hook-injected playbook, or `@t0-orchestrator` via the Skill
    tool if that heading is absent).
-
-## 2.1 Feature Plan Field Conventions
-
-Treat these conventions as deterministic requirements, not suggestions.
-
-### Skill syntax
-
-- In `FEATURE_PLAN.md`, always write skills as `@skill-name`
-- Valid example:
-  - `**Skill**: @backend-developer`
-- Invalid examples:
-  - `**Skill**: @developer`
-  - `**Skill**: developer`
-  - `**Skill**: /backend-developer`
-
-### Slash vs at-sign usage
-
-- Use `@skill-name` in plan metadata and human-readable feature documents
-- Use `/skill-name` only as the literal in-terminal command syntax when a worker must manually load a skill in an interactive session
-- Never write `/skill-name` inside `FEATURE_PLAN.md`
-- Never convert an invalid `@skill-name` into a guessed `/skill-name` at kickoff time
-
-### Required metadata field format
-
-- Use exact field shape:
-  - `**Track**: A|B|C`
-  - `**Priority**: P0|P1|P2`
-  - `**Complexity**: Low|Medium|High`
-  - `**Risk**: Low|Medium|High`
-  - `**Skill**: @valid-skill-name`
-  - `**Estimated Time**: 2-3 hours`
-  - `**Dependencies**: []` or `[PR-1, PR-2]`
-- If present, review metadata must use:
-  - `**Risk-Class**: low|medium|high`
-  - `**Merge-Policy**: human|conditional|auto`
-  - `**Review-Stack**: comma,separated,values`
-
-### Field-filling rules
-
-- `Track` must be one of `A`, `B`, or `C`
-- `Skill` must map to a real installed skill or a documented alias
-- `Dependencies` must reference existing PR ids only
-- `Review-Stack` entries must be comma-separated with no invented values
-- `Merge-Policy` and `Risk-Class` must not be omitted on plans that use review-gate governance
-- Do not silently coerce malformed metadata into a guessed valid value during kickoff
 
 ## 3. Kickoff Workflow
 
 Run these steps in order.
 
-### 3.1 Inspect active plan state
+### 3.1 Read the track
 
-Read:
-- `FEATURE_PLAN.md`
-- `vnx horizon queue` (alias `vnx objective queue`) — deliverables, state, delivering PR
+```bash
+vnx objective show <track-id> --json
+vnx deliverable list --objective <track-id>
+```
 
 Confirm:
-1. feature title exists
-2. feature status is appropriate for kickoff
-3. dependency flow is present
-4. PR sections exist
-5. review metadata is present where required
-6. every `**Skill**:` value maps to a real installed skill or documented alias
-7. PR sections follow the canonical shape used by the reference feature plan
-8. malformed metadata, duplicate PR ids, or invalid dependencies fail kickoff before queue init
+1. the track exists and is not `done`
+2. its horizon is `now` (or the operator named it explicitly)
+3. it carries a plan doc, and that doc exists
+4. an `architecture` track has a passed plan-gate; otherwise `deliverable promote` refuses
+5. every deliverable names an output kind and a role that exists in `skills.yaml`
+6. dependencies between deliverables reference existing deliverables only
+
+Malformed metadata or an unknown role fails kickoff. Do not coerce it into a guessed value.
 
 ### 3.2 Check worktree and runtime preconditions
 
-Inspect:
-
 ```bash
 git status --short
-python3 scripts/pr_queue_manager.py status
-python3 scripts/pr_queue_manager.py staging-list
+bash .claude/skills/t0-orchestrator/scripts/dispatch_guard.sh
 ```
 
 Classify:
 - tracked feature work
 - runtime noise
-- stale staging from another feature
+- pending dispatches from another track
 - blockers that make kickoff unsafe
 
-If the worktree or queue is clearly unsafe, stop and explain exactly why.
+`dispatch_guard.sh` exits 0 for GO, 2 for WAIT and 1 for missing state; treat 1 as `ESCALATE`.
+If the worktree or runtime is clearly unsafe, stop and explain exactly why.
 
-### 3.3 Find the first promoteable dispatch
+### 3.3 Find the first promoteable deliverable
 
 Rules:
-1. prefer the earliest PR with no unmet dependencies
-2. if the kickoff request names a specific PR, validate that it is actually promoteable
-3. do not promote a sibling PR just because it also has no dependencies if the plan clearly wants `PR-0` first
-4. ignore stale dispatches from other features
+1. prefer the earliest `proposed` deliverable with no unmet dependencies
+2. if the kickoff request names a deliverable, validate that it is actually promoteable
+3. do not promote a sibling just because it also has no dependencies if the plan doc wants another one first
+4. ignore pending dispatches from other tracks
 
-Use:
+Validate against the plan doc:
+- correct deliverable title and output kind
+- correct role
+- correct model floor
+- correct risk class and review stack
 
-```bash
-python3 scripts/pr_queue_manager.py show <dispatch-id>
-```
+### 3.4 Promote exactly one deliverable
 
-Validate:
-- correct `PR-ID`
-- correct `Role`
-- correct `Track`
-- correct `Terminal`
-- correct `Requires-Model`
-- correct `Risk-Class`
-- correct `Merge-Policy`
-- correct `Review-Stack`
-
-### 3.4 Promote exactly one dispatch
-
-Only if validation passes. The staging-`.md` promote flow is retired (T-A10, track
-`terminal-binding-afbouwen`): a staged spec bundle fired through the single-entry door is the
-only queue, and `bin/vnx dispatch <dispatch-id>` is what fires it. Fire the first bundle:
+Only if validation passes and the operator asked for the promotion:
 
 ```bash
-bin/vnx dispatch <dispatch-id>
+vnx deliverable promote <deliverable-id>
 ```
 
-Never promote a second dispatch during kickoff.
+Never promote a second deliverable during kickoff.
 
 ## 4. Output Contract
 
 Return a concise kickoff summary containing:
-1. feature name
+1. track name and id
 2. branch and worktree status
-3. queue initialization result
-4. stale staging found or not found
-5. promoted dispatch id
-6. promoted PR id
-7. model and track chosen
-8. remaining waiting PRs
-9. whether kickoff is complete
+3. runtime state from the dispatch guard
+4. foreign pending dispatches found or not found
+5. promoted deliverable id, or the exact promote command handed over
+6. model and role chosen
+7. remaining proposed deliverables
+8. whether kickoff is complete
 
 Then explicitly hand off:
 
-`Kickoff complete. Resume orchestration per role-orchestrator.md's Mandatory Startup (SessionStart-hook-injected playbook, or invoke @t0-orchestrator via the Skill tool if that heading is absent) and continue from the current queue state.`
+`Kickoff complete. Resume orchestration per role-orchestrator.md's Mandatory Startup (SessionStart-hook-injected playbook, or invoke @t0-orchestrator via the Skill tool if that heading is absent) and continue from the current state.`
 
 ## 5. Failure Modes
 
 Do not continue silently if:
-- `FEATURE_PLAN.md` and the track in `vnx horizon queue` refer to different features
-- no PR sections can be found
-- any `**Skill**:` value is invalid or resolves only at runtime
-- PR metadata shape differs materially from the canonical feature-plan example
-- duplicate PR ids, malformed dependencies, or malformed quality gates are present
-- staging contains only foreign or stale dispatches
-- the first promoteable dispatch metadata does not match the plan
-- queue initialization fails
+- the track does not exist, is `done`, or has no plan doc
+- the plan-gate of an `architecture` track has not passed
+- a deliverable names a role that is not in `skills.yaml`
+- the pending dispatches belong to another track only
+- the first promoteable deliverable does not match the plan doc
+- the dispatch guard answers `WAIT` or reports missing state
 - the worktree is too dirty to trust kickoff state
 
 In these cases:
@@ -207,20 +149,9 @@ In these cases:
 
 ## 6. References
 
-- Canonical feature-plan example:
-  - `docs/internal/plans/FEATURE_PLAN_FAILED_DELIVERY_LEASE_CLEANUP_AND_RUNTIME_STATE_RECONCILIATION.md`
+- `.claude/skills/horizon/SKILL.md`: the planning layer and the plan-gate
 - `.claude/skills/t0-orchestrator/SKILL.md`
-- `scripts/pr_queue_manager.py`
+- `docs/core/DISPATCH_RULES.md` (§12 staging flow)
 - `scripts/open_items_manager.py`
 
-Use the canonical feature-plan example as the structural baseline for:
-- valid `## PR-X:` sections
-- valid `**Skill**:` values
-- valid dependency formatting
-- valid quality-gate structure
-- correct `@skill-name` usage in plans
-- correct separation between `@skill-name` in plans and `/skill-name` in terminal commands
-
-If the active `FEATURE_PLAN.md` deviates materially from that shape, stop before promotion and report the exact mismatch.
-
-Final rule: kickoff ends at first safe dispatch promotion. After that, use `@t0-orchestrator`.
+Final rule: kickoff ends at the first safe promotion. After that, use `@t0-orchestrator`.
