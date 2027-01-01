@@ -1,0 +1,1 @@
+- The secret scan before a push no longer refuses a plain value (True, None, a number, an empty container) of a keyword argument because something follows the call (OI-3874).
