@@ -210,7 +210,8 @@ third file, `launcher-canary`, names the release that is being tried.
 - `vnx_pinned_launcher.sh`: the frozen stub, written once (`Launchd stub installed`, later
   `Launchd stub already stands at`).
 - `launcher-tree`: the release that supplies the launcher. Before the migration it follows each
-  installed release (`launcher-tree names <version>`), after it only `vnx launcher promote`; `~/.vnx-system/state/launcher-history.ndjson` holds every write.
+  installed release (`launcher-tree names <version>`), after it only `vnx launcher promote` and
+  `vnx launcher rollback` change it. `~/.vnx-system/state/launcher-history.ndjson` holds every write.
 
 | The installer prints | Exit | What operating does |
 |---|---|---|
@@ -237,8 +238,9 @@ With exit 0 the release itself is installed. This runs only the skipped step aga
    launcher at its next start. Otherwise find the cause in the log of the job, run `vnx launcher cancel` and
    publish a release with the fix. Until then the other jobs run on the old launcher.
 3. **A release that came while another one waited** is not staged later by itself. After the promote or the cancel,
-   run the command above for it. To try it at once, add `--replace-canary` to that command or to
-   `vnx release publish`: the waiting candidate is dropped and the new one needs its own night.
+   run the command above for it. To try it at once, add `--replace-canary` to that command: the waiting
+   candidate is dropped and the new one needs its own night. `vnx release publish` takes the flag too, for a version
+   that is not installed yet.
 
 An install of an older version is staged too. Cancel that canary when the version is only there for a pin.
 The launcher is not the engine: the pin of a project picks its release, also during this night.
