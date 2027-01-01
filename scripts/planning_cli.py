@@ -81,7 +81,7 @@ import actor_class  # noqa: E402
 import deliverable_dependencies as dlv_deps
 import deliverable_predecessor_gate
 import deliverable_fireable as dlv_fireable
-from delivery_identity import delivery_identity_fields
+import deliverable_rows
 import plan_scope
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 import plan_gaps
@@ -3006,7 +3006,6 @@ def cmd_deliverable_add(args: argparse.Namespace) -> int:
     dispatch_id = getattr(args, "dispatch_id", None) or f"dlv-{uuid.uuid4().hex[:12]}"
     output_ref = f"{output_kind}:{dispatch_id}"
     metadata_dict = _deliverable_metadata(args)
-    metadata = json.dumps(metadata_dict)
     now = _now_utc()
 
     conn = _db_conn(state_dir)
@@ -3015,37 +3014,9 @@ def cmd_deliverable_add(args: argparse.Namespace) -> int:
         conn.execute("BEGIN IMMEDIATE")
         if _existing_proposal_deliverable(conn, dispatch_id, project_id, track_id, output_kind, metadata_dict):
             return 0
-        has_oaa = _has_col(conn, "dispatches", "operator_approved_at")
-        has_ok = _has_col(conn, "dispatches", "output_kind")
-        has_or = _has_col(conn, "dispatches", "output_ref")
-
-        cols = ["dispatch_id", "project_id", "state", "track", "metadata_json", "created_at", "updated_at"]
-        vals: list[Any] = [dispatch_id, project_id, "proposed", track_id, metadata, now, now]
-
-        if has_ok:
-            cols.append("output_kind")
-            vals.append(output_kind)
-        if has_or:
-            cols.append("output_ref")
-            vals.append(output_ref)
-        if has_oaa:
-            cols.append("operator_approved_at")
-            vals.append(None)
-
-        placeholders = ", ".join("?" * len(vals))
-        col_list = ", ".join(cols)
-        conn.execute(f"INSERT INTO dispatches ({col_list}) VALUES ({placeholders})", vals)
-
-        _append_coordination_event(
-            conn,
-            event_type="deliverable_created",
-            dispatch_id=dispatch_id,
-            from_state=None,
-            to_state="proposed",
-            reason=f"deliverable add: {args.title!r}",
-            project_id=project_id,
-            **_derived_actor("operator", metadata=delivery_identity_fields(dispatch_id, project_id)),
-        )
+        deliverable_rows.insert_proposed(
+            conn, dispatch_id=dispatch_id, project_id=project_id, track_id=track_id,
+            metadata={**metadata_dict, "output_kind": output_kind}, now=now)
         for on_id in _split_dispatch_paths(getattr(args, "depends_on", None)):
             dlv_deps.depend(conn, project_id, dispatch_id, on_id, kind="hard",
                             created_by=actor_class.derive(), now=now)

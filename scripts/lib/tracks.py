@@ -250,6 +250,29 @@ def _emit_or_defer(
         event_sink.append((event_type, track_id, project_id, actor, details))
 
 
+class _WriteThroughSink(list):
+    """An ``event_sink`` that writes each event to the ledger as it is appended, which an insert
+    does before its row: event before row (ADR-005), and a failed write stops the insert."""
+
+    def __init__(self, state_dir: str | Path) -> None:
+        self._state_dir = state_dir
+
+    def append(self, spec: tuple) -> None:
+        _emit_track_event(self._state_dir, *spec)
+        super().append(spec)
+
+
+def insert_row(conn: sqlite3.Connection, table: str, row: dict[str, Any], *, verb: str = "INSERT") -> None:
+    """One row from ``{column: value}``; table and columns come from code, never from input."""
+    conn.execute(f"{verb} INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+
+
+def require_track(conn: sqlite3.Connection, track_id: str, project_id: str) -> None:
+    key = (track_id, project_id)
+    if not conn.execute("SELECT 1 FROM tracks WHERE track_id = ? AND project_id = ?", key).fetchone():
+        raise TrackNotFoundError(f"Track not found: ({track_id!r}, {project_id!r})")
+
+
 def _get_conn(state_dir: str | Path) -> sqlite3.Connection:
     path = _db_path(state_dir)
     # A 0-table file at this exact path is a decoy, never a legitimate
@@ -416,47 +439,12 @@ def create_track(
     ``track_created``, before the row is written (ADR-005). An unknown scope
     raises ValueError before anything is written.
     """
-    if phase not in VALID_PHASES:
-        raise InvalidPhaseError(f"Invalid phase: {phase!r}. Must be one of {sorted(VALID_PHASES)}")
-    if horizon is not None and horizon not in VALID_HORIZONS:
-        raise InvalidHorizonError(
-            f"Invalid horizon: {horizon!r}. Must be one of {sorted(VALID_HORIZONS)} or None"
-        )
-    initial_scope = _initial_plan_scope(metadata_json)
-
-    now = _now_utc()
+    fields = dict(locals())  # the arguments, and nothing else yet
+    del fields["state_dir"]
+    _check_new_track(phase, horizon, metadata_json)
     conn = _get_conn(state_dir)
     try:
-        # Checked BEFORE the audit event so a refused create emits no track_created.
-        has_horizon = _ensure_horizon_column(conn, horizon, track_id)
-        _emit_track_event(
-            state_dir, "track_created", track_id, project_id, "system", {"title": title})
-        if initial_scope is not None:
-            _emit_track_event(
-                state_dir, "track_plan_scope_set", track_id, project_id, "system",
-                {"old": "none", "new": initial_scope,
-                 "reason": f"set at creation by {scope_origin}", "rule": scope_origin},
-            )
-        stored_metadata = _stored_metadata_at_creation(metadata_json, initial_scope)
-        columns = [
-            "track_id", "project_id", "title", "goal_state", "phase", "next_up", "sort_order",
-            "priority", "requires_operator_promotion", "instruction_template",
-            "context_composer_rules", "pr_ref", "trigger_condition", "created_at",
-            "phase_changed_at", "metadata_json",
-        ]
-        values = [
-            track_id, project_id, title, goal_state, phase, 0, sort_order,
-            priority, requires_operator_promotion, instruction_template,
-            context_composer_rules, pr_ref, trigger_condition, now,
-            now, stored_metadata,
-        ]
-        if has_horizon:
-            columns.append("horizon")
-            values.append(horizon)
-        conn.execute(
-            f"INSERT INTO tracks ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
-            values,
-        )
+        insert_track(conn, event_sink=_WriteThroughSink(state_dir), **fields)
         conn.commit()
         row = conn.execute(
             "SELECT * FROM tracks WHERE track_id = ? AND project_id = ?",
@@ -466,6 +454,52 @@ def create_track(
     finally:
         conn.close()
     return result
+
+
+def _check_new_track(phase: str, horizon: Optional[str], metadata_json: Optional[str]) -> Optional[str]:
+    """Refuse a track no store may hold, without reading one; the plan scope it is born with."""
+    if phase not in VALID_PHASES:
+        raise InvalidPhaseError(f"Invalid phase: {phase!r}. Must be one of {sorted(VALID_PHASES)}")
+    if horizon is not None and horizon not in VALID_HORIZONS:
+        raise InvalidHorizonError(
+            f"Invalid horizon: {horizon!r}. Must be one of {sorted(VALID_HORIZONS)} or None"
+        )
+    return _initial_plan_scope(metadata_json)
+
+
+def insert_track(
+    conn: sqlite3.Connection, *, event_sink: list, track_id: str, project_id: str, title: str,
+    goal_state: str, phase: str = "queued", sort_order: int = 0, priority: Optional[str] = None,
+    requires_operator_promotion: int = 1, instruction_template: Optional[str] = None,
+    context_composer_rules: Optional[str] = None, pr_ref: Optional[str] = None,
+    trigger_condition: Optional[str] = None, metadata_json: Optional[str] = None,
+    horizon: Optional[str] = None, scope_origin: str = "create_track",
+) -> None:
+    """Insert one track on the caller's connection; the caller owns the transaction (``BEGIN IMMEDIATE``).
+
+    Every check runs first, then the events go into ``event_sink`` (the specs of ``_emit_or_defer``), then
+    the row. The store itself refuses an id that exists, after the events: drop the list on a rollback.
+    """
+    initial_scope = _check_new_track(phase, horizon, metadata_json)
+    now = _now_utc()
+    row = {
+        "track_id": track_id, "project_id": project_id, "title": title, "goal_state": goal_state,
+        "phase": phase, "next_up": 0, "sort_order": sort_order, "priority": priority,
+        "requires_operator_promotion": requires_operator_promotion,
+        "instruction_template": instruction_template, "context_composer_rules": context_composer_rules,
+        "pr_ref": pr_ref, "trigger_condition": trigger_condition, "created_at": now,
+        "phase_changed_at": now, "metadata_json": _stored_metadata_at_creation(metadata_json, initial_scope),
+    }
+    if _ensure_horizon_column(conn, horizon, track_id):
+        row["horizon"] = horizon
+    event_sink.append(("track_created", track_id, project_id, "system", {"title": title}))
+    if initial_scope is not None:
+        event_sink.append((
+            "track_plan_scope_set", track_id, project_id, "system",
+            {"old": "none", "new": initial_scope,
+             "reason": f"set at creation by {scope_origin}", "rule": scope_origin},
+        ))
+    insert_row(conn, "tracks", row)
 
 
 def update_authored_fields(
@@ -1237,6 +1271,18 @@ def add_dependency(
     confidence: float = 1.0,
     evidence_json: Optional[str] = None,
 ) -> None:
+    fields = dict(locals())  # the arguments, and nothing else yet
+    del fields["state_dir"]
+    _check_dependency(kind, derivation_source)
+    conn = _get_conn(state_dir)
+    try:
+        insert_dependency(conn, event_sink=_WriteThroughSink(state_dir), **fields)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _check_dependency(kind: str, derivation_source: str) -> None:
     valid_kinds = frozenset({"hard", "soft", "overlap"})
     valid_sources = frozenset({"manual", "git_ancestry", "path_overlap", "oi_ref", "pr_ref"})
 
@@ -1245,39 +1291,26 @@ def add_dependency(
     if derivation_source not in valid_sources:
         raise ValueError(f"Invalid derivation_source: {derivation_source!r}. Must be one of {sorted(valid_sources)}")
 
-    conn = _get_conn(state_dir)
-    try:
-        if not conn.execute(
-            "SELECT 1 FROM tracks WHERE track_id = ? AND project_id = ?",
-            (from_track_id, from_project_id),
-        ).fetchone():
-            raise TrackNotFoundError(f"Track not found: ({from_track_id!r}, {from_project_id!r})")
-        if not conn.execute(
-            "SELECT 1 FROM tracks WHERE track_id = ? AND project_id = ?",
-            (to_track_id, to_project_id),
-        ).fetchone():
-            raise TrackNotFoundError(f"Track not found: ({to_track_id!r}, {to_project_id!r})")
 
-        _emit_track_event(
-            state_dir, "track_dep_added", from_track_id, from_project_id, "system",
-            {"to_track": to_track_id, "to_project": to_project_id, "kind": kind},
-        )
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO track_dependencies
-                (from_track_id, from_project_id, to_track_id, to_project_id,
-                 kind, derivation_source, confidence, evidence_json, derived_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                from_track_id, from_project_id, to_track_id, to_project_id,
-                kind, derivation_source, confidence,
-                evidence_json, _now_utc(),
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+def insert_dependency(
+    conn: sqlite3.Connection, *, event_sink: list, from_track_id: str, from_project_id: str,
+    to_track_id: str, to_project_id: str, kind: str, derivation_source: str,
+    confidence: float = 1.0, evidence_json: Optional[str] = None,
+) -> None:
+    """Insert or replace one edge on the caller's connection, by the rules of ``insert_track``."""
+    _check_dependency(kind, derivation_source)
+    require_track(conn, from_track_id, from_project_id)
+    require_track(conn, to_track_id, to_project_id)
+    event_sink.append((
+        "track_dep_added", from_track_id, from_project_id, "system",
+        {"to_track": to_track_id, "to_project": to_project_id, "kind": kind},
+    ))
+    insert_row(conn, "track_dependencies", {
+        "from_track_id": from_track_id, "from_project_id": from_project_id,
+        "to_track_id": to_track_id, "to_project_id": to_project_id, "kind": kind,
+        "derivation_source": derivation_source, "confidence": confidence,
+        "evidence_json": evidence_json, "derived_at": _now_utc(),
+    }, verb="INSERT OR REPLACE")
 
 
 def remove_dependency(
