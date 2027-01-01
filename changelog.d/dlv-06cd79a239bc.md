@@ -1,0 +1,1 @@
+- `install-central.sh` and `vnx release publish` place the frozen launchd stub once, and `launcher-tree` follows each installed release; no launchd job reads either file yet (ADR-111 L4b2).

@@ -310,6 +310,30 @@ def _plan(store: Path, action: str, state: _State, arguments: Row) -> Tuple[Opti
     return canary.kind, canary.staging_id, state.tree if promote else canary.tree, canary.tree if promote else None
 
 
+def preview(store: Path) -> Tuple[_State, Optional[Row]]:
+    """What ``close_intent`` would return, read without the lock and without a write."""
+    state = _snapshot(store := Path(store))
+    if not state.rows or state.rows[-1]["phase"] != "intent":
+        return state, None
+    closed = {**state.rows[-1], "phase": _verdict(store, state)}
+    canary = None if (closed["action"], closed["phase"]) == ("promote", "finished") else state.canary
+    return _State([*state.rows, closed], state.tree, canary), closed
+
+
+def close_intent(held: Held) -> Tuple[_State, Optional[Row]]:
+    """Close the write that stopped after its intent; the state after that, and the closing line or None."""
+    if not isinstance(held, Held) or held.pid != os.getpid():
+        raise LauncherLocked("a write needs the lock: call it inside `with locked(store) as held`")
+    store, state = held.store, _read_state(held.store)
+    if not state.rows or state.rows[-1]["phase"] != "intent":
+        return state, None
+    phase = _verdict(store, state)
+    if phase == "finished" and state.rows[-1]["action"] == "promote":
+        _point(store / CANARY, None)
+    closed = _append(store, phase, state.rows[-1])
+    return _read_state(store), closed
+
+
 def write(held: Held, action: str, **arguments: str) -> Row:
     """Do ``action`` in the order of ADR-111 decision 3 and return its ``done`` line.
 
@@ -318,20 +342,13 @@ def write(held: Held, action: str, **arguments: str) -> Row:
     line carries the ``kind`` and ``staging_id`` of the promotion that it undoes. ``LauncherStateError`` is a refusal;
     after an ``OSError`` the next call closes what stopped here.
     """
-    if not isinstance(held, Held) or held.pid != os.getpid():
-        raise LauncherLocked("a write needs the lock: call it inside `with locked(store) as held`")
     if action not in ARGUMENTS or set(arguments) != ARGUMENTS[action]:
         raise LauncherStateError(f"{action!r} with {sorted(arguments)}: known are {ARGUMENTS}")
     for name, value in arguments.items():
         if not _text(value) or (name == "kind" and value not in KINDS):
             raise LauncherStateError(f"{action}: {value!r} is not a valid {name}")
-    store, state = held.store, _read_state(held.store)
-    if state.rows and state.rows[-1]["phase"] == "intent":
-        phase = _verdict(store, state)
-        if phase == "finished" and state.rows[-1]["action"] == "promote":
-            _point(store / CANARY, None)
-        _append(store, phase, state.rows[-1])
-        state = _read_state(store)
+    state, _closed = close_intent(held)
+    store = held.store
     kind, staging_id, old, new = _plan(store, action, state, arguments)
     pointer = store / (CANARY if action in ("stage", "cancel") else TREE)
     if new is not None:
