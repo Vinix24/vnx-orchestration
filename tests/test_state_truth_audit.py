@@ -155,7 +155,7 @@ def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     put(state / "t0_index.json", {**INDEX, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}})
     os.utime(state / "open_items.json", (datetime.fromisoformat(BUILT).timestamp() + 60,) * 2)
     writer = sqlite3.connect(state / DBS[0])  # stays open: its row is only in the write-ahead log
-    writer.execute("PRAGMA journal_mode=WAL"), writer.execute("INSERT INTO dispatches (project_id, state) VALUES (?, 'claimed')", (PID,)), writer.commit()
+    writer.execute("PRAGMA journal_mode=WAL").fetchone(), writer.execute("INSERT INTO dispatches (project_id, state) VALUES (?, 'claimed')", (PID,)), writer.commit()
     _, fields, _ = rows(state, capsys)
     writer.close()
     assert fields["t0_index.live_work.counts"]["source"] == 2 and fields["t0_index.stale_staged.count"]["code"] == "worktrees_not_visible"
