@@ -36,9 +36,9 @@ def status(tmp_path, entrance, *flags):
 @pytest.mark.parametrize("entrance", ENTRANCES)
 @pytest.mark.parametrize("lines, says", [
     ("", "Setup has not started.\n"), ("s1 d1", "No setup step is open."),
-    ("f1", "gate: it did not happen (no cause known), since " + NOW.isoformat() + ". Go on with: vnx setup"),
-    ("u1 u1", "(needs_person), since " + NOW.isoformat() + ". It waits for you. Go on with: vnx setup --retry gate"),
-    ("s1", "nobody knows whether it happened (run_ended)"), ("running", "gate: it is running now")])
+    ("f1", "gate: it did not happen (no cause known), since " + NOW.isoformat() + ". No command goes on with it yet.\n"),
+    ("u1 u1", "(needs_person), since " + NOW.isoformat() + ". It waits for you. No command goes on with it yet.\n"),
+    ("s1", "nobody knows whether it happened (run_ended)"), ("running", "gate: it is running now (no cause known), since " + NOW.isoformat() + ". Go on with: vnx setup status\n")])
 def test_status(tmp_path, entrance, lines, says):
     (tmp_path / "data" / "state").mkdir(parents=True)
     put(tmp_path / "data" / "state", "s1" if lines == "running" else lines)
@@ -49,6 +49,8 @@ def test_status(tmp_path, entrance, lines, says):
         assert code == 0 and says in out, out
         shown = json.loads(status(tmp_path, entrance, "--json")[1])
         rows = S.open_steps(tmp_path / "data" / "state", "proj", now=NOW)
+        named = [row.command for row in rows if row.command]
+        assert [vnx(tmp_path, entrance, *command.split()[1:])[0] for command in named] == [0] * (lines == "running")  # it is taken
     assert shown == {"started": bool(lines), "open_steps": [row._asdict() for row in rows]}
 
 
@@ -86,7 +88,7 @@ def test_setup_without_status_still_reaches_the_old_script(tmp_path):
 
 
 @pytest.mark.parametrize("lines, verdict, says", [
-    ("", "PASS", "no setup step is open"), ("f1", "WARN", f"gate failed (no cause known) since {NOW.isoformat()}: vnx setup"),
+    ("", "PASS", "no setup step is open"), ("f1", "WARN", f"gate failed (no cause known) since {NOW.isoformat()}"),
     ("{", "FAIL", "ledger_unreadable")])
 def test_doctor(tmp_path, lines, verdict, says):
     state = tmp_path / "data" / "state"

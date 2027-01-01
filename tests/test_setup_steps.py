@@ -98,8 +98,8 @@ def test_a_ledger_that_cannot_be_read_or_written_stops_before_the_step(tmp_path,
 
 
 @pytest.mark.parametrize("lines, shown", [
-    ("", ""), ("f1 s2 d2", ""), ("f1", "failed None vnx setup"), ("s1", "unknown run_ended vnx setup"),
-    ("f1 f2", "failed needs_person vnx setup --retry gate"), ("u1 u1", "unknown needs_person vnx setup --retry gate")])
+    ("", ""), ("f1 s2 d2", ""), ("f1", "failed None None"), ("s1", "unknown run_ended None"),
+    ("f1 f2", "failed needs_person None"), ("u1 u1", "unknown needs_person None")])
 def test_the_open_steps(tmp_path, lines, shown):
     assert S.open_steps(tmp_path, "proj", now=NOW) == ()  # no ledger
     put(tmp_path, lines)

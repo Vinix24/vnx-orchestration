@@ -1777,7 +1777,7 @@ def _check_setup_steps(project_dir: Path, data_root: Path) -> Check:
             data_root / "state", _engine.derive_project_id(project_dir), now=datetime.now(timezone.utc))
     except Exception as exc:  # fail-closed: a ledger that cannot be read is never "no open step"
         return Check("setup:steps", FAIL, f"the step ledger cannot be read ({type(exc).__name__}: {exc})")
-    listed = "; ".join(f"{r.step} {r.state} ({r.reason or 'no cause known'}) since {r.since}: {r.command}" for r in rows)
+    listed = "; ".join(f"{r.step} {r.state} ({r.reason or 'no cause known'}) since {r.since}" + (f": {r.command}" if r.command else "") for r in rows)
     return Check("setup:steps", WARN if rows else PASS, listed or "no setup step is open")
 
 
