@@ -189,13 +189,13 @@ def test_an_address_without_a_credential_passes(world, linked, url):
     assert cba.git_reads(linked)
 
 
-def spawn(world, monkeypatch, checkout, mode="tight", **lane):
+def spawn(world, monkeypatch, checkout, mode="tight", builder=True, **lane):
     from provider_spawns import codex_spawn
     (world / "mode").write_text(mode)
     for name, value in {"PATH": f"{world / 'bin'}:{os.environ['PATH']}", "INVENTED_PASS": "x", "TMPDIR": str(world / "home"),
                         "VNX_DATA_DIR": str(world / "data")}.items():
         monkeypatch.setenv(name, value)
-    result = codex_spawn.spawn_codex("the task", "invented", "d-1", "T1", cwd=checkout, extra_env=lane, builder=True)
+    result = codex_spawn.spawn_codex("the task", "invented", "d-1", "T1", cwd=checkout, extra_env=lane, builder=builder)
     log = world / "log"
     return result, [json.loads(line) for line in log.open()] if log.exists() else []
 

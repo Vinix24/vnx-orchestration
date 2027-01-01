@@ -298,6 +298,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "A dispatch with provider=codex may build: codex runs in its own sandbox and the lane commits its work. Off, the "
         "door refuses it as lane_unsandboxed. Only the project row with an approval id counts, no global file, no environment.",
         approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_CODEX_DISPATCH_EFFORT": _e(
+        "VNX_CODEX_DISPATCH_EFFORT", "string", "", "dispatch",
+        "Reasoning effort a codex dispatch is launched with: low, medium, high, xhigh or max. Empty: none is "
+        "passed and ~/.codex/config.toml decides. Any other value refuses the launch (codex_dispatch_effort_invalid). The "
+        "receipt carries it as reasoning_effort; the codex_gate seat does not read it. Env-only: read at launch.",
+        writable=False, subsystem="headless-dispatch-routing", status="ACTIVATE"),
     # bouwer-sandbox P3d (operator decision c64df14c): read by harness_probe_budget.probe_cap_usd.
     "VNX_HARNESS_PROBE_CAP_USD": _e(
         "VNX_HARNESS_PROBE_CAP_USD", "float", "2.0", "dispatch",

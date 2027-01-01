@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dispatch_identity import _IDENTITY_UNRESOLVED  # single canonical sentinel (dispatch-20260804-190000)
+from codex_effort import recorded_effort
 from envelope_types import EnvelopeSpec, _AdapterResult
 from envelope_prepare import _verify_role_application, _verify_skill_application
 from receipt_token_fields import receipt_token_fields
@@ -796,7 +797,7 @@ def _emit_govern_receipt(
         dispatch_id=spec.dispatch_id,
         terminal_id=spec.terminal_id,
         provider=spec.provider,
-        model=cost_model,
+        model=cost_model, reasoning_effort=recorded_effort(adapter_result),
         pr_id=spec.pr_id,
         status=effective_status,
         completion_pct=100 if effective_status == "success" else 0,
