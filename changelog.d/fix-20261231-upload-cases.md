@@ -1,0 +1,1 @@
+- Release: tests now cover the upload command refusing a version that is not X.Y.Z and a wheel whose file name and metadata differ.
