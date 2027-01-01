@@ -1,0 +1,1 @@
+- With one vendor, the benchmark skips a judge of another vendor with a line on stderr, the Claude judge as well as the Kimi judge; four promises of the vendor guard got a test (ADR-131).
