@@ -860,6 +860,7 @@ TEXT_BODIES = [
     "cat <<'EOF' > \"a file.md\"  # it's a note\nit's `@`\nEOF",
     "cat > file <<-EOF\n\t@\n\tEOF", 'cat > file <<"EOF"\n@\n$(@)\nEOF',
     "cat > file <<\\EOF\n@\n`@`\nEOF", "cat > file <<EOF\nrun \\`@\\`\nEOF",
+    "cat > file <<EOF\nrun \\$(@)\nEOF", "cat > file <<EOF\nrun \\\\\\`@\\`\nEOF",
     "cd /repo && cat > a <<'A' && echo ok\n@\nA\ncat > b <<'B'\n@\nB\ngit status",
     "bash <<A\nls\nA\ncat > b <<'B'\n@\nB",
 ]

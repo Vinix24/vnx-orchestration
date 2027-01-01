@@ -192,7 +192,8 @@ def _reads_as_text(before: str, after: str) -> bool:
 
 
 def _body_runs(body: str, end_re: "re.Pattern[str]") -> bool:
-    """For an unquoted end word: the shell runs a part of ``body``, or a joined line ends it early."""
+    """For an unquoted end word: the shell runs a part of ``body``, or a joined line ends it early. Each escape goes out
+    as a pair, from the left, as the shell reads it: ``\\`x\\``` and ``\\$(x)`` are text, ``\\\\$(x)`` runs."""
     return bool(_SUBSTITUTION_RE.search(re.sub(r"\\.", "", body, flags=re.S))
                 or end_re.search(body.replace("\\\n", "")))
 
