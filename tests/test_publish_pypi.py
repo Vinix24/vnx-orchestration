@@ -102,6 +102,9 @@ REFUSALS = {
     "two commits": ("build commit", lambda w: w.run(_wheel(w.tmp, f"{w.commit}\n{w.commit}"))),
     "tag elsewhere": ("tag", _moved_tag),
     "not on main": ("main", _off_main),
+    "prerelease": ("version", lambda w: w.run(_wheel(w.tmp, w.commit, version="1.2.3rc1"), version="1.2.3rc1")),
+    "renamed": ("wheel metadata", lambda w: w.run(_wheel(w.tmp, w.commit, version="1.2.4").rename(
+        w.tmp / "vnx_orchestration-1.2.3-py3-none-any.whl"))),
     "fetch fails": ("tag", lambda w: _git(w.repo, "remote", "set-url", "origin", "gone") or w.run()),
     "already there": ("index", _index(b'{"releases": {"1.2.3": []}}')),
     "unreachable": ("index", _index(urllib.error.URLError("down"))),
