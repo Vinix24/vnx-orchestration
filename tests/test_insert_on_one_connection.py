@@ -149,7 +149,8 @@ def test_an_id_that_exists_is_refused_and_the_track_event_came_first(store, caps
 
 def test_a_store_from_before_the_columns(store):
     with tracks._get_conn(store) as conn:
-        conn.executescript("DROP VIEW deliverables; DROP INDEX idx_tracks_horizon;")
+        conn.executescript("DROP VIEW deliverables; DROP INDEX idx_tracks_horizon;"
+                           "DROP INDEX idx_track_oi_active_blockers;")
         for column in ("tracks DROP COLUMN horizon", "dispatches DROP COLUMN output_kind",
                        "dispatches DROP COLUMN operator_approved_at", "track_open_items DROP COLUMN resolved_at"):
             conn.execute(f"ALTER TABLE {column}")
