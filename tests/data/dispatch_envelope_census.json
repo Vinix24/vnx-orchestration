@@ -120,6 +120,20 @@
       "symbol": "LaneRouter"
     },
     {
+      "file": "tests/test_codex_dispatch_effort.py",
+      "line": 14,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "CodexAdapter"
+    },
+    {
+      "file": "tests/test_codex_dispatch_effort.py",
+      "line": 15,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_provider",
+      "symbol": "ProviderAdapter"
+    },
+    {
       "file": "tests/test_codex_model_registry.py",
       "line": 828,
       "mechanism": "direct-call",

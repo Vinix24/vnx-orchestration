@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import builder_guard
 import dispatch_cancel
+from codex_effort import recorded_effort
 from envelope_types import EnvelopeSpec, _AdapterResult
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class CodexAdapter:
                 token_usage=token_usage,
                 error=result.error,
                 event_writer_failures=result.event_writer_failures,
-                model=spec.model,
+                model=spec.model, reasoning_effort=recorded_effort(result),
             )
         if result.timed_out:
             return _AdapterResult(
@@ -120,7 +121,7 @@ class CodexAdapter:
                 token_usage=token_usage,
                 timed_out=True,
                 event_writer_failures=result.event_writer_failures,
-                model=spec.model,
+                model=spec.model, reasoning_effort=recorded_effort(result),
             )
         status = "success" if result.returncode == 0 else "failure"
         return _AdapterResult(
@@ -129,7 +130,7 @@ class CodexAdapter:
             status=status,
             token_usage=token_usage,
             event_writer_failures=result.event_writer_failures,
-            model=spec.model,
+            model=spec.model, reasoning_effort=recorded_effort(result),
         )
 
 

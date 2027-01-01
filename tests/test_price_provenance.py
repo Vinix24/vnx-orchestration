@@ -260,6 +260,7 @@ _PINNED_PRICES: dict[tuple[str, str], tuple[float, float]] = {
     # 272K input the whole request bills 2x input / 1.5x output (not modelled
     # here). Codex lane runs on a ChatGPT login — bookkeeping, not billed.
     ("openai", "gpt-6-astra"): (10.0, 50.0),
+    ("openai", "gpt-6.3-astra"): (10.0, 50.0),  # taken over from gpt-6-astra, its own price is not known
     ("google", "gemini-2.5-pro"): (1.25, 5.0),
     # ADR-040: DeepSeek peak tariffs re-measured 2026-09-14 (the 0.435/0.87 pair
     # was a superseded discounted rate). Off-peak (dal) is half and carried on the
@@ -291,6 +292,7 @@ _UNVERIFIED: set[tuple[str, str]] = {
     ("anthropic", "opus-5"),
     ("anthropic", "fable-5"),
     ("openai", "gpt-5.4"),
+    ("openai", "gpt-6.3-astra"),
     ("google", "gemini-2.5-pro"),
     ("deepseek", "deepseek-v4-flash"),
     ("deepseek_harness", "deepseek-v4-flash"),

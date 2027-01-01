@@ -39,6 +39,7 @@ from dispatch_identity import (  # single canonical sentinel (dispatch-20260804-
     normalize_role,
 )
 import review_content_check
+from codex_effort import recorded_effort
 from dispatch_spec import _validate_skill_slug
 from fail_closed_evidence import (
     FailClosedBlockError,
@@ -1829,7 +1830,7 @@ def _emit_receipt_with_retry(
                 dispatch_id=args.dispatch_id,
                 terminal_id=args.terminal_id,
                 provider=provider,
-                model=model_used,
+                model=model_used, reasoning_effort=recorded_effort(result),
                 pr_id=getattr(args, "pr_id", None),
                 status=status,
                 completion_pct=100 if status == "success" else 0,

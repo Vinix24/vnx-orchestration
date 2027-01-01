@@ -21,10 +21,12 @@ failure mode; see tests/test_dispatch_envelope_annotations_resolve.py).
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 import provider_switch
+from codex_effort import recorded_effort
 from dispatch_plan import ExecutionPlan
 from envelope_types import _AdapterResult
 
@@ -319,7 +321,7 @@ class ProviderAdapter:
                 returncode=1, completion_text="", status="failure",
                 error=f"codex spawn BrokenPipeError: {exc}",
             )
-        return _map_generic_spawn_result(result, pv.value, model=model)
+        return replace(_map_generic_spawn_result(result, pv.value, model=model), reasoning_effort=recorded_effort(result))
 
     def run(
         self,
