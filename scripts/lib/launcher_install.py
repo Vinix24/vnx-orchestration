@@ -16,7 +16,6 @@ from typing import List, Optional
 import launcher_state as ls
 
 
-
 def _say(line: str, dry_run: bool) -> None:
     print(f"  [dry-run] {line}" if dry_run else f"[install-central] {line}")
 
