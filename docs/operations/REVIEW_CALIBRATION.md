@@ -30,7 +30,7 @@ It counts the records of this month on the set that `CURRENT` names, repeat 1 on
 |---|---|
 | `stack_invalid` | The stack is empty, has an empty name, names a seat twice, or holds seat 2: correct the command |
 | `record_unscored` | A record of this month cannot be scored or placed: `score` lists it under `unscored`, or its seat or repeat is not valid |
-| `too_few_completed` | One side completed less than 80% of the set: run the rest |
+| `too_few_completed` | Both sides completed fewer than 80% of the cases: run the rest |
 | `findings_open` | A candidate could still change a count: read it and `confirm` it |
 | `seat2_caught_nothing` | A seat 2 that caught nothing is no bar |
 

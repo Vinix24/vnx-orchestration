@@ -136,9 +136,9 @@ def _open(records: List[dict]) -> int:
 def compare(state_dir: Path, root: Path, month: str, *, stack: Sequence[str], seat2: str) -> Comparison:
     """The seats of ``stack`` together against ``seat2``, on the current set in ``month``, repeat 1 only.
 
-    ``no_result`` has a reason: ``stack_invalid``, ``record_unscored``, ``too_few_completed`` (a side below 80%
-    of the set), ``findings_open`` or ``seat2_caught_nothing``. Raises ``review_calibration_run.Refused`` when
-    the set or a ledger cannot be read.
+    ``no_result`` has a reason: ``stack_invalid``, ``record_unscored``, ``too_few_completed`` (fewer than
+    80% of the cases were completed by both sides), ``findings_open`` or ``seat2_caught_nothing``. Raises
+    ``review_calibration_run.Refused`` when the set or a ledger cannot be read.
     """
     scripts = str(Path(__file__).resolve().parents[1])
     if scripts not in sys.path:
@@ -157,7 +157,7 @@ def compare(state_dir: Path, root: Path, month: str, *, stack: Sequence[str], se
     open_findings = sum(_open(side[case]) for side in (ours, theirs) for case in shared)
     reason = next((code for code, holds in (
         ("record_unscored", report["unscored"] or not placed),
-        ("too_few_completed", min(len(ours), len(theirs)) * 5 < total * 4),
+        ("too_few_completed", len(shared) * 5 < total * 4),
         ("findings_open", open_findings), ("seat2_caught_nothing", seat2_caught == 0)) if holds), None)
     result = NO_RESULT if reason else MET if stack_caught >= seat2_caught else NOT_MET
     return Comparison(set_digest, total, len(shared), stack_caught, seat2_caught, open_findings, result, reason)

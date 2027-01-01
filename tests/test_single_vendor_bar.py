@@ -145,6 +145,8 @@ THREE = side("stub-two", "A3", "A4", "A5")
     (side("stub-a", "A1", skip=("C1", "C2")) + B + TWO, (8, 2, 2, 0, "met", None)),  # exactly 80%
     (side("stub-a", "A1", skip=("C1",)) + side("stub-b", "A2", skip=("C2", "C3")) + TWO,
      (7, 2, 2, 0, "no_result", "too_few_completed")),  # each seat has 80%, the stack together has not
+    (side("stub-a", "A1", skip=("C1", "C2")) + B + side("stub-two", "A3", "A4", skip=("C3", "C4")),
+     (6, 2, 2, 0, "no_result", "too_few_completed")),  # each side has 80%, and only 6 cases are in both
     (A + B + side("stub-two"), (10, 2, 0, 0, "no_result", "seat2_caught_nothing")),
     (A + B + THREE + [row("stub-a", "A6", RIGHT, repeat=2)], (10, 2, 3, 0, "not_met", None)),
     (side("stub-a", "A1", skip=("A5",)) + B + THREE + [row("stub-a", "A5", RIGHT, repeat=2)],
