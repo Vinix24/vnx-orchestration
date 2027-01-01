@@ -29,7 +29,7 @@ def at(n, *clock):
     return datetime(2027, 1, n, *(clock or (6,)), tzinfo=timezone.utc)
 
 
-def check(box, *days, **last):
+def check(box, /, *days, **last):
     for n in days:
         put(box, at(n + 1), ("day", 1, {"day": D(n), **GOOD, **last}))
 
