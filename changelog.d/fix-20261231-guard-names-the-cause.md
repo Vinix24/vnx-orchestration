@@ -1,0 +1,1 @@
+- The T0 context guard names an automatic compaction as the reason in every refusal and Stop block, and no longer refuses a heredoc that only writes a dispatch command as text to a file.

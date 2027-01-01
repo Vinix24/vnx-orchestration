@@ -791,3 +791,130 @@ def test_a_latched_auto_compacted_session_is_silent(tmp_path, env_base):
     assert _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto") is None
     assert _compacted_run(tmp_path, env_base, "PreToolUse", "auto", tool_name="Bash",
                           tool_input={"command": "vnx dispatch --id x"}) is None
+
+
+# ── after an automatic compaction the text names the compaction (OI-3578) ────
+
+
+def _reason(decision: dict) -> str:
+    specific = decision.get("hookSpecificOutput", {})
+    return (decision.get("reason") or specific.get("permissionDecisionReason")
+            or specific["additionalContext"])
+
+
+@pytest.mark.parametrize("event,extra,refused", [
+    ("UserPromptSubmit", {"prompt": "status"}, ""),
+    ("UserPromptSubmit", {"prompt": "/goal x"}, "Geweigerd: /goal "),
+    ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "gh pr create"}},
+     "Geweigerd: gh pr create "),
+    ("Stop", {}, ""),
+])
+def test_after_an_auto_compact_every_text_names_the_compaction(tmp_path, env_base, event, extra,
+                                                               refused):
+    text = _reason(_compacted_run(tmp_path, env_base, event, "auto", post_tokens=158_076, **extra))
+    assert text.startswith(f"[VNX T0 context-guard] {refused}")
+    assert ("Deze T0 is automatisch gecompact in plaats van geroteerd; de context (158.076 tokens) "
+            "is nu een samenvatting met verlies. Voer de rotatie NU uit.") in text
+    assert "boven" not in text and "grens" not in text and "500.000" not in text
+
+
+def test_the_ordinary_force_and_hard_texts_are_unchanged(tmp_path, env_base):
+    how = ("Rotatie = de rotate-skill: /build-log wrap (schrijft daily-log/handoff.md met "
+           "genummerde next steps en, als er een /goal loopt, een sectie '## Actief /goal'), daarna "
+           f"{rotation_state.rotate_spawn_command(str(HOOK))}, dat een verse T0 start die de handoff "
+           "via /kickoff oppakt.")
+    pre = "[VNX T0 context-guard] "
+    deny = (pre + "Geweigerd: gh pr create opent een nieuwe PR die een gate-ronde en een merge vraagt "
+            "die deze sessie niet meer afmaakt. Context is {} tokens (grens 500.000); na die grens "
+            "start T0 geen nieuw werk meer. Maak lopend werk af en roteer; de verse T0 pakt dit op "
+            "via de handoff. " + how)
+    expected = {
+        (510_000, "UserPromptSubmit"): pre + "Context is 510.000 tokens, boven 500.000: rotatie "
+        "staat klaar. Maak lopend werk af, start niets nieuws (geen dispatch, geen staging, geen gh "
+        "pr create, geen nieuwe /goal) en roteer op de eerstvolgende grens. " + how,
+        (510_000, "PreToolUse"): deny.format("510.000"),
+        (510_000, "Stop"): pre + "Context is 510.000 tokens, boven 500.000: deze T0 moet roteren. "
+        "Rond af wat nog loopt tot een grens, start niets nieuws, en voer daarna de rotatie uit (de "
+        "rotate-skill). " + how,
+        (610_000, "UserPromptSubmit"): pre + "Context is 610.000 tokens, boven de harde grens "
+        "600.000. Roteer NU, ook met werk in de lucht; de handoff draagt dat werk over. " + how,
+        (610_000, "PreToolUse"): deny.format("610.000"),
+        (610_000, "Stop"): pre + "Context is 610.000 tokens, boven de harde grens 600.000. Voer de "
+        "rotatie NU uit (de rotate-skill), ook als er nog werk loopt: zet wat in de lucht is in de "
+        "handoff onder de genummerde next steps, zodat de verse T0 het afmaakt. " + how,
+    }
+    for (tokens, event), text in expected.items():
+        assert _reason(_run(tmp_path, env_base, event, tokens, prompt="status", tool_name="Bash",
+                            tool_input={"command": "gh pr create"})) == text, (tokens, event)
+
+
+# ── a heredoc that only mentions a start (OI-3580) ───────────────────────────
+
+STARTS = ("vnx dispatch 20261231-x", "gh pr create --title t",
+          "python3 -c 'stage_spec_bundle(x)'", "python3 scripts/lib/dispatch_bridge.py stage")
+
+# ``@`` stands for the start; each row runs once per entry of STARTS.
+TEXT_BODIES = [
+    "cat > file <<'EOF'\n@\nEOF", "cat >> file <<EOF\n@\nEOF", "tee file <<EOF\n@\nEOF",
+    "tee -a file <<EOF\n@\nEOF", "python3 script.py <<EOF\n@\nEOF",
+    "cat <<'EOF' > \"a file.md\"  # it's a note\nit's `@`\nEOF",
+    "cat > file <<-EOF\n\t@\n\tEOF", 'cat > file <<"EOF"\n@\n$(@)\nEOF',
+    "cat > file <<\\EOF\n@\n`@`\nEOF", "cat > file <<EOF\nrun \\`@\\`\nEOF",
+    "cat > file <<EOF\nrun \\$(@)\nEOF", "cat > file <<EOF\nrun \\\\\\`@\\`\nEOF",
+    "cd /repo && cat > a <<'A' && echo ok\n@\nA\ncat > b <<'B'\n@\nB\ngit status",
+    "bash <<A\nls\nA\ncat > b <<'B'\n@\nB",
+    "tee file <<EOF\n@\nEOF\n| bash",  # no pipeline: the shell refuses a line that starts with a pipe
+]
+COMMAND_BODIES = [
+    # a reader that runs its input
+    "bash <<EOF\n@\nEOF", "sh -s <<EOF\n@\nEOF", "zsh -f <<EOF\n@\nEOF", "python3 <<EOF\n@\nEOF",
+    "python3 - <<EOF\n@\nEOF", "ssh host <<EOF\n@\nEOF", "cat <<EOF | bash\n@\nEOF",
+    "tee file <<EOF | bash\n@\nEOF", "cat > file <<EOF \\\n | bash\n@\nEOF",
+    "{ tee file <<EOF\n@\nEOF\n} | bash", "if true; then\ntee file <<EOF\n@\nEOF\nfi | bash",
+    "tee >(bash) <<EOF\n@\nEOF", "{ cat > /dev/stdout <<EOF\n@\nEOF\n} | bash",
+    # on a line of its own in the group, so only the path can refuse it
+    *(f"{{\ncat > {out} <<'EOF'\n@\nEOF\n}} | bash" for out in ("/dev/stdout", '"/dev/stdout"', "'/dev/fd/1'", r"\/dev/stdout")),
+    "{\ncat <<'EOF' > \"/dev/stdout\"\n@\nEOF\n} | bash",
+    "python3 /dev/stdin <<EOF\n@\nEOF",
+    # a command around the heredoc
+    "@\ncat > file <<EOF\nx\nEOF", "cat > file <<EOF\nx\nEOF\n@", "cat > file <<EOF && @\nx\nEOF",
+    "@ && cat > file <<EOF\nx\nEOF",
+    # not taken apart: unknown reader, no end word, two on one line, inside quotes
+    "somereader <<EOF\n@\nEOF", "cat > file <<EOF\n@", "cat > file <<EOF\n@\n EOF",
+    "cat > file <<A <<B\nx\nA\n@\nB", "echo '\ncat > file <<EOF\n'\n@\nEOF",
+    "# cat > file <<EOF\n@\nEOF", "cat > file <<EO\"F\"\n@\nEOF",
+    # a here-string has no body
+    "cat > file <<< EOF\n@\nEOF",
+    # the shell runs a part of the body, or ends it at a joined line
+    "cat > file <<EOF\n$(@)\nEOF", "cat > file <<EOF\n`@`\nEOF", "cat > file <<EOF\n\\\\$(@)\nEOF",
+    "cat > file <<EOF\n${ @; }\nEOF", "cat > file <<EOF\nEO\\\nF\n@\nEOF",
+]
+
+
+def _guard_module():
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
+    import t0_context_guard
+
+    return t0_context_guard
+
+
+@pytest.mark.parametrize("start", STARTS)
+@pytest.mark.parametrize("template,refused", [(t, False) for t in TEXT_BODIES]
+                         + [(c, True) for c in COMMAND_BODIES])
+def test_a_heredoc_body_is_text_only_for_a_reader_that_does_not_run_it(template, refused, start):
+    command = template.replace("@", start)
+    rule = _guard_module().blocked_start("Bash", {"command": command})
+    assert (rule is not None) is refused, command
+
+
+@pytest.mark.parametrize("template,runs", [(t, False) for t in TEXT_BODIES] + [("tee file <<EOF | bash\n@\nEOF", True)])
+def test_a_real_shell_does_not_run_a_body_that_is_text(template, runs, tmp_path):
+    (tmp_path / "script.py").write_text("", encoding="utf-8")
+    subprocess.run(["bash", "-c", template.replace("@", "touch ran")], cwd=tmp_path, capture_output=True, timeout=30)
+    assert (tmp_path / "ran").exists() is runs
+
+
+def test_the_hook_lets_a_handoff_through_and_refuses_the_same_text_for_bash(tmp_path, env_base):
+    body = "<<'EOF'\n1. vnx dispatch 20261231-x\nEOF"
+    assert _bash_pre(tmp_path, env_base, 520_000, f"cat > handoff.md {body}") is None
+    assert _denied(_bash_pre(tmp_path, env_base, 520_000, f"bash {body}"))
