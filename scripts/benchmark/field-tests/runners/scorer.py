@@ -214,12 +214,14 @@ def _llm_judge_code_quality(
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_claude = pool.submit(_judge_claude, prompt)
         f_kimi = pool.submit(_judge_kimi, prompt)
-        claude_result = f_claude.result()
-        try:
-            kimi_result = f_kimi.result()
-        except provider_switch.ProviderDisabledError as exc:
-            print(f"scorer: kimi judge skipped: {exc}", file=sys.stderr)
-            kimi_result = None
+        results: list[Optional[tuple[float, str]]] = []
+        for name, future in (("claude", f_claude), ("kimi", f_kimi)):
+            try:
+                results.append(future.result())
+            except provider_switch.ProviderDisabledError as exc:
+                print(f"scorer: {name} judge skipped: {exc}", file=sys.stderr)
+                results.append(None)
+        claude_result, kimi_result = results
 
     scores: list[float] = []
     reasonings: list[str] = []
