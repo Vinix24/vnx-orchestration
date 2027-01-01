@@ -41,6 +41,8 @@ from dispatch_spec import (
     ValidatedSpec,
 )
 
+pytestmark = pytest.mark.usefixtures("worktree_without_git")
+
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -37,7 +37,7 @@ from dispatch_spec import Isolation, Provider
 
 from harness_build_support import harness_builder_admitted  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("harness_builder_admitted")
+pytestmark = pytest.mark.usefixtures("harness_builder_admitted", "worktree_without_git")
 
 
 @pytest.fixture(autouse=True)

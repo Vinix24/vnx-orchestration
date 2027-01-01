@@ -32,6 +32,8 @@ sys.path.insert(0, str(SCRIPTS_LIB))
 import final_prompt_integrity as fpi  # noqa: E402
 import provider_dispatch as pd  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("worktree_without_git")
+
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -40,6 +40,8 @@ from dispatch_internal import ExecutionPermit, issue_permit
 from dispatch_plan import ExecutionPlan
 from dispatch_spec import DispatchPath, Isolation, Provider
 
+pytestmark = pytest.mark.usefixtures("worktree_without_git")
+
 
 # ---------------------------------------------------------------------------
 # Helpers

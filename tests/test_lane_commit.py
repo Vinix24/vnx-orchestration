@@ -217,6 +217,7 @@ def lane(wt, monkeypatch, work, provider=Provider.CODEX, status="success"):
 
     monkeypatch.setattr(de, "_lane_publish", lambda state, did, wt_path, root, ref, base, result, *rest, **kw: (
         seen.append((state, git(wt_path, "log", "-1", "--format=%s").strip())) or (result, None)))
+    monkeypatch.setattr("publication_outcome.settle", lambda result, **_: result)
     plan = SimpleNamespace(dispatch_id=DID, provider=provider, model="gpt-x", role=None, instruction_file=text, work_ref=None,
                            dispatch_paths=(DispatchPath("src/**", PathAccess.READ_WRITE),))
     return de._work_then_govern(

@@ -2549,6 +2549,13 @@
       "symbol": "_AdapterResult"
     },
     {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 428,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
       "file": "tests/test_lifecycle_identity_block.py",
       "line": 39,
       "mechanism": "direct-call",

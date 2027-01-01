@@ -32,6 +32,8 @@ from dispatch_plan import ExecutionPlan  # noqa: E402
 from dispatch_spec import Isolation, Provider  # noqa: E402
 import paid_lane_budget as plb  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("worktree_without_git")
+
 _FAKE_WT_PATH = Path("/tmp/fake-worktrees/budget-test")
 
 

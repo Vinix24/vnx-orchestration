@@ -574,6 +574,16 @@ def receipt_project(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
 
 
+@pytest.fixture
+def worktree_without_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a lane test whose worktree is a stand-in folder: the result skips the check against the remote.
+
+    The real check asks git for the head of that folder and rightly fails a round that gives no answer.
+    ``test_lane_trusted_publication.py`` covers the check itself, against real repositories.
+    """
+    monkeypatch.setattr("publication_outcome.settle", lambda result, **_: result)
+
+
 @pytest.fixture(autouse=True)
 def _besluiten_register_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # No test reads the checkout's real daily-log/besluiten.ndjson: build_t0_state resolves the folder from here.

@@ -57,6 +57,8 @@ from event_store import EventStore  # noqa: E402
 # factory is small; duplicate it here so this file is self-contained.
 from test_dispatch_envelope_plan import _make_provider_plan  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("worktree_without_git")
+
 _FAKE_WT_PATH = Path("/tmp/fake-worktrees/oi902-teardown-test")
 
 
