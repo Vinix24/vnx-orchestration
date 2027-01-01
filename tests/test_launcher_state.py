@@ -1,6 +1,7 @@
 """The launcher pointers, their history, their repair and the cleanup that keeps their releases (ADR-111 decision 3)."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
@@ -215,7 +216,38 @@ def test_the_cleanup_keeps_what_the_launcher_names(store: Path, tmp_path: Path) 
 
 
 def test_without_launcher_files_the_cleanup_does_what_it_did(store: Path, tmp_path: Path) -> None:
-    assert _prune(store, tmp_path) == ["v9"] and [path.name for path in store.iterdir()] == ["versions"]
+    assert _prune(store, tmp_path) == ["v9"] and sorted(path.name for path in store.iterdir()) == ["bin", "versions"]
+    assert [path.name for path in (store / "bin").iterdir()] == [Path(ls.LOCK).name]
+
+
+def test_no_launcher_write_comes_between_the_reading_and_the_removal(store: Path, tmp_path: Path, monkeypatch) -> None:
+    """An install that stopped after its intent names no release yet: a cleanup that went on would remove the target."""
+    now, point = functools.partial(ls.locked, timeout=0), ls._point
+    monkeypatch.setattr(ls, "locked", now)
+    monkeypatch.setattr(ls, "_point", lambda *args: (len(_prune(store, tmp_path)) == 10 or pytest.fail("removed"), point(*args)))
+    _run(store, "install v2")
+    event = json.loads((tmp_path / "audit.ndjson").read_text())
+    assert event["event_type"] == "central_install_prune_aborted" and event["source"] == str(store / ls.LOCK)
+    monkeypatch.setattr(ls, "_point", point)
+    removed, remove = [], shutil.rmtree
+
+    def busy(path) -> None:
+        with pytest.raises(ls.LauncherLocked), now(store):
+            pass
+        removed.append(remove(path))
+
+    monkeypatch.setattr(update.shutil, "rmtree", busy)
+    assert _prune(store, tmp_path) == ["v2", "v9"] and len(removed) == 8
+    _run(store, "install v9")  # the lock is free again
+
+
+def test_a_dry_run_takes_no_lock_and_a_lock_that_cannot_be_made_removes_nothing(store: Path, capsys) -> None:
+    with ls.locked(store):
+        update._prune_old_versions(store, keep_last=9, dry_run=True, registry_path=store / "none", pin_scan_roots=[str(store / "none")])
+    assert "Would prune" in capsys.readouterr().out
+    shutil.rmtree(store / "bin")
+    (store / "bin").write_text("a file, no folder")
+    assert len(_prune(store, store.parent)) == 10 and "ABORTED" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name, change", [
