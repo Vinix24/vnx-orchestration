@@ -32,7 +32,6 @@ TRUE, UNTRUE, NOT_MEASURED = "true", "untrue", "not_measured"
 RUNTIME_DB, QUALITY_DB, LEDGER = "runtime_coordination.db", "quality_intelligence.db", "t0_receipts.ndjson"
 DAY, STALE_STAGED = timedelta(hours=24), timedelta(minutes=30)  # the limits of build_t0_state.py
 UPTIME_SLACK_SECONDS = 120  # the build goes on for a while after it reads panes.json
-PLAN_READING_PREFIX = "plan-gate-"  # the dispatch id of a seat of plan_gate_panel
 WORDS = frozenset({"ok", "stale", "fail"})  # the only text of a store that may be shown
 DB_CODES = (("no such table", "source_table_absent"), ("no such column", "source_column_absent"),
             ("locked", "source_locked"), ("unable to open", "source_unreadable"))
@@ -100,11 +99,6 @@ def rows_of(data: Any) -> List[Any]:
     return data
 
 
-def add_up(counts: Any) -> int:
-    need(isinstance(counts, dict) and all(type(one) is int for one in counts.values()), "record_corrupt")
-    return sum(counts.values())
-
-
 class Store:
     """One state dir of one project. A method named after a field returns what the source says, for ``COMPARISONS``."""
 
@@ -155,9 +149,10 @@ class Store:
         need(before[2] or look() == before, "source_changed_while_read")
         return rows
 
-    def count(self, db: str, table: str, where: str = "1", args: Tuple[Any, ...] = (), newest: str = "NULL") -> Tuple[int, Any]:
+    def count(self, db: str, table: str, where: str = "1", args: Tuple[Any, ...] = (), newest: str = "NULL",
+              scope: str = "project_id = ?") -> Tuple[int, Any]:
         """Count and newest time of the rows of this project; a table without any row of any project is an empty source."""
-        sql = f"SELECT (SELECT COUNT(*) FROM {table}), COUNT(*), MAX({newest}) FROM {table} WHERE project_id = ? AND ({where})"
+        sql = f"SELECT (SELECT COUNT(*) FROM {table}), COUNT(*), MAX({newest}) FROM {table} WHERE {scope} AND ({where})"
         everything, own, last = self.query(db, sql, (self.project_id, *args))[0]
         need(everything, "source_empty")
         return own, last
@@ -172,11 +167,11 @@ class Store:
 
     def in_flight(self, where: str = "1", *args: Any) -> int:
         from coordination_db import IN_FLIGHT_DISPATCH_STATES as states
-        marks = ",".join("?" * len(states))
-        return self.count(RUNTIME_DB, "dispatches", f"{where} AND state IN ({marks})", (*args, *sorted(states)))[0]
+        return self.count(RUNTIME_DB, "dispatches", f"{where} AND state IN ({','.join('?' * len(states))})", (*args, *sorted(states)))[0]
 
     def live_work(self, recorded: Any) -> Any:
-        return recorded if add_up(recorded) == (truth := self.in_flight()) else truth
+        need(isinstance(recorded, dict) and all(type(one) is int for one in recorded.values()), "record_corrupt")
+        return recorded if sum(recorded.values()) == (truth := self.in_flight()) else truth
 
     def pr_chains(self, _recorded: Any) -> Dict[str, int]:
         import pr_carry
@@ -202,18 +197,18 @@ class Store:
                 if one.get("event_type") not in BOOKKEEPING_EVENT_TYPES and noise_reason(one, self.project_id) is None}
         rows = [(last[one["dispatch_id"]], one["dispatch_id"], one["status"])
                 for one in summarize(self.receipts, project_id=self.project_id)["outcomes"] if one["dispatch_id"] in last]
-        oldest = datetime.min.replace(tzinfo=timezone.utc)
-        rows.sort(key=lambda row: (parse_ts(row[0]) or oldest, str(row[0] or "")), reverse=True)
+        rows.sort(key=lambda row: (parse_ts(row[0]) or datetime.min.replace(tzinfo=timezone.utc), str(row[0] or "")), reverse=True)
         need(isinstance(recorded, list) and all(isinstance(one, dict) for one in recorded), "record_corrupt")
         shown = [(one.get("timestamp"), one.get("dispatch_id"), one.get("status")) for one in recorded]
         return recorded if shown == rows[:3] else rows[0][0] if rows else None
 
     def open_outcomes(self, recorded: Any) -> int:
         import open_outcomes
+        from rework_metrics import _NOT_BUILD_PREFIXES as readings
         need(self.receipts and list(read_lines(self.dir / open_outcomes.DECISION_LOG_NAME)), "source_empty")  # its reader skips a bad line
         found = open_outcomes.build_open_outcomes(self.dir, project_id=self.project_id, limit=None)
         need(found.get("available") is True, "source_unreadable")
-        plans = sum(one["dispatch_id"].startswith(PLAN_READING_PREFIX) for one in found["items"])
+        plans = sum(one["dispatch_id"].startswith((*readings, "review-cap-tiebreak-")) for one in found["items"])
         if plans:
             raise Untrue("counts_plan_readings", recorded, found["total"] - plans)
         return found["total"]
@@ -417,15 +412,17 @@ def compare(store: Store, field: str) -> Dict[str, Any]:
 
 
 def learning_step(store: Store, route: str, step: str, source: str, where: str, time: str) -> Dict[str, Any]:
+    path, code = store.dir / source, "counted"
     try:
         if "." not in source:
-            count, newest = store.count(QUALITY_DB, source, where, newest=time)
+            scoped = store.query(QUALITY_DB, "SELECT 1 FROM pragma_table_info(?) WHERE name = 'project_id'", (source,))
+            scope, code = ("project_id = ?", code) if scoped else ("? <> ''", "counted_without_project")
+            count, newest = store.count(QUALITY_DB, source, where, newest=time, scope=scope)
         else:
-            path = store.dir / source
             records = rows_of(list(read_lines(path)) if path.suffix == ".ndjson" else read_object(path).get("pending_rules"))
             own = [str(one.get(time) or "") for one in records if one.get("project_id") == store.project_id]
             count, newest = len(own), max(own, default=None)
-        return {"route": route, "step": step, "count": count, "newest": _shown(newest or None), "code": "counted"}
+        return {"route": route, "step": step, "count": count, "newest": _shown(newest or None), "code": code}
     except Exception as exc:  # vnx-silent-except: returned as not measured with its code
         return {"route": route, "step": step, "count": None, "newest": None, "code": code_of(exc)}
 

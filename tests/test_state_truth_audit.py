@@ -31,12 +31,12 @@ PID, NEAR, BUILT, EARLIER = "proj-a", "proj-ab", "2026-10-05T12:00:00+00:00", "2
 SECRET, CLIENT = "zz-planted-credential-zz", "Invented Client Ltd"
 DBS = (sta.RUNTIME_DB, sta.QUALITY_DB) if sta else ("", "")
 INDEX = {
-    "timestamp": BUILT, "queue": {"pending": 2, "blocking_open_items": 1}, "live_work": {"counts": {"live": 1, "stale": 0}},
+    "timestamp": BUILT, "queue": {"pending": 3, "blocking_open_items": 1}, "live_work": {"counts": {"live": 1, "stale": 0}},
     "pr_chains": {"available": True, "counts": {"state_ok": 1}}, "stale_staged": {"available": True, "count": 1},
     "recent_receipts": [{"timestamp": EARLIER, "dispatch_id": "d-1", "status": "failed"}],
     "open_outcomes": {"available": True, "total": 1}, "track_freshness": {"tracks": 1, "autoclose_degraded": False},
     "health": {"db_initialized": True, "uptime_seconds": 1800, "beacon_health": {"overall": "fail"}},
-    "contract_invalid": {"total": 0, "last_24h": 0}, "lifecycle": {"counts": {"double_end": 0}},
+    "contract_invalid": {"total": 1, "last_24h": 0}, "lifecycle": {"counts": {"double_end": 0}},
     "review_silence": {"line": "reviews: 0 builds since the last verdict"}, "operator_inbox": {"status": "ok", "open_total": 1},
     "setup_steps": {"line": "setup: 1 open step(s); see: vnx setup status"}, "permission_proposals": {"available": True, "total": 1}}
 TRACK = {"status": "idle", "active_dispatch_id": None, "last_receipt": {"timestamp": EARLIER}}
@@ -78,10 +78,10 @@ def state(tmp_path, monkeypatch):
         "counts": {json.loads(one.read_text())["code"]: 1 for one in (folder / "pr_carry").iterdir()}, "items": []})
     put(state / "t0_index.json", INDEX), put(state / "t0_state.json", STATE), databases(state)
     put(data / "dispatches/pending/d-1/dispatch-spec.json", {}), put(data / "dispatches/pending/d-9/dispatch-spec.json", {})
-    put(data / "dispatches/conflicts/one.md", {}), put(state / "pr_carry/7.json", {"code": "state_ok"}), put(state / "panes.json", {"a": 1})
+    put(data / "dispatches/conflicts/one.md", {}), put(data / "dispatches/pending/d-8.md", {}), put(state / "pr_carry/7.json", {"code": "state_ok"}), put(state / "panes.json", {"a": 1})
     put(state / "open_items.json", {"items": [{"status": "open", "severity": "blocker", "title": f"{SECRET} {CLIENT}"},
                                               {"status": "open", "severity": "warn"}, {"status": "done", "severity": "blocker"}]})
-    put(state / "t0_receipts.ndjson", receipt("d-1"), receipt("d-2", NEAR), receipt("d-3", NEAR, status="contract_invalid"))
+    put(state / "t0_receipts.ndjson", receipt("d-1"), receipt("d-2", NEAR), receipt("d-3", NEAR, status="contract_invalid"), receipt("d-0", status="contract_invalid", timestamp="2026-10-02T11:00:00Z"))
     put(state / "t0_decision_log.jsonl", {"note": CLIENT}), put(state / "progress_state.yaml", {"tracks": {}})
     put(state / "reconcile_summary.json", {"finished_at": EARLIER, "evidence_source_health": {"gh": "ok"},
                                            "counts": {"nominated": 1, "closed": 0, "unverified": 0}})
@@ -94,12 +94,12 @@ def state(tmp_path, monkeypatch):
     put(state / "setup_steps.ndjson", {
         "schema": "setup_step/1", "seq": 1, "ts": EARLIER, "project_id": PID, "run_id": "r1", "step": "gate", "state": "failed", "attempt": 1,
         "face": "skill", "reason": None, "result_ref": None, "input_sha256": "0" * 64})
-    steering.add_revision(state, PID, {"oorzaak": "o", "artefact_soort": "permissie", "doelpad": "d", "voorstel": f"{SECRET} {CLIENT}",
-                                       "evidence_prompt_ids": [], "handelingsklasse": "K1"}, now=EARLIER)
+    [steering.add_revision(state, one, {"oorzaak": "o", "artefact_soort": "permissie", "doelpad": "d", "voorstel": f"{SECRET} {CLIENT}",
+                                       "evidence_prompt_ids": [], "handelingsklasse": "K1"}, now=EARLIER) for one in (PID, NEAR)]
     put(state / "t0_quality_digest.json", {"summary": {"total_recommendations": 4}})
     put(state / "dream/c-pending-review.json", {"project_id": PID, "requires_operator_review": True, "cycle_id": "c"})
-    put(state / "memory_ledger.ndjson", {name: "x" for name in memory_ledger.FIELDS["added"]} | {
-        "schema": memory_ledger.LEDGER_SCHEMA, "event": "added", "project_id": PID})
+    put(state / "memory_ledger.ndjson", *({name: "x" for name in memory_ledger.FIELDS["added"]} | {
+        "schema": memory_ledger.LEDGER_SCHEMA, "event": "added", "project_id": one, "note": one} for one in (PID, NEAR)))
     put(state / "pending_rules.json", {"pending_rules": [{"project_id": one, "created_at": EARLIER, "text": SECRET} for one in (PID, NEAR, NEAR)]})
     put(state / "prevention_rule_decisions.ndjson", *({"project_id": one, "decided_at": EARLIER} for one in (PID, NEAR, NEAR)))
     return state
@@ -150,14 +150,17 @@ def test_a_planted_wrong_value_names_its_field(state, capsys, field):
 
 
 def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
-    put(state / "t0_receipts.ndjson", receipt("plan-gate-x-opus-1"), receipt("d-1"))
+    put(state / "t0_receipts.ndjson", *map(receipt, ("plan-gate-x-opus-1", "panel-x-synth-1", "plan-tiebreak-1", "review-cap-tiebreak-1", "d-1")))
     put(state / "t0_state.json", {**STATE, "tracks": {**STATE["tracks"], "A": {**TRACK, "active_dispatch_id": "d-gone"}}})
-    put(state / "t0_index.json", {**INDEX, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}})
+    put(state / "t0_index.json", {**INDEX, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}, "recent_receipts": [{"dispatch_id": CLIENT}]})
     os.utime(state / "open_items.json", (datetime.fromisoformat(BUILT).timestamp() + 60,) * 2)
+    with sqlite3.connect(state / DBS[1]) as conn:
+        conn.executescript("ALTER TABLE improvement_suggestions DROP COLUMN project_id; DELETE FROM pattern_activation")  # as in three of the real stores
     writer = sqlite3.connect(state / DBS[0])  # stays open: its row is only in the write-ahead log
     writer.execute("PRAGMA journal_mode=WAL").fetchone(), writer.execute("INSERT INTO dispatches (project_id, state) VALUES (?, 'claimed')", (PID,)), writer.commit()
-    _, fields, _ = rows(state, capsys)
+    _, fields, learning = rows(state, capsys)
     writer.close()
+    assert [(one["count"], one["code"]) for one in map(learning.get, ("suggestions.captured", "rules.captured", "rules.used"))] == [(3, "counted_without_project"), (1, "counted"), (None, "source_empty")]
     assert fields["t0_index.live_work.counts"]["source"] == 2 and fields["t0_index.stale_staged.count"]["code"] == "worktrees_not_visible"
     assert fields["t0_index.open_outcomes.total"] | {"field": 0} == {
         "field": 0, "result": "untrue", "code": "counts_plan_readings", "recorded": 1, "source": 1}

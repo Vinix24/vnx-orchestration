@@ -24,7 +24,7 @@ The state holds the full form of most index fields; such a field has one compari
 | `t0_index.pr_chains.counts` | `I::_build_pr_chains` | `pr_carry/*.json` | T0 | count per code | keep |
 | `t0_index.stale_staged.count` | `I::_build_stale_staged` | `dispatches/pending`, receipts, worktrees | T0 | more than the old bundles without a receipt is untrue; fewer is `worktrees_not_visible` | keep |
 | `t0_index.recent_receipts` | `I::_build_recent_receipts` | `t0_receipts.ndjson` | T0 | time, id and status of the newest three over the whole ledger | keep |
-| `t0_index.open_outcomes.total` | `open_outcomes.py::build_open_outcomes` | receipts and `t0_decision_log.jsonl` | T0, `ledger_health.py::check_open_outcomes` | recount; a `plan-gate-` id is a plan reading and no outcome | repair: leave plan readings out |
+| `t0_index.open_outcomes.total` | `open_outcomes.py::build_open_outcomes` | receipts and `t0_decision_log.jsonl` | T0, `ledger_health.py::check_open_outcomes` | recount; an id of a plan gate, a panel or a tie break is a reading and no outcome | repair: leave plan readings out |
 | `t0_index.health.db_initialized` | `I::_init_and_check_db` | `runtime_coordination.db` | `P` | the table `terminal_leases` is there | keep |
 | `t0_index.health.uptime_seconds` | `I::_build_system_health` | `panes.json`, a file of the tmux time | `P` | age of that file at the build | remove: it is the age of a file, not an uptime |
 | `t0_index.health.beacon_health.overall` | `health_beacon.py::beacon_summary` | `health/*.json` | T0, `P` | read the beacons again | keep |
@@ -90,7 +90,7 @@ Counts come from the script, per project; `learning_stops_at` names the first st
 
 | Route and step | Written by | Read by |
 |---|---|---|
-| suggestions, captured: `improvement_suggestions` | `runner.py::_store_suggestions`, without a `project_id`, so the default of the column counts | `intelligence_bridge.py::_bridge_improvement_suggestions` |
+| suggestions, captured: `improvement_suggestions` | `runner.py::_store_suggestions`, without a `project_id`, so the default of the column counts; a store that never got the column is counted whole, `counted_without_project` | `intelligence_bridge.py::_bridge_improvement_suggestions` |
 | suggestions, proposed: `antipatterns` of type `suggestion` | `intelligence_bridge.py::_bridge_improvement_suggestions` | `failure_prevention.py::query_failure_prevention`, `generate_suggested_edits.py` |
 | suggestions, decided: `status` and `acted_on_at` | **none found: the route stops here**, every row stays `new` | none found |
 | rules, captured: `prevention_rules` | `tag_intelligence.py::_store_prevention_rule`, without a `project_id`; `learning_loop.py::_ingest_rule` | `failure_prevention.py::query_failure_prevention` |

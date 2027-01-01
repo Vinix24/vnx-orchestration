@@ -536,6 +536,7 @@ class TestCallSiteCountDoesNotGrow:
     """
 
     _BASELINE = {
+        "./scripts/analysis/state_truth_audit.py",
         "./scripts/build_t0_state.py",
         "./scripts/health_check.py",
         "./scripts/lib/health_beacon.py",
