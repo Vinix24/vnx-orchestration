@@ -43,6 +43,7 @@ import main_checkout_lock
 from failure_classification import CodexCapacityWatch, find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
+from codex_effort import CODEX_EFFORTS as CODEX_REVIEW_EFFORTS
 from codex_review_argv import (
     CONNECTORS_REASON, ConnectorsNotClosed, closed_review_argv, codex_review_argv_prefix, default_scratch_parent,
     make_review_scratch, remove_review_scratch,
@@ -145,7 +146,6 @@ _SWITCH_CONSUMER = "gate_runner"
 # decided every review, while the model's own default is medium. The effort is
 # now always passed: VNX_CODEX_REVIEW_EFFORT when set, else per risk class.
 CODEX_REVIEW_EFFORT_ENV = "VNX_CODEX_REVIEW_EFFORT"
-CODEX_REVIEW_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _HIGH_EFFORT_RISK_CLASSES = frozenset({"high", "critical"})
 
 

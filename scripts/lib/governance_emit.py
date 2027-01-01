@@ -296,7 +296,7 @@ def emit_dispatch_receipt(
     tier_to: Optional[str] = None, permission_posture: Optional[str] = None, token_usage_normalized: Optional[Dict[str, Any]] = None,
     permission_profile: Optional[str] = None,
     permission_allow_pattern_count: Optional[int] = None, lifecycle_v3: bool = False, longest_silence_seconds: Optional[float] = None, builder_warnings: Optional[Dict[str, int]] = None,
-    model_resolved: Optional[str] = None, cost_ledger_run_ids: Optional[List[str]] = None, start_context_tokens: Optional[int] = None,
+    model_resolved: Optional[str] = None, cost_ledger_run_ids: Optional[List[str]] = None, start_context_tokens: Optional[int] = None, reasoning_effort: Optional[str] = None,
 ) -> Path:
     """Atomic-append to t0_receipts.ndjson via the shared append primitive
     (ADR-035 §7.1) — same lock file, hash-chain stamping, and validator Path 2
@@ -487,7 +487,7 @@ def emit_dispatch_receipt(
         task_class=task_class,
         tier_from=tier_from,
         tier_to=tier_to, longest_silence_seconds=longest_silence_seconds, builder_warnings=builder_warnings,
-        permission_posture=permission_posture,
+        permission_posture=permission_posture, reasoning_effort=reasoning_effort,
         permission_profile=permission_profile,
         permission_allow_pattern_count=permission_allow_pattern_count,
         model_resolved=model_resolved or None, context_manifest=_context_manifest_stamp(dispatch_id, provider, session_id, state_dir), token_usage_normalized=token_usage_normalized, start_context_tokens=start_context_tokens,

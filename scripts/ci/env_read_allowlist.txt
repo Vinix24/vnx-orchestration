@@ -183,6 +183,7 @@ VNX_CODEX_FLAT_COST_USD INV-1 verdict schrappen: the reader is deleted by a deli
 VNX_CODEX_HEADLESS_ENABLED INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
 VNX_GEMINI_REVIEW_ENABLED INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
 # Register key read from the environment
+VNX_CODEX_DISPATCH_EFFORT register key read from os.environ directly: env-only, the codex launch reads it once
 VNX_CODEX_REVIEW_EFFORT register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
 VNX_CUTOVER_MAX_BEHIND_COMMITS register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
 VNX_RECEIPT_CLASSIFIER_MODE register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track

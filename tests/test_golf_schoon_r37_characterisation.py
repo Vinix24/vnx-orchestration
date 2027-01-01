@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 import governance_emit
 import provider_dispatch as pd
 
-_RECEIPT_KWARG_ORDER = """dispatch_id terminal_id provider model pr_id status completion_pct risk findings
+_RECEIPT_KWARG_ORDER = """dispatch_id terminal_id provider model reasoning_effort pr_id status completion_pct risk findings
 duration_seconds token_usage cost_usd cost_source cost_ledger_run_ids token_usage_normalized state_dir report_path
 events_path permission_enforcement permission_posture permission_profile permission_allow_pattern_count mandate_id
 final_prompt_path final_prompt_sha256 injection_reconstructs verification role receipt_kind role_applied role_tier

@@ -361,6 +361,23 @@ providers:
             input_per_mtok: 10.00
             output_per_mtok: 50.00
         task_classes: ["coding-premium", "review", "analysis"]
+      # Operator request of 2027-01-01: a review by this model. Not the default. Its own price is not known.
+      gpt-6.3-astra:
+        litellm_name: "openai/gpt-6.3-astra"
+        cost_input_per_mtok: 10.00
+        cost_output_per_mtok: 50.00
+        max_tokens: 128000
+        context_window: 1050000
+        supports_streaming: true
+        supports_tool_calls: true
+        price_source: "unverified: rates and limits taken over from gpt-6-astra"
+        price_checked_at: "2027-01-01"
+        price_versions:
+          - date: "2027-01-01"
+            source: "unverified: rates and limits taken over from gpt-6-astra"
+            input_per_mtok: 10.00
+            output_per_mtok: 50.00
+        task_classes: ["coding-premium", "review", "analysis"]
   google:
     default_model: gemini-2.5-pro
     enabled: true

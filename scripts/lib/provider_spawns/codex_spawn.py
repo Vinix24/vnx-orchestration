@@ -35,6 +35,7 @@ from canonical_event import CanonicalEvent  # noqa: E402
 from codex_builder_argv import (  # noqa: E402
     BuilderBoundaryUnproven, builder_env, builder_policy, codex_builder_argv, git_reads, require_builder_boundary,
 )
+from codex_effort import EFFORT_NOT_SET, CodexEffortInvalid, dispatch_effort, effort_args, used_effort  # noqa: E402
 from codex_review_argv import (  # noqa: E402
     PROFILE_FS_KEY, closed_review_argv, codex_review_argv_prefix, review_profile, without_marker,
 )
@@ -82,6 +83,8 @@ class CodexSpawnResult:
     # Number of times event_writer callback raised an exception.
     # > 0 indicates audit-trail gaps the caller must investigate per ADR-005.
     event_writer_failures: int = 0
+    # The effort codex was started with, or ``not_set``; None when nothing started.
+    reasoning_effort: Optional[str] = None
 
     def frontmatter_fields(self) -> Dict[str, Any]:
         usage = self.token_usage or {}
@@ -390,6 +393,7 @@ def _codex_policy_record(
     if not record["lane_known"]:
         raise ValueError(f"{lane} lane is not in the capability matrix")
     record["terminal_id"] = terminal_id
+    record["reasoning_effort"] = used_effort(cmd)
     if digest == _POLICY_ABSENT:
         record["policy_state"] = _POLICY_ABSENT
     if built:
@@ -416,7 +420,7 @@ def _codex_policy_record(
 
 def _write_codex_policy_record(
     cwd: Optional[Any], extra_env: Optional[Dict[str, str]], model: Optional[str],
-    dispatch_id: str, terminal_id: str, started: Optional[list] = None,
+    dispatch_id: str, terminal_id: str, started: Optional[list] = None, effort: Optional[str] = None,
 ) -> None:
     """Write the record next to the P3 records, atomically. A failed write is a WARNING, never a refusal.
 
@@ -431,7 +435,7 @@ def _write_codex_policy_record(
         from provider_spawns.kimi_spawn import _policy_digest
 
         digest = _policy_digest(extra_env)
-        cmd = started or without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID")))
+        cmd = started or without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"), effort))
         record = _codex_policy_record(cmd, cwd, digest, dispatch_id, terminal_id)
         atomic_write_json(
             Path(data_dir) / "state" / "permission_records" / f"{terminal_id}_{dispatch_id}.json",
@@ -443,26 +447,28 @@ def _write_codex_policy_record(
 
 def _launch_recorded_codex_proc(
     prompt: str, model: Optional[str], extra_env: Optional[Dict[str, str]], cwd: Optional[Any],
-    dispatch_id: str, terminal_id: str, builder: bool = False,
+    dispatch_id: str, terminal_id: str, builder: bool = False, effort: Optional[str] = None,
 ) -> Tuple[Optional[subprocess.Popen], Optional[CodexSpawnResult]]:
     """:func:`_launch_codex_proc` unchanged, plus the layer-0 policy record once codex started."""
-    proc, early_result = _launch_codex_proc(prompt, model, extra_env, cwd, builder)
+    proc, early_result = _launch_codex_proc(prompt, model, extra_env, cwd, builder, effort)
     if proc is not None:
-        _write_codex_policy_record(cwd, extra_env, model, dispatch_id, terminal_id, proc.args if builder else None)
+        _write_codex_policy_record(cwd, extra_env, model, dispatch_id, terminal_id, proc.args if builder else None, effort)
     return proc, early_result
 
 
-def _build_cmd(model: Optional[str], cwd: Optional[Any] = None, project_id: Optional[str] = None) -> list:
+def _build_cmd(
+    model: Optional[str], cwd: Optional[Any] = None, project_id: Optional[str] = None, effort: Optional[str] = None,
+) -> list:
     """Build the codex exec argv for a start in ``cwd`` (None: this process's).
 
     Always the read-only review form (ADR-100 decision 4): ``--sandbox read-only``, or the read-deny
     profile. A build starts with ``_builder_start``; the door admits it only with ``VNX_CODEX_BUILDER`` on.
     """
-    return [*codex_review_argv_prefix(cwd=cwd, project_id=project_id), "--model", _resolve_codex_model(model)]
+    return [*codex_review_argv_prefix(cwd=cwd, project_id=project_id), "--model", _resolve_codex_model(model), *effort_args(effort)]
 
 
 def _builder_start(
-    model: Optional[str], extra_env: Optional[Dict[str, str]], cwd: Optional[Any],
+    model: Optional[str], extra_env: Optional[Dict[str, str]], cwd: Optional[Any], effort: Optional[str] = None,
 ) -> Tuple[list, Dict[str, str]]:
     """The proven argv and the whole environment of a builder, or ``BuilderBoundaryUnproven`` (ADR-100)."""
     env = builder_env(extra_env or {}, os.environ)
@@ -473,7 +479,7 @@ def _builder_start(
         argv = codex_builder_argv(checkout, Path(env["TMPDIR"]), git_reads(checkout))
     except (OSError, ValueError):  # a path that cannot be looked at; the text of the error would name it
         raise BuilderBoundaryUnproven("a path of the profile could not be read") from None
-    return require_builder_boundary([*argv, "--model", _resolve_codex_model(model)], checkout, env), env
+    return require_builder_boundary([*argv, "--model", _resolve_codex_model(model), *effort_args(effort)], checkout, env), env
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +535,14 @@ def _resolve_launch_model(model: Optional[str]) -> Tuple[Optional[str], Optional
         return None, _launch_failure(1, f"codex_model_unresolved: {exc}")
 
 
+def _resolve_launch_effort(refused: Optional[CodexSpawnResult]) -> Tuple[Optional[str], Optional[CodexSpawnResult]]:
+    """The effort of this launch, read once. A value codex does not have refuses it; an earlier refusal stands."""
+    try:
+        return (None, refused) if refused is not None else (dispatch_effort(), None)
+    except CodexEffortInvalid as exc:
+        return None, _launch_failure(1, str(exc))
+
+
 def _failure_error(proc: subprocess.Popen, error: Optional[str], launch_model: str) -> Optional[str]:
     """The error a failed codex run reports, from *error* and codex's stderr tail.
 
@@ -550,7 +564,7 @@ def _launch_codex_proc(
     prompt: str,
     model: Optional[str],
     extra_env: Optional[Dict[str, str]],
-    cwd: Optional[Any], builder: bool = False,
+    cwd: Optional[Any], builder: bool = False, effort: Optional[str] = None,
 ) -> Tuple[Optional[subprocess.Popen], Optional[CodexSpawnResult]]:
     """Start codex subprocess and write prompt to stdin.
 
@@ -561,7 +575,7 @@ def _launch_codex_proc(
     """
     try:
         provider_switch.require("codex", consumer="codex_spawn", project_id=(extra_env or {}).get("VNX_PROJECT_ID"))
-        cmd, env = _builder_start(model, extra_env, cwd) if builder else (_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID")), None)
+        cmd, env = _builder_start(model, extra_env, cwd, effort) if builder else (_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"), effort), None)
     except provider_registry.CodexModelResolutionError as exc:
         return None, _launch_failure(1, f"codex_model_unresolved: {exc}")
     except (ReadDenyUnavailable, BuilderBoundaryUnproven, provider_switch.ProviderDisabledError) as exc:
@@ -630,7 +644,7 @@ def _launch_codex_proc(
         except BrokenPipeError:
             return None, CodexSpawnResult(
                 returncode=1, completion_text="", events_written=0,
-                session_id=None, timed_out=False,
+                session_id=None, timed_out=False, reasoning_effort=effort or EFFORT_NOT_SET,
                 error="stdin write failed (BrokenPipeError): codex process exited early",
             )
     return proc, None
@@ -873,11 +887,12 @@ def spawn_codex(
     chunk_timeout = coerce_chunk_stall(chunk_timeout, total_deadline)
 
     launch_model, early_result = _resolve_launch_model(model)
+    effort, early_result = _resolve_launch_effort(early_result)
     if early_result is not None:
         return early_result
 
     _materialize_skills(role, cwd, dispatch_id, state_dir, project_id)
-    proc, early_result = _launch_recorded_codex_proc(prompt, launch_model, extra_env, cwd, dispatch_id, terminal_id, builder)
+    proc, early_result = _launch_recorded_codex_proc(prompt, launch_model, extra_env, cwd, dispatch_id, terminal_id, builder, effort)
     if early_result is not None:
         return early_result
 
@@ -909,11 +924,10 @@ def spawn_codex(
         completion_text="\n\n".join(parts),
         events_written=events_written,
         session_id=session_id,
-        timed_out=timed_out,
-        stopped_early=stopped_early,
+        timed_out=timed_out, stopped_early=stopped_early,
         token_usage=token_usage,
         error=error,
-        event_writer_failures=_event_writer_failures,
+        event_writer_failures=_event_writer_failures, reasoning_effort=effort or EFFORT_NOT_SET,
     )
 
 

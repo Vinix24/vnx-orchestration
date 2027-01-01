@@ -1,0 +1,1 @@
+- feat(codex): a codex dispatch may name `gpt-6.3-astra`, and `VNX_CODEX_DISPATCH_EFFORT` sets its reasoning effort; the receipt and the policy record name the effort, or `not_set`.

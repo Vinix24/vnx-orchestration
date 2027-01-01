@@ -139,7 +139,7 @@ class TestCodexSpawnBrokenPipe:
         assert isinstance(result, CodexSpawnResult)
         assert result.returncode == 1
         assert result.error is not None
-        assert "BrokenPipeError" in result.error
+        assert "BrokenPipeError" in result.error and result.reasoning_effort == "not_set"  # it did start
         assert result.events_written == 0
         assert result.timed_out is False
 

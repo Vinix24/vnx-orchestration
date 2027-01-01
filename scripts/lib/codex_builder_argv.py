@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 from typing import Iterator, Mapping, Sequence
 
+from codex_effort import CODEX_EFFORTS, effort_args
 from codex_review_argv import _closed_args, closed_review_argv
 from review_read_deny import ReadDenyUnavailable, _within
 
@@ -107,17 +108,26 @@ def codex_builder_argv(checkout: Path, scratch: Path, reads: Sequence[Path]) -> 
             "-c", f"permissions.{_PROFILE}.network={{enabled=false}}", *_closed_args(checkout)]
 
 
+def _known_config(options: Sequence[str], checkout: Path) -> bool:
+    """The ``-c`` values are those of ``codex_builder_argv``, each once, and at most one allowed effort.
+    The rows of the filesystem are not compared here: ``_prove`` tries them."""
+    rows = f"permissions.{_PROFILE}.filesystem="
+    found = sorted(rows if value.startswith(rows) else value for flag, value in zip(options[::2], options[1::2]) if flag == "-c")
+    known = [f'default_permissions="{_PROFILE}"', rows, f"permissions.{_PROFILE}.network={{enabled=false}}", *(arg for arg in _closed_args(checkout) if "=" in arg)]
+    return any(found == sorted([*known, *effort_args(effort)[1:]]) for effort in (None, *CODEX_EFFORTS))
+
+
 def require_builder_boundary(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> list[str]:
     """Call right before each start, with its cwd (the checkout) and env. Returns the argv to start, or raises; no model."""
     options = list(argv[3:])
     if (list(argv[1:3]) != ["exec", "--json"] or len(options) % 2 or set(options[::2]) - _FLAGS
-            or f'default_permissions="{_PROFILE}"' not in options):
+            or not _known_config(options, cwd)):
         raise BuilderBoundaryUnproven("the argv was not built for a builder")
     if (set(env) - {*_HOST_NAMES, *_LANE_NAMES, *_SCRATCH_NAMES, *_GIT_ENV}
             or any(env.get(name) != value for name, value in _GIT_ENV.items())):
         raise BuilderBoundaryUnproven("the environment was not built for a builder")
     try:
-        started = closed_review_argv(argv, cwd, dict(env))  # its read deny looks for the review profile: nothing to prove here
+        started = closed_review_argv(argv, cwd, dict(env), _PROFILE)  # its read deny looks for the review profile: nothing to prove here
         _prove(started, Path(os.path.realpath(cwd)), dict(env))
     except ReadDenyUnavailable as exc:  # also a server that is not off; the text names no path
         raise BuilderBoundaryUnproven(str(exc)) from None

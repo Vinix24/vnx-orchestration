@@ -29,6 +29,7 @@ import tomllib
 from pathlib import Path
 from typing import Optional, Sequence
 
+from codex_effort import EFFORT_KEY, CodexEffortInvalid, used_effort
 from review_read_deny import ReadDeny, ReadDenyUnavailable, codex_private_deny, read_deny
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ _PROFILE = "vnx-review"
 PROFILE_FS_KEY = f"permissions.{_PROFILE}.filesystem"
 _READ_ONLY_NAMES = (".git", ".codex", ".agents", ".aws")  # what workspace-write protects by itself
 _NETWORK_ROW = f"permissions.{_PROFILE}.network={{enabled=false}}"
+_CONFIG_KEYS = frozenset((  # every ``-c`` key of a review, with the model and the effort of the caller
+    "default_permissions", "projects", "model", EFFORT_KEY, "sandbox_workspace_write.writable_roots", *(row.partition("=")[0] for row in _CLOSED_KEYS)))
 _DIGEST_SCHEMA = 1
 _CHECK_TIMEOUT = 10
 _CHECK_PROVEN = 42  # no exit code of codex, sh or ls, so only a check that ran to its end gives it
@@ -104,10 +107,24 @@ def _mcp_servers(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[st
     return {row["name"]: row["name"] in on for row in rows}
 
 
-def closed_review_argv(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]] = None) -> list[str]:
+def _require_known_config(argv: Sequence[str], profile: str) -> None:
+    """Each ``-c`` key is one of ``_CONFIG_KEYS`` or a table of ``profile``, once, and an effort has an allowed value."""
+    keys = [value.partition("=")[0] for flag, value in zip(argv, argv[1:]) if flag == "-c"]
+    own = {f"permissions.{profile}.filesystem", f"permissions.{profile}.network"}
+    other = [arg for arg in argv if arg.startswith(("-c", "--config")) and arg != "-c"]  # another spelling of the flag
+    try:
+        used_effort(argv)
+    except CodexEffortInvalid as exc:
+        raise ConnectorsNotClosed(str(exc)) from None
+    if other or len(set(keys)) != len(keys) or set(keys) - _CONFIG_KEYS - own:
+        raise ConnectorsNotClosed("the argv holds a config option that a review does not have")
+
+
+def closed_review_argv(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]] = None, profile: str = _PROFILE) -> list[str]:
     """The argv to start, from one of ``codex_review_argv_prefix`` plus the caller's options. Call it right before
     each start, with its cwd and env: it turns every server off, proves that, and proves the read deny."""
     argv = without_marker(argv)
+    _require_known_config(argv, profile)
     for name in _mcp_servers(argv, cwd, env):
         argv += ["-c", f"mcp_servers.{name}.enabled=false"]
     if any(_mcp_servers(argv, cwd, env).values()):
