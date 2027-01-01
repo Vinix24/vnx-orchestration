@@ -12,6 +12,8 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple, Union
 
 SECRET = "<secret>"
 _CHARS = r"[A-Za-z0-9_+/=-]"
+# An app password: four groups of four letters. The provider scrubber uses this form too.
+FOUR_GROUPS = r"(?-i:[a-z]{4}(?: [a-z]{4}){3})(?!\w)"
 
 # The only quote grammar in the module. A quote that never closes runs to the end of the
 # text (fail-closed): the second alternative of each quoted form takes the rest.
@@ -134,7 +136,7 @@ PATTERNS: List[SecretPattern] = [
         # Group 2 is an app password (four groups of four letters, "=" or ": "), taken whole:
         # a shell reading would end at its first space. Without it the value is a shell value.
         r"(?<![\w-])(?=[\w-]*?(?:KEY|TOKEN|SECRET|PASSWORD|_(?:PASS|PASSWD|PASSPHRASE)(?![\w-])))"
-        r"([\w-]*(?:=|:[ \t]+))(?:((?:(?<!=)[\"'])?(?-i:[a-z]{4}(?: [a-z]{4}){3})(?!\w)[\"']?)"
+        r"([\w-]*(?:=|:[ \t]+))(?:((?:(?<!=)[\"'])?" + FOUR_GROUPS + r"[\"']?)"
         r"|(?<==)(?!<secret>)(?=\S))",
         r"\1" + SECRET,
         re.IGNORECASE,

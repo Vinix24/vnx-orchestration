@@ -73,6 +73,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional, Tuple
 
+from secret_patterns import FOUR_GROUPS
+
 logger = logging.getLogger(__name__)
 
 STATE_SUBDIR = "provider_reachability"
@@ -222,7 +224,8 @@ def _bounded(text: str, anchor: int = 0) -> str:
 _SECRET_VALUE_RES = (
     re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"\bbearer\s+[A-Za-z0-9._\-]{8,}", re.IGNORECASE),
-    re.compile(r"((?:api[_-]?key|token|secret|password|_pass|_passwd|_passphrase)\s*[=:]\s*)\S{8,}", re.IGNORECASE),
+    re.compile(r"((?:api[_-]?key|token|secret|password|_pass|_passwd|_passphrase)\s*[=:]\s*)"
+               r"(?:[\"']?" + FOUR_GROUPS + r"[\"']?|\S{8,})", re.IGNORECASE),
 )
 _SECRET_ENV_NAME_RE = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|(?i:_(?:PASS|PASSWD|PASSPHRASE)))$")
 
