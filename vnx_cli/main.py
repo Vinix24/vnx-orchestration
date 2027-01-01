@@ -556,7 +556,7 @@ def _register_dispatch_agent_subparser(subparsers: argparse.Action) -> None:
         metavar="SECONDS",
         help=(
             "dispatch deadline in seconds, must be 300-14400 (default: unset, "
-            "which preserves the lane's current 3600s default)"
+            "which keeps 3600); at the deadline a Claude builder gets a warning and goes on"
         ),
     )
     dispatch_parser.add_argument(
@@ -1996,6 +1996,11 @@ def _register_setup_subparser(subparsers: argparse.Action) -> None:
     register_setup_subparser(subparsers)
 
 
+def _register_launcher_subparser(subparsers: argparse.Action) -> None:
+    from vnx_cli.commands.launcher import register_launcher_subparser
+    register_launcher_subparser(subparsers)
+
+
 def _register_costs_subparser(subparsers: argparse.Action) -> None:
     """`vnx costs replay` — the cost ledger's spool replay (scripts/cost_ledger_replay.py), the same
     script the fabric's `bin/vnx costs replay` runs. Parser lives in the command module."""
@@ -2175,6 +2180,7 @@ def main() -> None:
     _register_action_subparser(subparsers)
     _register_receipt_subparser(subparsers)
     _register_setup_subparser(subparsers)
+    _register_launcher_subparser(subparsers)
 
     args = parser.parse_args()
     # A command module that binds its own handler (set_defaults(func=...), as pool.py does

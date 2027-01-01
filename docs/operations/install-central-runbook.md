@@ -229,19 +229,27 @@ With exit 0 the release itself is installed. This runs only the skipped step aga
 
 ### After the migration: a night for each release
 
-`vnx launcher` comes with a later part of ADR-111, before the migration. From the migration on:
+From the migration of the launchd jobs on. Run `vnx launcher` from a folder without a pin: a pin picks the release that runs it, and an older one does not know it.
 
 1. **The release.** The installer prints `staged <version> in launcher-canary`. `launcher-tree` stays, so every
    job keeps its launcher; only `cleanup-reviewed-worktrees.vnx-dev` takes the new one, at 04:00.
-2. **The morning after.** Look at the last line of `~/.vnx-system/state/launcher-canary-runs.ndjson`. With the new
-   version as `tree`, `exit_code` 0 and `end_line` true, run `vnx launcher promote`: every job takes the new
-   launcher at its next start. Otherwise find the cause in the log of the job, run `vnx launcher cancel` and
-   publish a release with the fix. Until then the other jobs run on the old launcher.
+2. **The morning after.** Run `vnx launcher status`. With `can be promoted`, run `vnx launcher promote`: every job
+   takes the new launcher at its next start. Otherwise the table below says what to do; until then the other jobs
+   run on the old launcher. No flag skips the evidence. `--dry-run` shows what an action would do.
 3. **A release that came while another one waited** is not staged later by itself. After the promote or the cancel,
    run the command above for it. To try it at once, add `--replace-canary` to that command: the waiting
    candidate is dropped and the new one needs its own night. `vnx release publish` takes the flag too, for a version
    that is not installed yet.
 
+| `vnx launcher` says (exit 1) | What operating does |
+|---|---|
+| `no canary has run yet`, `holds no run of <version>`, or `is no evidence:` with a tree, a pair or a time | No run belongs to this staging. Wait for the next night. After two nights, look whether launchd starts the canary job, and at the clock. |
+| `is no evidence: exit_code ...` or `end_line ...` | Find the cause in the log of the job. A fault of the release: `vnx launcher cancel`, and publish one with the fix. Another cause: repair it and wait a night. |
+| `launcher-canary-runs.ndjson cannot be used: line <n>` or `cannot be read` | Look at that line: it may say that the run failed. Repair the file, or move it away and wait a night. |
+| `rollback needs a promotion before the last one` | There is no proven tree to go back to: install a release with the fix. |
+| `still held by another process`, `changed by hand`, or another file that cannot be used | As in the table of the installer above. |
+
+`vnx launcher rollback` needs no night. An action that stopped halfway is closed by the next one; `status` names it.
 An install of an older version is staged too. Cancel that canary when the version is only there for a pin.
 The launcher is not the engine: the pin of a project picks its release, also during this night.
 

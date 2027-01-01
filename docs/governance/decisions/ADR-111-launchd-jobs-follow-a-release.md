@@ -85,7 +85,7 @@ The history is `~/.vnx-system/state/launcher-history.ndjson` (folder filled in h
 
 ### 4. The evidence of the canary
 
-When the stub picks the tree of `launcher-canary`, the launcher does not `exec`. It starts the script as a child, waits, and writes one line to `~/.vnx-system/state/launcher-canary-runs.ndjson`: `staging_id`, tree, pair, `started_at`, `ended_at`, the exit code and `end_line`, all of this run. It then exits with the child's exit code. Every other job keeps `exec`.
+When the stub picks the tree of `launcher-canary`, the launcher does not `exec`. It starts the script as a child, waits, and writes one line to `~/.vnx-system/state/launcher-canary-runs.ndjson`: `staging_id`, tree, pair, `started_at`, `ended_at`, the exit code and `end_line`, all of this run. It then exits with the child's exit code. Every other job keeps `exec`. A run without both canary values, or on another tree than the candidate, starts as any other job and leaves no line (filled in here). `TERM`, `INT` and `HUP` go on to the child, whose end by a signal gives exit code 128 plus that signal, and a child that cannot be started is exit 78 with a line (filled in here).
 
 **The job's own end line.** Exit code 0 does not show that the job did its work, so `end_line` says whether the last line of this run in the job's log is the job's own end line. `main` in `scripts/cleanup_reviewed_worktrees.py` prints one with `--apply`, as its last line on stdout:
 
