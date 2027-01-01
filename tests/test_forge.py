@@ -34,7 +34,7 @@ WAIT = {"timeout": 5}
 def gh(tmp_path, monkeypatch):
     """A stand-in on PATH: ``started`` is (folder, arguments) per start, ``limits`` is (timeout, check).
     GH_SAYS and GH_EXIT change its answer."""
-    monkeypatch.setattr("sys.path", [*sys.path, str(SCRIPTS)])
+    monkeypatch.setattr("sys.path", [str(SCRIPTS / "lib"), *sys.path, str(SCRIPTS)])  # lib first: both hold a daily_metrics
     log, stub = tmp_path / "gh.log", tmp_path / "gh"
     stub.write_text(f'#!/bin/sh\n{{ pwd -P; printf "%s\\n" "$@"; echo --; }} >> "{log}"\n'
                     'printf "%s" "${GH_SAYS-answer}"; echo reason >&2; exit ${GH_EXIT-3}\n', encoding="utf-8")
@@ -74,6 +74,7 @@ DOOR = [
     ("change", (7, "state"), {"repo": ""}, ["pr", "view", "7", "--repo", "", "--json", "state"]),
     ("of_branch", ("a/b", "url"), {}, [*BRANCH, "url"]),
     ("in_state", ("open", "number", "50"), {}, OPEN),
+    ("in_state", ("merged", "url", "3"), {}, ["pr", "list", "--state", "merged", "--json", "url", "--limit", "3"]),
     ("auto_merge_allowed", (), {}, AUTO),
     ("merge", (7, "squash"), {"head": "abc", "auto": False}, MERGE),
     ("merge", (7, "squash"), {"head": "abc", "auto": True}, [*MERGE, "--auto"]),
@@ -173,6 +174,11 @@ def test_the_door_asks_the_same_question_as_before_the_move(
         ask(loaded, there)
     assert gh.started() == [(str(Path(gh.folder, folder)), argv) for argv in argvs]
     assert (gh.limits(), gh.output()) == ([(timeout, False)] * len(argvs), {(True, True)})
+
+
+def test_the_door_checks_its_own_copy_of_forge(gh):
+    """The door merges through ``forge.py``, so a changed copy of it has to refuse the merge as well."""
+    assert "scripts/lib/forge.py" in importlib.import_module("pr_merge")._DOOR_INTEGRITY_PATHS
 
 
 def test_the_command_passes_on_the_exit_code_and_the_reason_of_gh(gh):
