@@ -164,32 +164,6 @@ def _is_compact_boundary(entry: object) -> bool:
             and entry.get("subtype") == "compact_boundary" and entry.get("isSidechain") is not True)
 
 
-def has_auto_compact(transcript_path: Union[str, Path, None]) -> bool:
-    """True when the transcript holds a compact boundary whose trigger is ``auto``.
-
-    A manual ``/compact`` (trigger ``manual``), a missing or malformed trigger and an unreadable
-    transcript are all False: only a positively read ``"auto"`` counts.
-    """
-    if not transcript_path:
-        return False
-    try:
-        for raw in read_lines_backwards(Path(transcript_path).expanduser()):
-            if b"compact_boundary" not in raw:
-                continue
-            try:
-                entry = json.loads(raw)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            if not _is_compact_boundary(entry):
-                continue
-            meta = entry.get("compactMetadata")
-            if isinstance(meta, dict) and meta.get("trigger") == "auto":
-                return True
-    except OSError:
-        return False
-    return False
-
-
 def _post_tokens(entry: dict) -> Optional[int]:
     meta = entry.get("compactMetadata")
     value = meta.get("postTokens") if isinstance(meta, dict) else None
