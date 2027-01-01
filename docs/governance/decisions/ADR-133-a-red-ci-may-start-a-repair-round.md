@@ -18,7 +18,7 @@ When the CI of a builder's pull request is red, nobody starts the repair. A T0 r
 Checked in the code of 2027-01-01:
 
 - **There already:** `lane_inputs._ci_failure` gives a repair round the failing tests and log lines. `dispatch_bridge.py --round-cause ci` records the cause.
-- **Not there yet:** the limit on live builders. ADR-130 decision 4 describes `--max-live`, but `dispatch_cli.py` has no such flag. `machine_limits.py` exists and nothing calls it.
+- **Not there yet:** the limit on live builders. ADR-130 decision 4 describes `--max-live`, but `dispatch_cli.py` has no such flag. `machine_limits.py` exists, and nothing calls its `read` or `measure`.
 - **Weaker than it looks:** an accept names a dispatch and no commit (`open_outcomes.record_outcome_decision`). Only `vnx pr-carry start` asks for `--head`, and it cannot compare that head with the accept.
 - **Short:** the lane writes the published head only as `publication: published <12 characters>` in the report (`publication_outcome.settle`).
 
