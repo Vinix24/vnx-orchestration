@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -34,7 +35,9 @@ import planning_cli
 import plan_gate_enforcement as pge
 import plan_gate_panel as pgp
 import plan_gate_tiebreaker as pgt
+import vendor_policy
 from ndjson_hash_chain import walk_chain
+from test_vendor_policy import approve, probe
 
 _MIGRATIONS = _REPO / "schemas" / "migrations"
 
@@ -583,3 +586,109 @@ def test_the_reviewer_prompt_asks_for_architecture_not_line_numbers():
         assert "line numbers" in text
         assert "test details" in text
         assert "PR review" in text
+
+
+# --------------------------------------------------------------------------
+# One vendor (ADR-131): both seats from it, and no start of another vendor
+# --------------------------------------------------------------------------
+_VENDORS = {"anthropic": ("claude", "opus", "sonnet"), "openai": ("codex", "gpt-6-astra", "gpt-5.5")}
+_PLAN = "## Problem\nplan version one\n"
+
+
+class _Models(_Lanes):
+    """One scripted answer per model; a model without one runs into a time-out. Every start is recorded."""
+
+    def __call__(self, provider, model_arg, instruction, dispatch_id):
+        self.calls.append((provider, model_arg))
+        if model_arg not in self.seats:
+            raise TimeoutError("no report")
+        return self.seats[model_arg]
+
+
+def _single(gate, vendor, models, answers, **rows):
+    approve(gate.state_dir, VNX_VENDORS="single", VNX_SINGLE_VENDOR=vendor,
+            VNX_PROVIDER_ACCESS=json.dumps({vendor: {"access": "subscription"}}), **rows)
+    for model in models:
+        probe(gate.state_dir, model, vendor, ts=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat())
+    gate.configure(lanes=_Models(answers))
+
+
+def _seat_records(gate):
+    return [rec for _ln, rec, _h in walk_chain(gate.ledger) if rec.get("type") == pgp.SEAT_RECORD_TYPE]
+
+
+@pytest.mark.parametrize("vendor", sorted(_VENDORS))
+@pytest.mark.parametrize("answer, paths, decision, said", [
+    (_seat_report("pass"), "docs/x.md", "PASS", ["pass"]),
+    (_seat_report("block", ["x"]), "docs/x.md", "BLOCK", ["block", "no-verdict"]),
+    (_seat_report("pass"), "schemas/migrations/0099_x.sql", "INCOMPLETE", ["pass", "no-verdict"]),
+    (None, "docs/x.md", "INFRA_FAIL", ["no-verdict"]), ("", "docs/x.md", "INFRA_FAIL", ["no-verdict"]),
+    ("prose, and no verdict", "docs/x.md", "INFRA_FAIL", ["no-verdict"])])
+def test_one_vendor_gives_every_seat_and_a_silent_seat_is_no_verdict(gate, vendor, answer, paths, decision, said):
+    lane, first, second = _VENDORS[vendor]
+    _single(gate, vendor, (first, second), {} if answer is None else {first: answer})
+    outcome = gate.run(_PLAN, dispatch_paths=paths)
+    assert outcome.decision == decision and (outcome.exit_code == 0) == (decision == "PASS")
+    assert list(dict.fromkeys(gate.lanes.calls)) == [(lane, first), (lane, second)][:len(said)]
+    (round_record,), seats = gate.rounds(), _seat_records(gate)
+    assert [s["verdict"] for s in round_record["seat_verdicts"]] == [s["verdict"] for s in seats] == said
+    for record in (round_record, *seats):
+        assert (record["single_vendor"], record["vendor"], record["second_is"]) == (True, vendor, "other_model")
+    assert f"; single vendor {vendor} (other_model)" in round_record["gov_trace"]
+
+
+@pytest.mark.parametrize("models, rows, run, code", [
+    (["opus"], {"VNX_REVIEW_SAME_MODEL_GATES": "claude_gate"}, {}, "reading_not_accepted"),
+    (["opus"], {"VNX_REVIEW_SAME_MODEL_GATES": "claude_gate"}, {"panel_seats": "opus"}, "reading_not_accepted"),
+    (["opus"], {}, {}, "same_model_not_allowed: the plan-gate needs 2 seats and anthropic can give 1"),
+    ([], {}, {}, "models_unmeasured"), (["opus", "sonnet"], {}, {"panel_seats": "opus,codex"}, "vendor_not_configured: codex"),
+    (["opus", "sonnet"], {"VNX_SINGLE_VENDOR": "nobody"}, {}, "vendors_unreadable")])
+def test_one_vendor_refuses_before_any_lane_starts(gate, models, rows, run, code):
+    passes = {name: _seat_report("pass") for name in ("opus", "sonnet", "gpt-test")}
+    _single(gate, "anthropic", models, passes)
+    with sqlite3.connect(gate.state_dir / "runtime_coordination.db") as conn:
+        if "VNX_SINGLE_VENDOR" in rows:  # a value the writer refuses, so straight into the row
+            conn.execute("UPDATE project_config SET config_value = 'nobody' WHERE config_key = 'VNX_SINGLE_VENDOR'")
+    if "VNX_SINGLE_VENDOR" not in rows:
+        approve(gate.state_dir, **rows)
+    outcome = gate.run(_PLAN, **run)
+    assert code in outcome.error and outcome.exit_code == 1
+    assert gate.lanes.calls == [] and gate.rounds() == []
+    with pytest.raises(vendor_policy.VendorRefused, match=code):  # the preview gives the same answer
+        planning_cli._dry_run_track(gate.state_dir, "feat-p2", "p1", run_kwargs=run, min_goal_chars=1)
+
+
+def test_named_seats_and_the_profile_under_one_vendor(gate, tmp_path):
+    _single(gate, "anthropic", ["sonnet", "opus"], {})
+    cfg = tmp_path / "shared.yaml"
+    cfg.write_text("seats:\n  - {label: a, provider: claude, model_arg: opus}\n"
+                   "  - {label: b, provider: claude, model_arg: claude-opus-4-8}\n", encoding="utf-8")
+    store = {"config_path": cfg, "project_id": "p1", "state_dir": gate.state_dir}
+    named = pgp.compose_panel(["a"], **store)
+    assert (named.seats, named.quorum) == ([{"label": "opus", "provider": "claude", "model_arg": "opus"}], 1)
+    with pytest.raises(vendor_policy.VendorRefused, match="reading_not_accepted"):
+        pgp.compose_panel(["a", "b"], **store)
+    with pytest.raises(ValueError, match="asks for 3 seats and anthropic can give 2"):
+        pgp.compose_panel(profile_seats=3, **store)
+    with pytest.raises(vendor_policy.VendorRefused, match="vendors_unreadable"):
+        pgp.compose_panel(**{**store, "project_id": None})
+    approve(gate.state_dir, VNX_VENDORS="multi")
+    with pytest.raises(ValueError, match="share provider family 'anthropic'"):
+        pgp.compose_panel(**store)
+
+
+def test_multi_keeps_its_composition_and_its_records(gate, tmp_path):
+    approve(gate.state_dir, VNX_VENDORS="multi", VNX_SINGLE_VENDOR="anthropic")
+    for cfg in (_write_config(tmp_path), _REPO / "configs" / "plan_gate_panel.yaml", tmp_path / "absent.yaml"):
+        for kw in ({}, {"requested_labels": ["opus", "codex"]}, {"profile_seats": 3}, {"dispatch_paths": ["schemas/x.sql"]}):
+            assert pgp.compose_panel(config_path=cfg, project_id="p1", state_dir=gate.state_dir, **kw) == (
+                pgp.compose_panel(config_path=cfg, **kw))
+    gate.configure(lanes=_Lanes({"codex": "prose, and no verdict"}))
+    gate.run(_PLAN)
+    (round_record,), (seat,) = gate.rounds(), _seat_records(gate)
+    assert seat["verdict"] == "abstain"
+    chain = {"prev_hash", "entry_hash"}
+    assert set(seat) - chain == {"type", "track_id", "project_id", "panelist_id", "model", "verdict", "responded", "parse_error",
+                                 "no_verdict", "seat_status", "run_at", "raw_output"}
+    assert set(round_record) - chain == {"type", "track_id", "project_id", "round", "outcome", "model", "governance_variant",
+                                         "gov_trace", "scored_seats", "plan_sha256", "seat_verdicts", "recorded_at"}

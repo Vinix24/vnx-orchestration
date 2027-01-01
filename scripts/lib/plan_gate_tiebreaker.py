@@ -427,6 +427,7 @@ def record_round(
     scored_seats: int = 0,
     plan_sha256: str = "",
     seat_verdicts: Optional[List[Dict[str, Any]]] = None,
+    single_vendor: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """Append a ``plan_gate_round`` record to the seat ledger.
 
@@ -460,6 +461,9 @@ def record_round(
     reads both: a BLOCK holds for the plan version it was given on. A record MISSING the
     hash was written before P2 and counts as one plan version of its own.
 
+    ``single_vendor`` (ADR-131) is the exception: its fields are in the record only when
+    the project has one vendor.
+
     Append-only and hash-chained via ``append_chained_entry`` (the same
     primitive the seat records use), so the round history is tamper-evident
     alongside the seat verdicts. Best-effort and non-raising: round persistence
@@ -488,6 +492,7 @@ def record_round(
             "plan_sha256": plan_sha256,
             "seat_verdicts": list(seat_verdicts or []),
             "recorded_at": timestamp or datetime.now(timezone.utc).isoformat(),
+            **(single_vendor or {}),
         }
         append_chained_entry(ledger, record)
         return True

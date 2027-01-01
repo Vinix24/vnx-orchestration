@@ -856,14 +856,14 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "counts; an unreadable or unknown value refuses.",
         approval=True, subsystem="plan-gate-panel", status="SCOPE",
         allowed_values=("off", "signed", "plan_gate_cleared")),
-    # ADR-131 decision 7. Every start and the door apply it; planned until the review gates do (O4).
+    # ADR-131 decision 7. The plan-gate, the door and every start apply it; the review stack follows in O4.
     "VNX_VENDORS": _e(
-        "VNX_VENDORS", "enum", "multi", "gate", "multi, or single: every seat from the vendor in VNX_SINGLE_VENDOR (ADR-131; "
-        "every start applies it, no review gate yet). Only an approved project_config row counts.", approval=True, planned=True,
-        subsystem="plan-gate-panel", status="SCOPE", read_site_wired=False, allowed_values=("multi", "single")),
+        "VNX_VENDORS", "enum", "multi", "gate", "multi, or single: every plan-gate seat comes from the vendor in VNX_SINGLE_VENDOR "
+        "and a start of another vendor is refused (ADR-131). The review stack does not follow it yet. Only an approved project_config row counts.",
+        approval=True, subsystem="plan-gate-panel", status="SCOPE", allowed_values=("multi", "single")),
     "VNX_SINGLE_VENDOR": _e(
         "VNX_SINGLE_VENDOR", "enum", "", "gate", "The vendor under VNX_VENDORS=single: anthropic or openai (ADR-131).", approval=True,
-        planned=True, subsystem="plan-gate-panel", status="SCOPE", read_site_wired=False, allowed_values=("anthropic", "openai")),
+        subsystem="plan-gate-panel", status="SCOPE", allowed_values=("anthropic", "openai")),
     "VNX_PLAN_GATE_ENFORCE": _e(
         "VNX_PLAN_GATE_ENFORCE", "enum", "advisory", "gate",
         "Plan-first-gate enforcement mode: off | advisory | required (ADR-030). "

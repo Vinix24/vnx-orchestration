@@ -5445,6 +5445,8 @@ def _panel_gov_trace(variant, composition, switched) -> str:
         trace += f"; {composition.escalation['label']} reads on BLOCK"
     elif len(composition.seats) > 1:
         trace += "; both seats from the start (gate profile)"
+    if composition.single_vendor:
+        trace += f"; single vendor {composition.single_vendor['vendor']} ({composition.single_vendor['second_is']})"
     if composition.profile:
         trace += f"; profile={composition.profile}"
     if switched.left_out:
@@ -5454,7 +5456,7 @@ def _panel_gov_trace(variant, composition, switched) -> str:
 
 def _derive_panel_weight(
     *, panel_seats, dispatch_paths, task_class, irreversible, deliverable_paths=None,
-    project_id=None,
+    project_id=None, state_dir=None,
 ):
     """Derive the panel composition for one run, and the governance variant for its trace.
 
@@ -5474,7 +5476,8 @@ def _derive_panel_weight(
     seats that remain, the trace names the left-out ones, and ``switched``
     carries the result, including the refusal when the run may not go. Returns
     a dict (panel, escalation, quorum, variant, chosen_by, gov_trace, seats,
-    switched). Raises on an invalid config or an unknown seat label — fail-loud,
+    switched, single_vendor). ``state_dir`` holds the vendor policy of the project
+    (ADR-131) and is passed on to ``compose_panel``. Raises on an invalid config or an unknown seat label — fail-loud,
     the same contract as the single-run path.
     """
     import plan_gate_panel
@@ -5498,7 +5501,7 @@ def _derive_panel_weight(
     switched = plan_gate_panel.apply_provider_switch(
         plan_gate_panel.compose_panel(
             requested or None, dispatch_paths=second_seat_paths,
-            profile_seats=profile_seats, profile=profile_label,
+            profile_seats=profile_seats, profile=profile_label, project_id=project_id, state_dir=state_dir,
         ),
         project_id=project_id,
     )
@@ -5513,6 +5516,7 @@ def _derive_panel_weight(
         "gov_trace": gov_trace,
         "seats": len(composition.seats),
         "switched": switched,
+        "single_vendor": composition.single_vendor,
     }
 
 
@@ -5850,7 +5854,7 @@ def run_plan_gate_for_track(
     try:
         weight = _derive_panel_weight(
             panel_seats=panel_seats, dispatch_paths=dispatch_paths,
-            task_class=task_class, irreversible=irreversible, project_id=project_id,
+            task_class=task_class, irreversible=irreversible, project_id=project_id, state_dir=state_dir,
             deliverable_paths=lambda: _deliverable_dispatch_paths(state_dir, project_id, track_id),
         )
     except Exception as exc:
@@ -5891,7 +5895,7 @@ def run_plan_gate_for_track(
         result = plan_gate_panel.run_panel(
             doc_path=doc_path,
             doc_text=plan_text,
-            track_id=track_id, project_id=project_id, data_dir=data_dir,
+            track_id=track_id, project_id=project_id, data_dir=data_dir, single_vendor=weight["single_vendor"],
             panel=panel, escalation_seat=weight["escalation"], quorum=weight["quorum"],
             timeout_seconds=seat_timeout, switched_off_seats=weight["switched"].left_out,
         )
@@ -5914,7 +5918,7 @@ def run_plan_gate_for_track(
         round_number=rounds_done + 1, outcome=plan_gate_tiebreaker.SEAT_ROUND_OUTCOME,
         governance_variant=variant, gov_trace=weight["gov_trace"],
         scored_seats=plan_gate_panel.count_scoring_seats(result.get("panelists") or []),
-        plan_sha256=plan_hash, seat_verdicts=seat_verdicts,
+        plan_sha256=plan_hash, seat_verdicts=seat_verdicts, single_vendor=weight["single_vendor"],
     ):
         stderr_lines.append(f"WARNING: the round record for track {track_id} was NOT written.")
 
@@ -6599,7 +6603,7 @@ def _dry_run_track(state_dir, track_id, project_id, *, run_kwargs, min_goal_char
         task_class=run_kwargs.get("task_class"),
         irreversible=run_kwargs.get("irreversible", False),
         deliverable_paths=lambda: _deliverable_dispatch_paths(state_dir, project_id, track_id),
-        project_id=project_id,
+        project_id=project_id, state_dir=state_dir,
     )
     goal = (track.get("goal_state") or "") if isinstance(track, dict) else ""
     goal_chars = len(goal.strip())
