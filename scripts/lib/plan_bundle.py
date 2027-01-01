@@ -1,8 +1,4 @@
-"""The plan bundle of the intake (ADR-131, decision 6): one digest over what is read, approved and published.
-
-It computes and checks: it asks no model, opens no database and publishes nothing. A :class:`Bundle` that
-exists is valid and normal, because building one is the one place where every rule of the canonical form is applied.
-"""
+"""The plan bundle of ADR-131, decision 6: one digest over what is read, approved and published. No model, no database."""
 from __future__ import annotations
 
 import difflib
@@ -15,10 +11,9 @@ import re
 import stat
 import tempfile
 import unicodedata
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields, is_dataclass, make_dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, NoReturn, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, NoReturn, Optional, Tuple
 
 import plan_scope
 import smart_router
@@ -30,8 +25,10 @@ from setup_steps import SetupRefused
 from vnx_ids import PROJECT_ID_RE
 from vnx_paths import refuse_real_central_store_write_under_test_runner
 
-SCHEMA, MARK, TURNS = "plan-bundle/1", "    | ", ("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI")
+SCHEMA, MARK = "plan-bundle/1", "    | "
 PLAN, TRACKS, MANIFEST = "plan.md", "tracks.json", "manifest.json"
+# A control character, a line end other than \n, a character that turns the reading order, and half a character.
+_HIDDEN = re.compile("[\0-\x09\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 @dataclass(frozen=True, order=True)
@@ -63,7 +60,7 @@ class Track:
 
 @dataclass(frozen=True)
 class Bundle:
-    """The canonical form. It takes JSON data or the classes above, and refuses what ADR-131 refuses."""
+    """The canonical form, from JSON data or the classes above. One that exists is valid and in its normal form."""
     schema: str
     project_id: str
     read_digest: Optional[str]
@@ -77,18 +74,8 @@ class Bundle:
         _check_tracks(self.tracks)
 
 
+_Pairs = type("_Pairs", (list,), {})  # a JSON object as it stood in the file, with a double key still there to refuse
 _Manifest = make_dataclass("_Manifest", "schema project_id read_digest sources digest gate_text_sha256".split())
-
-
-class _Pairs(list):
-    """A JSON object as it stood in the file, so that a double key is still there to refuse."""
-
-
-def _inside(path: str) -> bool:
-    outside = path.startswith("/") or "\\" in path or ".." in path.split("/") or ntpath.splitdrive(path)[0]
-    return bool(path.strip()) and not outside
-
-
 _sha256, _any = re.compile(r"[0-9a-f]{64}").fullmatch, lambda text: True
 _NESTED = {"sources": Source, "tracks": Track, "deliverable": Deliverable}
 _LISTS = ("sources", "tracks", "depends_on", "dispatch_paths")
@@ -99,7 +86,8 @@ _RULES = {  # what the text of a field must be; the closed lists are those of th
     "plan_scope": plan_scope.PLAN_SCOPES.__contains__, "horizon": tracks_lib.VALID_HORIZONS.__contains__,
     "plan_question": _any, "depends_on": _any,  # both are judged in _check_tracks
     "task_class": smart_router.TASK_CLASSES.__contains__, "output_kind": tracks_lib.VALID_OUTPUT_KINDS.__contains__,
-    "dispatch_paths": _inside}
+    "dispatch_paths": lambda v: v.strip() and not (  # a relative path inside the repository
+        v.startswith("/") or "\\" in v or ".." in v.split("/") or ntpath.splitdrive(v)[0])}
 
 
 def _refuse(code: str, place: str) -> NoReturn:
@@ -118,10 +106,7 @@ def _value(name: str, value: Any, place: str, whole: bool = True) -> Any:
     if name == "read_digest" and value is None:
         return None
     text = unicodedata.normalize("NFC", re.sub("\r\n?", "\n", value)) if isinstance(value, str) else ""
-    # Refused: a control character, another line end than \n, half a character, and one that turns the reading order.
-    if not isinstance(value, str) or not _RULES[name](text) or any(
-            unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") or unicodedata.bidirectional(char) in TURNS
-            for char in text.replace("\n", "")):
+    if not isinstance(value, str) or _HIDDEN.search(text) or not _RULES[name](text):
         _refuse("bundle_invalid", place)
     return text
 
@@ -138,7 +123,6 @@ def _object(cls: type, value: Any, start: str) -> Any:
 
 
 def _check_tracks(tracks: Tuple[Track, ...]) -> None:
-    """What one field cannot say by itself."""
     if not tracks:  # a plan that publishes nothing would read as already published
         _refuse("bundle_invalid", "tracks")
     ids = [track.track_id for track in tracks]
@@ -147,7 +131,6 @@ def _check_tracks(tracks: Tuple[Track, ...]) -> None:
             _refuse("bundle_invalid", f"tracks[{index}].track_id")
         if plan_scope.question_refusal(track.plan_scope, track.plan_question or None):
             _refuse("bundle_invalid", f"tracks[{index}].plan_question")
-    for index, track in enumerate(tracks):
         if not set(track.depends_on) <= set(ids):
             _refuse("dependency_unknown", f"tracks[{index}].depends_on")
     try:
@@ -179,9 +162,8 @@ def _lines(place: str, value: Any) -> List[str]:
 def gate_text(bundle: Bundle) -> str:
     """Every field except ``read_digest``, for a person and a model. It names no digest of a bundle."""
     lines = ["# Project plan", f"A line that starts with '{MARK}' is text of the input. Every other line is not."]
-    for field in fields(bundle):
-        if field.name != "read_digest":
-            lines += _lines(field.name, getattr(bundle, field.name))
+    for name in (field.name for field in fields(bundle) if field.name != "read_digest"):
+        lines += _lines(name, getattr(bundle, name))
     return "\n".join(lines) + "\n"
 
 
@@ -197,16 +179,13 @@ def _read(folder: Path) -> Dict[str, str]:
     """The three files of one folder; a link, also for the folder itself, is never followed."""
     found, place = {}, "folder"
     try:
-        held = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            for place in (PLAN, TRACKS, MANIFEST):
-                with open(place, "rb", opener=lambda name, flags: os.open(  # NONBLOCK: a pipe must not hold the reader
-                        name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=held)) as file:
-                    if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                        _refuse("bundle_unreadable", place)
-                    found[place] = file.read().decode("utf-8")
-        finally:
-            os.close(held)
+        if not stat.S_ISDIR(os.lstat(folder).st_mode):
+            raise NotADirectoryError
+        for place in (PLAN, TRACKS, MANIFEST):  # NONBLOCK: a pipe must not hold the reader
+            with open(folder / place, "rb", opener=lambda *way: os.open(way[0], way[1] | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
+                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    raise OSError
+                found[place] = file.read().decode("utf-8")
     except (OSError, UnicodeDecodeError):
         _refuse("bundle_unreadable", place)
     return found
@@ -244,25 +223,23 @@ def store(bundle: Bundle, state_dir: Path) -> Path:
 
 def load(folder: Path, project_id: str) -> Bundle:
     """The bundle of a folder, after everything that can be computed was computed again."""
-    folder = Path(os.path.abspath(folder))
-    files = _read(folder)
+    files = _read(folder := Path(os.path.abspath(folder)))
     manifest = _object(_Manifest, _json(files[MANIFEST], MANIFEST), "")
     bundle = Bundle(manifest.schema, manifest.project_id, manifest.read_digest, manifest.sources,
                     files[PLAN], _json(files[TRACKS], TRACKS))
     if bundle.project_id != project_id:
         _refuse("project_differs", "project_id")
-    computed = json.loads(_files(bundle)[MANIFEST])
-    for place, given, right in (("digest", manifest.digest, computed["digest"]), ("folder", folder.name, computed["digest"]),
-                                ("gate_text_sha256", manifest.gate_text_sha256, computed["gate_text_sha256"])):
-        if given != right:
+    right = json.loads(_files(bundle)[MANIFEST])
+    for place, given in (("digest", manifest.digest), ("gate_text_sha256", manifest.gate_text_sha256), ("folder", folder.name)):
+        if given != right["digest" if place == "folder" else place]:
             _refuse("digest_differs", place)
     return bundle
 
 
 def _flat(value: Any, start: str = "") -> Iterator[Tuple[str, List[str]]]:
-    """Each field with its lines; an item of a list is one line of JSON."""
-    for field in fields(value):
-        item, name = getattr(value, field.name), start + field.name
+    """Each field that ``difference`` compares, with its lines; an item of a list is one line of JSON."""
+    for name in (field.name for field in fields(value) if field.name not in ("read_digest", "tracks")):
+        item, name = getattr(value, name), start + name
         if is_dataclass(item):
             yield from _flat(item, name + ".")
         elif isinstance(item, tuple):
@@ -271,11 +248,11 @@ def _flat(value: Any, start: str = "") -> Iterator[Tuple[str, List[str]]]:
             yield name, item.split("\n") if item else []
 
 
-def _changes(old: Optional[Any], new: Optional[Any], skip: Tuple[str, ...] = ()) -> List[str]:
+def _changes(old: Optional[Any], new: Optional[Any]) -> List[str]:
     """Per field the lines that went (``-``) and came (``+``)."""
     before, after = (dict(_flat(one)) if one else {} for one in (old, new))
     lines: List[str] = []
-    for name in (name for name in (after or before) if name not in skip):
+    for name in after or before:
         found = list(difflib.unified_diff(before.get(name, []), after.get(name, []), n=0, lineterm=""))[2:]
         lines += [f"  {name}:", *(f"    {line}" for line in found if line[0] in "-+")] if found else []
     return lines
@@ -284,8 +261,8 @@ def _changes(old: Optional[Any], new: Optional[Any], skip: Tuple[str, ...] = ())
 def difference(read: Bundle, corrected: Bundle) -> str:
     """What went and came between two bundles; empty when only ``read_digest`` differs."""
     old, new = ({track.track_id: track for track in one.tracks} for one in (read, corrected))
-    lines = _changes(read, corrected, skip=("read_digest", "tracks"))
-    lines = ["bundle: changed", *lines] if lines else []
+    lines = _changes(read, corrected)
+    lines[:0] = ["bundle: changed"] if lines else []
     for name in [*new, *(name for name in old if name not in new)]:
         if old.get(name) != new.get(name):
             word = "added" if name not in old else "gone" if name not in new else "changed"
