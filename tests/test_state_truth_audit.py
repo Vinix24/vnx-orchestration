@@ -57,7 +57,7 @@ def receipt(did, project=PID, **other):
 
 def databases(state):
     tables = {DBS[0]: {"dispatches": "dispatch_id, state", "tracks": "track_id", "terminal_leases": "x"},
-              DBS[1]: {table: f"{time}, status, acted_on_at, pattern_type, used, active" for _, _, table, _, time in sta.LEARNING if "." not in table}}
+              DBS[1]: {table: f"created_at, {time}, status, acted_on_at, pattern_type, used, active" for _, _, table, _, time in sta.LEARNING if "." not in table}}
     for db, made in tables.items():
         with sqlite3.connect(state / db) as conn:
             for table, columns in made.items():
@@ -85,7 +85,8 @@ def state(tmp_path, monkeypatch):
     put(state / "t0_decision_log.jsonl", {"note": CLIENT}), put(state / "progress_state.yaml", {"tracks": {}})
     put(state / "reconcile_summary.json", {"finished_at": EARLIER, "evidence_source_health": {"gh": "ok"},
                                            "counts": {"nominated": 1, "closed": 0, "unverified": 0}})
-    put(data / "health/lifecycle_count.json", {"details": {"counts": {"double_end": 0}}})
+    put(data / "health/lifecycle_count.json", {"component": "lifecycle_count", "status": "ok", "timestamp": EARLIER,
+                                            "last_run_ts": 1, "expected_interval_seconds": 60, "details": {"counts": {"double_end": 0}}})
     line = rr.RoundLine(project_id=PID, pr_number=7, head_sha="head", seat="codex_gate", reviewer="codex_gate", takeover_from="", verdict="pass",
                         blocking_count=0, report_path="r.md", dispatch_id="r", recorded_at="2026-10-05T11:00:00Z")
     rr.append_verdict(rr.ledger_path(state / "review_gates"), line)
