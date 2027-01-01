@@ -7,8 +7,8 @@ fresh; an unreadable input lets the compaction through, as ``reason`` ``unreadab
 
 The brief is fresh when its modification time lies in a write of this transcript that succeeded, no
 compaction came after that write, and the context grew at most ``max_growth`` tokens since the request
-that issued it. A ``Decision`` holds numbers and the constants below, never text of the brief or the
-transcript.
+that issued it. Only a ``Write`` or ``Edit`` counts: it names its file, and a command line never proves
+which file it changed. A ``Decision`` holds numbers and the constants below, never text of brief or transcript.
 """
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ NO_TRANSCRIPT, NO_SIZE, UNKNOWN_MODEL, BRIEF_ERROR = "no_transcript", "no_size",
 BRIEF_MISSING, NOT_WRITTEN_HERE = "brief_missing", "not_written_here"
 WRITTEN_BEFORE_COMPACTION, GROWN = "written_before_compaction", "grown"
 
-BRIEF_NAME = "daily-log/handoff.md"
 _SLACK_NS = 1_000_000_000
 # Lines are not strictly in time order, so the scan for the write goes on this much past the brief's time.
 _ORDER_MARGIN_NS = 60 * _SLACK_NS
@@ -112,12 +111,7 @@ def _blocks(entry: dict, entry_type: str, block_type: str, id_field: str) -> lis
 
 def _writes_brief(block: dict, brief: Path) -> bool:
     args = block.get("input")
-    if not isinstance(args, dict):
-        return False
-    if block.get("name") == "Bash":
-        command = args.get("command")
-        return isinstance(command, str) and BRIEF_NAME in command and args.get("run_in_background", False) is False
-    target = args.get("file_path")
+    target = args.get("file_path") if isinstance(args, dict) else None
     if block.get("name") not in ("Write", "Edit") or not isinstance(target, str):
         return False
     try:

@@ -180,20 +180,26 @@ def test_a_write_without_a_readable_time_is_none(brief, line, stamp):
 
 
 @pytest.mark.parametrize("name, args, fresh", [
-    ("Bash", {"command": "cat > daily-log/handoff.md"}, True),
-    ("Bash", {"command": "cat > daily-log/handoff.md", "run_in_background": False}, True),
-    ("Bash", {"command": "cat > daily-log/handoff.md", "run_in_background": True}, False),
-    ("Bash", {"command": "cat > other.md"}, False), ("Bash", {"command": None}, False),
+    *[("Bash", {"command": command, "run_in_background": background}, False) for background in (False, True)
+      for command in ("cat > daily-log/handoff.md", "cat daily-log/handoff.md", "cat > other.md", None)],
     ("Edit", {"file_path": "{brief}"}, True), ("Edit", {"file_path": "{link}"}, True),
     ("Write", {"file_path": "{other}"}, False), ("Write", {"file_path": "daily-log/handoff.md"}, False),
-    ("Write", {"file_path": "nul\0{brief}"}, False), ("Write", {}, False)])
+    ("Write", {"file_path": "nul\0{brief}"}, False), ("Write", {}, False), ("Write", {"file_path": "{brief}"}, True)])
 def test_what_counts_as_a_write_of_the_brief(brief, tmp_path, name, args, fresh):
     (tmp_path / "link").symlink_to(brief.parent)
     paths = {"brief": brief, "link": tmp_path / "link" / "handoff.md",
              "other": tmp_path / "elsewhere" / "daily-log" / "handoff.md"}
     args = {k: v.format(**paths) if isinstance(v, str) else v for k, v in args.items()}
-    decision = _decide(brief, [_request(10, 100_000, _call(name, **args)), _result(12)])
+    decision = _decide(brief, [_request(10, 100_000, _call(name, **args)), _result(11)])  # the brief's own time
     assert decision.reason == "fresh" if fresh else _held(decision, "not_written_here")
+
+
+def test_a_bash_after_the_edit_holds_until_the_next_edit(brief):
+    entries, args = [], {"file_path": str(brief), "command": "date >> daily-log/handoff.md"}
+    for at, name, code in ((10, "Edit", None), (20, "Bash", "not_written_here"), (30, "Edit", None)):
+        entries += [_request(at, 100_000, _call(name, f"c{at}", **args)), _result(at + 2, f"c{at}")]
+        _touch(brief, at + 1)
+        assert _decide(brief, entries).code == code
 
 
 def test_a_sidechain_never_counts(brief):
