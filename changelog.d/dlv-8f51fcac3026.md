@@ -1,0 +1,1 @@
+- `vnx action proof` reports per chain of a business process who decided, on which ground, and how often a person had to steer; what cannot be read is `null`, never zero (ADR-123 decisions 8 to 11 and 15).
