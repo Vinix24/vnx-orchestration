@@ -294,5 +294,6 @@ def test_envelope_lane_clean_failure_path_skips_enforcement(tmp_path):
 def _lane_publication_out_of_scope():
     """These tests stub the worktree; lane publication has its own real-git tests."""
     from lane_publication import PublishOutcome
-    with patch("lane_publication.publish", return_value=PublishOutcome(True, detail="nothing_to_publish")):
+    with patch("lane_publication.publish", return_value=PublishOutcome(True, detail="nothing_to_publish")), \
+         patch("publication_outcome.judge", return_value=("nothing to publish", "", "")):
         yield

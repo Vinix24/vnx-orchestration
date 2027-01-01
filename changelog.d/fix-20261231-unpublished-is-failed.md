@@ -1,0 +1,1 @@
+- A build round whose commits did not reach the remote branch is now booked as failed with its reason (`lane_not_published`, `publication_outcome_unknown`), and the collected report says how it ended.

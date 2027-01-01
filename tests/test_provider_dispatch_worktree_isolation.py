@@ -1318,8 +1318,9 @@ class TestOi1106BaseFromClaimNotPlanBaseRef:
             logger.removeHandler(handler)
             logger.setLevel(prev_level)
 
-        # No claim + unresolvable base -> clean (degraded) -> guard skips -> success.
-        assert result.status == "success"
+        # No claim + unresolvable base -> clean (degraded) -> the guard skips, but a head
+        # that cannot be read proves no publication: never a success.
+        assert result.status == "failure" and result.error.startswith("publication_outcome_unknown: ")
         assert any("claim" in (r.getMessage() or "").lower() for r in records), (
             "expected a loud degradation log mentioning the claim fallback"
         )

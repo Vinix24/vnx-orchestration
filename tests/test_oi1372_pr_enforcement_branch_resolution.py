@@ -165,7 +165,7 @@ def test_envelope_lane_accepts_pushed_custom_branch_no_dispatch_branch_no_pr(tmp
             wt_path=handle.path,
             repo_root=local,
             receipts_file=tmp_path / "t0_receipts.ndjson",
-            result=success_result,
+            result=success_result, remote_url=str(tmp_path / "origin.git"),
         )
 
     assert outcome.status == "success", (

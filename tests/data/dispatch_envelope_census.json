@@ -2521,6 +2521,41 @@
       "symbol": "_AdapterResult"
     },
     {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 313,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_enforce_push_pr"
+    },
+    {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 314,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 393,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_LaneExit"
+    },
+    {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 394,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 428,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
       "file": "tests/test_lifecycle_identity_block.py",
       "line": 39,
       "mechanism": "direct-call",

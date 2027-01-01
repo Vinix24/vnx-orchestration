@@ -84,6 +84,7 @@ def _run_enforce(tmp_path: Path, local: Path, handle, dispatch_id: str, work_ref
         receipts_file=tmp_path / "state" / "t0_receipts.ndjson",
         result=ok,
         work_ref=work_ref,
+        remote_url=str(tmp_path / "origin.git"),
     )
     return result
 
