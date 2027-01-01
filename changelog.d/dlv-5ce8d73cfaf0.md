@@ -1,0 +1,1 @@
+- feat(t0): `scripts/lib/compaction_gate.py` decides whether an automatic compaction may go through on the freshness of the brief; nothing calls it yet (C3a).
