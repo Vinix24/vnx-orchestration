@@ -47,6 +47,11 @@ After any compaction, until ``daily-log/handoff.md`` was read again (``scripts/l
 in every band: PreToolUse denies the same starts, UserPromptSubmit adds the request and refuses a new
 ``/goal``, Stop blocks once. What a band says at the same event comes first.
 
+PreCompact, before the bands: ``scripts/lib/compaction_gate.py`` decides whether the compaction goes
+through. Allowed: a ``t0_compaction_allowed`` receipt, then the instruction for the summary as plain
+text. Held: the block answer, without a receipt, because Claude Code asks again at every request. No
+settings file registers this event yet.
+
 Loop protection. The Stop block fires at most once per turn: Claude Code sets
 ``stop_hook_active`` on the stop that follows a Stop-hook continuation, and the guard lets that
 one through. Once ``scripts/t0_rotate_spawn.sh`` started the successor it writes a latch for this
@@ -58,17 +63,18 @@ blocks on missing data.
 
 Output follows the hook contract: silence (exit 0, empty stdout) for a no-op,
 ``hookSpecificOutput`` for context and PreToolUse decisions, ``{"decision": "block"}`` for the
-Stop and UserPromptSubmit blocks, which is those events' documented shape. Exit 0 always.
+Stop, UserPromptSubmit and PreCompact blocks, which is those events' documented shape. Exit 0 always.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Union
 
 _HOOKS_DIR = Path(__file__).resolve().parent
 _LIB_DIR = _HOOKS_DIR.parent / "lib"
@@ -77,6 +83,7 @@ for _p in (str(_LIB_DIR), str(_HOOKS_DIR)):
         sys.path.insert(0, _p)
 
 import compaction_brief
+import compaction_gate
 import hook_coverage
 import t0_context_budget as budget
 import t0_rotation_state as rotation_state
@@ -427,8 +434,62 @@ def _with_unread_brief(decision: Optional[dict], event: str, payload: dict, root
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
-def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
-    """The hook's decision for ``payload``; None means stay silent."""
+_KEEP = ("Keep the work rules, the decisions with their numbers, the open questions and the next steps, "
+         "word for word where they are short.")
+_NOT_FRESH = " There was no fresh brief at this compaction, so check the state before acting on the summary or the brief."
+_HELD = {
+    compaction_gate.BRIEF_MISSING: "there is no usable brief yet, so write the brief at {} with Write or Edit.",
+    compaction_gate.NOT_WRITTEN_HERE: "this session did not write the brief as it is now, so write the brief at {} "
+                                      "with Write or Edit; a change through Bash does not count, and one Edit is enough.",
+    compaction_gate.WRITTEN_BEFORE_COMPACTION: "the brief is older than the previous compaction, so write the brief "
+                                               "at {} with Write or Edit.",
+    compaction_gate.GROWN: "much was added to the context since the brief was written, so write the brief at {} "
+                           "with Write or Edit.",
+}
+# The hook has 10 s and the append lock is shared: a receipt that waits longer is given up.
+_RECEIPT_LOCK_SECONDS = 2.0
+
+
+def _record_compaction(root: Path, payload: dict, decision: compaction_gate.Decision, brief: Optional[Path]) -> None:
+    """One receipt per compaction that is let through. A failure is one line on stderr and never stops it."""
+    try:
+        digest = None
+        if brief is not None:
+            try:
+                digest = hashlib.sha256(brief.read_bytes()).hexdigest()
+            except OSError as exc:  # the receipt then names the brief without a hash
+                sys.stderr.write(f"t0_context_guard: brief not hashed: {exc}\n")
+        rotation_state.emit_event(
+            "t0_compaction_allowed", file=str(rotation_state.state_dir(str(root))),
+            lock_timeout=_RECEIPT_LOCK_SECONDS, session_id=str(payload.get("session_id") or "") or None,
+            compaction_trigger=str(payload.get("trigger") or "") or None,
+            # A plain call: the publication scan reads a bare value behind this name as a secret.
+            tokens=getattr(decision, "tokens"), growth=decision.growth, ceiling=decision.ceiling,
+            reason=decision.reason, code=decision.code, brief=str(brief.relative_to(root.resolve())) if brief else None,
+            brief_sha256=digest)
+    except Exception as exc:  # vnx-silent-except: the compaction goes on without its receipt; reported
+        sys.stderr.write(f"t0_context_guard: compaction receipt not written: {exc}\n")
+
+
+def _pre_compact(payload: dict, root: Path) -> Union[dict, str]:
+    """The block answer, or the instruction for the summary as plain text."""
+    brief = compaction_brief.brief_path(root)
+    hard = budget.thresholds(root).hard
+    decision = compaction_gate.decide(payload.get("transcript_path"), brief, payload.get("trigger"),
+                                      hard_tokens=int(hard))
+    if not decision.allow:
+        target = brief or root / "daily-log" / "handoff.md"
+        return {"decision": "block", "reason": "[VNX T0 context-guard] The automatic compaction waits: "
+                                               + _HELD[decision.code].format(target)}
+    if decision.reason == compaction_gate.UNREADABLE:
+        sys.stderr.write(f"t0_context_guard: compaction let through without a check: {decision.code}\n")
+    _record_compaction(root, payload, decision, brief)
+    text = compaction_gate.instruction(brief) if brief else _KEEP
+    return text + (_NOT_FRESH if decision.reason == compaction_gate.CEILING else "")
+
+
+def handle(payload: dict, env: Dict[str, str]) -> Union[dict, str, None]:
+    """The hook's decision for ``payload``; None means stay silent, a text goes out as plain text."""
     cwd = str(payload.get("cwd") or os.getcwd())
     root = guarded_root(cwd, env)
     if root is None:
@@ -436,6 +497,8 @@ def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
     event = str(payload.get("hook_event_name") or "")
     if project_covers(event, payload, env):
         return None
+    if event == "PreCompact":
+        return _pre_compact(payload, root)
     transcript_path = str(payload.get("transcript_path") or "")
     tokens = budget.context_tokens(transcript_path)
     th = budget.thresholds(root)
@@ -498,7 +561,9 @@ def main() -> int:
     except Exception as exc:  # vnx-silent-except: a guard bug must never wedge T0; reported on stderr
         sys.stderr.write(f"t0_context_guard: {exc}\n")
         decision = None
-    if decision is not None:
+    if isinstance(decision, str):
+        sys.stdout.write(decision + "\n")
+    elif decision is not None:
         _emit(decision)
     return 0
 

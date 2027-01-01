@@ -14,7 +14,7 @@
 | Piece | File | Role |
 |---|---|---|
 | Measurement | `scripts/lib/t0_context_budget.py` | context size from the transcript, rotation band |
-| Guard hook | `scripts/hooks/t0_context_guard.py` | UserPromptSubmit / PreToolUse / Stop enforcement |
+| Guard hook | `scripts/hooks/t0_context_guard.py` | UserPromptSubmit / PreToolUse / Stop enforcement, and the answer to PreCompact |
 | Spawner | `scripts/t0_rotate_spawn.sh` | opens the successor window, starts it with the kickoff as start argument, checks the delivery, resumes the `/goal` |
 | Shared state | `scripts/lib/t0_rotation_state.py` | pending marker, latch, handoff parser, receipts |
 | Hook shim | `scripts/hooks/vnx_hook_shim.sh` | starts a hook entry so that a missing file never exits 2 |
@@ -670,6 +670,7 @@ All `state_mutation`, `source: t0_context_rotation`:
 | Trigger | When |
 |---|---|
 | `t0_context_rotation_pending` | a T0 session first crosses force, and again when it crosses hard |
+| `t0_compaction_allowed` | the guard let a compaction through (a held one has no receipt): `session_id`, `compaction_trigger`, `reason`, `code`, `tokens`, `growth`, `ceiling`, `brief` (relative to the project root), `brief_sha256`. A value that was not measured is left out; a `brief` without `brief_sha256` could not be read |
 | `t0_context_rotation_wrap_skipped` | a `--skip-wrap-reason` run, before any window opens: `reason`, `transcript`, `handoff`, `run_dir` (also `file`), `old_window`, `pane`, `session_id` |
 | `t0_context_rotation_started` | the successor window is up and was started with the kickoff as start argument |
 | `t0_context_rotation_delivery` | the delivery check ended: `outcome` = `confirmed`, `mismatch` or `timeout`; `old_window_close` = `closing` (a close is about to be tried), `left_open` (outcome not `confirmed`), `skipped_new_window_gone` or `skipped_tmux_timeout` (tmux did not answer; the old window stays open). Booked before `delivery.json` and before any window is closed |
@@ -745,6 +746,20 @@ page (`toolUseResult.file.numLines` below `.totalLines`), a subagent's read and 
 compaction do not count. Without a brief (missing, empty, no regular file, or a symlink out of the
 project) the guard asks nothing. A band's text comes first. When one `Read` cannot hold
 the whole brief, shorten the brief first: the request says so. Check: `scripts/lib/compaction_brief.py`.
+
+**Before a compaction: PreCompact.** The guard answers this event, but no settings file registers it yet,
+so today every compaction still goes through unasked. `scripts/lib/compaction_gate.py` decides:
+
+| Situation | Answer (`reason`) |
+|---|---|
+| not automatic (`/compact`) | allowed (`typed`) |
+| transcript, size, model or brief cannot be read | allowed (`unreadable`), one stderr line with the code |
+| this session wrote the brief with `Write` or `Edit` after the last compaction, and grew at most 40000 tokens since | allowed (`fresh`) |
+| brief not fresh, size at or above the smaller of HARD and 90% of the model's window | allowed (`ceiling`), the summary is told to check the state |
+| brief not fresh, size below that | held (`hold`): the reason says to write the brief, and the question returns at the next request |
+
+An allowed compaction gets a `t0_compaction_allowed` receipt and then the instruction for the summary on
+stdout. A receipt that cannot be written, or waits over 2 s on the ledger's lock, does not stop it.
 
 ## The retired worker monitor
 
