@@ -3,5 +3,6 @@
 architect
 backend-developer
 debugger
+fabric-reference
 featureplan-kickoff
 t0-orchestrator

@@ -131,6 +131,9 @@ def test_hook_finishes_and_counts_missing_read(store, monkeypatch, caplog):
     monkeypatch.setenv("VNX_PROJECT_ID", "other")
     assert bts._init_and_check_db(store, None)
     monkeypatch.delenv("VNX_PROJECT_ID")
+    blockers = [{"id": f"OI-{pid}", "title": "t", "status": "open", "severity": "blocker", "project_id": pid}
+                for pid in ("other", "vnx-dev")]
+    (store / "open_items.json").write_text(json.dumps({"items": blockers}))
     result = bts.build_t0_state(store, store.parent / "dispatches")
     assert result["live_work"]["available"] is False
     assert "project_id_unresolved" in result["live_work"]["reason"]
@@ -145,8 +148,11 @@ def test_hook_finishes_and_counts_missing_read(store, monkeypatch, caplog):
     recovered = bts.build_t0_state(store, store.parent / "dispatches")
     assert recovered["live_work"]["available"] is True
     assert recovered.keys() == result.keys()
-    for section in ("queues", "recent_receipts", "open_items"):
+    for section in ("queues", "recent_receipts"):
         assert recovered[section] == result[section]
+    # open items are read per project: without an identity the section gives its reason and no number
+    assert set(result["open_items"]) == {"available", "reason"} and "no project_id" in result["open_items"]["reason"]
+    assert recovered["open_items"]["blocker_count"] == 1
 
 
 @pytest.mark.parametrize("project_id", [None, "", "INVALID", "../other", "/other"])

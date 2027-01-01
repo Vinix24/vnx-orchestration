@@ -77,6 +77,10 @@ Each item carries ``kind``, counted in ``by_kind``:
   It leaves the list when the obligation leaves the cap: a new head reviewed,
   or an operator ``--force-rerun --reason``.
 
+A dispatch of a plan gate, a panel or a tie break is a reading and no outcome
+(``is_reading``): it is not listed, and ``readings_left_out`` counts it. A
+decision on a reading is still recorded.
+
 Nothing without an outcome ends in ``completed/`` or ``dead_letter/``: an
 accept goes to completed, dead_letter is only a T0 ``reject`` in the
 decision log (operator decision 29-09-2026).
@@ -94,9 +98,10 @@ import logging
 import os
 import re
 import stat
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional
+from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 from gate_obligations import (
     OBLIGATIONS_SUBDIR, REASON_DEGENERATE_RETRY_CAP, REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP, STATUS_PENDING,
@@ -986,6 +991,19 @@ def _without_heavy_fields(record: Dict[str, Any]) -> Dict[str, Any]:
     return record
 
 
+def is_reading(dispatch_id: str) -> bool:
+    """True for a dispatch of a plan gate, a panel or a tie break: it read something and delivers no outcome."""
+    from rework_metrics import _NOT_BUILD_PREFIXES  # local: this module is a leaf imported by many
+
+    return dispatch_id.startswith((*_NOT_BUILD_PREFIXES, "review-cap-tiebreak-"))
+
+
+def leave_readings_out(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """``items`` without the readings, and how many were left out."""
+    kept = [item for item in items if not is_reading(item["dispatch_id"])]
+    return kept, len(items) - len(kept)
+
+
 def build_open_outcomes(
     state_dir: Path,
     *,
@@ -1049,23 +1067,21 @@ def build_open_outcomes(
             continue
         listed.add(item["dispatch_id"])
         items.append(item)
+    items, readings = leave_readings_out(items)
     # a gate at the retry cap is a point of its own, beside its dispatch's (R10)
     items.extend(capped)
     items.sort(key=lambda i: i["dispatch_id"])
     items.sort(key=lambda i: i["last_seen"] or "", reverse=True)
     shown = items if limit is None else items[:max(0, limit)]
-    by_outcome = {d: 0 for d in OPEN_DECISIONS}
-    by_kind: Dict[str, int] = {}
-    for item in items:
-        by_outcome[item["outcome"]] = by_outcome.get(item["outcome"], 0) + 1
-        by_kind[item["kind"]] = by_kind.get(item["kind"], 0) + 1
+    by_outcome = {**dict.fromkeys(OPEN_DECISIONS, 0), **Counter(item["outcome"] for item in items)}
     return {
         "available": True,
         "project_id": project_id,
         "since": since,
         "total": len(items),
         "by_outcome": by_outcome,
-        "by_kind": by_kind,
+        "by_kind": dict(Counter(item["kind"] for item in items)),
+        "readings_left_out": readings,
         "items": shown,
         "more": len(items) - len(shown),
         # .md files in active/ and rejected/<reason>/ that are no dispatch

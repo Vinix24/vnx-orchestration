@@ -133,8 +133,7 @@ def _parse_iso(ts: str) -> datetime | None:
 # not silently brief against stale numbers (the exact D1 failure: t0_state.json
 # stalled 23 days because the SessionStart refresh hook stopped firing, and
 # nothing noticed). "Session start" is approximated by panes.json's mtime --
-# VNX_HYBRID_FINAL.sh (re)writes state_dir/panes.json on every launch (the
-# same file _build_system_health already reads for uptime_seconds), so a
+# VNX_HYBRID_FINAL.sh (re)writes state_dir/panes.json on every launch, so a
 # generated_at OLDER than that means this session never refreshed the
 # projection. No panes.json (no live session, e.g. a headless dispatch) can't
 # prove staleness either way -- reported as not applicable rather than

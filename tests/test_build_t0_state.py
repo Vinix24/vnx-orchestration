@@ -2,7 +2,7 @@
 """Tests for Wave 1 shadow-read wiring in build_t0_state.py.
 
 Covers the instrumented read site that remains:
-  - _collect_open_items          (open_items_digest.json)
+  - _collect_open_items          (open_items.json)
 
 D8 (fabric-state-herstel) removed the other three (recent_dispatches,
 intelligence_brief, dispatch_insights): a T0 reads dispatches through
@@ -153,13 +153,11 @@ def _create_qi_db(
     return path
 
 
-def _write_open_items_digest(state_dir: Path, open_count: int = 3, blocker_count: int = 1) -> None:
-    digest = {
-        "summary": {"open_count": open_count, "blocker_count": blocker_count},
-        "top_blockers": [{"id": f"OI-{i}", "title": f"Blocker {i}"} for i in range(blocker_count)],
-    }
+def _write_open_items(state_dir: Path, open_count: int = 3, blocker_count: int = 1) -> None:
+    items = [{"id": f"OI-{i}", "title": f"Item {i}", "status": "open",
+              "severity": "blocker" if i < blocker_count else "warn"} for i in range(open_count)]
     state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / "open_items_digest.json").write_text(json.dumps(digest), encoding="utf-8")
+    (state_dir / "open_items.json").write_text(json.dumps({"items": items}), encoding="utf-8")
 
 
 class _CaptureShadowLogger:
@@ -190,7 +188,7 @@ class TestCollectOpenItems:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("VNX_USE_CENTRAL_DB", raising=False)
-        _write_open_items_digest(tmp_path, open_count=5, blocker_count=2)
+        _write_open_items(tmp_path, open_count=5, blocker_count=2)
 
         result = bts._collect_open_items(SAMPLE_PROJECT_ID, tmp_path)
 
@@ -201,11 +199,11 @@ class TestCollectOpenItems:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("VNX_USE_CENTRAL_DB", "shadow")
-        _write_open_items_digest(tmp_path, open_count=5, blocker_count=2)
+        _write_open_items(tmp_path, open_count=5, blocker_count=2)
 
         # Central state dir with different counts
         central_state = tmp_path / "central_state"
-        _write_open_items_digest(central_state, open_count=999, blocker_count=10)
+        _write_open_items(central_state, open_count=999, blocker_count=10)
 
         capture = _CaptureShadowLogger()
         monkeypatch.setattr(bts, "_shadow_logger", capture)
@@ -227,10 +225,10 @@ class TestCollectOpenItems:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("VNX_USE_CENTRAL_DB", "1")
-        _write_open_items_digest(tmp_path, open_count=5, blocker_count=2)
+        _write_open_items(tmp_path, open_count=5, blocker_count=2)
 
         central_state = tmp_path / "central_state"
-        _write_open_items_digest(central_state, open_count=42, blocker_count=7)
+        _write_open_items(central_state, open_count=42, blocker_count=7)
 
         def _fake_central(pid: str) -> Dict[str, Any]:
             return bts._collect_open_items_per_project(pid, central_state)
@@ -263,7 +261,7 @@ def test_full_state_build_in_shadow_mode_runs_without_error(
     (dispatch_dir / "conflicts").mkdir()
 
     # Plant minimal per-project data
-    _write_open_items_digest(state_dir, open_count=2, blocker_count=0)
+    _write_open_items(state_dir, open_count=2, blocker_count=0)
 
     # Stub the central reader to return empty so shadow compares without error
     monkeypatch.setattr(bts, "_collect_open_items_central",
@@ -286,7 +284,7 @@ def test_shadow_mode_p95_latency_within_2x_per_project(
     """Shadow-mode latency of _collect_open_items must stay within 2x per-project."""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
-    _write_open_items_digest(state_dir)
+    _write_open_items(state_dir)
 
     # Stub central to return empty (no actual central DB on disk)
     monkeypatch.setattr(bts, "_collect_open_items_central",
@@ -419,7 +417,7 @@ class TestBuildDreamReviews:
         (dispatch_dir / "pending").mkdir(parents=True)
         (dispatch_dir / "active").mkdir()
         (dispatch_dir / "conflicts").mkdir()
-        _write_open_items_digest(state_dir, open_count=0, blocker_count=0)
+        _write_open_items(state_dir, open_count=0, blocker_count=0)
         _create_qi_db(state_dir / "quality_intelligence.db", dispatches=[SAMPLE_DISPATCH])
 
         result = bts.build_t0_state(state_dir, dispatch_dir)

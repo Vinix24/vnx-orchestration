@@ -35,13 +35,12 @@ INDEX = {
     "pr_chains": {"available": True, "counts": {"state_ok": 1}}, "stale_staged": {"available": True, "count": 1},
     "recent_receipts": [{"timestamp": EARLIER, "dispatch_id": "d-1", "status": "failed"}],
     "open_outcomes": {"available": True, "total": 1}, "track_freshness": {"tracks": 1, "autoclose_degraded": False},
-    "health": {"db_initialized": True, "uptime_seconds": 1800, "beacon_health": {"overall": "fail"}},
+    "health": {"db_initialized": True, "beacon_health": {"overall": "fail"}},
     "contract_invalid": {"total": 1, "last_24h": 0}, "lifecycle": {"counts": {"double_end": 0}},
     "review_silence": {"line": "reviews: 0 builds since the last verdict"}, "operator_inbox": {"status": "ok", "open_total": 1},
     "setup_steps": {"line": "setup: 1 open step(s); see: vnx setup status"}, "permission_proposals": {"available": True, "total": 1}}
-TRACK = {"status": "idle", "active_dispatch_id": None, "last_receipt": {"timestamp": EARLIER}}
 STATE = {"generated_at": BUILT, "open_items": {"open_count": 2}, "queues": {"conflict_count": 1, "completed_last_hour": 1},
-         "tracks": {name: TRACK for name in "ABC"}, "quality_digest": {"total_items": 4}, "dream_reviews": {"pending_count": 1},
+         "quality_digest": {"total_items": 4}, "dream_reviews": {"pending_count": 1},
          "memory_ledger": {"notes": 1}}
 
 
@@ -78,11 +77,11 @@ def state(tmp_path, monkeypatch):
         "counts": {json.loads(one.read_text())["code"]: 1 for one in (folder / "pr_carry").iterdir()}, "items": []})
     put(state / "t0_index.json", INDEX), put(state / "t0_state.json", STATE), databases(state)
     put(data / "dispatches/pending/d-1/dispatch-spec.json", {}), put(data / "dispatches/pending/d-9/dispatch-spec.json", {})
-    put(data / "dispatches/conflicts/one.md", {}), put(data / "dispatches/pending/d-8.md", {}), put(state / "pr_carry/7.json", {"code": "state_ok"}), put(state / "panes.json", {"a": 1})
+    put(data / "dispatches/conflicts/one.md", {}), put(data / "dispatches/pending/d-8.md", {}), put(state / "pr_carry/7.json", {"code": "state_ok"})
     put(state / "open_items.json", {"items": [{"status": "open", "severity": "blocker", "title": f"{SECRET} {CLIENT}"},
                                               {"status": "open", "severity": "warn"}, {"status": "done", "severity": "blocker"}]})
     put(state / "t0_receipts.ndjson", receipt("d-1"), receipt("d-2", NEAR), receipt("d-3", NEAR, status="contract_invalid"), receipt("d-0", status="contract_invalid", timestamp="2026-10-02T11:00:00Z"))
-    put(state / "t0_decision_log.jsonl", {"note": CLIENT}), put(state / "progress_state.yaml", {"tracks": {}})
+    put(state / "t0_decision_log.jsonl", {"note": CLIENT})
     put(state / "reconcile_summary.json", {"finished_at": EARLIER, "evidence_source_health": {"gh": "ok"},
                                            "counts": {"nominated": 1, "closed": 0, "unverified": 0}})
     put(data / "health/lifecycle_count.json", {"component": "lifecycle_count", "status": "ok", "timestamp": EARLIER,
@@ -140,8 +139,7 @@ def test_a_planted_wrong_value_names_its_field(state, capsys, field):
     record = json.loads((state / f"{name}.json").read_text())
     spot, last = reduce(dict.__getitem__, path[:-1], record), path[-1]
     old = spot[last]
-    spot[last] = ({**old, "last_receipt": {"timestamp": "2026-09-05T00:00:00Z"}} if field.startswith("t0_state.tracks") else
-                  "ok" if old == "fail" else not old if isinstance(old, bool) else old + 1000 if isinstance(old, int) else
+    spot[last] = ("ok" if old == "fail" else not old if isinstance(old, bool) else old + 1000 if isinstance(old, int) else
                   {key: 9 for key in old} if isinstance(old, dict) else [] if isinstance(old, list) else
                   "2026-10-05T12:00:01+00:00" if last == "timestamp" else re.sub(r"\d+", "9", old, count=1))
     put(state / f"{name}.json", record)
@@ -151,7 +149,6 @@ def test_a_planted_wrong_value_names_its_field(state, capsys, field):
 
 def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     put(state / "t0_receipts.ndjson", *map(receipt, ("plan-gate-x-opus-1", "panel-x-synth-1", "plan-tiebreak-1", "review-cap-tiebreak-1", "d-1")))
-    put(state / "t0_state.json", {**STATE, "tracks": {**STATE["tracks"], "A": {**TRACK, "active_dispatch_id": "d-gone"}}})
     put(state / "t0_index.json", {**INDEX, "open_outcomes": {"total": 5}, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}, "recent_receipts": [{"dispatch_id": CLIENT}]})
     os.utime(state / "open_items.json", (datetime.fromisoformat(BUILT).timestamp() + 60,) * 2)
     with sqlite3.connect(state / DBS[1]) as conn:
@@ -163,7 +160,7 @@ def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     assert [(one["count"], one["code"]) for one in map(learning.get, ("suggestions.captured", "rules.captured", "rules.used"))] == [(3, "counted_without_project"), (1, "counted"), (None, "source_empty")]
     assert fields["t0_index.live_work.counts"]["source"] == 2 and fields["t0_index.stale_staged.count"]["code"] == "worktrees_not_visible"
     assert [*fields["t0_index.open_outcomes.total"].values()][1:] == ["untrue", "counts_plan_readings", 5, 1]
-    assert [fields[one]["code"] for one in ("t0_state.tracks.A", "t0_index.queue.blocking_open_items")] == ["names_work_that_does_not_run", "source_changed_after_build"]
+    assert fields["t0_index.queue.blocking_open_items"]["code"] == "source_changed_after_build"
     put(state / "t0_index.json", INDEX)  # a total that already leaves the readings out is right
     assert rows(state, capsys)[1]["t0_index.open_outcomes.total"]["result"] == "true"
 

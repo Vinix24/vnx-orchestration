@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -53,6 +54,12 @@ def _write_decisions(strategy_dir: Path, records: list[dict]) -> None:
     (strategy_dir / "decisions.ndjson").write_text(
         "\n".join(json.dumps(r) for r in records) + "\n"
     )
+
+
+def _live(**buckets) -> dict:
+    """A fresh state: a build time that never gets old, and every bucket of live_work."""
+    empty = {name: [] for name in ("live", "starting", "stale", "unmeasured")}
+    return {"generated_at": "2999-01-01T00:00:00+00:00", "live_work": {"available": True, **empty, **buckets}}
 
 
 def _write_t0_state(state_dir: Path, data: dict) -> None:
@@ -195,7 +202,7 @@ class TestIdempotency:
 
     def test_with_t0_state_idempotent(self, tmp_data_dir: Path) -> None:
         _write_t0_state(tmp_data_dir / "state", {
-            "tracks": {"A": {"active_dispatch_id": "d-001", "status": "working", "current_gate": "g1"}},
+            **_live(live=[{"dispatch_id": "d-001", "state": "running", "gate": "g1"}]),
         })
         with patch.object(bcs, "_fetch_prs", _no_prs):
             run1 = bcs.build(tmp_data_dir)
@@ -476,22 +483,34 @@ class TestRoadmapSnapshot:
 class TestInFlight:
     def test_active_dispatches_shown(self, tmp_data_dir: Path) -> None:
         _write_t0_state(tmp_data_dir / "state", {
-            "tracks": {
-                "A": {
-                    "active_dispatch_id": "disp-abc-123",
-                    "status": "working",
-                    "current_gate": "gate_review",
-                }
-            }
+            **_live(live=[{"dispatch_id": "disp-abc-123", "state": "running", "gate": "gate_review"}],
+                    stale=[{"dispatch_id": "disp-dead", "state": "delivering"}]),
         })
         with patch.object(bcs, "_fetch_prs", _no_prs):
             content = bcs.build(tmp_data_dir)
         assert "disp-abc-123" in content
         assert "gate_review" in content
+        assert "`disp-dead` (stale" in content
+
+    @pytest.mark.parametrize("state,said", [
+        ({}, "not measured: t0_state.json holds no live_work"),
+        ({"live_work": {"available": False, "reason": "db locked"}}, "not measured: db locked"),
+        ({"live_work": {"available": True}}, "no readable build time"),
+        ({"generated_at": "2026-01-01T00:00:00Z"}, "live_work is stale, built at 2026-01-01"),
+        ({"live_work": {"available": True}, "generated_at": "2026-01-02T00:00:00Z"}, "live_work is incomplete"),
+    ])
+    def test_without_a_fresh_measurement_it_never_says_nothing_runs(self, tmp_data_dir, monkeypatch, state, said) -> None:
+        monkeypatch.setattr(bcs, "_now", lambda: datetime(2026, 1, 2, tzinfo=timezone.utc), raising=False)
+        if set(state) == {"generated_at"}:
+            state = {**_live(), **state}
+        _write_t0_state(tmp_data_dir / "state", state)
+        with patch.object(bcs, "_fetch_prs", _no_prs):
+            content = bcs.build(tmp_data_dir)
+        assert said in content and "No active dispatches" not in content
 
     def test_no_active_dispatches_placeholder(self, tmp_data_dir: Path) -> None:
         _write_t0_state(tmp_data_dir / "state", {
-            "tracks": {"A": {"active_dispatch_id": None, "status": "idle"}}
+            **_live()
         })
         with patch.object(bcs, "_fetch_prs", _no_prs):
             content = bcs.build(tmp_data_dir)
