@@ -59,7 +59,8 @@ def install(source: Path, tmp_path: Path):
         command = ["bash", str(stub.REPO / "install-central.sh"), "--version", version, "--target", str(store),
                    "--source", str(source), *(ROUTES[route] or ()), *flags]
         if route == "publish":
-            command = [sys.executable, "-m", "vnx_cli.main", "release", "publish", "--tag", version, "--repo", str(source)]
+            command = [sys.executable, "-m", "vnx_cli.main", "release", "publish", "--tag", version,
+                       "--repo", str(source), *flags]
         # the time limit is far above the 10 s of the lock: only an endless wait reaches it
         return subprocess.run(command, cwd=stub.REPO, env=env, capture_output=True, text=True, timeout=120)
 
