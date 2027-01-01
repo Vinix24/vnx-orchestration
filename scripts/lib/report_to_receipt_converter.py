@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 # ADR-045 (K-8b): one decision, in report_lifecycle_mode. Imported as a MODULE so
 # `report_line` is not rebound here for other writers to reuse.
 import report_lifecycle_mode
+import forge
 from atomic_io import atomic_write_text
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 from project_id_refusals import record_project_id_refusal
@@ -873,14 +874,10 @@ def _verify_pr_exists(
     but belongs to a different branch must never be adopted, or the merge
     gate would later read gate evidence for the wrong PR.
     """
-    gh = shutil.which("gh")
-    if not gh:
+    if not shutil.which("gh"):
         return False
     try:
-        result = subprocess.run(
-            [gh, "pr", "view", str(pr_number), "--json", "state,headRefName"],
-            capture_output=True, text=True, timeout=timeout,
-        )
+        result = forge.change(pr_number, "state,headRefName", timeout=timeout)
         if result.returncode != 0:
             return False
         data = json.loads(result.stdout or "{}")

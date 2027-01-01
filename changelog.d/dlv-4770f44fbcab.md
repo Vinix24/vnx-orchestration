@@ -1,0 +1,1 @@
+- refactor(forge): the obligation runner, the gate recorder, the request handler, the receipt converter and the phantom guard ask `scripts/lib/forge.py` about a change, close it and comment on it through the same module, with the start of `gh` they had (ADR-124, LF-4 part A).

@@ -321,6 +321,7 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 import config_registry
 import config_runtime
+import forge
 import gate_run_guard
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
@@ -1016,11 +1017,9 @@ class _GithubSnapshot:
         """The newest PRs (all states); None when the call itself failed."""
         if not self._prs_loaded:
             self._prs_loaded = True
-            data = _gh_json(
-                ["pr", "list", "--state", "all",
-                 "--json", "number,state,headRefName,headRefOid,isDraft",
-                 "--limit", str(_PR_SNAPSHOT_LIMIT)],
-                owner_repo=self.owner_repo,
+            data = forge.in_state(
+                "all", "number,state,headRefName,headRefOid,isDraft", str(_PR_SNAPSHOT_LIMIT),
+                run=_gh_json, owner_repo=self.owner_repo,
             )
             # Monotonic: the age of the PR data, for the launch guard below.
             self._prs_fetched_at = time.monotonic()
@@ -1077,9 +1076,7 @@ class _GithubSnapshot:
         if sha not in self._commit_dates:
             data = None
             if not self.fallback.limit_named:
-                data = _gh_json(
-                    ["api", f"repos/{self.owner_repo}/commits/{sha}"], budget=self.fallback,
-                )
+                data = forge.commit(sha, repo=self.owner_repo, run=_gh_json, budget=self.fallback)
             if data is None and self.fallback.limit_named:
                 self.fallback.skipped += 1
                 return DEFERRED
@@ -1095,11 +1092,7 @@ class _GithubSnapshot:
         """
         if not self._refs_loaded:
             self._refs_loaded = True
-            data = _gh_json(
-                ["api", "--paginate", "--slurp",
-                 f"repos/{self.owner_repo}/git/matching-refs/heads/dispatch/"],
-                owner_repo=None,
-            )
+            data = forge.branches_under("dispatch/", repo=self.owner_repo, run=_gh_json, owner_repo=None)
             refs: Set[str] = set()
             if isinstance(data, list):
                 # ``--slurp`` yields an array of pages; a single page may come
@@ -1287,10 +1280,8 @@ def _pr_from_github(
     budget = _fallback_budget(snapshot)
     if budget is not None and not budget.consume():
         return DEFERRED
-    data = _gh_json(
-        ["pr", "list", "--state", "all", "--head", f"dispatch/{dispatch_id}",
-         "--json", "number", "--limit", "1"],
-        owner_repo=owner_repo, budget=budget,
+    data = forge.newest_of_branch(
+        f"dispatch/{dispatch_id}", "number", "1", run=_gh_json, owner_repo=owner_repo, budget=budget,
     )
     if isinstance(data, list) and data:
         number = data[0].get("number")
@@ -1318,10 +1309,7 @@ def _branch_from_github(
     budget = _fallback_budget(snapshot)
     if budget is not None and not budget.consume():
         return DEFERRED
-    data = _gh_json(
-        ["pr", "view", str(pr_number), "--json", "headRefName"],
-        owner_repo=owner_repo, budget=budget,
-    )
+    data = forge.change(pr_number, "headRefName", run=_gh_json, owner_repo=owner_repo, budget=budget)
     if isinstance(data, dict):
         branch = data.get("headRefName")
         if isinstance(branch, str) and branch.strip():
@@ -1361,10 +1349,7 @@ def _branch_exists_on_github(
         return DEFERRED
     branch = f"dispatch/{dispatch_id}"
     try:
-        proc = subprocess.run(
-            ["gh", "api", f"repos/{owner_repo}/branches/{branch}"],
-            capture_output=True, text=True, timeout=_GH_TIMEOUT_SECONDS, check=False,
-        )
+        proc = forge.branch(branch, repo=owner_repo, timeout=_GH_TIMEOUT_SECONDS, check=False)
     except (subprocess.TimeoutExpired, OSError) as exc:
         _LOG.debug("branch existence check failed for %s: %s", branch, exc)
         return None
@@ -1533,10 +1518,7 @@ def _pr_state_from_github(
     budget = _fallback_budget(snapshot)
     if budget is not None and not budget.consume():
         return DEFERRED
-    data = _gh_json(
-        ["pr", "view", str(pr_number), "--json", "state"],
-        owner_repo=owner_repo, budget=budget,
-    )
+    data = forge.change(pr_number, "state", run=_gh_json, owner_repo=owner_repo, budget=budget)
     if isinstance(data, dict):
         state = data.get("state")
         if isinstance(state, str) and state.strip():
@@ -1824,10 +1806,8 @@ def _list_open_prs(owner_repo: str) -> Dict[str, Any]:
     stale-evidence sweep) must treat a suspect list as partial coverage, not
     as the whole truth.
     """
-    open_prs = _gh_json(
-        ["pr", "list", "--state", "open", "--json", "number,headRefName",
-         "--limit", str(_OPEN_PR_LIST_LIMIT)],
-        owner_repo=owner_repo,
+    open_prs = forge.in_state(
+        "open", "number,headRefName", str(_OPEN_PR_LIST_LIMIT), run=_gh_json, owner_repo=owner_repo,
     )
     if not isinstance(open_prs, list):
         return {"prs": None, "suspect": True}
