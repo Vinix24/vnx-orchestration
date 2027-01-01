@@ -94,12 +94,13 @@ Checked in the code of 2026-12-31 (`02bf60f0d`):
 | `probe_unreadable` | the same for the ledger of the probe; when that is damaged now, every day from its last good line on; when it cannot be opened, every day |
 | `check_missing` | no daily check of the consumer for this day |
 | `check_failed` | the check names items without a complete row |
+| `items_unexplained` | `items_in` is not `items_offered` + `items_incomplete` + `items_no_action`, so an item is gone or counted twice (added 2027-01-02) |
 | `process_not_run` | the check says that the process did not run (filled in here: such a day is neither counted nor quiet) |
 | `answer_missing` | a chain of this day has ended and misses one of the four answers |
 
 Yesterday is `pending` while its check can still come, and today always is. A pending day is not judged.
 
-**13. The daily check is one line in the same ledger.** `vnx action proof-check --project <p> --json` reads one object on stdin with exactly `day`, `ran`, `items_in`, `items_offered` and `items_incomplete`: a date, a boolean and three whole numbers from 0. The last two cannot be above `items_in`.
+**13. The daily check is one line in the same ledger.** `vnx action proof-check --project <p> --json` reads one object on stdin with exactly `day`, `ran`, `items_in`, `items_offered`, `items_incomplete` and `items_no_action`: a date, a boolean and four whole numbers from 0. The last three cannot be above `items_in`. `items_no_action` counts the items that the process judged to need nothing (added 2027-01-02).
 
 - `day` must be yesterday in UTC, else `day_not_open` (filled in here). A check for last week would be a way to repair the past.
 - VNX adds `box` (`on`, `not_on` or `unknown`), read from `project_config_audit` at that moment, so that the report does not depend on the history of a setting.
@@ -314,7 +315,7 @@ All other events keep their fields. `day_checked` and `day_accepted` have `propo
 | `approval_voided` | `reason` | `content_changed` or `key_withdrawn` |
 | | `offered_sha256` | another hash with `content_changed`, `null` with `key_withdrawn` |
 | `day_checked` | `day`, `ran`, `box` | a date; a boolean; `on`, `not_on` or `unknown` |
-| | `items_in`, `items_offered`, `items_incomplete` | whole numbers from 0 |
+| | `items_in`, `items_offered`, `items_incomplete`, `items_no_action` | whole numbers from 0 |
 | `day_accepted` | `day`, `method`, `text` | a date; `terminal`; the reason, masked |
 
 ### Settings and codes

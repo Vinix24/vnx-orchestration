@@ -111,7 +111,7 @@ _CHANGED = {
     "approval_voided": {"offered_sha256": _opt(_SHA), "reason": _one("content_changed", "key_withdrawn")},
     "day_checked": {**_FIRST, "proposal_id": _opt(_one()), "day": _day, "ran": _BOOL,
                     "box": _one("on", "not_on", "unknown"), "items_in": _COUNT, "items_offered": _COUNT,
-                    "items_incomplete": _COUNT},
+                    "items_incomplete": _COUNT, "items_no_action": _COUNT},
     "day_accepted": {**_FIRST, "proposal_id": _opt(_one()), "day": _day, "method": _BY, "text": _TEXT}}
 _SECOND = {event: {**_FIELDS.get(event, {}), **_CHANGED.get(event, {})} for event in (*_FIELDS, *_CHANGED)}
 # Every schema that this reader knows, with its form. A higher number is ``ledger_newer``.
@@ -247,7 +247,7 @@ def _together(out: Mapping[str, Any]) -> None:
     if out["event"] == "approval_voided" and "reason" in out:
         _need((out["offered_sha256"] is None) == (out["reason"] == "key_withdrawn"), "offered_sha256")
     if out["event"] == "day_checked":
-        _need(max(out["items_offered"], out["items_incomplete"]) <= out["items_in"], "items_in")
+        _need(max(out["items_offered"], out["items_incomplete"], out["items_no_action"]) <= out["items_in"], "items_in")
 
 
 def encode(line: Mapping[str, Any], schema: str = PROPOSAL) -> bytes:

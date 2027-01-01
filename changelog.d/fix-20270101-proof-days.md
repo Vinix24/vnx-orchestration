@@ -1,0 +1,1 @@
+- `vnx action proof` judges each day of a business process with all its reasons and counts the run of good days; the daily check `vnx action proof-check` now also needs `items_no_action`, so that no item can disappear (ADR-123 decisions 12 to 14).

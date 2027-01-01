@@ -1,12 +1,14 @@
-"""The proof of one process (ADR-123): the daily check (decision 13), and the report of who decided and who had to help (15)."""
+"""The proof of one process (ADR-123): the daily check (decision 13), the report of who decided and who had to help (15),
+and the days with their run (12 and 14)."""
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
@@ -17,10 +19,14 @@ import action_settings
 import operator_queue as oq
 from action_classes import ActionRefused
 from action_offer import _form, _need
+from action_output import masked
 
-_FORM = {name: al.DAY_CHECKED[name] for name in ("day", "ran", "items_in", "items_offered", "items_incomplete")}
+_FORM = {name: al.DAY_CHECKED[name] for name in (
+    "day", "ran", "items_in", "items_offered", "items_incomplete", "items_no_action")}
 FAST_S, MIN_CHAINS = 10, 30  # constants: another number is a change of ADR-123
 _COUNTED = ("approved_fast", "dropped", "withdrawn", "expired", "replaced", "changed_after_execution")
+_REASONS = ("box_off", "box_unknown", "ledger_unreadable", "probe_unreadable", "check_missing", "check_failed",
+            "items_unexplained", "process_not_run", "answer_missing")  # the order of decision 12
 
 
 def parse(data: bytes) -> Dict[str, Any]:
@@ -76,7 +82,7 @@ def check(data: Any, *, project_id: str, state_dir: Path, now: datetime,
     ``stands`` gets the line that holds for the day, the earlier one for a repeated check."""
     w._aware(now)
     _form(data, _FORM)
-    for name in ("items_offered", "items_incomplete"):
+    for name in ("items_offered", "items_incomplete", "items_no_action"):
         _need(data[name] <= data["items_in"], "input_invalid", name)
     yesterday = now.astimezone(timezone.utc).date() - timedelta(days=1)
     _need(data["day"] == yesterday.isoformat(), "day_not_open")
@@ -106,22 +112,33 @@ class _Seen:
     counts: Counter = field(default_factory=Counter)
 
 
+def _unread(picture: al.Fold) -> Dict[int, Tuple[str, str]]:
+    """By the ``seq`` of a ``repaired`` line: between which two moments a line was lost. ``--clock`` can turn them around.
+    Damage of now stands at 0 and has no end. An empty text comes before every moment."""
+    found: Dict[int, Tuple[str, str]] = {}
+    seq, ts, gap = 0, "", None
+    for line in picture.lines:
+        gap = ts if gap is None and line["seq"] != seq + 1 else gap  # the last good line before the first lost one
+        if line["event"] == "repaired":
+            around = (ts, line["ts"], ts if gap is None else gap)
+            found[line["seq"]], gap = (min(around), max(around)), None
+        seq, ts = line["seq"], line["ts"]
+    return found if picture.code is None else {**found, 0: (ts if gap is None else min(ts, gap), "9999-12-31")}
+
+
 def _walk(picture: al.Fold) -> Dict[str, _Seen]:
     """The lines once, in their order. Who a ``repaired`` line names may have lost a line of each kind."""
     seen: Dict[str, _Seen] = {own: _Seen() for own in picture.proposals}
-    seq, ts, gap, taken = 0, "", None, None
+    unread, taken = _unread(picture), None
     for line in picture.lines:
         event, one = line["event"], seen.get(line["proposal_id"])
         sha = picture.proposals[line["proposal_id"]].offered["content_sha256"] if one else None  # None: it was lost
-        gap = ts if gap is None and line["seq"] != seq + 1 else gap  # the last good line before the first lost one
         if event in ("approved", "rejected", "resolved"):
             taken = one.opened and int((al._parse_ts(line["ts"]) - al._parse_ts(one.opened)).total_seconds())
             one.decided, one.first = True, one.first or (line["seq"], taken)
         if event == "repaired":
-            around = (ts, line["ts"], ts if gap is None else gap)  # ``--clock`` can turn the order around
             for lost in map(seen.__getitem__, line["unknown"]):
-                lost.unsure, lost.decided, lost.opened, lost.between = True, False, None, (min(around), max(around))
-            gap = None
+                lost.unsure, lost.decided, lost.opened, lost.between = True, False, None, unread[line["seq"]]
         elif event == "offered":
             one.opened, one.unsure = (line["ts"] if line["state"] == "open" else None), line["reason"] == "offer_lost"
         elif event == "approved":
@@ -140,7 +157,6 @@ def _walk(picture: al.Fold) -> Dict[str, _Seen]:
             one.decided = False
         elif event == "expired" or event == "observed" and line["final_sha256"] != sha:
             one.counts["expired" if event == "expired" else "changed_after_execution"] = 1
-        seq, ts = line["seq"], line["ts"]
     return seen
 
 
@@ -170,6 +186,70 @@ def _chain(chain_id: str, members: Mapping[str, al.Proposal], seen: Mapping[str,
             "answers": [_answers(own, one, seen[own].decided) for own, one in members.items()]}
 
 
+def _unanswered(one: Mapping[str, Any], members: Mapping[str, al.Proposal]) -> bool:
+    """The chain has ended (decision 8), and one of its proposals misses an answer."""
+    ended = one["state"] in ("executed", "done_by_hand", "dead_letter", "expired") \
+        or one["state"] == "rejected" and list(members.values())[-1].follow_up != "revise"
+    return ended and any(value != "present" for own in one["answers"] for name, value in own.items() if name != "proposal_id")
+
+
+class _Days:
+    """Judges each day on one picture (decisions 12 and 14)."""
+
+    def __init__(self, picture: al.Fold, unanswered: List[Tuple[str, str]], project_id: str, state_dir: Path,
+                 now: datetime) -> None:
+        self.checks, self.accepted = ({line["day"]: line for line in reversed(picture.lines) if line["event"] == event}
+                                      for event in ("day_checked", "day_accepted"))  # reversed: the first stands
+        self.today, self.unanswered = now.astimezone(timezone.utc).date(), unanswered
+        self.lost, self.probe_lost = list(_unread(picture).values()), [("", "9999-12-31")]
+        self.probes: Dict[str, Set[str]] = {}
+        try:
+            probe = w.read(Path(state_dir) / "action_probe.ndjson", project_id)
+        except ActionRefused as error:
+            if error.code != "ledger_unreadable":  # a lock that is held says nothing of a day, so there is no answer
+                raise
+            return  # every day is ``probe_unreadable``
+        self.probe_lost = list(_unread(probe).values())
+        for line in probe.lines:
+            if line["event"] == "probe_result":
+                self.probes.setdefault(line["day"], set()).add(line["result"])
+
+    def _reasons(self, day: str, check: Optional[Mapping[str, Any]]) -> List[str]:
+        def within(parts: List[Tuple[str, str]]) -> bool:
+            return any(early[:10] <= day <= late[:10] for early, late in parts)
+        found = {"ledger_unreadable": within(self.lost), "probe_unreadable": within(self.probe_lost),
+                 "check_missing": check is None, "answer_missing": within(self.unanswered)}
+        if check is not None:
+            told = check["items_offered"] + check["items_incomplete"] + check["items_no_action"]
+            found.update(box_off=check["box"] == "not_on", box_unknown=check["box"] not in ("on", "not_on"),
+                         check_failed=check["items_incomplete"] != 0, items_unexplained=check["items_in"] != told,
+                         process_not_run=check["ran"] is not True)
+        return [name for name in _REASONS if found.get(name)]
+
+    def day(self, day: str) -> Dict[str, Any]:
+        check, accepted, probes = self.checks.get(day), self.accepted.get(day), self.probes.get(day, ())
+        yesterday = (self.today - timedelta(days=1)).isoformat()
+        pending = day >= self.today.isoformat() or day == yesterday and check is None
+        reasons = [] if pending else self._reasons(day, check)
+        return {"day": day, "state": "pending" if pending else "broken" if reasons else "counted" if check["items_in"]
+                else "quiet", "reasons": reasons,
+                "check": check and {name: check[name] for name in (*_FORM, "box") if name != "day"},
+                "probe": next((name for name in ("failed", "passed", "partial") if name in probes), "none"),
+                "accepted": accepted and {"ts": accepted["ts"], "text": masked(accepted["text"])}}
+
+    def run(self) -> Dict[str, Any]:
+        """Back from the newest day that is not ``pending``. It ends: a day without a check and a decision is ``broken``."""
+        row: List[Dict[str, Any]] = []
+        for back in itertools.count():
+            one = self.day((self.today - timedelta(days=back)).isoformat())
+            if one["state"] == "broken" and one["accepted"] is None:
+                break
+            row += [one] if one["state"] != "pending" else []
+        states = Counter(one["state"] for one in row)
+        return {"counted": states["counted"], "quiet": states["quiet"], "accepted": states["broken"],
+                "first": row[-1]["day"] if row else None, "last": row[0]["day"] if row else None}
+
+
 def report(project_id: str, *, state_dir: Path, first: object, last: object, now: datetime) -> Mapping[str, Any]:
     """The chains that started on a UTC day from ``first`` to ``last``, as they stand at ``now``. It writes no line.
 
@@ -187,22 +267,27 @@ def report(project_id: str, *, state_dir: Path, first: object, last: object, now
     except (oq.QueueUnreadable, TypeError, RecursionError):  # the last two: a form that its reader does not expect
         asked = None  # each chain without another fact is ``steered: null`` then
     limit = action_settings.read(project_id, state_dir).revision_rounds
-    seen, chains, found, counts = _walk(swept), {}, [], Counter()
+    seen, chains, found, counts, unanswered = _walk(swept), {}, [], Counter(), []
     for own, one in swept.proposals.items():
         before = swept.proposals.get(one.offered["revision_of"])  # a lost offer: the rule of ``action_ledger._offer``
         chains.setdefault(one.offered["chain_id"] or (before and before.offered["chain_id"]) or own, {})[own] = one
     for chain_id, members in chains.items():
         head, start = next(iter(members)), next(iter(members.values())).offered["ts"]
         early, late = (start, start) if start else seen[head].between
+        chain = _chain(chain_id, members, seen, asked, limit)
+        unanswered += [(early, late)] if _unanswered(chain, members) else []
         if early[:10] <= last and first <= late[:10]:
-            found.append(_chain(chain_id, members, seen, asked, limit))
+            found.append(chain)
             counts.update(replaced=sum(one.reason == "superseded" for one in members.values()))
             counts += sum((seen[own].counts for own in members), Counter())
     found.sort(key=lambda one: one["started_at"] or "")  # the same second: the order of the ledger
     steered, unknown = (sum(one["steered"] is value for one in found) for value in (True, None))
     reason = "too_few" if len(found) < MIN_CHAINS else "steered_unknown" if unknown else None
+    start, days = date.fromisoformat(first), _Days(swept, unanswered, project_id, state_dir, now)
     return {"from": first, "to": last, "chains": found, "totals": {
         "chains": len(found), "steered": steered, "steered_unknown": unknown,
         "share": None if reason else steered / len(found), "share_reason": reason,
         "approved_by_method": {name: counts[name] for name in ("terminal", "passkey")},
-        **{name: counts[name] for name in _COUNTED}}}
+        **{name: counts[name] for name in _COUNTED}},
+        "days": [days.day((start + timedelta(days=n)).isoformat()) for n in range((date.fromisoformat(last) - start).days + 1)],
+        "run": days.run()}
