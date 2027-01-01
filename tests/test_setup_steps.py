@@ -98,11 +98,26 @@ def test_a_ledger_that_cannot_be_read_or_written_stops_before_the_step(tmp_path,
 
 
 @pytest.mark.parametrize("lines, shown", [
-    ("", ""), ("f1 s2 d2", ""), ("f1", "failed None vnx setup"), ("s1", "unknown run_ended vnx setup"),
-    ("f1 f2", "failed needs_person vnx setup --retry gate"), ("u1 u1", "unknown needs_person vnx setup --retry gate")])
+    ("", ""), ("f1 s2 d2", ""), ("f1", "failed None None"), ("s1", "unknown run_ended None"),
+    ("f1 f2", "failed needs_person None"), ("u1 u1", "unknown needs_person None")])
 def test_the_open_steps(tmp_path, lines, shown):
     assert S.open_steps(tmp_path, "proj", now=NOW) == ()  # no ledger
     put(tmp_path, lines)
     found = S.open_steps(tmp_path, "proj", now=NOW)
     assert [f"{one.state} {one.reason} {one.command}" for one in found] == ([shown] if shown else [])
     assert {(one.step, one.since) for one in found} <= {("gate", NOW.isoformat())} and S.LOCK not in os.listdir(tmp_path)
+
+
+@pytest.mark.parametrize("folder, project", [("", "proj-2"), ("other", "proj")])
+def test_a_context_of_another_project_or_folder_writes_nothing(tmp_path, folder, project):
+    put(tmp_path, "")
+    with S.held(tmp_path, "proj", face="skill", clock=lambda: NOW) as run:
+        with pytest.raises(S.SetupRefused, match="write_failed: project_id"):
+            run.do(S.Step("gate", None, None), S.StepContext(".", project, tmp_path / folder, "skill", {}, lambda: NOW))
+    assert (tmp_path / "setup_steps.ndjson").read_text() == ""
+
+
+def test_since_is_never_later_than_now(tmp_path):
+    put(tmp_path, "f1")
+    earlier = datetime(2025, 1, 1, tzinfo=timezone.utc)  # the clock was set back after the line
+    assert S.open_steps(tmp_path, "proj", now=earlier)[0].since == earlier.isoformat()

@@ -43,6 +43,9 @@ vnx migrate
 # Health check
 vnx doctor
 
+# Setup steps that are not done (also: doctor `setup:steps`, and one line at the T0 start)
+vnx setup status
+
 # Project status
 vnx status
 

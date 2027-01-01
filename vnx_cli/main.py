@@ -1991,6 +1991,11 @@ def _register_receipt_subparser(subparsers: argparse.Action) -> None:
     register_receipt_subparser(subparsers)
 
 
+def _register_setup_subparser(subparsers: argparse.Action) -> None:
+    from vnx_cli.commands.setup_cmd import register_setup_subparser
+    register_setup_subparser(subparsers)
+
+
 def _register_costs_subparser(subparsers: argparse.Action) -> None:
     """`vnx costs replay` — the cost ledger's spool replay (scripts/cost_ledger_replay.py), the same
     script the fabric's `bin/vnx costs replay` runs. Parser lives in the command module."""
@@ -2169,6 +2174,7 @@ def main() -> None:
     _register_agents_subparser(subparsers)
     _register_action_subparser(subparsers)
     _register_receipt_subparser(subparsers)
+    _register_setup_subparser(subparsers)
 
     args = parser.parse_args()
     # A command module that binds its own handler (set_defaults(func=...), as pool.py does

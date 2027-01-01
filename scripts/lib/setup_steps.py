@@ -186,6 +186,7 @@ def open_steps(state_dir: Path, project_id: str, *, now: datetime) -> Tuple[Open
         state, reason = rows[-1].state, rows[-1].reason or ("needs_person" if _waits(rows) else None)
         if state == "stored" and not active and rows[-1] in seen:
             state, reason = "unknown", "run_ended"
-        command = "vnx setup" + (f" --retry {name}" if _waits(rows) else " status" if state == "stored" else "")
+        # None: what goes on, ``vnx setup`` and its ``--retry``, comes with the engine (ADR-131, O8), and a command that is refused helps nobody.
+        command = "vnx setup status" if state == "stored" else None
         found.append(OpenStep(name, state, reason, min(datetime.fromisoformat(rows[0].ts), now).isoformat(), command))
     return tuple(found)
