@@ -203,10 +203,11 @@ def test_the_alarm_does_not_stop_the_rest_of_the_injection(tmp_path):
 
 
 @pytest.mark.parametrize("terminal", ["T1", "T2", "T3"])
-def test_a_worker_terminal_without_an_import_is_not_alarmed(terminal, tmp_path):
+def test_a_worker_terminal_gets_no_text_and_no_alarm(terminal, tmp_path):
     root = _make_project(tmp_path, CLAUDE_MD_WITH_IMPORT, worker_claude_md="worker notes\n")
-    _, ctx = _run(HOOK, root / ".claude" / "terminals" / terminal, _env(tmp_path))
-    assert ALARM not in ctx and UNAVAILABLE not in ctx
+    done = subprocess.run(["bash", str(HOOK)], capture_output=True, text=True, timeout=30,
+                          cwd=root / ".claude" / "terminals" / terminal, env=_env(tmp_path))
+    assert (done.returncode, json.loads(done.stdout)) == (0, {})
 
 
 # ── from a copied hook (the consumer layout) ─────────────────────────────────

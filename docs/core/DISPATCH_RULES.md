@@ -556,9 +556,9 @@ receipt, or (b) an operator explicitly overrides.
 **The three consequences OI-1638 wires up** (`scripts/lib/contract_invalid_ledger.py`):
 
 1. **Visible at SessionStart.** `scripts/build_t0_state.py` counts
-   contract_invalid receipts (total, last 24h, per provider) into the
+   contract_invalid receipts (last 24h, and per provider) into the
    `contract_invalid` key of `t0_state.json`, with a compact
-   `{total, last_24h}` form mirrored into the always-loaded `t0_index.json`.
+   `{last_24h}` form mirrored into the always-loaded `t0_index.json`.
    A dispatch that fails the contract is no longer silent — the count is in
    the file every session reads on arrival.
 2. **A list, not a flood.** `write_contract_invalid_open_ledger()` writes a

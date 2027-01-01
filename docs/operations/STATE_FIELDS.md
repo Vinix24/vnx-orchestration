@@ -32,8 +32,7 @@ The state holds the full form of most index fields; such a field has one compari
 | `t0_index.track_freshness.tracks` | `I::_reconcile_tracks_fresh` | `tracks` in `runtime_coordination.db` | T0 | count the rows | keep |
 | `t0_index.track_freshness.autoclose_degraded` | `I::_autoclose_health` | `reconcile_summary.json` | T0 | the same rule at the time of the build | keep |
 | `t0_index.track_freshness.derived_refreshed`, `t0_index.track_freshness.drifted`, `t0_index.track_freshness.plan_gated`, `t0_index.track_freshness.reason`, `t0_index.track_freshness.autoclose_reason` | `I::_reconcile_tracks_fresh` | the reconcile of that build | T0 | not measured | keep; a recount is a reconcile, and that writes |
-| `t0_index.contract_invalid.total` | `contract_invalid_ledger.py::build_contract_invalid_summary` | `t0_receipts.ndjson` | `H` | recount | repair: the total only grows, so it asks for nothing; it leaves when `H` no longer reads it |
-| `t0_index.contract_invalid.last_24h` | the same | the same | `H` | recount over the day before the build | keep |
+| `t0_index.contract_invalid.last_24h` | `contract_invalid_ledger.py::build_contract_invalid_summary` | `t0_receipts.ndjson` | `H` | recount over the day before the build | keep |
 | `t0_index.lifecycle.counts` | `I::_lifecycle_count_index_summary` | `health/lifecycle_count.json` | T0; `H` prints `line` | equal to the beacon | keep |
 | `t0_index.review_silence.line` | `review_silence.py::refresh` | `review_gates/rounds.ndjson` and receipts | `H` | recount the builds since the last verdict | keep |
 | `t0_index.operator_inbox.open_total` | `I::_build_operator_inbox` | `operator_queue.ndjson` | T0; `H` reads the summary itself | count the open points | keep |
@@ -61,14 +60,13 @@ Each is read at the start itself, so there is no stored copy to compare: `not me
 |---|---|---|---|
 | role alarm, `T0 ROLE` | `H` with `fleet_role_drift.py`, `sessionstart_t0_probe.py::role_line` | `CLAUDE.md` of the terminal, the actor class | |
 | playbook file and body | `H` with `t0_playbook.py::resolve` | the playbook of the fabric | |
-| `STATE FRESHNESS`, expired exclusions | `H` with `session_state_freshness.py` | a time in three files; `test_exclusions.txt` | repair: `ok` says young, not true |
-| `Open items` and top three | `H` | `open_items.json` | repair: a failed `jq` prints 0 |
-| `contract_invalid`, lifecycle, reviews, setup, logins | `H` | the index rows above | repair: an unreadable index prints `contract_invalid: 0` |
+| `STATE FRESHNESS`, expired exclusions | `H` with `session_state_freshness.py` | a time in three files; `test_exclusions.txt` | `young` is the age only; a file that is absent or has no readable time gives `young where measured` |
+| `Open items` and top three | `H` | `open_items.json` | `UNMEASURED` with the reason when the file or `jq` fails; an empty list is a real 0 |
+| `contract_invalid`, lifecycle, reviews, setup, logins | `H` | the index rows above | `contract_invalid` shows the last 24 hours, or `UNMEASURED` with the reason; the other lines stay away when the index cannot be read |
 | operator inbox | `sessionstart_t0_probe.py::inbox_text` | `operator_inbox_summary.json` | |
 | `Beacon health`, `Producer freshness` | `H` with `health_check.py`, `producer_freshness_monitor.py` | `health/*.json`; the last sweep | |
 | dead hook path, interpreter parity, silent monitor | `hookpin_check.sh`, `path_parity_check.sh`, `monitor_tripwire.sh` | settings, launchd, the heartbeat | only on a fault |
 | doorbell | `agent_message_bell.py` | the agent messages | |
-| T1, T2, T3 worker text | `H` | fixed text about the old terminals | remove |
 
 ## What the lane puts in a builder prompt from a store
 

@@ -36,7 +36,7 @@ INDEX = {
     "recent_receipts": [{"timestamp": EARLIER, "dispatch_id": "d-1", "status": "failed"}],
     "open_outcomes": {"available": True, "total": 1}, "track_freshness": {"tracks": 1, "autoclose_degraded": False},
     "health": {"db_initialized": True, "beacon_health": {"overall": "fail"}},
-    "contract_invalid": {"total": 1, "last_24h": 0}, "lifecycle": {"counts": {"double_end": 0}},
+    "contract_invalid": {"last_24h": 0}, "lifecycle": {"counts": {"double_end": 0}},
     "review_silence": {"line": "reviews: 0 builds since the last verdict"}, "operator_inbox": {"status": "ok", "open_total": 1},
     "setup_steps": {"line": "setup: 1 open step(s); see: vnx setup status"}, "permission_proposals": {"available": True, "total": 1}}
 STATE = {"generated_at": BUILT, "open_items": {"open_count": 2}, "queues": {"conflict_count": 1, "completed_last_hour": 1},

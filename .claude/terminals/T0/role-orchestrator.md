@@ -22,10 +22,10 @@ Work until the queue blocks or the objective is done; ask only as Doubt Escalati
 
 ## Startup State
 
-The SessionStart hook builds `t0_index.json` and `t0_state.json` in the central state dir, not the cwd:
+The SessionStart hook builds `t0_index.json` and `t0_state.json` in the central state dir:
 
 ```bash
-cat "$(python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/lib/vnx_paths.py" | sed -n 's/^VNX_STATE_DIR=//p')/t0_state.json" | python3 -m json.tool
+jq . "$(python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/lib/vnx_paths.py" | sed -n 's/^VNX_STATE_DIR=//p')/t0_index.json"
 python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/build_t0_state.py"   # refresh
 python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/planning_cli.py" horizon queue
 python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/open_items_manager.py" digest
@@ -33,7 +33,8 @@ python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/validate_skill.py
 ```
 
 - Tracks: `vnx objective list|show`; human gate: `vnx deliverable list`; receipts: `python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/receipt_query.py" by-dispatch <dispatch_id> --state-dir <state-dir>` (or `by-track`, `since`).
-- What runs is `live_work` in `t0_index.json`, not the terminals; `stale`, `unmeasured` or `available: false` never means "nothing running" (DISPATCH_RULES §13.1).
+- Read `t0_state.json` by section (`jq .<name>`) when the index names it.
+- What runs is `live_work`, not the terminals; `stale`, `unmeasured` or `available: false` never means "nothing running" (DISPATCH_RULES §13.1).
 - What needs a decision is `open_outcomes` (`python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/receipt_query.py" open-outcomes --state-dir <state-dir>`). After review: `python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/receipt_query.py" decide <dispatch_id> accept|reject --reason "<why>" --state-dir <state-dir>`; only your reject leads to `dead_letter/` (§13).
 - Crash recovery, stale leases (`python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/runtime_core_cli.py" check-terminal`), the pool (`"${VNX_HOME:-$(git rev-parse --show-toplevel)}/bin/vnx" pool status`), store: `fabric-reference`.
 
