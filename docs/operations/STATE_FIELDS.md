@@ -17,7 +17,7 @@ The state holds the full form of most index fields; such a field has one compari
 
 | Field | Writer | Source of truth | Reader | How to compare | Proposal |
 |---|---|---|---|---|---|
-| `t0_index.timestamp` | `I::_build_t0_index` | `generated_at` in `t0_state.json` | T0, `P` | both files are of one build | keep |
+| `t0_index.timestamp` | `I::_build_t0_index` | `generated_at` in `t0_state.json` | T0 | both files are of one build | keep |
 | `t0_index.queue.pending` | `I::_build_queues` | `dispatches/pending` | `P` | count the bundles | keep |
 | `t0_index.queue.blocking_open_items` | `I::_collect_open_items` | `open_items.json` | `P` | count open blockers; the writer reads `open_items_digest.json`, a copy | repair: read the source |
 | `t0_index.live_work.counts` | `I::_build_live_work` | `dispatches` in `runtime_coordination.db` | T0, `P` | sum against the rows in flight; not per bucket, that needs the locks | keep |
@@ -77,7 +77,7 @@ Each is read at the start itself, so there is no stored copy to compare: `not me
 
 | Item | Writer of the store | Selected by | Proposal |
 |---|---|---|---|
-| repo map | none, built from the checkout | `dispatch_enricher.py::apply_repo_map_layer` | repair: without target files in the text it ranks by position |
+| repo map | none, built from the checkout | `dispatch_enricher.py::apply_repo_map_layer` | repair: without `networkx` it ranks by position, and the map then says little about the task |
 | proven pattern | `pattern_upsert.py::upsert_success_pattern` | `proven_pattern.py::query_proven_patterns` | keep |
 | antipattern, prevention rule | `pattern_upsert.py::upsert_antipattern`, `tag_intelligence.py`, `learning_loop.py::_ingest_rule` | `failure_prevention.py::query_failure_prevention` | repair: see the rules route |
 | comparable dispatch | `dispatch_metadata_db.py` | `recent_comparable.py::query_recent_comparable` | keep |
@@ -91,7 +91,7 @@ Counts come from the script, per project; `learning_stops_at` names the first st
 | Route and step | Written by | Read by |
 |---|---|---|
 | suggestions, captured: `improvement_suggestions` | `runner.py::_store_suggestions`, without a `project_id`, so the default of the column counts | `intelligence_bridge.py::_bridge_improvement_suggestions` |
-| suggestions, proposed: `antipatterns` of type `suggestion` | `intelligence_bridge.py::_bridge_improvement_suggestions` | `failure_prevention.py::query_failure_prevention` |
+| suggestions, proposed: `antipatterns` of type `suggestion` | `intelligence_bridge.py::_bridge_improvement_suggestions` | `failure_prevention.py::query_failure_prevention`, `generate_suggested_edits.py` |
 | suggestions, decided: `status` and `acted_on_at` | **none found: the route stops here**, every row stays `new` | none found |
 | rules, captured: `prevention_rules` | `tag_intelligence.py::_store_prevention_rule`, without a `project_id`; `learning_loop.py::_ingest_rule` | `failure_prevention.py::query_failure_prevention` |
 | rules, proposed: `pending_rules.json` | `prevention_rule_store.py::queue_rules` | `learning_inventory.py::queues_summary` |
