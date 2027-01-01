@@ -181,6 +181,7 @@ class TestCleanupWorktreesInstalled:
         self, tmp_path, monkeypatch
     ):
         monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path / "account-home"))
         monkeypatch.setattr(init_cmd, "_bootstrap_runtime_dbs", MagicMock(return_value=None))
         spy = MagicMock(return_value=True)
         monkeypatch.setattr(init_cmd, "_install_cleanup_reviewed_worktrees_runner", spy)
@@ -222,7 +223,7 @@ class TestVnxInitSweepsTheProject:
         home = tmp_path / "home"
         home.mkdir()
         monkeypatch.setattr(Path, "home", lambda: home)
-        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("HOME", str(tmp_path / "account-home"))
         engine = register_engine(home, tmp_path / "engine", "engine")
         for name in ("scripts", "templates"):
             (engine / name).symlink_to(

@@ -29,6 +29,12 @@ def _doctor_args(project_dir, *, json_flag=False):
     return Namespace(project_dir=str(project_dir), json=json_flag)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """`vnx init` and `vnx doctor` read the accounts under HOME: never the machine's."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("account_home")))
+
+
 def _init_args(project_dir):
     return Namespace(project_dir=str(project_dir))
 
@@ -170,7 +176,6 @@ def test_doctor_passes_valid_project(tmp_path, capsys, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
-    monkeypatch.setenv("HOME", str(home))
     vnx_init(_init_args(tmp_path))
 
     # Add a dummy agent dir so the agents check is PASS not WARN

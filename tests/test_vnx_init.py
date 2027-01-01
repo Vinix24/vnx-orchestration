@@ -58,7 +58,7 @@ def daily_metrics_init(tmp_path, monkeypatch):
         (engine / name).symlink_to(SCRIPT_DIR.parent / name, target_is_directory=True)
     monkeypatch.setattr(init_cmd._engine, "engine_root", lambda: engine)
     monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HOME", str(tmp_path / "account-home"))
     monkeypatch.setattr(init_cmd._engine, "resolve_data_root", lambda _: store)
     calls = []
     real_run = subprocess.run
@@ -78,7 +78,7 @@ def test_init_prepares_daily_metrics_definition(daily_metrics_init):
     init_cmd, args, store, home, calls = daily_metrics_init
     assert init_cmd.vnx_init(args) == 0
     import guard_install
-    assert guard_install.home_dir() == home, "init looked for accounts outside the stand-in home"
+    assert guard_install.home_dir() == home.parent / "account-home", "init looked for accounts outside the stand-in home"
     definition = store / "launchd/com.vnx.daily-metrics.new-project.plist"
     assert definition.is_file(), "init did not prepare the required job"
     text = definition.read_text()
