@@ -1,0 +1,1 @@
+- A new pull request gets the title and body of the first commit the lane publishes, not of a later repair (OI-3882).

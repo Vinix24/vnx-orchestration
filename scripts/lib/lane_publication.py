@@ -2,10 +2,10 @@
 
 The builder only commits. After the worker exits the lane pins the worktree HEAD,
 pushes that sha with an explicit refspec through *trusted git*, and opens or
-updates the PR through ``gh_pr_ensure.ensure_pr``. The title is the pinned commit's
-subject and the body its body, read through the trusted bare repository (never a file in
-the worktree); the body always names the dispatch id, and an empty or unreadable subject
-falls back to the auto title. PR metadata written by the worker (``.vnx/pr/*``) is never read.
+updates the PR through ``gh_pr_ensure.ensure_pr``. A new PR gets the subject and body of the
+first commit that is not a merge in the published part of ``base_sha..HEAD`` (first parent),
+read through the trusted bare repository (never a file in the worktree); the body always names
+the dispatch id. Without such a subject the pinned commit decides, then the auto title. PR metadata written by the worker (``.vnx/pr/*``) is never read.
 
 Trusted git: the push runs from a lane-owned bare repository whose object store
 is the worktree's common dir (``objects/info/alternates``). Git therefore reads no
@@ -398,10 +398,33 @@ def commit_message(wt_path: Path, sha: str) -> "tuple[str, str]":
     return subject.strip()[:PR_TITLE_MAX_CHARS], body.strip()
 
 
-def _pr_text(dispatch_id: str, wt_path: Path, sha: str) -> "tuple[str, str, str]":
-    """``(title, body, fallback_detail)``; the dispatch id is always in the body."""
+def _first_commit(wt_path: Path, base_sha: str, sha: str, remote_url: Optional[str]) -> str:
+    """The oldest published first-parent commit after *base_sha* that is no merge; ``""`` when unreadable or none."""
+    try:
+        with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+            if error:
+                return ""
+            revs = _published_range(env, tmp, base_sha, sha, remote_url)[0]
+            # ^base goes before a "--not": behind it, git would include the base again.
+            found = _scan_git(env, tmp, ["rev-list", "--first-parent", "--no-merges", "--reverse",
+                                         revs[0], f"^{base_sha}", *revs[1:], "--"], "first_commit")
+    except (_ScanRefused, subprocess.SubprocessError, OSError):
+        return ""  # the pinned commit decides; the secret check reads this range again and refuses
+    return next(iter(found.decode().split()), "")
+
+
+def _pr_text(dispatch_id: str, wt_path: Path, base_sha: str, sha: str,
+             remote_url: Optional[str]) -> "tuple[str, str, str]":
+    """``(title, body, fallback_detail)``; the dispatch id is always in the body.
+
+    The text is that of ``_first_commit``, so a later repair does not name the PR. Without a
+    readable subject there, the pinned commit decides, and after that the auto title.
+    """
     footer = f"Opened by the VNX lane for dispatch `{dispatch_id}`."
-    subject, body = commit_message(wt_path, sha)
+    first = _first_commit(wt_path, base_sha, sha, remote_url)
+    subject, body = commit_message(wt_path, first) if first else ("", "")
+    if not subject:
+        subject, body = commit_message(wt_path, sha)
     if not subject:
         return f"dispatch({dispatch_id}): auto-created by VNX envelope lane", footer, "auto_title"
     room = PR_BODY_MAX_BYTES - len(footer.encode()) - 2
@@ -794,7 +817,7 @@ def _publish(
         red_lines = (f"cause: {cause}", *red_lines)  # first: it reaches the receipt and the report
         return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
                               pre_push=pre, pre_push_lines=red_lines)
-    title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
+    title, body, fallback = _pr_text(dispatch_id, wt_path, base_sha, sha, remote_url)
     reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref, remote_url)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
