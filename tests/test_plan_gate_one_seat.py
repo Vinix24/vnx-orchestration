@@ -688,6 +688,6 @@ def test_multi_keeps_its_composition_and_its_records(gate, tmp_path):
     assert seat["verdict"] == "abstain"
     chain = {"prev_hash", "entry_hash"}
     assert set(seat) - chain == {"type", "track_id", "project_id", "panelist_id", "model", "verdict", "responded", "parse_error",
-                                 "no_verdict", "seat_status", "run_at", "reextraction_dispatch_id", "raw_output"}
+                                 "no_verdict", "seat_status", "run_at", "raw_output"}
     assert set(round_record) - chain == {"type", "track_id", "project_id", "round", "outcome", "model", "governance_variant",
                                          "gov_trace", "scored_seats", "plan_sha256", "seat_verdicts", "recorded_at"}
