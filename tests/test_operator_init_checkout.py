@@ -51,7 +51,7 @@ class _User:
         stub.chmod(0o755)
         self.home.mkdir()
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(("VNX_", "GIT_", "PYTEST_")) and k not in ("PROJECT_ROOT", "PYTHONPATH")}
+                    if not k.startswith(("VNX_", "GIT_", "PYTEST_", "CLAUDE")) and k not in ("PROJECT_ROOT", "PYTHONPATH")}
         self.env.update(HOME=str(self.home), PATH=f"{stub.parent}{os.pathsep}{self.env['PATH']}")
 
     def pin(self, text: str) -> None:
