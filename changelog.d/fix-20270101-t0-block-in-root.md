@@ -1,0 +1,1 @@
+- The T0 subagent block also holds for a T0 started in the project root (`CLAUDE_ROLE=orchestrator`); builders that inherit the role are not blocked.

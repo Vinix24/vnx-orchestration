@@ -50,6 +50,9 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
 import t0_subagent_block
 
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
+from pretooluse_t0_no_subagents import BLOCKED_TOOLS
+
 HOOK = REPO_ROOT / "scripts" / "hooks" / "pretooluse_t0_no_subagents.py"
 HOOK_REL = "scripts/hooks/pretooluse_t0_no_subagents.py"
 SHIM_NAME = "vnx_hook_shim.sh"
@@ -90,7 +93,8 @@ def _isolated_env(tmp_path: Path) -> dict:
     checkout an operator's shell happens to put on the import path."""
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_") and k != "PYTHONPATH"}
+    session = {"PYTHONPATH", "CLAUDE_ROLE", "CLAUDE_CODE_ENTRYPOINT"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_") and k not in session}
     env["HOME"] = str(home)
     return env
 
@@ -278,10 +282,10 @@ def _elsewhere(tmp_path: Path) -> Path:
 
 
 def _run_command(command: str, payload: str, tmp_path: Path, *, shell: str = "bash",
-                 path: str | None = None) -> subprocess.CompletedProcess:
+                 path: str | None = None, extra: dict | None = None) -> subprocess.CompletedProcess:
     """Run a registered command the way Claude Code does, from a cwd outside any project:
     the command must decide on the payload alone."""
-    env = _isolated_env(tmp_path)
+    env = {**_isolated_env(tmp_path), **(extra or {})}
     if path is not None:
         env["PATH"] = path
     return subprocess.run(
@@ -432,7 +436,7 @@ def _make_install(tmp_path: Path, *, with_hook: bool = False) -> Path:
         *MERGE_LIB_DEPS,
     ]
     if with_hook:
-        files.append(HOOK_REL)
+        files += [HOOK_REL, "scripts/lib/actor_class.py"]
     for rel in files:
         dest = install / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -511,3 +515,36 @@ def test_the_generated_settings_command_blocks_t0_and_spares_a_worker(tmp_path):
     t0_cwd = str(project / ".claude" / "terminals" / "T0")
     _assert_denied(_run_command(command, _payload("Agent", t0_cwd, None), tmp_path))
     _assert_untouched(_run_command(command, _payload("Agent", str(project), None), tmp_path))
+
+
+# ── a T0 launched in the project root: CLAUDE_ROLE ───────────────────────────
+
+ROOT_CWD = "/Users/someone/Development/proj"
+ROOT_TRANSCRIPT = "/Users/someone/.claude/projects/-Users-someone-Development-proj/a.jsonl"
+
+
+def _run_in_root(tool: str, tmp_path: Path, extra: dict) -> subprocess.CompletedProcess:
+    command = _guard_command(_render_vnx_keys(REPO_ROOT, tmp_path / "project"))
+    return _run_command(command, _payload(tool, ROOT_CWD, ROOT_TRANSCRIPT), tmp_path, extra=extra)
+
+
+@pytest.mark.parametrize("role", ["orchestrator", "  Orchestrator "])
+@pytest.mark.parametrize("tool", sorted(BLOCKED_TOOLS))
+def test_orchestrator_in_the_project_root_is_denied(tool, role, tmp_path):
+    extra = {"CLAUDE_ROLE": role, "CLAUDE_CODE_ENTRYPOINT": "cli"}
+    _assert_denied(_run_in_root(tool, tmp_path, extra))
+
+
+@pytest.mark.parametrize("extra", [{}, {"CLAUDE_ROLE": ""}, {"CLAUDE_ROLE": "backend-developer"}])
+def test_project_root_without_the_orchestrator_role_is_left_alone(extra, tmp_path):
+    _assert_untouched(_run_in_root("Agent", tmp_path, extra))
+
+
+@pytest.mark.parametrize("marker", [
+    {"VNX_CURRENT_DISPATCH_ID": "d-1"},
+    {"VNX_DISPATCH_ID": "d-1"},
+    {"VNX_WORKER_SCOPED": "1"},
+    {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
+])
+def test_a_builder_that_inherited_the_role_is_left_alone(marker, tmp_path):
+    _assert_untouched(_run_in_root("Agent", tmp_path, {"CLAUDE_ROLE": "orchestrator", **marker}))
