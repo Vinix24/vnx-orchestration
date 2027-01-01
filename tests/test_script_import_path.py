@@ -22,7 +22,7 @@ def _env(home):
 
 def test_morning_round_agenda_from_a_checkout_answers_about_the_missing_snapshot(tmp_path):
     register = tmp_path / "projects.json"
-    register.write_text('{"projects": [{"project_id": "proj-a", "data_dir": "d"}]}', encoding="utf-8")
+    register.write_text('{"projects": [{"project_id": "proj-a", "data_dir": "d"}]}')
     done = subprocess.run(
         [str(ROOT / "bin" / "vnx"), "morning-round", "agenda", "--project-id", "proj-a",
          "--state-dir", str(tmp_path / "state"), "--registry", str(register)],
@@ -31,18 +31,15 @@ def test_morning_round_agenda_from_a_checkout_answers_about_the_missing_snapshot
 
 
 def test_every_script_that_bin_vnx_starts_can_be_imported(tmp_path):
-    source = (ROOT / "bin" / "vnx").read_text(encoding="utf-8")
-    names = sorted(set(re.findall(r"\$VNX_HOME/scripts/(\w+\.py)", source)))
+    names = sorted(set(re.findall(r"\$VNX_HOME/scripts/(\w+\.py)", (ROOT / "bin" / "vnx").read_text("utf-8"))))
     assert "morning_round_cli.py" in names
 
     def load(name):
-        return subprocess.run([sys.executable, "-c", CHILD, str(SCRIPTS / name), str(SCRIPTS), str(LIB)],
-                              cwd=tmp_path, env=_env(tmp_path), stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=25)
+        return subprocess.run([sys.executable, "-c", CHILD, str(SCRIPTS / name), str(SCRIPTS), str(LIB)], cwd=tmp_path,
+                              env=_env(tmp_path), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
 
     with ThreadPoolExecutor(8) as pool:
-        results = dict(zip(names, pool.map(load, names)))
-    broken = {}
+        results, broken = dict(zip(names, pool.map(load, names))), {}
     for name, done in results.items():
         error = re.search(r"^(?:ImportError|ModuleNotFoundError): .*", done.stderr, re.MULTILINE)
         if not error or done.returncode == 0:
