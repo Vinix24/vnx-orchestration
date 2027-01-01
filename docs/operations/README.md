@@ -33,6 +33,7 @@
 - State aggregator (write-path for multi-project state, per-project facet files): `STATE_AGGREGATOR.md`
 - Objective reconcile (`vnx objective reconcile`, batch git-grounded auto-close loop): `OBJECTIVE_RECONCILE.md`
 - Daily metrics (opt-in daily lead-time measurement, `report --check`, the zero-for-unknown scanner, ADR-063): `DAILY_METRICS.md`
+- Review calibration (run the locked set, compare one vendor with seat 2, the bar of ADR-131): `REVIEW_CALIBRATION.md`
 - Dream scheduling, review and liveness: [DREAMING.md](../intelligence/DREAMING.md).
 - Claude CLI measurement inventory: [CLAUDE_CLI_MEASUREMENTS.md](CLAUDE_CLI_MEASUREMENTS.md).
 - Deltareview shadow-round measurement and thresholds: [DELTAREVIEW_METING.md](DELTAREVIEW_METING.md).
