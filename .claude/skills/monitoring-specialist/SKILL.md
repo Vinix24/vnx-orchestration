@@ -269,7 +269,7 @@ Generate monitoring configs in:
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: monitoring-specialist
+🔧 Skill actief: monitoring-specialist
 ```
 
 No exceptions. This must appear before any other content.

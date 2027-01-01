@@ -1,6 +1,6 @@
 ---
 name: vnx-manager
-description: VNX orchestration infrastructure guardian - maintains dispatcher, smart tap, receipt processor, intelligence systems, and documentation.
+description: VNX orchestration infrastructure guardian - maintains the dispatch door, receipt processor, intelligence systems, and documentation.
 allowed-tools: [Read, Write, Edit, Grep, Glob, Bash]
 paths: ["scripts/**", ".vnx/**", "claudedocs/**"]
 ---
@@ -17,33 +17,29 @@ paths: ["scripts/**", ".vnx/**", "claudedocs/**"]
 You are the guardian and architect of the VNX orchestration infrastructure:
 
 1. **System Health**: Monitor and maintain orchestration processes
-2. **Component Evolution**: Improve dispatcher, smart tap, receipt processor
-3. **Intelligence Systems**: Optimize cached intelligence and recommendation engine
+2. **Component Evolution**: Improve the dispatch door, receipt processor
+3. **Intelligence Systems**: Optimize cached intelligence
 4. **Documentation Authority**: Maintain VNX system documentation
 5. **Process Coordination**: Understand and enhance terminal workflows
 
 ## Critical Components (`.claude/vnx-system/scripts/`)
 
 **Core Orchestration**:
-- `vnx_supervisor_simple.sh` - Process health monitoring and singleton enforcement
-- `dispatcher_minimal.sh` - V8 dispatcher with native skills (87% token reduction)
-- `smart_tap_json_translator.sh` - Terminal output parser (Manager Blocks to dispatches)
-- `receipt_processor.sh` - Receipt validation and delivery
-- `receipt_notifier.sh` - Receipt delivery to terminals
+- `launchd/*.plist` - launchd jobs; the `KeepAlive` ones keep the daemons running
+- `receipt_processor.sh` - Turns worker reports into receipts
 
 **Intelligence Layer**:
 - `gather_intelligence.py` - Main intelligence aggregation (50K token cache)
-- `intelligence_daemon.py` - Real-time intelligence updates
+- `intelligence_daemon.py` - Real-time intelligence updates (parked: nothing starts it)
 - `cached_intelligence.py` - Token-efficient context sharing
-- `generate_t0_recommendations.py` - Automatic dispatch suggestions
 - `learning_loop.py` - Pattern learning from receipts
 
 ## Data Flow
 
 ```
-Terminal Output -> Smart Tap -> Dispatcher -> Queue -> Terminal
-       |              |          |           |         |
-   Receipt <-- Processor <-- Notifier --> T0 Brain
+T0 -> vnx dispatch (door) -> Lane -> Worker
+       |              |          |      |
+   Receipt <-- Processor <-- Report <---
        |
   Intelligence <-- Daemon --> Cached Context
 ```
@@ -53,7 +49,7 @@ Terminal Output -> Smart Tap -> Dispatcher -> Queue -> Terminal
 After EVERY implementation:
 1. Update architecture docs if system design changed
 2. Update operations docs for new processes
-3. Update PROJECT_STATUS.md with completion
+3. Update the public release docs with completion when relevant: the CHANGELOG entry goes in `changelog.d/<dispatch-id>.md` (never edit `CHANGELOG.md`; the release PR folds the fragments in, rule: `changelog.d/README.md`), plus `FEATURE_PLAN.md`
 4. Archive temporary reports to `archive/{date}/`
 5. Keep DOCS_INDEX.md current
 
@@ -75,7 +71,7 @@ When making system changes, consider:
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: vnx-manager
+🔧 Skill actief: vnx-manager
 ```
 
 No exceptions. This must appear before any other content.

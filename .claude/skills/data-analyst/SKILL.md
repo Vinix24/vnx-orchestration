@@ -113,7 +113,7 @@ Period: [Start] - [End]
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: data-analyst
+🔧 Skill actief: data-analyst
 ```
 
 No exceptions. This must appear before any other content.

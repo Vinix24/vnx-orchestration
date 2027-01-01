@@ -1,0 +1,1 @@
+- A test now fails when a skill in .claude/skills falls behind its source in skills/ and is not on the known list (OI-2221).

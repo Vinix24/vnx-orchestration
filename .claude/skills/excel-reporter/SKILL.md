@@ -191,7 +191,7 @@ worksheet.write_array_formula('G2:G100', '{=RANK(E2:E100,E:E,0)}')
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: excel-reporter
+🔧 Skill actief: excel-reporter
 ```
 
 No exceptions. This must appear before any other content.
