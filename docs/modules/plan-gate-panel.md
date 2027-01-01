@@ -13,7 +13,13 @@ Without the panel a plan could be certified by an empty panel, by one seat when 
 - [`scripts/lib/plan_gate_panel.py::compose_panel`](../../scripts/lib/plan_gate_panel.py)
 - [`scripts/lib/plan_gate_panel.py::run_panel`](../../scripts/lib/plan_gate_panel.py)
 
-`VNX_VENDORS` and `VNX_SINGLE_VENDOR` (ADR-131) are read by [`vendor_policy.py`](../../scripts/lib/vendor_policy.py); the panel does not apply them yet.
+`VNX_VENDORS` and `VNX_SINGLE_VENDOR` (ADR-131) are read by [`vendor_policy.py`](../../scripts/lib/vendor_policy.py). Under `single`:
+
+- The default and the escalation seat are two models of that vendor with a fresh answered probe. The seats in the yaml are not used; `--panel-seats` with a seat of another vendor is refused (`vendor_not_configured`).
+- With one model the run is refused before any model starts: `same_model_not_allowed`, or `reading_not_accepted` when `VNX_REVIEW_SAME_MODEL_GATES` allows it, because the approval `reading.accept` is not built yet. A profile that asks for more than two seats is refused too.
+- A seat without a readable verdict is `no-verdict`. Seat and round records get `single_vendor`, `vendor` and `second_is`.
+
+The door and every model start, builders and jobs included, refuse another vendor. The review stack does not follow the keys yet.
 
 ## Tests
 

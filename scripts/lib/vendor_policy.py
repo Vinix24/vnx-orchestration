@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
 
+import config_registry
 import config_runtime
 import config_store_db
 import provider_switch
@@ -24,7 +25,7 @@ VENDORS_KEY, VENDOR_KEY, VENDORS = "VNX_VENDORS", "VNX_SINGLE_VENDOR", ("anthrop
 MULTI, SINGLE, OTHER_MODEL, SAME_MODEL = "multi", "single", "other_model", "same_model"
 # The review gate of a vendor, from the gate registry. VNX_REVIEW_SAME_MODEL_GATES names it to allow one model in both seats.
 FIRST_GATE = {v: g for g in ("codex_gate", *MODEL_DEFAULTS) for v in (review_vendor.gate_vendor(g),) if v in VENDORS}
-PROBES_FILE, PROBE_SCHEMA, PROBE_MAX_AGE = "provider_probes.ndjson", "provider_probe/1", timedelta(hours=168)
+PROBES_FILE, PROBE_SCHEMA, PROBE_AGE_KEY = "provider_probes.ndjson", "provider_probe/1", "VNX_PROVIDER_PROBE_MAX_AGE_HOURS"
 PROBE_RESULTS, PROBE_TEXTS = ("answered", "refused", "unreadable"), ("ts", "project_id", "vendor", "access", "lane", "model")
 
 
@@ -130,15 +131,25 @@ def _probe(line: str) -> Tuple[Dict[str, Any], datetime]:
 
 
 def models_reached(vendor: str, *, project_id: str, state_dir: Path, now: datetime) -> Tuple[str, ...]:
-    """The models of ``vendor`` whose newest probe answered within PROBE_MAX_AGE, in the order first probed.
+    """The models of ``vendor`` whose newest probe answered within PROBE_AGE_KEY hours, in the order first probed.
 
-    Never empty: no file, an unreadable line, a time after ``now`` or no such model is ``models_unmeasured``.
+    Only a probe over the access of today counts, with the same secret name. Never empty: an access or a limit that
+    cannot be read, no file, an unreadable line, a time after ``now`` or no such model is ``models_unmeasured``.
     """
+    import provider_access  # deferred: it imports this module
     newest: Dict[str, Tuple[Dict[str, Any], datetime]] = {}
+    try:
+        today = provider_access.configured(project_id, state_dir).get(vendor, provider_access.Access("not_used"))
+    except provider_access.ProviderRefused as exc:
+        raise VendorRefused("models_unmeasured", exc.field) from exc
+    try:
+        limit = timedelta(hours=int(config_registry.get_for_project(PROBE_AGE_KEY, project_id, state_dir)))
+    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
+        raise VendorRefused("models_unmeasured", PROBE_AGE_KEY) from exc
     try:
         lines = (Path(state_dir) / PROBES_FILE).read_text(encoding="utf-8").rstrip("\n").split("\n")
         for row, ts in map(_probe, lines):
-            if (row["project_id"], row["vendor"]) != (project_id, vendor):
+            if (row["project_id"], row["vendor"], row["access"], row.get("secret_name")) != (project_id, vendor, *today):
                 continue
             if ts > now:
                 raise ValueError("a probe from the future")
@@ -147,7 +158,7 @@ def models_reached(vendor: str, *, project_id: str, state_dir: Path, now: dateti
     except (OSError, ValueError) as exc:
         raise VendorRefused("models_unmeasured", PROBES_FILE) from exc
     reached = tuple(model for model, (row, ts) in newest.items()
-                    if row["result"] == "answered" and now - ts <= PROBE_MAX_AGE)
+                    if row["result"] == "answered" and now - ts <= limit)
     if not reached:
         raise VendorRefused("models_unmeasured", vendor)
     return reached

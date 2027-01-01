@@ -38,7 +38,8 @@ def refused(call, *args, **kwargs):
     return caught.value.code
 
 
-def reached(state):
+def reached(state, access='{"anthropic": {"access": "subscription"}}', **rows):
+    approve(state, VNX_PROVIDER_ACCESS=access, **rows)
     return vp.models_reached("anthropic", project_id="p1", state_dir=state, now=NOW)
 
 
@@ -98,13 +99,39 @@ def test_models_reached_takes_the_newest_answer_per_model(tmp_path):
     assert refused(reached, tmp_path) == "models_unmeasured"
     probe(tmp_path, "opus", age_h=168)
     probe(tmp_path, "haiku", age_h=169)
-    probe(tmp_path, "sonnet", age_h=1, result="refused")
+    probe(tmp_path, "sonnet", age_h=3)
+    probe(tmp_path, "sonnet", age_h=1, result="refused")  # the newest one, between two that answered
     probe(tmp_path, "sonnet", age_h=2)
     probe(tmp_path, "fable-5", project="p10")
     probe(tmp_path, "gpt-6-astra", vendor="openai")
     assert reached(tmp_path) == ("opus",)
     probe(tmp_path, "opus", schema="provider_probe/2")  # one bad line: the whole ledger is unmeasured
     assert refused(reached, tmp_path) == "models_unmeasured"
+
+
+def test_models_reached_follows_the_key_for_the_age(tmp_path):
+    probe(tmp_path, "opus", age_h=5)
+    probe(tmp_path, "sonnet", age_h=6)
+    assert reached(tmp_path) == ("opus", "sonnet")
+    assert reached(tmp_path, VNX_PROVIDER_PROBE_MAX_AGE_HOURS="5") == ("opus",)
+    assert refused(reached, tmp_path, VNX_PROVIDER_PROBE_MAX_AGE_HOURS="4") == "models_unmeasured"
+    with closing(sqlite3.connect(tmp_path / "runtime_coordination.db")) as conn, conn:
+        conn.execute("UPDATE project_config SET config_value = 'soon' WHERE config_key = 'VNX_PROVIDER_PROBE_MAX_AGE_HOURS'")
+    assert refused(reached, tmp_path) == "models_unmeasured"
+
+
+def test_only_a_probe_over_the_access_of_today_counts(tmp_path):
+    def own(name):
+        return {"access": "own_key", "secret_name": name}
+    probe(tmp_path, "opus")
+    probe(tmp_path, "sonnet", **own("FIRST_NAME"))
+    assert reached(tmp_path) == ("opus",)
+    assert reached(tmp_path, json.dumps({"anthropic": own("FIRST_NAME")})) == ("sonnet",)
+    for access in (json.dumps({"anthropic": own("SECOND_NAME")}), '{"anthropic": {"access": "not_used"}}', "{}"):
+        assert refused(reached, tmp_path, access) == "models_unmeasured"
+    with closing(sqlite3.connect(tmp_path / "runtime_coordination.db")) as conn, conn:
+        conn.execute("UPDATE project_config SET approval_id = NULL")
+    assert refused(vp.models_reached, "anthropic", project_id="p1", state_dir=tmp_path, now=NOW) == "models_unmeasured"
 
 
 @pytest.mark.parametrize("over", [{"age_h": 169}, {"age_h": -1}, {"result": "refused"}, {"result": None}, {"result": "ok"},

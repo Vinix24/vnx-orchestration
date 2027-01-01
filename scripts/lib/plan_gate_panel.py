@@ -395,7 +395,7 @@ def _validate_seat(seat: Any, index: int, valid_providers: List[str]) -> Dict[st
     }
 
 
-def load_panel_seats(config_path: Optional[Path] = None) -> List[Dict[str, str]]:
+def load_panel_seats(config_path: Optional[Path] = None, *, shared_vendor: bool = False) -> List[Dict[str, str]]:
     """Load the ordered seat list from ``configs/plan_gate_panel.yaml``.
 
     Falls back to ``default_panel()`` when the file is absent or unreadable (a
@@ -410,7 +410,7 @@ def load_panel_seats(config_path: Optional[Path] = None) -> List[Dict[str, str]]
     The same holds for two seats on one provider family (``seat_family``): a
     config that seats one vendor twice is refused, naming both seats, and the
     check runs AFTER the per-seat validation so a malformed seat keeps its own
-    error.
+    error. ``shared_vendor`` leaves that check out, for a project with one vendor.
     """
     path = Path(config_path) if config_path is not None else _default_panel_config_path()
     if not path.is_file():
@@ -440,7 +440,8 @@ def load_panel_seats(config_path: Optional[Path] = None) -> List[Dict[str, str]]
         )
     valid_providers = _valid_provider_strings()
     seats = [_validate_seat(s, i, valid_providers) for i, s in enumerate(raw_seats)]
-    _refuse_shared_families(seats)
+    if not shared_vendor:
+        _refuse_shared_families(seats)
     return resolve_codex_seat_models(seats)
 
 
@@ -595,6 +596,7 @@ class PanelComposition:
     default_label: str    # the configured default seat, named in an override's trace
     second_seat: Optional[str] = None
     profile: Optional[str] = None
+    single_vendor: Optional[Dict[str, Any]] = None  # under one vendor: the fields each record of the run gets
 
 
 def _profile_seat_count(profile_seats: Optional[int]) -> int:
@@ -644,6 +646,47 @@ def load_seat_roles(config_path: Optional[Path] = None) -> Dict[str, str]:
     return roles
 
 
+_VENDOR_LANE = {"anthropic": "claude", "openai": "codex"}  # the seat provider that carries a vendor's own models
+
+
+def _single_vendor_seats(
+    policy: Any, configured: List[Dict[str, str]], requested: List[str], profile_seats: Optional[int],
+    *, project_id: str, state_dir: Path,
+) -> tuple[List[Dict[str, str]], List[str], Dict[str, Any]]:
+    """The default and the escalation seat of the one vendor (ADR-131), ``requested`` in their labels, and the
+    record fields. Raises before any model starts when the vendor cannot give two seats on two models.
+
+    A seat is labelled with its model; a label from the config names the seat on the same model.
+    """
+    import vendor_policy
+    from providers.model_normalizer import comparable_model_name
+
+    model_of = {seat["label"]: seat["model_arg"] for seat in configured}
+    for seat in configured:
+        if seat["label"] in requested:
+            vendor_policy.check(policy, seat["provider"])
+            vendor_policy.check(policy, seat["model_arg"])
+    models = vendor_policy.models_reached(
+        policy.vendor, project_id=project_id, state_dir=state_dir, now=datetime.now(timezone.utc))
+    made = vendor_policy.seats(policy, models, builder_model=None)
+    if made.second_is == vendor_policy.SAME_MODEL:
+        raise vendor_policy.VendorRefused("reading_not_accepted", (
+            f"{made.first} is the only model of {policy.vendor} that answered, and the operator approval "
+            "for two readings by one model (reading.accept) is not built yet"))
+    given, needed = (2 if made.second else 1), max(2, profile_seats or 0)
+    if made.second is None:
+        raise vendor_policy.VendorRefused(
+            made.reason, f"the plan-gate needs {needed} seats and {policy.vendor} can give {given}")
+    if needed > given:
+        raise ValueError(f"plan-gate panel: the gate profile asks for {needed} seats and {policy.vendor} can give {given}")
+    seats = [{"label": m, "provider": _VENDOR_LANE[policy.vendor], "model_arg": m} for m in (made.first, made.second)]
+    own = {comparable_model_name(seat["label"]): seat["label"] for seat in seats}
+    labels = [own.get(comparable_model_name(model_of.get(label, label)), label) for label in requested]
+    if len(set(labels)) < len(set(requested)):
+        raise vendor_policy.VendorRefused("reading_not_accepted", f"--panel-seats names one model twice: {requested}")
+    return seats, labels, {"single_vendor": True, "vendor": policy.vendor, "second_is": made.second_is}
+
+
 def compose_panel(
     requested_labels: Optional[List[str]] = None,
     *,
@@ -651,6 +694,8 @@ def compose_panel(
     dispatch_paths: Optional[List[str]] = None,
     profile_seats: Optional[int] = None,
     profile: Optional[str] = None,
+    project_id: Optional[str] = None,
+    state_dir: Optional[Path] = None,
 ) -> PanelComposition:
     """The composition of one plan-gate run.
 
@@ -663,10 +708,25 @@ def compose_panel(
     configured order, no escalation, quorum ``panel_floor(n)``. Both roles must name
     a configured seat whichever way the run goes, so a broken config surfaces on
     the next run, not on the first BLOCK.
+
+    ``project_id`` and ``state_dir`` name the store whose vendor policy counts (ADR-131); a run always passes both.
+    Under ``single`` the two roles come from ``_single_vendor_seats``. Without a store the policy is ``multi``.
     """
+    import vendor_policy  # deferred: only a composition needs it
+
     wanted = _profile_seat_count(profile_seats)
-    seats = load_panel_seats(config_path)
-    roles = load_seat_roles(config_path)
+    if state_dir is not None and not project_id:
+        raise vendor_policy.VendorRefused("vendors_unreadable", "project_id")
+    policy = vendor_policy.read(project_id, state_dir) if state_dir is not None else None
+    single_vendor = None
+    if policy is not None and policy.mode == vendor_policy.SINGLE:
+        seats, requested_labels, single_vendor = _single_vendor_seats(
+            policy, load_panel_seats(config_path, shared_vendor=True), requested_labels or [], profile_seats,
+            project_id=project_id, state_dir=state_dir)
+        roles = {"default": seats[0]["label"], "escalation": seats[1]["label"]}
+    else:
+        seats = load_panel_seats(config_path)
+        roles = load_seat_roles(config_path)
     configured = [s["label"] for s in seats]
     for role, label in roles.items():
         if label not in configured:
@@ -678,7 +738,7 @@ def compose_panel(
         chosen = filter_panel_seats(seats, requested_labels)
         return PanelComposition(
             seats=chosen, escalation=None, quorum=panel_floor(len(chosen)),
-            chosen_by="operator", default_label=roles["default"], profile=profile,
+            chosen_by="operator", default_label=roles["default"], profile=profile, single_vendor=single_vendor,
         )
     default = filter_panel_seats(seats, [roles["default"]])[0]
     escalation = filter_panel_seats(seats, [roles["escalation"]])[0]
@@ -687,11 +747,11 @@ def compose_panel(
         return PanelComposition(
             seats=[default, escalation], escalation=None, quorum=2,
             chosen_by="default", default_label=roles["default"], second_seat=reason,
-            profile=profile,
+            profile=profile, single_vendor=single_vendor,
         )
     return PanelComposition(
         seats=[default], escalation=escalation,
-        quorum=1, chosen_by="default", default_label=roles["default"], profile=profile,
+        quorum=1, chosen_by="default", default_label=roles["default"], profile=profile, single_vendor=single_vendor,
     )
 
 
@@ -2293,6 +2353,7 @@ def _emit_seat_records(
     track_id: str,
     project_id: str,
     seat_ledger_path: Optional[Path],
+    single_vendor: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Append one append-only, hash-chained ``plan_gate_seat`` record per panelist.
 
@@ -2302,7 +2363,8 @@ def _emit_seat_records(
     a non-scoring lane, ``no-verdict`` for a lane that never delivered — OI-1066),
     and whether a report was returned at all — the durable per-seat signal the
     effectiveness probe reads. Previously nothing survived beyond the single
-    resolved ``plan_gate_pass`` record (OI-888).
+    resolved ``plan_gate_pass`` record (OI-888). ``single_vendor`` fields go into every
+    record; without them the record has no extra key.
     """
     if not seat_ledger_path or not results:
         return
@@ -2340,6 +2402,7 @@ def _emit_seat_records(
                 # holds for its governance fields.
                 "seat_status": result.seat_status,
                 "run_at": now,
+                **(single_vendor or {}),
             }
             # Provenance: this seat's verdict did not come from its own report but
             # from a second, governed extraction dispatch over the same lane. The
@@ -2471,6 +2534,11 @@ def _run_seat(
     return result
 
 
+def _silence_is_no_verdict(results: List[PanelistResult]) -> List[PanelistResult]:
+    """Under one vendor a seat that did not score is ``no-verdict``, never an abstention (ADR-131, decision 7)."""
+    return [r if is_scoring(r) else replace(r, no_verdict=True) for r in results]
+
+
 def _blocked(results: List[PanelistResult]) -> bool:
     """True when a seat that scored returned BLOCK: the one verdict that escalates (P2)."""
     return any(is_scoring(r) and r.verdict == "block" for r in results)
@@ -2527,6 +2595,7 @@ def run_panel(
     escalation_seat: Optional[Dict[str, str]] = None,
     quorum: Optional[int] = None,
     switched_off_seats: Optional[List[Dict[str, str]]] = None,
+    single_vendor: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run the plan-first panel over ``doc_path`` (or ``doc_text``) and return the verdict.
 
@@ -2569,6 +2638,9 @@ def run_panel(
     left out of this run. They are never dispatched and never booked; they are
     named in the rationale (the round's decision text) and returned under
     ``switched_off_seats``.
+
+    ``single_vendor`` (ADR-131): ``PanelComposition.single_vendor``. Its fields go into each
+    seat record, and a seat without a readable verdict counts as ``no-verdict``.
 
     ``project_id`` (K3-1b): the tenant the round's cost lines and seat records
     belong to. Omitted means the STORE's own tenant (ADR-007), resolved from
@@ -2631,12 +2703,14 @@ def run_panel(
     results = [_seat(member) for member in panel]
     if escalation_seat is not None and _blocked(results):
         results.append(_seat(escalation_seat))
+    if single_vendor:
+        results = _silence_is_no_verdict(results)
 
     summary = apply_panel_rule(results, quorum=quorum)
     if seat_ledger_path is None:
         seat_ledger_path = _resolve_seat_ledger_path(data_dir)
     _emit_seat_records(
-        results, track_id=track_id, project_id=project_id, seat_ledger_path=seat_ledger_path,
+        results, track_id=track_id, project_id=project_id, seat_ledger_path=seat_ledger_path, single_vendor=single_vendor,
     )
     return _panel_outcome(
         summary, results, track_id=track_id, project_id=project_id,
