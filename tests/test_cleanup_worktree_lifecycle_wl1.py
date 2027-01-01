@@ -223,13 +223,13 @@ def unmeasured_run(**numbers):
     return {"trees": None, "keep_reasons": {}, **numbers}
 
 
-def judge(tmp_path, previous, trees, open_prs):
+def judge(tmp_path, previous, trees, open_prs, released=0):
     import worktree_cleanup_beacon as beacon
 
     (path := tmp_path / "beacon.json").write_text(json.dumps({"details": previous}))
     reasons = ["open_pr: PR #9"] * open_prs + ["too_young: 1"] * (trees - open_prs)
     report = [{"released": False, "safe_to_release": False, "guard_reason": "", "reason": r} for r in reasons]
-    return beacon._details(path, trees, report)
+    return beacon._details(path, trees, [dict(e, released=n < released) for n, e in enumerate(reversed(report))])
 
 
 @pytest.mark.parametrize("previous, trees, open_prs, status, said", [
@@ -249,6 +249,19 @@ def test_growth_is_judged_without_the_trees_of_an_open_pr(tmp_path, previous, tr
     assert got == status and details["trees"] == trees, details
     assert details["trees_without_open_pr"] == trees - open_prs
     assert said is None or said in details["reason"], details
+    assert judge(tmp_path, previous, trees, open_prs, released=1)[0] == "ok"
+
+
+def test_the_last_known_numbers_survive_a_run_that_could_not_measure(tmp_path):
+    import worktree_cleanup_beacon as beacon
+
+    (path := tmp_path / "beacon.json").write_text(json.dumps({"details": old(27, 21)}))
+    for _night in range(2):
+        status, details = beacon._details(path, None, [])
+        assert status == "fail" and (details["previous_trees"], details["previous_trees_without_open_pr"]) == (27, 6)
+        path.write_text(json.dumps({"details": details}))
+    assert judge(tmp_path, details, 29, 21)[1]["reason"].endswith("grew from 6 to 8")
+    assert judge(tmp_path, unmeasured_run(previous_trees=27), 29, 21)[1]["growth"] == "unmeasured"
 
 
 @pytest.mark.parametrize("reply, status", [([OPEN], "ok"), ("", "fail")])
