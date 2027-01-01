@@ -634,6 +634,7 @@ def test_one_vendor_gives_every_seat_and_a_silent_seat_is_no_verdict(gate, vendo
     assert [s["verdict"] for s in round_record["seat_verdicts"]] == [s["verdict"] for s in seats] == said
     for record in (round_record, *seats):
         assert (record["single_vendor"], record["vendor"], record["second_is"]) == (True, vendor, "other_model")
+    assert f"; single vendor {vendor} (other_model)" in round_record["gov_trace"]
 
 
 @pytest.mark.parametrize("models, rows, run, code", [

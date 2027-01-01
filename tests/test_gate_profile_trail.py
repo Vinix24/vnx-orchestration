@@ -166,7 +166,7 @@ class TestPlanGateEvidence:
     def test_the_label_is_the_one_the_trace_carries(self):
         composition = type("C", (), {
             "seats": [{"label": "a"}], "chosen_by": "default", "default_label": "a", "second_seat": None,
-            "escalation": None, "profile": "heavy (project_config)",
+            "escalation": None, "profile": "heavy (project_config)", "single_vendor": None,
         })()
         switched = type("S", (), {"left_out": [], "note": lambda self: ""})()
         trace = planning_cli._panel_gov_trace("light", composition, switched)
