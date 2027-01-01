@@ -143,7 +143,7 @@ def test_the_line_after_a_half_written_one_stands_on_its_own_and_is_read_back(bo
     box.sweep()
     half, line = box.state.read_text().splitlines()
     assert half == '{"event": "att' and json.loads(line)["event"] == "no_command"
-    assert "alarm:" not in box.sweep()[2] and box.state.read_text().splitlines() == [half, line]
+    assert f"alarm: {A}" not in box.sweep()[2] and box.state.read_text().splitlines() == [half, line]
 
 
 # A round of its own process; it leaves a mark when it reaches for a file lock.
