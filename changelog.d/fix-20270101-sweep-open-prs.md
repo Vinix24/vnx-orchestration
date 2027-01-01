@@ -1,0 +1,1 @@
+- The `worktree_cleanup` beacon no longer counts worktrees of an open PR as growth (OI-3856).

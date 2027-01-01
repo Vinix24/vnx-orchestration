@@ -204,7 +204,7 @@ def test_the_beacon_of_a_run_that_released_nothing(fx, monkeypatch, previous, st
     path = Path.home() / ".vnx-data" / "alpha" / "health" / "worktree_cleanup.json"
     if previous is not None:
         path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"details": {"trees": previous}}))
+        path.write_text(json.dumps({"details": {"trees": previous, "keep_reasons": {}}}))
     assert crw.main(["--repo-root", str(fx.repo)]) == 0
     assert path.exists() is (previous is not None), "a dry run writes no beacon"
     run_main(fx)
@@ -213,6 +213,52 @@ def test_the_beacon_of_a_run_that_released_nothing(fx, monkeypatch, previous, st
     assert beacon["details"]["trees"] == 1 and beacon["details"]["released"] == 0
     assert sum(beacon["details"]["keep_reasons"].values()) == 1
     assert (beacon["details"].get("growth") == "unmeasured") is (previous is None)
+
+
+def old(trees, open_prs):
+    return {"trees": trees, "keep_reasons": {"open_pr": open_prs}}
+
+
+def unmeasured_run(**numbers):
+    return {"trees": None, "keep_reasons": {}, **numbers}
+
+
+def judge(tmp_path, previous, trees, open_prs):
+    import worktree_cleanup_beacon as beacon
+
+    (path := tmp_path / "beacon.json").write_text(json.dumps({"details": previous}))
+    reasons = ["open_pr: PR #9"] * open_prs + ["too_young: 1"] * (trees - open_prs)
+    report = [{"released": False, "safe_to_release": False, "guard_reason": "", "reason": r} for r in reasons]
+    return beacon._details(path, trees, report)
+
+
+@pytest.mark.parametrize("previous, trees, open_prs, status, said", [
+    (old(27, 21), 29, 23, "ok", None),
+    (old(27, 21), 29, 21, "fail", "grew from 6 to 8"),
+    (old(29, 23), 29, 22, "fail", "grew from 6 to 7"),
+    (unmeasured_run(previous_trees=27, previous_trees_without_open_pr=6), 29, 21, "fail", "grew from 6 to 8"),
+    (unmeasured_run(previous_trees=27), 29, 21, "ok", None),
+    *[(bad, 29, 21, "fail", "unreadable") for bad in (
+        old("27", 21), old(True, 0), old(-1, 0), old(27, "21"), old(27, True), old(27, -1), old(27, 28),
+        {"trees": 27}, unmeasured_run(previous_trees="27"),
+        unmeasured_run(previous_trees=27, previous_trees_without_open_pr=28),
+        unmeasured_run(previous_trees=None, previous_trees_without_open_pr=6))],
+])
+def test_growth_is_judged_without_the_trees_of_an_open_pr(tmp_path, previous, trees, open_prs, status, said):
+    got, details = judge(tmp_path, previous, trees, open_prs)
+    assert got == status and details["trees"] == trees, details
+    assert details["trees_without_open_pr"] == trees - open_prs
+    assert said is None or said in details["reason"], details
+
+
+@pytest.mark.parametrize("reply, status", [([OPEN], "ok"), ("", "fail")])
+def test_only_an_answered_lookup_counts_as_an_open_pr(fx, monkeypatch, reply, status):
+    fx.worktree("x"), fx.worktree("y")
+    stub(monkeypatch, reply)
+    (path := Path.home() / ".vnx-data" / "alpha" / "health" / "worktree_cleanup.json").parent.mkdir(parents=True)
+    path.write_text(json.dumps({"details": old(1, 0)}))
+    run_main(fx)
+    assert json.loads(path.read_text())["status"] == status, path.read_text()
 
 
 def test_an_unmeasurable_inventory_is_a_failing_beacon(fx, monkeypatch):
