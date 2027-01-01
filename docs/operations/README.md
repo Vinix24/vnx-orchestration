@@ -30,6 +30,7 @@
 - Intelligence corpus quarantine (move, never delete; permit, seal, restore, exit codes): `INTELLIGENCE_CORPUS_QUARANTINE.md`
 
 **State and reconciliation**
+- State fields (writer, source, reader and truth check of every field an agent reads at its start): [STATE_FIELDS.md](STATE_FIELDS.md)
 - State aggregator (write-path for multi-project state, per-project facet files): `STATE_AGGREGATOR.md`
 - Objective reconcile (`vnx objective reconcile`, batch git-grounded auto-close loop): `OBJECTIVE_RECONCILE.md`
 - Daily metrics (opt-in daily lead-time measurement, `report --check`, the zero-for-unknown scanner, ADR-063): `DAILY_METRICS.md`
