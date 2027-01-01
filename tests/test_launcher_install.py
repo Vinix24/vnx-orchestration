@@ -49,7 +49,7 @@ def install(source: Path, tmp_path: Path):
     store = home / ".vnx-system"
     env = {name: value for name, value in os.environ.items() if not name.startswith("VNX_")}
     env.update(HOME=str(home), PATH=f"{tools}{os.pathsep}{env['PATH']}", VNX_HOME_ROOT=str(store),
-               VNX_DATA_DIR=str(tmp_path / "data"))
+               VNX_DATA_DIR=str(tmp_path / "data"), VNX_CLI_RECORDED=str(os.getpid()))  # no child outlives a test
 
     def run(version: str, *flags: str, route: str = "install") -> subprocess.CompletedProcess:
         command = ["bash", str(stub.REPO / "install-central.sh"), "--version", version, "--target", str(store),
@@ -182,9 +182,10 @@ def test_the_launcher_step_touches_nothing_and_the_install_goes_on(change, relea
     assert Path(os.readlink(store / "current")).name == release and "ROLLBACK" not in result.stdout
 
 
-def test_after_a_cancelled_migration_canary_launcher_tree_follows_again(install) -> None:
+@pytest.mark.parametrize("step, kind", [("cancel", "migration"), ("promote", "release")])
+def test_launcher_tree_follows_again_after(step, kind, install) -> None:
     _ok(install(V1))
-    state._run(install.store, f"stage {V1}", "cancel", kind="migration")
+    state._run(install.store, f"stage {V1}", step, kind=kind)
     _ok(install(V2))
     assert (install.store / ls.TREE).read_text() == V2 + "\n"
 
@@ -198,6 +199,13 @@ def test_a_lock_that_stays_held_gives_a_warning_and_a_dry_run_takes_none(install
         assert f"[dry-run] write {V2} to {store / ls.TREE} (now {V1})" in dry.stdout and "[!]" not in dry.stderr
         assert "still held by another process" in _ok(install(V2)).stderr
         assert _seen(store) == seen and Path(os.readlink(store / "current")).name == V2
+
+
+def test_a_dry_run_judges_a_release_that_is_there(install) -> None:
+    _ok(install(V1))
+    _ok(install(BARE))
+    result = _ok(install(BARE, "--dry-run"))
+    assert "which is no release with" in result.stderr and f"write {BARE} to" not in result.stdout
 
 
 @pytest.mark.parametrize("route", ["install", "materialize"])
