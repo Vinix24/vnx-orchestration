@@ -268,8 +268,8 @@ log = logging.getLogger(__name__)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 LIB_DIR = SCRIPT_DIR / "lib"
-sys.path.insert(0, str(LIB_DIR))
 sys.path.insert(0, str(SCRIPT_DIR))
+sys.path.insert(0, str(LIB_DIR))  # in front of scripts/, which holds daily_metrics.py
 
 #: The root of the RUNNING door: a fabric checkout, or an install
 #: (``~/.vnx-system/versions/<v>``). Distinct from the merge target, which is the
