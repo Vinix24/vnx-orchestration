@@ -69,10 +69,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import quote
 
 import yaml
 
+import forge
 from ci_contexts import ANY_APP_ID, RequiredCheck
 
 # ---------------------------------------------------------------------------
@@ -616,11 +616,8 @@ def fetch_merge_queue(
     head, so the door check would be missing there. A failed or malformed read
     raises :class:`ProtectionDriftError`; it is never read as "no queue".
     """
-    payload = _gh_json(
-        [gh_bin, "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
-         "-f", f"branch={branch}", "-f", f"query={_MERGE_QUEUE_QUERY}"],
-        project_root, timeout,
-    )
+    payload = forge.merge_queue(branch, _MERGE_QUEUE_QUERY,
+                                run=lambda args: _gh_json([gh_bin, *args], project_root, timeout))
     if not isinstance(payload, dict) or payload.get("errors"):
         raise ProtectionDriftError(f"mergeQueue-antwoord is onbruikbaar: {str(payload)[:200]}")
     data = payload.get("data")
@@ -663,9 +660,7 @@ def _fetch_rest_protection(
     protection at all.
     """
     try:
-        protection = _gh_json(
-            [gh_bin, "api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection"], project_root, timeout,
-        )
+        protection = forge.branch_protection(branch, run=lambda args: _gh_json([gh_bin, *args], project_root, timeout))
     except ProtectionDriftError as exc:
         if _BRANCH_NOT_PROTECTED_MARKER in str(exc) and "HTTP 404" in str(exc):
             raise BranchNotProtectedError(str(exc)) from exc
@@ -673,11 +668,11 @@ def _fetch_rest_protection(
     if not isinstance(protection, dict):
         raise ProtectionDriftError(f"protection-antwoord is {type(protection).__name__}, verwacht een object")
 
-    repo_obj = _gh_json([gh_bin, "api", "repos/{owner}/{repo}"], project_root, timeout)
+    repo_obj = forge.repository(run=lambda args: _gh_json([gh_bin, *args], project_root, timeout))
     if not isinstance(repo_obj, dict):
         raise ProtectionDriftError(f"repo-antwoord is {type(repo_obj).__name__}, verwacht een object")
 
-    rulesets = _gh_json([gh_bin, "api", "repos/{owner}/{repo}/rulesets"], project_root, timeout)
+    rulesets = forge.rulesets(run=lambda args: _gh_json([gh_bin, *args], project_root, timeout))
     if not isinstance(rulesets, list):
         raise ProtectionDriftError(f"rulesets-antwoord is {type(rulesets).__name__}, verwacht een lijst")
 
@@ -777,13 +772,9 @@ def _confirm_ref_exists(
     that skips every remaining check, so an unconfirmed ref must not reach
     it — this second call is what separates the three.
     """
-    argv = [
-        gh_bin, "api", f"repos/{{owner}}/{{repo}}/commits/{quote(ref, safe='/')}", "--jq", ".sha",
-    ]
     try:
-        proc = subprocess.run(
-            argv, cwd=str(project_root), capture_output=True, text=True, timeout=timeout,
-        )
+        proc = forge.commit_at(ref, run=lambda args: subprocess.run(
+            [gh_bin, *args], cwd=str(project_root), capture_output=True, text=True, timeout=timeout))
     except FileNotFoundError as exc:
         return f"gh CLI niet beschikbaar: {exc}"
     except subprocess.TimeoutExpired:
@@ -808,12 +799,9 @@ def fetch_yaml_from_ref(
     never trusts a local ``origin/<ref>``: it is only as fresh as the last
     incidental fetch, and the door itself never fetches).
     """
-    encoded_ref = quote(ref, safe="")
     try:
-        proc = subprocess.run(
-            [gh_bin, "api", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={encoded_ref}"],
-            cwd=str(project_root), capture_output=True, text=True, timeout=timeout,
-        )
+        proc = forge.contents_at(path, ref, run=lambda args: subprocess.run(
+            [gh_bin, *args], cwd=str(project_root), capture_output=True, text=True, timeout=timeout))
     except FileNotFoundError as exc:
         return YamlFetchResult(text=None, not_found=False, error=f"gh CLI niet beschikbaar: {exc}")
     except subprocess.TimeoutExpired:

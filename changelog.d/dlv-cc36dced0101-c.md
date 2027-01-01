@@ -1,0 +1,1 @@
+- refactor(forge): the check of the branch protection asks `scripts/lib/forge.py` about the protection, the repository, its rulesets, the merge queue, and a file or commit at a ref, with the start of `gh` it had (ADR-124, LF-3 part C).
