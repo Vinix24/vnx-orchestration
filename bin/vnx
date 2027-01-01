@@ -480,6 +480,7 @@ Process commands (visibility and control):
   action decide <proposal_id> --project <id> --decision approve|reject [--reason <text>]  Approve or reject what the screen shows; a reject needs the reason (operator terminal)
   action withdraw <proposal_id> --project <id> --reason <text>  Take back a proposal or its approval (operator terminal)
   action sweep --project <id>  Close what has passed its time, for a timer; the answer is JSON
+  action proof-check --project <id>  Say on stdin whether the process ran yesterday and how many items it had; once per day (ADR-123)
   action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   action probe --project <id> --trigger timer|hand [--observed]  Test the approval box with made-up content, for a timer; with --observed the accounts on stdin; exit 0 passed, 3 partial, 4 failed
   grant propose|show|list|accept|revoke|run|sync|report [--json]  Standing grants: ask, read, record the answer, take back, run one plan task or measurement, settle a broken run, report the uses (ADR-116)

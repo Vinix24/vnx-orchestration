@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|revisions|resolve|decide|withdraw|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|revisions|resolve|decide|withdraw|sweep|proof-check|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -13,7 +13,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, NoReturn, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, NoReturn, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
@@ -26,6 +26,7 @@ import action_offer
 import action_operator
 import action_point
 import action_probe
+import action_proof
 import action_repair
 import action_resolve
 import action_result
@@ -59,12 +60,13 @@ def _project_root(project_id: str) -> Path:
     return root
 
 
-def _stdin(refusal: str = "input_invalid") -> Dict[str, Any]:
+def _stdin(refusal: str = "input_invalid",
+           parse: Callable[[bytes], Dict[str, Any]] = action_content.parse) -> Dict[str, Any]:
     """The one JSON object on stdin. A terminal is refused, so the command never waits for a person."""
     try:
         data = b"" if sys.stdin.isatty() else sys.stdin.buffer.read(MAX_STDIN + 1)
         if len(data) <= MAX_STDIN:
-            return action_content.parse(data)
+            return parse(data)
     except (ActionRefused, OSError, ValueError, AttributeError):  # a closed stdin is None
         pass  # vnx-silent-except: refused on the next line, outside the except
     raise ActionRefused(refusal, "stdin")
@@ -195,6 +197,15 @@ def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
         raise RuntimeError("the points are not opened") from error
 
 
+def _proof_check(args: argparse.Namespace) -> Mapping[str, Any]:
+    """For a job of the project: no terminal, no operator and no switch (ADR-123 decision 13)."""
+    _project_root(args.project)
+    line: List[Mapping[str, Any]] = []
+    repeated = action_proof.check(_stdin(parse=action_proof.parse), project_id=args.project, stands=line,
+                                  state_dir=state_dir_for(args.project), now=datetime.now(timezone.utc))
+    return {"day": line[0]["day"], "box": line[0]["box"], "repeated": repeated}
+
+
 def _list(args: argparse.Namespace) -> Mapping[str, Any]:
     return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
 
@@ -242,6 +253,8 @@ _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class a
              "withdraw": (_withdraw, True, "take a proposal or its approval back; only the operator, at a terminal",
                           ("proposal_id", "--project", "--reason")),
              "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
+             "proof-check": (_proof_check, True, "the daily check of yesterday on stdin: did the process run, and its items",
+                             ("--project",)),
              "repair": (_repair, True, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",)),
              "probe": (_probe, False, "test the box with made-up content; for a timer: 0 passed, 3 partial, 4 failed",
