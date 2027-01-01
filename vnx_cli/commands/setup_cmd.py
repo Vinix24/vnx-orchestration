@@ -27,7 +27,7 @@ def vnx_setup_status(args) -> int:
         return 1
     text = [f"{row.step}: {_WORDS[row.state]} ({row.reason or 'no cause known'}), since {row.since}. "
             f"{'It waits for you. ' if '--retry' in row.command else ''}Go on with: {row.command}" for row in rows]
-    nothing = "No setup step is open." if started else "Setup has not started. Start it with: vnx setup"
+    nothing = "No setup step is open." if started else "Setup has not started."
     print(json.dumps({"started": started, "open_steps": [row._asdict() for row in rows]}) if args.json
           else "\n".join(text) or nothing)
     return 0

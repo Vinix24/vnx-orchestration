@@ -35,7 +35,7 @@ def status(tmp_path, entrance, *flags):
 
 @pytest.mark.parametrize("entrance", ENTRANCES)
 @pytest.mark.parametrize("lines, says", [
-    ("", "Setup has not started"), ("s1 d1", "No setup step is open."),
+    ("", "Setup has not started.\n"), ("s1 d1", "No setup step is open."),
     ("f1", "gate: it did not happen (no cause known), since " + NOW.isoformat() + ". Go on with: vnx setup"),
     ("u1 u1", "(needs_person), since " + NOW.isoformat() + ". It waits for you. Go on with: vnx setup --retry gate"),
     ("s1", "nobody knows whether it happened (run_ended)"), ("running", "gate: it is running now")])
@@ -65,13 +65,28 @@ def test_an_unreadable_ledger_is_named_and_help_runs_nothing(tmp_path, entrance)
     assert (state / "setup_steps.ndjson").read_text() == "{\n"
 
 
+@pytest.mark.parametrize("entrance", ENTRANCES)
+def test_the_named_project_counts_and_not_the_folder_of_the_caller(tmp_path, entrance):
+    named, here = tmp_path / "named", tmp_path / "here"
+    for folder, project in ((named, "proj"), (here, "other")):
+        folder.mkdir(), (folder / ".vnx-project-id").write_text(f"{project}\n")
+    store = tmp_path / ".vnx-data" / "proj" / "state"
+    store.mkdir(parents=True), put(store, "f1")
+    clean = {key: value for key, value in os.environ.items() if not key.startswith("VNX_")}
+    clean.update(HOME=str(tmp_path), PYTHONPATH=str(REPO), **({"VNX_PROJECT_ROOT": str(named)} if entrance == "bin" else {}))
+    where = ["--project-dir", str(named)] if entrance == "pip" else []
+    done = subprocess.run([*ENTRANCES[entrance], "setup", "status", *where], cwd=here, env=clean, capture_output=True,
+                          text=True, timeout=120)
+    assert done.returncode == 0 and "gate: it did not happen" in done.stdout, done.stdout + done.stderr
+
+
 def test_setup_without_status_still_reaches_the_old_script(tmp_path):
     code, out, _ = vnx(tmp_path, "bin", "setup", "--help")
     assert code == 0 and "--skip-doctor" in out and "VERB" not in out
 
 
 @pytest.mark.parametrize("lines, verdict, says", [
-    ("", "PASS", "no setup step is open"), ("f1", "WARN", "gate failed (no cause known) since "),
+    ("", "PASS", "no setup step is open"), ("f1", "WARN", f"gate failed (no cause known) since {NOW.isoformat()}: vnx setup"),
     ("{", "FAIL", "ledger_unreadable")])
 def test_doctor(tmp_path, lines, verdict, says):
     state = tmp_path / "data" / "state"
@@ -100,6 +115,7 @@ def test_the_t0_state_and_its_index(env, lines, shown, line):  # noqa: F811
     rows = section.get("open_steps")
     assert (rows if rows is None else [row["state"] for row in rows]) == shown
     assert bts._build_t0_index(doc).get("setup_steps") == {"line": line}
+    assert bts._build_t0_index({})["setup_steps"]["line"].startswith("setup: not measured")
 
 
 @pytest.mark.parametrize("line", ["", "setup: 2 open step(s); see: vnx setup status"])
