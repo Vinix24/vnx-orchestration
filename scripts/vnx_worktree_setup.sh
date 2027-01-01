@@ -41,25 +41,40 @@ _worktree_path() {
     fi
 }
 
-# The directory a reader acts on for <name>: the create location, or the legacy sibling when only
-# that one exists (made before VNX_WORKTREE_ROOT was set, or by new_worktree.sh).
-_existing_worktree_path() {
-    local name="$1" wt_dir
-    wt_dir=$(_worktree_path "$name") || return 1
-    if [ ! -d "$wt_dir" ] && [ -d "${PROJECT_ROOT}-wt-${name}" ]; then
-        wt_dir="${PROJECT_ROOT}-wt-${name}"
-    fi
-    echo "$wt_dir"
+# "<head>\t<branch>\t<path>" for every linked worktree git has registered (first record = main checkout).
+_linked_worktrees() {
+    local out
+    out=$(git -C "$PROJECT_ROOT" worktree list --porcelain) || {
+        echo "ERROR: git worktree list failed for $PROJECT_ROOT" >&2
+        return 1
+    }
+    awk 'function row() { if (n > 1) print h "\t" b "\t" p }
+         /^worktree / { row(); n++; p = substr($0, 10); h = "-"; b = "(detached HEAD)" }
+         /^HEAD / { h = substr($2, 1, 7) }
+         /^branch / { b = "[" substr($0, 19) "]" }
+         END { row() }' <<< "$out"
 }
 
-# A `git worktree list` line is VNX-managed in either layout: the legacy sibling (<repo>-wt-<name>)
-# or wt-<name> directly under the configured root (as given, or with symlinks resolved).
-_is_managed_line() {
-    local line="$1" root="$2" real="$3"
-    case "$line" in *-wt-*) return 0 ;; esac
-    [ -n "$root" ] || return 1
-    case "$line" in "$root/wt-"*|"$real/wt-"*) return 0 ;; esac
-    return 1
+# The directory a reader acts on for <name>: the registered wt-<name> (or legacy sibling) tree,
+# wherever it stands; none registered: the create location. Two places are refused.
+_existing_worktree_path() {
+    local name="$1" rows sibling head branch path hits=""
+    rows=$(_linked_worktrees) || return 1
+    sibling="$(cd "$PROJECT_ROOT" && pwd -P)-wt-${name}" || return 1
+    while IFS=$'\t' read -r head branch path; do
+        [ -d "$path" ] || continue
+        if [ "${path##*/}" = "wt-${name}" ] || [ "$path" = "$sibling" ]; then
+            hits="${hits}${hits:+$'\n'}${path}"
+        fi
+    done <<< "$rows"
+    case "$hits" in
+        "") _worktree_path "$name" ;;
+        *$'\n'*)
+            echo "ERROR: worktree '$name' stands in more than one place:" >&2
+            echo "$hits" >&2
+            return 1 ;;
+        *) echo "$hits" ;;
+    esac
 }
 
 cmd_create() {
@@ -215,17 +230,16 @@ cmd_sync() {
 }
 
 cmd_list() {
-    local root real="" out line found=0
-    root=$(_configured_root) || return 1
-    if [ -n "$root" ] && [ -d "$root" ]; then real=$(cd "$root" && pwd -P); fi
-    out=$(git -C "$PROJECT_ROOT" worktree list) || {
-        echo "ERROR: git worktree list failed for $PROJECT_ROOT" >&2
-        return 1
-    }
+    local rows head branch path note found=0
+    rows=$(_linked_worktrees) || return 1
     echo "VNX-managed worktrees:"
-    while IFS= read -r line; do
-        if _is_managed_line "$line" "$root" "$real"; then echo "$line"; found=1; fi
-    done <<< "$out"
+    while IFS=$'\t' read -r head branch path; do
+        case "${path##*/}" in wt-*|*-wt-*) ;; *) continue ;; esac
+        note=""
+        [ -d "$path" ] || note="  (folder is gone)"
+        echo "$path  $head $branch$note"
+        found=1
+    done <<< "$rows"
     [ "$found" -eq 1 ] || echo "  (none)"
 }
 
@@ -248,7 +262,7 @@ case "${1:-help}" in
         echo "  init-terminals [base_ref]    Create T1/T2/T3 worktrees with track branches"
         echo "  sync                         Rebase all terminal worktrees on origin/main"
         echo "  list                         Show VNX-managed worktrees"
-        echo "  path <name>                  Print the directory of worktree <name> (either layout)"
+        echo "  path <name>                  Print the directory of worktree <name>, wherever it stands"
         exit 1
         ;;
 esac

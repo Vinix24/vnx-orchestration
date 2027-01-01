@@ -169,6 +169,12 @@ another path (OI-3738). Outside that root, `delete_refusal` must allow the delet
 must be named `dispatch-<id>`; otherwise the tree and the claim stay, with one warning. The same
 holds when the folder that held the tree cannot be read (volume not mounted).
 
+The `wt-<name>` trees of `scripts/vnx_worktree_setup.sh` are found the same way: `path`, `list`,
+`remove`, `vnx merge-preflight` and `vnx finish-worktree` ask `git worktree list`, so a tree under an
+old root is still found. The setting only decides where a new tree goes. A name registered in two
+places is refused, with both paths; a registered tree without its folder is not found, and `list`
+marks it `(folder is gone)`.
+
 **Never use `mv` or `git worktree move` across the volume boundary.** Existing worktrees drain in
 place.
 
