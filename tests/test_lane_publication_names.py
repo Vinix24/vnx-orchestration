@@ -171,6 +171,30 @@ def test_an_unusable_entry_refuses_and_shows_no_path(lane, monkeypatch, mode, ca
     assert _refusal(lambda: True) == ((None, "") if mode == "public" else (UNUSABLE, detail))
 
 
+@pytest.mark.parametrize("mode, reason", [("refuse", UNUSABLE), ("other", UNUSABLE), ("public", None)])
+@pytest.mark.parametrize("left", ["clients", "folder", "both"])
+def test_refuse_asks_for_the_default_list_next_to_any_other(lane, monkeypatch, left, mode, reason):
+    monkeypatch.setenv("VNX_PUBLICATION_NAME_CHECK", mode)
+    if left != "clients":
+        _more(lane, text="Quite Another\n")
+    if left == "folder":
+        lane.boundary.unlink()
+    import publication_names
+    clean = [("pr_title", "nothing of note", None)]
+    assert publication_names.refusal(clean, lambda: False) == (None, "")
+    lane.names.unlink()
+    got, detail = publication_names.refusal(clean, lambda: False)
+    assert got == reason and detail == ("the default list of private names is absent" if reason else "")
+
+
+def test_refuse_takes_the_named_file_for_the_default_list(lane, monkeypatch):
+    monkeypatch.setenv("VNX_PUBLICATION_NAME_CHECK", "refuse")
+    own = lane.names.with_name("own.txt")
+    lane.names.rename(own)
+    monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(own))
+    assert _refusal() == (FOUND, "pr_title: private name #3")
+
+
 @pytest.mark.parametrize("setting, days, reason", [
     (None, 400, FOUND), ("0", 400, FOUND), ("7", 8, UNUSABLE), ("7", 6, FOUND),
     *((broken, 1, UNUSABLE) for broken in ("-1", "1.5", "seven"))])

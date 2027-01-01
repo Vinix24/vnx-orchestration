@@ -678,7 +678,8 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_PUBLICATION_NAME_CHECK", "string", "public", "gate",
         "ADR-100 A2: what the lane reads for private names and client domains before a push. public (default): a push to a "
         "public repository, when this machine has a list; without one it publishes with a notice. refuse, and any unreadable "
-        "or unknown value: every push, and no list refuses. off: nothing.", approval=True,
+        "or unknown value: every push, and it needs ~/.config/vnx/private-names.txt or the file VNX_PRIVATE_NAMES_FILE names. "
+        "off: nothing.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("public", "refuse", "off")),
     # Read by publication_names._max_age_days.
     "VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS": _e(
