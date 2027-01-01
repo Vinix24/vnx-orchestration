@@ -211,7 +211,6 @@ class _ReachedTheCommand(Exception):
 
 
 def test_layer_one_asks_the_vendor_policy_for_a_codex_gate(env, popen, monkeypatch):
-    """The switch never refuses codex (decision 2b); a single vendor can (ADR-131 decision 7)."""
     def reached(self, gate, binary, request_payload, **kwargs):
         raise _ReachedTheCommand(gate)
 

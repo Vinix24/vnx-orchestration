@@ -27,8 +27,7 @@ def single(state, vendor):
     approve(state, project=PROJECT, VNX_VENDORS="single", VNX_SINGLE_VENDOR=vendor)
 
 
-def asked(key):
-    """What the launch function hands to require(); a sample for a name that is only known at run time."""
+def asked(key):  # what the start hands to require(); a sample for a name only known at run time
     path, name = key.split(":")
     source = (coverage.REPO_ROOT / path).read_text(encoding="utf-8")
     first = re.search(r"provider_switch\.require\(\s*(.+?),", source[source.index(f"def {name.split('.')[-1]}("):])[1]
@@ -58,8 +57,8 @@ def test_exactly_the_starts_of_the_vendor_get_through(store, monkeypatch, tmp_pa
             HaikuProvider().classify("x")
     else:
         assert "vendor_not_configured" in codex_spawn._launch_codex_proc("x", "m", None, None)[1].spawn_refused
-        found = provider_access.probe("openai", "m", project_id=PROJECT, state_dir=store, now=datetime.now(timezone.utc))
-        assert found[:2] == ("refused", "vendor_not_configured")
+        now = datetime.now(timezone.utc)
+        assert provider_access.probe("openai", "m", project_id=PROJECT, state_dir=store, now=now)[:2] == ("refused", "vendor_not_configured")
 
 
 @pytest.mark.parametrize("vendor, off, code", [(None, 0, None), (None, 1, "provider_switched_off"),
@@ -67,8 +66,7 @@ def test_exactly_the_starts_of_the_vendor_get_through(store, monkeypatch, tmp_pa
 def test_the_kill_switch_keeps_its_own_code(store, monkeypatch, vendor, off, code):  # noqa: F811
     monkeypatch.setenv("VNX_OVERRIDE_PROVIDER_KIMI", "off" if off else "on")
     vendor and single(store, vendor)
-    decision = ps.decide("kimi", consumer="t")
-    assert (None if decision.allowed else decision.refusal_reason) == code
+    assert (ps.decide("kimi", consumer="t").allowed or ps.decide("kimi", consumer="t").refusal_reason) == (code or True)
 
 
 @pytest.mark.parametrize("vendor, provider, words", [
