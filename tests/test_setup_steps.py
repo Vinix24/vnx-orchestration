@@ -56,7 +56,8 @@ def go(state, act="done", measure="done", retry=False, **answers):
     ("u1", "", None, 0, "measure", WAIT, "u1 u1"), ("u2", "", "failed", 0, "measure", WAIT, "u2 f2"),
     ("u1 u1", "", "", 0, "", WAIT, "u1 u1"), ("s1", "", "done", 0, "measure", "done", "s1 u1 d1"),
     ("s1", "done", "failed", 0, "measure act", "done", "s1 u1 s2 d2"), ("s2", "", "failed", 0, "measure", WAIT, "s2 u2 f2"),
-    ("f2", "done", "", 1, "act", "done", "f2 s1 d1"), ("u2 u2", "", "", 1, "measure", WAIT, "u2 u2 u1"),
+    ("f2", "done", "", 1, "act", "done", "f2 s1 d1"), ("d2", "done", "", 1, "act", "done", "d2 s1 d1"),
+    ("d1", "failed", "", 1, "act", "failed", "d1 s1 f1"), ("u2 u2", "", "", 1, "measure", WAIT, "u2 u2 u1"),
     ("", "", "", 1, "", "step_unknown", ""), ("", "done|Free text", "", 0, "act", "write_failed", "s1")])
 def test_what_runs_and_what_is_written(tmp_path, caplog, before, act, measure, retry, calls, end, after):
     put(tmp_path, before)

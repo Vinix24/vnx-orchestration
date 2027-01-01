@@ -20,6 +20,7 @@ import project_contract
 import readiness
 import secret_patterns
 import setup_steps
+from atomic_io import atomic_write_text
 from setup_steps import SetupRefused, StepContext, StepResult
 from vnx_paths import refuse_real_central_store_write_under_test_runner
 
@@ -38,8 +39,8 @@ _ORDINARY = ("It knows your plan and starts the builders. An agent that you star
 
 class _Voice:
     """The one way out for text: masked as a whole, so that a secret over more lines goes too, then line by line."""
-    def __init__(self, say: Callable[[str], None], clock):
-        self._say, self._clock, self._log, self._waiting = say, clock, None, []
+    def __init__(self, say: Callable[[str], None], clock, project: Path):
+        self._say, self._clock, self._project, self._log, self._waiting = say, clock, project, None, []
 
     def open_log(self, project: Path) -> None:
         """The log stands in the data folder, which ``init`` makes: until then the lines wait, and no folder is made."""
@@ -47,8 +48,23 @@ class _Voice:
             self._log = data_root / "logs" / "setup.log"
             self.tell("")
 
+    def _masked(self, text: str) -> str:
+        """Masked, but for three folders, whose long path can look like a secret. A mark stands for each: characters that a
+        secret can have, and a slash at the end, so that a secret behind it is still found; then the whole word goes."""
+        known, marks = {str(self._project), str(_engine.engine_root())}, []
+        # vnx-silent-except: a data folder that cannot be resolved is masked as before
+        with contextlib.suppress(Exception), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            known.add(str(_engine.resolve_data_root(self._project)))
+        for folder in sorted(known, reverse=True):  # a folder in another one comes before it
+            if (mark := f"/+{len(marks)}+/") not in text:
+                text, marks = text.replace(folder, mark), [(mark, folder), *marks]
+        text = secret_patterns.mask(text)
+        for mark, folder in marks:
+            text = text.replace(mark, folder)
+        return text
+
     def tell(self, text: str) -> None:
-        lines = [line for line in secret_patterns.mask(_COLOUR.sub("", text)).splitlines() if line.strip()]
+        lines = [line for line in self._masked(_COLOUR.sub("", text)).splitlines() if line.strip()]
         self._waiting += [f"{self._clock().isoformat()} {line}\n" for line in lines]
         if self._log and self._waiting:
             refuse_real_central_store_write_under_test_runner(self._log)
@@ -138,7 +154,8 @@ def _skills(project: Path, home: Path) -> str:
 
 
 def _hooks(project: Path, home: Path) -> str:
-    """``make`` only while ``settings.json`` is absent or what ``init`` wrote: the merge rewrites the whole file."""
+    """``make`` only while ``settings.json`` is absent or what ``init`` wrote: the merge rewrites the whole file.
+    ``copy``: the settings start our script already and it is gone, so only the script comes back."""
     from vnx_cli.commands import init_cmd
     settings = project / ".claude" / "settings.json"
     hook = _state_of([(home / "hooks" / "sessionstart.sh", project / ".claude" / "hooks" / "sessionstart.sh")])
@@ -146,6 +163,8 @@ def _hooks(project: Path, home: Path) -> str:
              for name in sorted(init_cmd._VALID_TEMPLATES)]
     if hook != "keep" and (not os.path.lexists(settings) or settings.read_bytes() in [text.encode() for text in fresh]):
         return "make"
+    if hook == "make" and b"/.claude/hooks/sessionstart.sh" in settings.read_bytes():
+        return "copy"
     return "there" if hook == "there" else "keep"
 
 
@@ -175,6 +194,10 @@ def _bootstrap(ctx: StepContext) -> StepResult:
     for name in ("skills", "terminals", "hooks", "tri_files"):
         if work[name] == "keep":
             print(f"{name}: this project has files of its own here. They stay as they are, and nothing is added.")
+        elif work[name] == "copy":
+            own = Path(ctx.project_dir, ".claude", "hooks", "sessionstart.sh")
+            atomic_write_text(own, (_engine.engine_root() / "hooks" / own.name).read_text(encoding="utf-8"))
+            own.chmod(0o755)
         elif work[name] == "make":
             result = calls[name](paths)
             print(f"{name}: {result.message}", *result.details, sep="\n")
@@ -184,7 +207,8 @@ def _bootstrap(ctx: StepContext) -> StepResult:
 
 
 def _bootstrapped(ctx: StepContext) -> StepResult:
-    left = [name for name, state in _bootstrap_work(ctx).items() if state == "make"]
+    if left := [name for name, state in _bootstrap_work(ctx).items() if state in ("make", "copy")]:
+        print(f"Not in this project: {', '.join(left)}")
     return StepResult("failed", f"{left[0]}_failed") if left else StepResult("done")
 
 
@@ -243,21 +267,23 @@ def _is_done(state_dir: Path, project_id: str, step: str) -> bool:
 
 
 def questions(project_dir, answers: Mapping[str, str]) -> Tuple[Question, ...]:
-    """What the steps that are not done still need. One answer can open the next question: ask again until it is empty."""
-    project, state_dir = Path(project_dir).resolve(), None
-    if (project / ".vnx-version").exists():  # before that the data folder can be that of a project around this one
-        state_dir, project_id = _engine.resolve_data_root(project) / "state", _engine.derive_project_id(project)
-    return tuple(question for row in _ROW if state_dir is None or not _is_done(state_dir, project_id, row.id)
-                 for question in row.needs(project, _own(row, answers)))
+    """What the steps still need, by the files: what a finished step made can be gone. Ask again until it is empty."""
+    return tuple(question for row in _ROW for question in row.needs(Path(project_dir).resolve(), _own(row, answers)))
 
 
-def _go(run_: setup_steps.Run, row: _Row, ctx: StepContext, voice: _Voice) -> bool:
-    done = _is_done(ctx.state_dir, ctx.project_id, row.id)
-    if not done and (open_ := row.needs(Path(ctx.project_dir), ctx.answers)):
+def _go(run_: setup_steps.Run, row: _Row, ctx: StepContext, voice: _Voice, again: bool) -> bool:
+    step = setup_steps.Step(row.id, lambda ctx: voice.hear(row.act, ctx), lambda ctx: voice.hear(row.measure, ctx))
+    if not again and _is_done(ctx.state_dir, ctx.project_id, row.id):
+        found = run_._ask(step.measure, ctx)
+        if found.state != "done":  # also ``unknown``: each act looks first and overwrites nothing
+            voice.tell(f"{row.id}: this step was done, but what it made is gone or changed ({found.reason or found.state}). "
+                       "It has to run again.")
+            run_.retry(row.id)
+        elif not ctx.answers:
+            return True  # it is still there and nobody gave it another input
+    if open_ := row.needs(Path(ctx.project_dir), ctx.answers):
         raise SetupRefused("answer_missing", f"{row.id}.{open_[0].name}")
-    if done and not ctx.answers:
-        return True  # it is done and nobody gave it another input
-    end = run_.do(setup_steps.Step(row.id, lambda ctx: voice.hear(row.act, ctx), lambda ctx: voice.hear(row.measure, ctx)), ctx)
+    end = run_.do(step, ctx)
     voice.tell(f"{row.id}: {end.state}" + (f" ({end.reason})" if end.reason else ""))
     return end.state == "done"
 
@@ -278,7 +304,7 @@ def run(project_dir, *, face: str, answers: Mapping[str, str], retry: Optional[s
     """Run the row. It ends at the first step that is not ``done``, and ``command`` is then None.
     The stages are measured after the last step that ran, so they also say where a run that stopped stands.
     Raises ``SetupRefused``: for a stop before a step acts, and for a step that waits for a person."""
-    project, voice = Path(project_dir).resolve(), _Voice(say, clock)
+    project, voice = Path(project_dir).resolve(), _Voice(say, clock, Path(project_dir).resolve())
     with _this_project(project):
         try:
             _installed(project, voice, clock)
@@ -292,10 +318,11 @@ def run(project_dir, *, face: str, answers: Mapping[str, str], retry: Optional[s
         with setup_steps.held(state_dir, project_id, face=face, clock=clock) as run_:
             if retry is not None:
                 run_.retry(retry)
-            whole = all(_go(run_, row, StepContext(project, project_id, state_dir, face, _own(row, answers), clock), voice)
-                        for row in _ROW)
+            stopped = next((row.id for row in _ROW if not _go(run_, row, StepContext(
+                project, project_id, state_dir, face, _own(row, answers), clock), voice, row.id == retry)), None)
             stages, folder = _measure(project, voice, clock), project / _T0
-            command = f"cd {shlex.quote(str(folder))} && claude" if whole and (folder / "CLAUDE.md").is_file() else None
+            command = f"cd {shlex.quote(str(folder))} && claude" if not stopped and (folder / "CLAUDE.md").is_file() else None
             voice.tell(f"Your orchestrator has its own folder. Start it there: `{command}`. {_ORDINARY}" if command else
-                       "Setup stopped here. The next run goes on from this step.")
+                       f"Setup stopped here, at {stopped}. The next run goes on from this step." if stopped else
+                       f"Every step is done, but {folder / 'CLAUDE.md'} is not there, so there is no command. Run the setup again.")
             return SetupResult(stages, setup_steps.open_steps(state_dir, project_id, now=clock()), command)

@@ -57,8 +57,52 @@ def test_a_new_project_from_nothing_and_once_more(shop):
     before, ledger = shop.files(), (shop.data / "state/setup_steps.ndjson").read_bytes()
     assert E.questions(shop.project, {}) == () and shop.run() == end  # a step that is done asks nothing
     assert shop.files() == before and (shop.data / "state/setup_steps.ndjson").read_bytes() == ledger
-    (shop.project / ".claude/terminals/T0/CLAUDE.md").unlink()
-    assert shop.run().command is None  # a line of yesterday is no proof that the folder is there
+
+
+@pytest.mark.parametrize("step, gone", [
+    ("bootstraps", ".claude/terminals/T0"), ("bootstraps", ".claude/skills"), ("bootstraps", ".claude/hooks"),
+    ("bootstraps", ".claude/settings.json"), ("contract", ".vnx/project.yml"), ("orchestrator", ".claude/terminals/T0/CLAUDE.md")])
+def test_what_a_finished_step_made_is_made_again(shop, step, gone):
+    end, path, maker = shop.run(**GOOD), shop.project / gone, "contract" if step == "contract" else "bootstraps"
+    before = shop.files(shop.project)
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+    if step == "contract":
+        assert [one.name for one in E.questions(shop.project, {})] == ["goal", "done_when", "kind"]
+        assert shop.run() == "answer_missing:contract.goal"
+    assert shop.run(**GOOD if step == "contract" else {}) == end and shop.files(shop.project) == before
+    assert f"{maker}: this step was done, but what it made is gone" in "\n".join(shop.said)
+    assert [row.step for row in E.setup_steps.read_rows(shop.data / "state", "my-shop")[6:]] == [maker] * 2  # no other ran
+
+
+def test_retry_runs_a_step_that_is_done_and_a_missing_command_is_named(shop, monkeypatch):
+    shop.run(**GOOD)
+    assert shop.run(retry="contract").command and "contract: done" in shop.said
+    assert len(E.setup_steps.read_rows(shop.data / "state", "my-shop")) == 8
+    measure, role = E._measure, shop.project / ".claude/terminals/T0/CLAUDE.md"
+    monkeypatch.setattr(E, "_measure", lambda *args: (measure(*args), role.unlink())[0])  # gone after the last step
+    assert shop.run().command is None and f"Every step is done, but {role} is not there" in shop.said[-1]
+
+
+@pytest.mark.parametrize("text, code", [("goal: 7", "contract_key_missing"), ("[", "contract_unreadable")])
+def test_a_finished_contract_that_the_user_broke_is_named_and_kept(shop, text, code):
+    shop.run(**GOOD)
+    (path := shop.project / E.project_contract.FILE).write_text(text)
+    assert shop.run().open_steps[0][:3:2] == ("contract", code) and path.read_text() == text
+    assert f"gone or changed ({code})" in "".join(shop.said) and shop.said[-1].startswith("Setup stopped here, at contract.")
+
+
+def test_the_three_folders_stay_readable_and_a_secret_behind_them_does_not(tmp_path, monkeypatch):
+    project, data, engine = (tmp_path / f"klanten/2027-website-vernieuwing-van-de-winkel/{name}" for name in ("p", "p/data", "e"))
+    monkeypatch.setattr(E._engine, "resolve_data_root", lambda _: data)
+    monkeypatch.setattr(E._engine, "engine_root", lambda: engine)
+    voice, opaque, name = E._Voice((said := []).append, lambda: NOW, project), "Ab1" * 14, "TOKEN"
+    for folder in project, data, engine:
+        assert voice.tell(f"at: {folder}\nfile: {folder}/.claude/x") or said[-2:] == [f"at: {folder}", f"file: {folder}/.claude/x"]
+        for hidden in f"{folder}{SECRET}", f"{folder}/{SECRET}.txt", f"at: {folder}/{opaque}", f"{name}={folder}/hunter2":
+            voice.tell(hidden)
+            assert "<secret>" in said[-1] and not re.search(f"{SECRET}|{opaque}|hunter2", said[-1])
+    voice.tell(f"at: {tmp_path}/klanten/2027-website-vernieuwing-van-de-winkel/other")
+    assert said[-1] == "at: <secret>"  # no other folder
 
 
 @pytest.mark.parametrize("step", STEPS)

@@ -98,9 +98,9 @@ class Run:
             raise SetupRefused("write_failed", "project_id")
         digest = hashlib.sha256(bytes(json.dumps(dict(ctx.answers), sort_keys=True), "utf-8")).hexdigest()
         if rows and rows[-1].state == "done":
-            if rows[-1].input_sha256 == digest:
+            if rows[-1].input_sha256 == digest and not again:
                 return rows[-1]
-            rows = []  # another input: a new start
+            rows = []  # another input, or asked for again: a new start
         if _waits(rows) and not again:
             raise SetupRefused("needs_person", step.id)
         self._again.discard(step.id)

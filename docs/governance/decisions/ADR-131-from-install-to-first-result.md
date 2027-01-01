@@ -69,7 +69,7 @@ The row is: `platform`, `prerequisites`, `init`, `bootstraps`, `contract`, `prov
 | State | Meaning | What the next run does |
 |---|---|---|
 | `stored` | written before the step acts | when no run holds the lock, it reads as `unknown` |
-| `done` | measured after the step | nothing, as long as the input is the same |
+| `done` | measured after the step | nothing, as long as the input is the same and the step still measures as done |
 | `failed` | it certainly did not happen | runs it again, once |
 | `unknown` | nobody knows | measures first, and acts only when the measurement says that it did not happen |
 
