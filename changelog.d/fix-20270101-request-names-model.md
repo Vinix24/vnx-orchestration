@@ -1,0 +1,1 @@
+- A `review_gate_request` receipt of a requested seat now names the model that seat runs (OI-3846); the request record is unchanged.

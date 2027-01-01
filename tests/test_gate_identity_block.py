@@ -21,6 +21,7 @@ import review_vendor
 import rework_metrics
 from append_receipt_internals import lifecycle, payload as append_payload
 from daily_metrics.sources import ci_attempts
+from gate_lane_contract import gate_model
 from governance_receipts import AppendReceiptError, emit_governance_receipt
 
 PR, BRANCH, HEAD = review_stack_support.PR, review_stack_support.BRANCH, review_stack_support.HEAD_SHA
@@ -81,7 +82,7 @@ def test_the_request_line_names_the_reviewed_dispatch_and_the_reviewer_asked(env
     _ask(provider="deepseek-harness", model="deepseek/deepseek-v4-pro")
     assert _block(_lines(env, "review_gate_request")[0]) == {
         **ALWAYS, "dispatch_id": DID, "commit_sha": HEAD, "provider": "deepseek-harness",
-        "model": "deepseek-v4-pro", "model_raw": "deepseek/deepseek-v4-pro", **REVIEWED}
+        "model": "deepseek-v4-pro", "model_raw": "deepseek-v4-pro", **REVIEWED}
 
 def test_a_request_with_nothing_resolvable_still_lands(env, monkeypatch):
     monkeypatch.delenv("VNX_PROJECT_ID")
@@ -89,7 +90,8 @@ def test_a_request_with_nothing_resolvable_still_lands(env, monkeypatch):
     _ask(head="")
     line = json.loads((env["state_dir"] / LEDGER).read_text(encoding="utf-8").splitlines()[-1])
     assert _block(line) == {**ALWAYS, **NOTHING, "project_id": "unknown", "dispatch_id": DID,
-                            "provider": "unknown", "track_id": "no-track:lookup-failed"}
+                            "provider": "unknown", "track_id": "no-track:lookup-failed",
+                            "model": gate_model(GATE), "model_raw": gate_model(GATE)}
 
 def test_one_request_line_per_head(env):
     for head in (HEAD, HEAD, HEAD_B, HEAD_B):
