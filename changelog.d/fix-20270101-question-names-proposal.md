@@ -1,0 +1,1 @@
+- `vnx inbox ask --action <proposal_id>` records on a question which proposal of the approval box it is about.

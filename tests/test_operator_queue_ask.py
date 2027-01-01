@@ -22,6 +22,9 @@ import review_cap_verdicts as rcv  # noqa: E402
 import tracks  # noqa: E402
 import config_store_db  # noqa: E402
 import actor_class  # noqa: E402
+import action_ledger as al  # noqa: E402
+from test_action_ledger import lines  # noqa: E402
+from test_action_list import made  # noqa: E402
 from fixtures.dispatches_schema_fixture import dispatches_ddl  # noqa: E402
 
 PID = "proj"
@@ -381,3 +384,62 @@ def test_completed_dlv_flow_refusal_then_the_named_fallback_stays_open_until_ans
     line = [json.loads(x) for x in _ledger(env).splitlines() if '"closed"' in x][0]
     assert (line["point_id"], line["beantwoord_door"]) == (pid, "t0_namens_operator")
     assert [a["citaat"] for a in oq.answers(PID, state_dir=env["q"])] == ["yes, promote"]
+
+
+def _box(env, how="good", project=PID):
+    """The approval ledger beside the inbox; returns the id of its one proposal."""
+    env["q"].mkdir(exist_ok=True)
+    data = made("offer", project)
+    if how == "folder":
+        (env["q"] / "action_proposals.ndjson").mkdir()
+    elif how != "missing":
+        (env["q"] / "action_proposals.ndjson").write_bytes(data + (b"x\n" if how == "damaged" else b""))
+    return al.proposal_id(project, "k-1")
+
+
+def _cli(env, capsys, *extra, vraag="Go on?"):
+    code = inbox_cli.main(["--project-id", PID, "--state-dir", str(env["q"]), "ask", "--bron", "vraag", "--ref",
+                           "antwoord", "--vraag", vraag, "--sluit-bij", "x", *extra])
+    return code, capsys.readouterr()
+
+
+def test_a_question_names_its_proposal_and_the_overview_shows_it(env, capsys):
+    own = _box(env)
+    assert _cli(env, capsys, "--action", own)[0] == 0
+    (point,) = _points(env).values()
+    assert (json.loads(_ledger(env))["about"], point["about"], point["ref"]) == (own, own, qa.question_ref("Go on?"))
+    args = ["--project-id", PID, "--state-dir", str(env["q"])]
+    assert inbox_cli.main(args) == 0 and f"\n    about: {own}" in capsys.readouterr().out
+    assert inbox_cli.main([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["points"][0]["about"] == own
+
+
+@pytest.mark.parametrize("how,given,why", [
+    ("good", "A-1", "not a proposal id"), ("good", "", "not a proposal id"), ("good", "upper", "not a proposal id"),
+    ("good", "newline", "not a proposal id"), ("good", "A-0000000000000000", "does not know"),
+    ("good", "other", "does not know"), ("missing", None, "has no approval ledger"),
+    ("damaged", None, "cannot be read (ledger_damaged)"), ("folder", None, "cannot be read (ledger_unreadable)")])
+def test_action_is_refused_and_nothing_is_written(env, capsys, how, given, why):
+    own = _box(env, how)
+    given = {None: own, "upper": own.upper(), "newline": own + "\n",
+             "other": al.proposal_id("proj-b", "k-1")}.get(given, given)
+    code, out = _cli(env, capsys, "--action", given)
+    assert code == 2 and why in out.err and str(env["q"]) not in out.err and _ledger(env) == ""
+
+
+def test_a_repeat_with_another_proposal_is_refused_not_dropped(env, capsys):
+    own = _box(env)
+    assert _cli(env, capsys, "--action", own)[0] == 0
+    other = al.proposal_id(PID, "k-2")
+    (env["q"] / "action_proposals.ndjson").write_bytes(
+        made("offer", PID) + al.encode({**lines("offer")[0], "project_id": PID, "proposal_id": other,
+                                        "chain_id": other, "idempotency_key": "k-2", "seq": 2}))
+    before = _ledger(env)
+    for same in (("--action", own), ()):
+        code, out = _cli(env, capsys, *same)
+        assert code == 0 and "already open" in out.out
+    code, out = _cli(env, capsys, "--action", other)
+    assert code == 2 and own in out.err and other in out.err and _ledger(env) == before
+    assert _cli(env, capsys, vraag="Plain?")[0] == 0
+    code, out = _cli(env, capsys, "--action", own, vraag="Plain?")
+    assert code == 2 and "without a proposal" in out.err

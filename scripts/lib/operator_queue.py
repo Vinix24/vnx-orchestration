@@ -14,6 +14,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -57,6 +58,7 @@ OTHER_CLASSES = frozenset({"pr_size", "planning", "setting", "experiment", "prop
 QUESTION_CLASSES = OPERATOR_CLASSES | OTHER_CLASSES
 ADVICE_LIMIT = 200  # not in _LIMITS: those are enforced on read too
 _HEX40 = frozenset("0123456789abcdef")
+PROPOSAL_ID = re.compile(r"A-[0-9a-f]{16}")  # ADR-123 decision 10: ``about`` of a question
 
 
 class QueueRefused(ValueError):
@@ -121,6 +123,8 @@ def check_line(project_id: str, line: Any) -> Dict[str, Any]:
         if kind != "answer":
             raise ValueError(f"{kind}: grant is only on an answer line")
         _check_grant(line["grant"])
+    if "about" in line:
+        _check_about(kind, line)
     return line
 
 
@@ -149,6 +153,14 @@ def _check_grant(grant: Any) -> None:
         raise ValueError("grant: base_ref is empty, not text or too long")
     if not _utc_ok(grant["measured_at"]):
         raise ValueError("grant: measured_at is not an ISO UTC timestamp")
+
+
+def _check_about(kind: str, line: Mapping[str, Any]) -> None:
+    """Read and write: a question counts as steering on this field, so a bad one damages the line."""
+    if kind != "opened" or str(line["ref"]).startswith(("action:", "revision:")):
+        raise ValueError(f"{kind}: about is only on an opened line of a question, not of the approval box")
+    if not (isinstance(line["about"], str) and PROPOSAL_ID.fullmatch(line["about"])):
+        raise ValueError("opened: about is not a proposal id")
 
 
 def _check_pr_opened(line: Mapping[str, Any]) -> None:
@@ -246,7 +258,8 @@ def _fold(lines: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
                 "ceiling": line.get("ceiling") if _int(line.get("ceiling"), 1) else None,
                 "reason": line.get("reason") if line.get("reason") in GRANT_REASONS else None,
                 "question_class": line.get("question_class") if _class_ok(line.get("question_class")) else None,
-                "advice": line.get("advice") if _advice_ok(line.get("advice")) else None})
+                "advice": line.get("advice") if _advice_ok(line.get("advice")) else None,
+                "about": line.get("about")})
             continue
         point = points.get(line.get("point_id"))  # push_reserved has no point_id: None
         if point is None:
@@ -443,12 +456,20 @@ def latest_grant(project_id: str, pr: int, *, state_dir: Optional[Path] = None) 
     return best
 
 
+def _check_repeat(point: Mapping[str, Any], line: Mapping[str, Any]) -> None:
+    """A repeat writes nothing; one that names another proposal is refused, so that no id is lost in silence."""
+    if "about" in line and line["about"] != point["about"]:
+        raise QueueRefused(f"opened: point {point['point_id']} exists {'about ' + point['about'] if point['about'] else 'without a proposal'}, "
+                           f"so {line['about']} is not recorded; ask it as its own question (--bron vraag --ref antwoord) "
+                           "with the proposal in its text")
+
+
 def append_line(project_id: str, kind: str, fields: Mapping[str, Any], *, now: Optional[str] = None,
                 state_dir: Optional[Path] = None, guard: Optional[Callable[..., Optional[str]]] = None,
                 deadline: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Validate and append one line, then rebuild the state. Returns the line, or None for an ``opened``
     whose point_id exists. ``guard(points, lines)`` runs under the lock, right before the append: a reason it
-    returns is a refusal. Raises QueueRefused (nothing written) or QueueUnreadable (ledger broken). With
+    returns is a refusal. An existing ``opened`` with another ``about`` is refused. Raises QueueRefused (nothing written) or QueueUnreadable (ledger broken). With
     ``deadline`` (``time.monotonic()``) the wait for the lock ends there: TimeoutError, nothing written."""
     line = {**fields, "kind": kind, "project_id": project_id, "ts": now or _now()}
     try:
@@ -468,6 +489,7 @@ def append_line(project_id: str, kind: str, fields: Mapping[str, Any], *, now: O
         ids = line["point_ids"] if kind == "push_reserved" else [line["point_id"]]
         known = [i in points for i in ids]
         if kind == "opened" and known[0]:
+            _check_repeat(points[line["point_id"]], line)
             return None
         if kind != "opened" and not all(known):
             raise QueueRefused(f"{kind}: point_id is not in the ledger")

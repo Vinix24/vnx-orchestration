@@ -44,6 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     ask.add_argument("--class", dest="question_class", default=None,
                      help="class of the question: " + ", ".join(sorted(oq.QUESTION_CLASSES)))
     ask.add_argument("--advice", default=None, help=f"your advice to the operator, at most {oq.ADVICE_LIMIT} characters")
+    ask.add_argument("--action", dest="about", default=None, help="the proposal_id this question is about")
     ask.add_argument("--kopieerblok", default="")
     ask.add_argument("--opened-by", default="T0")
     ask.add_argument("--ceiling", type=int, default=None, help="pr:<n> only: the line ceiling asked for (above 0)")
@@ -70,6 +71,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _advice_line(point: dict) -> str:
     parts = [f"[{point['question_class']}]"] if point.get("question_class") else []
+    if point.get("about"):
+        parts.append(f"about: {point['about']}")
     if point.get("advice"):
         parts.append(f"advice: {point['advice']}")
     return "\n    " + " ".join(parts) if parts else ""
@@ -216,7 +219,7 @@ def _ask(args, project_id: str, sdir, root) -> None:
     line = qa.ask(project_id, bron=args.bron, ref=args.ref, vraag=args.vraag, sluit_bij=args.sluit_bij,
                   kopieerblok=args.kopieerblok, opened_by=args.opened_by, state_dir=sdir,
                   ceiling=args.ceiling, reason=args.reason, data_root=root,
-                  question_class=args.question_class, advice=args.advice)
+                  question_class=args.question_class, advice=args.advice, about=args.about)
     print(f"point {line['point_id']} opened" if line else "point already open: nothing written")
     given = (("--class", args.question_class), ("--advice", (args.advice or "").strip()))
     missing = [flag for flag, value in given if not value]
