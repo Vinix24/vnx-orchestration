@@ -59,8 +59,10 @@ def test_every_script_that_bin_vnx_starts_can_be_imported(tmp_path):
                                   "reconcile_provenance", "rework_report"])
 def test_the_package_is_found_after_a_script_is_loaded(tmp_path, name):
     """These scripts put both folders on the path; a later import of daily_metrics hit scripts/daily_metrics.py."""
-    # Twice: the first load also imports modules that put lib in front themselves.
-    code = "import runpy, sys\nfor _ in 'ab': runpy.run_path(sys.argv[1], run_name='load')\nimport daily_metrics.proposal_ledger"
-    done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS / f"{name}.py")], cwd=tmp_path, env=_env(tmp_path),
+    # Twice: the first load also imports modules that put lib in front themselves. run_path leaves sys.path as the
+    # script made it when the script is a file; the assert says so, because the import after it depends on that.
+    code = ("import runpy, sys\nfor _ in 'ab': runpy.run_path(sys.argv[1], run_name='load')\n"
+            "assert sys.argv[2] in sys.path, 'run_path took the folder off the path'\nimport daily_metrics.proposal_ledger")
+    done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS / f"{name}.py"), str(LIB)], cwd=tmp_path, env=_env(tmp_path),
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
