@@ -151,7 +151,7 @@ except Exception:
     if [ -n "$_VNX_STATE_DIR" ] && [ -d "$_VNX_STATE_DIR" ]; then
       # Open items digest (compact). Never a 0 that was not counted.
       _oi_file="$_VNX_STATE_DIR/open_items.json"
-      _oi_counts=$(jq -er 'select(.items | type == "array") | [.items[] | select(.status == "open") | .severity] |
+      _oi_counts=$(jq -er 'select((.items | type == "array") and all(.items[]; type == "object" and (.status | type == "string"))) | [.items[] | select(.status == "open") | .severity] |
         "\(length) (\(map(select(. == "blocker")) | length) blocker, \(map(select(. == "warn")) | length) warn)"' "$_oi_file" 2>/dev/null) || _oi_counts=""
       if [ -z "$_oi_counts" ]; then
         T0_OPEN_ITEMS="Open items: UNMEASURED ($(_vnx_why_unmeasured "$_oi_file" "items list missing or damaged"))"

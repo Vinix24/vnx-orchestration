@@ -261,6 +261,9 @@ class TestNoNumberThatWasNotMeasured:
         ("", "UNMEASURED (open_items.json cannot be parsed)"),
         ('{"items": null}', "UNMEASURED (items list missing or damaged)"),
         ('{"items": ["x"]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": [null]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": [{}]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": [{"status": 5}]}', "UNMEASURED (items list missing or damaged)"),
         ('{"items": []}', "0 (0 blocker, 0 warn)"),
     ])
     def test_open_items(self, tmp_path, text, want):
