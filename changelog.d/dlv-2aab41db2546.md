@@ -1,0 +1,1 @@
+- `vnx action sweep` opens one point in the inbox when a new version that the operator asked for does not come in `VNX_ACTION_REVISION_DUE_H` hours, with the command that stops the wait; the reader of the inbox closes it on the ledger (ADR-123 decision 7).

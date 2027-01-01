@@ -48,7 +48,7 @@ Checked in the code of 2026-12-31 (`02bf60f0d`):
 
 **6. `escalated` is a mark in the report and no state.** A chain is `escalated` when its last proposal ended as `rejected` with `drop`, or as `done_by_hand`, in a round where `revision_limit` would apply. It is computed with the limit of the moment of reading (filled in here: a third field on the line would only repeat a setting).
 
-**7. A revision that does not come is one point in the inbox.** `sweep` opens it `VNX_ACTION_REVISION_DUE_H` hours after the rejection (start value 24). Its ref is `revision:<proposal_id>`, its copy block is the command of decision 3, and it holds no words of the rejection. It closes on the ledger: when the successor stands there, or the `drop`. The reader of the inbox does the closing, as for `action:`, because a point there closes only on the state of its source (ADR-076).
+**7. A revision that does not come is one point in the inbox.** `sweep` opens it `VNX_ACTION_REVISION_DUE_H` hours after the rejection (start value 24). Its ref is `revision:<proposal_id>`, its copy block is the command of decision 3, and it holds no words of the rejection. It closes on the ledger: when the successor stands there, or the `drop`. The reader of the inbox does the closing, as for `action:`, because a point there closes only on the state of its source (ADR-076). A successor closes it as `vervallen`, because the question no longer matters, and the `drop` closes it as `beantwoord` (filled in here). A longer `VNX_ACTION_REVISION_DUE_H` closes no point that is open already (filled in here).
 
 ### What a chain is
 

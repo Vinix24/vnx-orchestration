@@ -7,7 +7,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import action_ledger as al
 import action_ledger_write as w
@@ -58,11 +58,11 @@ def reason(one: al.Proposal, choices: Tuple[str, ...]) -> Optional[str]:
     return "not_claimed" if choices and one.state == "approved" else one.reason
 
 
-def command(own: str, project_id: str, choice: str) -> str:
+def command(own: str, project_id: str, choice: str, follow_ups: Iterable[str] = tuple(FOLLOW_UP)) -> str:
     """The whole command of one choice; of ``resolve`` it also takes its outcomes together."""
     if choice in ("approve", "reject"):
-        line = f"vnx action decide {own} --project {project_id} --decision {choice}"  # ``reject`` gives two
-        return line if choice == "approve" else "\n".join(f'{line} --{one} --reason "<text>"' for one in FOLLOW_UP)
+        line = f"vnx action decide {own} --project {project_id} --decision {choice}"  # ``reject``: one for each
+        return line if choice == "approve" else "\n".join(f'{line} --{one} --reason "<text>"' for one in follow_ups)
     return f'vnx action resolve {own} --project {project_id} --outcome {choice} --reason "<text>"'
 
 

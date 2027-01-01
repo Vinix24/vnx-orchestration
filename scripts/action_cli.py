@@ -178,18 +178,19 @@ def _withdraw(args: argparse.Namespace) -> Mapping[str, Any]:
     return _by_operator(args, "withdraw")
 
 
-def _open_points(project_id: str, wait_s: float) -> Tuple[str, ...]:
+def _open_points(project_id: str, wait_s: float, revisions: bool = False) -> Tuple[str, ...]:
     state_dir, now = state_dir_for(project_id), datetime.now(timezone.utc)
-    return action_point.open_missing(project_id, state_dir=state_dir, now=now, wait_s=wait_s)
+    return action_point.open_missing(project_id, state_dir=state_dir, now=now, wait_s=wait_s, revisions=revisions)
 
 
 def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
-    """For a timer: no terminal, no operator and no switch. It opens the points before its answer, so a fault is seen."""
+    """For a timer: no terminal, no operator and no switch. It opens the points before its answer, so a fault is seen;
+    it alone also opens those of a new version that is due (ADR-123 decision 7)."""
     _project_root(args.project)
     swept = action_resolve.sweep(state_dir_for(args.project) / "action_proposals.ndjson", args.project,
                                  now=datetime.now(timezone.utc))
     try:
-        return {**dataclasses.asdict(swept), "points": _open_points(args.project, SWEEP_WAIT_S)}
+        return {**dataclasses.asdict(swept), "points": _open_points(args.project, SWEEP_WAIT_S, True)}
     except ActionRefused as error:  # its code would say that nothing was done, and the lines of the sweep stand
         raise RuntimeError("the points are not opened") from error
 
