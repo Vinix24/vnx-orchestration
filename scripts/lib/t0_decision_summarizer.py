@@ -42,6 +42,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+import provider_switch
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,7 @@ def summarize_with_haiku(content: str) -> dict[str, Any]:
     ]
 
     try:
+        provider_switch.require("claude", consumer="t0_decision_summarizer")
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -262,6 +264,8 @@ def summarize_with_haiku(content: str) -> dict[str, Any]:
 
     except FileNotFoundError:
         return _build_fallback("Haiku summarization failed: claude not found")
+    except provider_switch.ProviderDisabledError as exc:
+        return _build_fallback(f"Haiku summarization failed: {exc}")
 
 
 def append_decision_record(record: dict[str, Any], log_file: Path) -> None:

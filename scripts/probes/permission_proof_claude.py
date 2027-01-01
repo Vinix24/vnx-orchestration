@@ -14,6 +14,7 @@ import builder_sandbox_probe as builder_probe
 import claude_sandbox
 import harness_sandbox_classify as classify
 import permission_posture_report as report
+import provider_switch
 import subprocess_adapter as adapter
 from worker_permissions import EMPTY_MCP_CONFIG, MCP_NAMESPACE_DENY
 
@@ -114,6 +115,7 @@ def start_line(mode: str, f: dict, text: str, model: str) -> list:
 
 def run_cli(argv: list, f: dict) -> tuple:
     """(records, "") or (None, a fixed word): nothing the CLI wrote leaves this function as text."""
+    provider_switch.require("claude", consumer="permission_proof_claude")
     env = adapter._child_env(None, {"VNX_DATA_DIR": str(f["data"]), "VNX_DATA_DIR_EXPLICIT": "1",
                                    "VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS": "0" if adapter._LEGACY_SKIP_FLAG in argv else "1"}, None)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:

@@ -1196,6 +1196,7 @@ def _error_result(model: str, elapsed: float, error: str) -> Result:
 
 def run_claude(prompt: str, model_key: str = "claude-sonnet") -> Result:
     """Run a prompt through the Claude CLI."""
+    provider_switch.require("claude", consumer="llm_benchmark.run_claude")
     cli_model = CLAUDE_MODELS.get(model_key, "sonnet")
     start = time.monotonic()
     try:

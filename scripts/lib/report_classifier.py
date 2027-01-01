@@ -33,6 +33,7 @@ _LIB = str(__file__).rsplit("/", 1)[0] if "/" in __file__ else "."
 if _LIB not in _sys.path:
     _sys.path.insert(0, _LIB)
 
+import provider_switch  # noqa: E402
 from auto_report_contract import (  # noqa: E402  # sys.path adjusted above
     Complexity,
     ContentType,
@@ -104,6 +105,7 @@ def _call_haiku(prompt: str) -> Optional[str]:
     exit, empty output).
     """
     try:
+        provider_switch.require("claude", consumer="report_classifier")
         result = subprocess.run(
             ["claude", "-p", "--model", _HAIKU_MODEL],
             input=prompt,
@@ -117,8 +119,8 @@ def _call_haiku(prompt: str) -> Optional[str]:
     except subprocess.TimeoutExpired:
         logger.warning("_call_haiku: timed out after %ds", _HAIKU_TIMEOUT)
         return None
-    except OSError as exc:
-        logger.debug("_call_haiku: subprocess error: %s", exc)
+    except (OSError, provider_switch.ProviderDisabledError) as exc:
+        logger.warning("_call_haiku: not started: %s", exc)
         return None
 
     if result.returncode != 0:

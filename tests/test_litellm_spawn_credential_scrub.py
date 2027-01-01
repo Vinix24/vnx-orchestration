@@ -45,6 +45,7 @@ def _leaked_credentials_env() -> dict:
         "ANTHROPIC_API_KEY": _LEAKED_ANTHROPIC_KEY,
         "CLAUDE_CODE_OAUTH_TOKEN": _LEAKED_OAUTH_TOKEN,
         "PATH": "/usr/bin",  # a benign var must survive the scrub
+        "VNX_STATE_DIR": "/nonexistent",  # no project, so no vendor policy of this machine
     }
 
 

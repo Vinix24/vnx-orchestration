@@ -81,6 +81,7 @@ Writes take an `fcntl` lock on `providers.json.lock`, re-read the file inside th
 - An unreadable file refuses every switchable family with source `unreadable` and the parse error as detail.
 - An identifier or host the family map does not know is refused with source `unknown-identifier`.
 - Non-switchable classes are never refused by the switch.
+- The vendor policy comes after the switch (ADR-131 decision 7). Under `VNX_VENDORS=single` a family of another maker is refused, `claude` and `codex` included, with source `vendor-policy` and its own reason: `vendor_not_configured`, `vendor_unknown`, `vendor_unnamed`, or `vendors_unreadable` when the row cannot be read. `VENDOR_GUARDED` lists the Claude and Codex starts. The door refuses such a dispatch first.
 
 An operator who wrote the file meant something. A silent re-enable after a corrupt write would bring back exactly the calls that were switched off.
 

@@ -102,7 +102,7 @@ def _door(monkeypatch, tmp_path: Path, first_holds, release):
         "_resolve_door_authority": lambda spec_file, project_id: (PID, repo_root, data_dir, state_dir),
         "_load_spec_with_track_override": lambda spec_file, track_id_override: specs[str(spec_file)],
         "_refire_guard_reject": lambda *a, **k: None,
-        "_route_provider_pre_validate": lambda spec: (None, spec, "door"),
+        "_route_provider_pre_validate": lambda spec, *_: (None, spec, "door"),
         "validate": lambda spec, **k: files[next(p for p, s in specs.items() if s is spec)],
         "_fill_gate_and_check_required": lambda vspec, reason: (None, vspec, "door2"),
         "build_runtime_snapshot": lambda *a, **k: SimpleNamespace(worker_claude_override_reason=None),

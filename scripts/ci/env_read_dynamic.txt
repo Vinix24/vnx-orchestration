@@ -29,7 +29,7 @@ scripts/lib/provider_dispatch.py:_dispatch_litellm name handed in by the caller:
 scripts/lib/provider_spawns/claude_spawn.py:_env_seconds name handed in by the caller: name
 scripts/lib/subprocess_adapter.py:_env_seconds name handed in by the caller: name
 scripts/lib/provider_spawns/claude_spawn.py:_received_env_value name handed in by the caller: name
-scripts/lib/provider_switch.py:decide name handed in by the caller: env_key
+scripts/lib/provider_switch.py:_switch_decision name handed in by the caller: env_key
 scripts/lib/provider_switch.py:write_refusals name handed in by the caller: name
 scripts/lib/providers/provider_registry.py:resolve_codex_model name handed in by the caller: name
 scripts/lib/runtime_facade.py:get_adapter name handed in by the caller: env_key

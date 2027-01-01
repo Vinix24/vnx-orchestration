@@ -437,7 +437,7 @@ def commit_gate_outcome(
 # direction a booking must never fail in.
 _NEVER_STARTED_REASONS = frozenset({
     # the door refused before anything was spawned
-    "spawn_refused", "lane_exhausted", "provider_switched_off", "provider_disabled",
+    "spawn_refused", "lane_exhausted", "provider_switched_off", "provider_disabled", *gate_recorder.provider_switch.VENDOR_REASONS,
     "provider_not_installed", "binary_not_found",
     # the gate never reached the door at all
     "gate_runner_missing", "gate_not_subprocess_routable", "unsupported_gate_type",

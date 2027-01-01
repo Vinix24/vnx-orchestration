@@ -25,6 +25,7 @@ from typing import Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import provider_switch
 from _streaming_drainer import StreamingDrainerMixin
 from canonical_event import CanonicalEvent
 from provider_adapter import AdapterResult, Capability, ProviderAdapter
@@ -180,6 +181,7 @@ class CodexAdapter(StreamingDrainerMixin, ProviderAdapter):
         self._current_dispatch_id = dispatch_id
 
         try:
+            provider_switch.require("codex", consumer="codex_adapter.stream_events")
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
@@ -187,7 +189,7 @@ class CodexAdapter(StreamingDrainerMixin, ProviderAdapter):
                 stderr=subprocess.PIPE,
                 start_new_session=True,
             )
-        except OSError as exc:
+        except (OSError, provider_switch.ProviderDisabledError) as exc:
             yield {"type": "error", "data": {"reason": str(exc)}}
             return
 

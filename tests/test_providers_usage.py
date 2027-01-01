@@ -571,10 +571,10 @@ def test_provider_env_value_reads_one_named_variable_with_the_deepseek_rules(tmp
 
 def test_check_runs_from_a_vnx_home_holding_only_the_gate_harness_closure(tmp_path):
     scripts = tmp_path / "vnx_home" / "scripts"
-    (scripts / "lib").mkdir(parents=True)
+    (scripts / "lib" / "providers").mkdir(parents=True)
     for name in _gate_harness.PROVIDER_SWITCH_SCRIPTS:
         (scripts / name).write_bytes((REPO_ROOT / "scripts" / name).read_bytes())
-    for name in _gate_harness.PROVIDER_SWITCH_LIB_MODULES:
+    for name in (path.removeprefix("lib/") for path in _gate_harness.module_closure("vendor_policy")):
         (scripts / "lib" / name).write_bytes((REPO_ROOT / "scripts" / "lib" / name).read_bytes())
     env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_") and k != "PYTHONPATH"}
     env["VNX_PROVIDER_SWITCH_FILE"] = str(tmp_path / "absent-switch.yaml")

@@ -23,7 +23,6 @@ if _LIB not in sys.path:
     sys.path.insert(0, _LIB)
 
 import config_runtime  # noqa: E402  (after the scripts/lib path guard above)
-from unified_report_schema import SchemaViolation, parse_frontmatter  # after the same path guard
 import gate_lane_rows  # stdlib-only; the one registration the four views below derive from
 
 logger = logging.getLogger(__name__)
@@ -394,6 +393,7 @@ def lane_deadline_detail(report_text: str, elapsed: "float | None" = None) -> "s
     """
     if not report_text:
         return None
+    from unified_report_schema import SchemaViolation, parse_frontmatter  # here: a python without jsonschema imports this module
     try:
         frontmatter = parse_frontmatter(report_text)
     except SchemaViolation:

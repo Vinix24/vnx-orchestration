@@ -210,24 +210,19 @@ class _ReachedTheCommand(Exception):
     pass
 
 
-def test_layer_one_resolves_no_project_for_a_codex_gate(env, popen, monkeypatch):
-    """A codex launch is never refused (decision 2b), so layer 1 neither decides it nor resolves
-    a project for it: that resolution can start ``git``, and nothing may start before the gate."""
-    def no_decision(*args, **kwargs):
-        raise AssertionError("the switch was consulted for a codex gate")
-
+def test_layer_one_asks_the_vendor_policy_for_a_codex_gate(env, popen, monkeypatch):
     def reached(self, gate, binary, request_payload, **kwargs):
         raise _ReachedTheCommand(gate)
 
-    monkeypatch.setattr(provider_switch, "decide", no_decision)
-    monkeypatch.setattr(gate_recorder, "switch_project_id", no_decision)
+    asked = []
+    monkeypatch.setattr(provider_switch, "require", lambda gate, **kwargs: asked.append((gate, kwargs["state_dir"])))
     monkeypatch.setattr(GateRunner, "_build_gate_cmd", reached)
     with pytest.raises(_ReachedTheCommand):
         runner(env)._run_with_stall_detection(
             gate="codex_gate", binary="codex", prompt="x", timeout=5, stall_threshold=5,
             request_payload=payload("codex_gate"),
         )
-    assert popen == []
+    assert popen == [] and asked == [("codex_gate", env["state_dir"])]
 
 
 def test_codex_is_never_refused_by_layer_one(env):

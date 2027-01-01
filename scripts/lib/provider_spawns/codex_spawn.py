@@ -39,6 +39,7 @@ from codex_review_argv import (  # noqa: E402
     PROFILE_FS_KEY, closed_review_argv, codex_review_argv_prefix, review_profile, without_marker,
 )
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env  # noqa: E402
+import provider_switch
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
 from review_read_deny import ReadDenyUnavailable
@@ -559,10 +560,11 @@ def _launch_codex_proc(
     registry gives no model (OI-2062).
     """
     try:
+        provider_switch.require("codex", consumer="codex_spawn", project_id=(extra_env or {}).get("VNX_PROJECT_ID"))
         cmd, env = _builder_start(model, extra_env, cwd) if builder else (_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID")), None)
     except provider_registry.CodexModelResolutionError as exc:
         return None, _launch_failure(1, f"codex_model_unresolved: {exc}")
-    except (ReadDenyUnavailable, BuilderBoundaryUnproven) as exc:
+    except (ReadDenyUnavailable, BuilderBoundaryUnproven, provider_switch.ProviderDisabledError) as exc:
         return None, _launch_failure(1, str(exc))
     # OI-1619: codex is a real worker subprocess (untrusted-model-driven) — the
     # parent env must be scrubbed of secrets before it crosses into it. This lane
@@ -594,8 +596,7 @@ def _launch_codex_proc(
     # and never proc.stderr. With an undrained PIPE, codex BLOCKS once it emits >~64KB of
     # stderr — and codex with model_reasoning_effort=xhigh (config.toml) emits a lot — which
     # surfaced as the codex "flakiness" (t1 stayed under 64KB and passed; t2+ filled the pipe
-    # in 5-17s, the review task in ~92s, all exiting rc=1 with incomplete work). Drain it and
-    # keep a bounded tail for error reporting.
+    # and exited rc=1 with incomplete work). Drain it and keep a bounded tail for error reporting.
     import threading
     proc._vnx_stderr_tail = []  # type: ignore[attr-defined]
     if proc.stderr is not None:

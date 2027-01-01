@@ -395,7 +395,10 @@ class DeepAnalyzer:
     def _call_claude(self, prompt: str, project_id: Optional[str], config_dir: Optional[Path] = None) -> LLMOutcome:
         """The one claude-max call site: every call is counted before it starts."""
         self.claude_calls += 1
-        return self._try_claude_max(prompt, project_id=project_id, config_dir=config_dir)
+        try:
+            return self._try_claude_max(prompt, project_id=project_id, config_dir=config_dir)
+        except provider_switch.ProviderDisabledError as exc:
+            return LLMOutcome(STATUS_SWITCHED_OFF, stderr=str(exc))
 
     def _record_failure(self, reason: str, cause: str = "") -> None:
         self.deep_failures += 1
@@ -1058,6 +1061,7 @@ Respond with valid JSON:
         here); a timeout or a non-zero exit after the spawn is a normal run
         whose transcript decides the tokens.
         """
+        provider_switch.require("claude", consumer="deep_analyzer.claude_max", project_id=project_id)
         claude_bin = resolve_claude_cli() or "claude"
         session_id = str(uuid.uuid4())
         started = datetime.now(timezone.utc)

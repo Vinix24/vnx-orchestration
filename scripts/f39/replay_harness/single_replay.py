@@ -23,6 +23,7 @@ from replay_context_assembler import (  # noqa: E402
     _DEFAULT_SKILL,
     _DEFAULT_CLAUDE_MD,
 )
+import provider_switch  # noqa: E402
 from decision_parser import (  # noqa: E402
     extract_json as _extract_json,
     extract_decision_from_stream as _extract_decision_from_stream,
@@ -57,6 +58,7 @@ def _call_claude(
     cwd: str,
 ) -> tuple[str, list[str]]:
     """Call claude -p and return (raw_output, errors)."""
+    provider_switch.require("claude", consumer="replay_harness")
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model, prompt]
     raw_output = ""
     errors: list[str] = []

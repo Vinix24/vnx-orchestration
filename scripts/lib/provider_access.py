@@ -17,6 +17,7 @@ import config_registry
 import config_store_db
 import paid_lane_budget
 import secret_patterns
+import vendor_policy
 from claude_gate_lane import seat_scope_args
 from codex_review_argv import closed_review_argv
 from env_scrub_patterns import SUBSCRIPTION_SCRUB_KEYS
@@ -153,6 +154,8 @@ def probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: dat
         return Probe("refused", exc.code)
     if vendor not in _LANES or rows.get(vendor, Access("not_used")).access == "not_used":
         return Probe("refused", "not_used")
+    if refusal := vendor_policy.start_refusal(vendor, project_id=project_id, state_dir=state_dir):
+        return Probe("refused", *refusal)
     found = _call(vendor, model, rows, project_id, state_dir)
     try:
         append_locked(Path(state_dir) / LEDGER, {"schema": "provider_probe/1", "ts": now.astimezone(timezone.utc).isoformat(), "project_id": project_id,

@@ -12,8 +12,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
 
+import config_runtime
 import config_store_db
+import provider_switch
 import review_vendor
+import vnx_paths
 from gate_lane_contract import MODEL_DEFAULTS
 from providers.model_normalizer import comparable_model_name
 
@@ -83,6 +86,34 @@ def check(policy: VendorPolicy, identifier: str) -> None:
 def require_vendor(identifier: str, *, project_id: str, state_dir: Path) -> None:
     """The guard before a start: nothing under ``multi``, only the one vendor under ``single``."""
     check(read(project_id, state_dir), identifier)
+
+
+def _store(project_id: Optional[str], state_dir: Optional[Path]) -> Tuple[Optional[str], Path]:
+    """The project whose policy counts and its state dir. No project, or ``global``, is the project of this process."""
+    home = Path(state_dir or config_runtime._resolve_state_dir(None)[0])  # TypeError when none was found, which refuses
+    own = config_runtime._resolve_project_id(home, None)
+    pid = project_id if project_id not in (None, "", provider_switch.SCOPE_GLOBAL) else own
+    if state_dir is None and pid != own:
+        home = vnx_paths.resolve_project_data_root(pid) / "state"
+    return pid or None, home
+
+
+def start_refusal(identifier: str, *, project_id: Optional[str] = None,
+                  state_dir: Optional[Path] = None) -> Optional[Tuple[str, str]]:
+    """``(code, text)`` when ``identifier`` may not start, else None. Never raises: a policy that cannot be found
+    or read refuses. A process that belongs to no project at all has no policy."""
+    policy = None
+    try:
+        pid, store = _store(project_id, state_dir)
+        if pid is not None:
+            policy = read(pid, store)
+            check(policy, identifier)
+        return None
+    except VendorRefused as exc:
+        one = f" (the one vendor of this project is {policy.vendor}, set in {VENDOR_KEY})" if policy else ""
+        return exc.code, f"{exc}{one}"
+    except Exception as exc:
+        return "vendors_unreadable", f"vendors_unreadable: the state dir was not found ({type(exc).__name__})"
 
 
 def _probe(line: str) -> Tuple[Dict[str, Any], datetime]:

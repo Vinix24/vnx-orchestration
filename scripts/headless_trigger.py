@@ -36,6 +36,7 @@ sys.path.insert(0, _LIB_DIR)
 from completion_reading import completion_status  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
 from governance_emit import is_attempt_sidecar  # noqa: E402
+import provider_switch  # noqa: E402
 from ledger_dispatch_ends import EndWakeFilter  # noqa: E402
 
 _LOG = logging.getLogger("headless_trigger")
@@ -174,10 +175,10 @@ def trigger_headless_t0(
     reset_cycle_counter()
 
     try:
+        provider_switch.require("claude", consumer="headless_trigger.t0", state_dir=state_dir)
         result = subprocess.run(
             ["claude", "-p", "--output-format", "stream-json", "--verbose", prompt],
-            capture_output=True,
-            text=True,
+            capture_output=True, text=True,
             timeout=_T0_TIMEOUT,
             cwd=str(_REPO_ROOT),
         )
@@ -200,8 +201,8 @@ def trigger_headless_t0(
                 _LOG.info("Headless T0 completed (reason=%s, no parsed decision)", reason)
     except subprocess.TimeoutExpired:
         _LOG.error("Headless T0 timed out after %ds (reason=%s)", _T0_TIMEOUT, reason)
-    except FileNotFoundError:
-        _LOG.error("'claude' CLI not found in PATH")
+    except (FileNotFoundError, provider_switch.ProviderDisabledError) as exc:
+        _LOG.error("Headless T0 not started: %s", exc)
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +247,7 @@ def llm_triage(anomalies: list[str]) -> str:
         "stuck=needs intervention  recovering=self-resolving  normal=transient"
     )
     try:
+        provider_switch.require("claude", consumer="headless_trigger.triage")
         result = subprocess.run(
             ["claude", "-p", "--model", "haiku", prompt],
             capture_output=True, text=True, timeout=_HAIKU_TIMEOUT,
@@ -257,8 +259,8 @@ def llm_triage(anomalies: list[str]) -> str:
         _LOG.warning("Haiku returned unexpected output %r — defaulting to 'stuck'", output[:80])
     except subprocess.TimeoutExpired:
         _LOG.warning("Haiku triage timed out (%ds) — defaulting to 'stuck' (fail-open)", _HAIKU_TIMEOUT)
-    except FileNotFoundError:
-        _LOG.warning("'claude' not in PATH for haiku triage — defaulting to 'stuck'")
+    except (FileNotFoundError, provider_switch.ProviderDisabledError) as exc:
+        _LOG.warning("Haiku triage not started (%s) — defaulting to 'stuck'", exc)
     return "stuck"
 
 

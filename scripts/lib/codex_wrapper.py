@@ -20,6 +20,7 @@ _LIB_DIR = str(Path(__file__).resolve().parent)
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
+import provider_switch  # noqa: E402
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 300.0
@@ -71,6 +72,7 @@ def codex_exec(
     from codex_review_argv import closed_review_argv, codex_review_argv_prefix
     from providers import provider_registry
 
+    provider_switch.require("codex", consumer="codex_wrapper.codex_exec", project_id=project_id)
     model = provider_registry.resolve_codex_model(explicit=model)
 
     cmd = closed_review_argv([*codex_review_argv_prefix(cwd=None, project_id=project_id), "--model", model], None)

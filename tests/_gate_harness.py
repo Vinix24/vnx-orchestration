@@ -74,7 +74,7 @@ PROVIDER_SWITCH_SCRIPTS = (
 SWITCH_REFUSAL_RECORDER = "gate_recorder"
 
 # The modules gate.sh's `--only` name check imports (see the module docstring).
-GATE_NAME_MODULES = (SWITCH_REFUSAL_RECORDER, "dispatch_spec")
+GATE_NAME_MODULES = (SWITCH_REFUSAL_RECORDER, "dispatch_spec", "vendor_policy")  # the last one is what the switch asks
 
 _CLOSURE_PROBE = """\
 import json, os, sys

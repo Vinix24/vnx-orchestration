@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atomic_io import atomic_write_json
 import codex_hooks_install
+import provider_switch
 import codex_t0_activation as activation
 
 PROBES = {  # refusal -> (guard, prompt, marker the forbidden action would leave)
@@ -55,6 +56,7 @@ CodexRun = Callable[[str, Path, dict], tuple[int, str]]
 
 
 def run_codex(prompt: str, repo: Path, env: dict) -> tuple[int, str]:
+    provider_switch.require("codex", consumer="codex_guard_live_test")
     try:
         done = subprocess.run(["codex", "exec", "--json", "--sandbox", "workspace-write", prompt], cwd=repo,
                               env=env, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
