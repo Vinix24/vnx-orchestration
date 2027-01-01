@@ -152,9 +152,13 @@ def test_a_planted_wrong_value_names_its_field(state, capsys, field):
 def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     put(state / "t0_receipts.ndjson", receipt("plan-gate-x-opus-1"), receipt("d-1"))
     put(state / "t0_state.json", {**STATE, "tracks": {**STATE["tracks"], "A": {**TRACK, "active_dispatch_id": "d-gone"}}})
-    put(state / "t0_index.json", {**INDEX, "queue": {"pending": 2, "blocking_open_items": 5}})
+    put(state / "t0_index.json", {**INDEX, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}})
     os.utime(state / "open_items.json", (datetime.fromisoformat(BUILT).timestamp() + 60,) * 2)
+    writer = sqlite3.connect(state / DBS[0])  # stays open: its row is only in the write-ahead log
+    writer.execute("PRAGMA journal_mode=WAL"), writer.execute("INSERT INTO dispatches (project_id, state) VALUES (?, 'claimed')", (PID,)), writer.commit()
     _, fields, _ = rows(state, capsys)
+    writer.close()
+    assert fields["t0_index.live_work.counts"]["source"] == 2 and fields["t0_index.stale_staged.count"]["code"] == "worktrees_not_visible"
     assert fields["t0_index.open_outcomes.total"] | {"field": 0} == {
         "field": 0, "result": "untrue", "code": "counts_plan_readings", "recorded": 1, "source": 1}
     assert fields["t0_state.tracks.A"]["code"] == "names_work_that_does_not_run"
