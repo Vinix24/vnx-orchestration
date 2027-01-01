@@ -25,8 +25,8 @@ PreToolUse. Exit code 1 (what ``t0-readonly-enforcer.sh`` in SEOcrawler_v2 used)
 is a non-blocking error: the call goes through.
 
 How a session is recognised as T0. Project settings apply to EVERY session in
-a repo, headless workers included, so the block must not fire for them. Two
-facts, both in the hook payload, both measured:
+a repo, headless workers included, so the block must not fire for them. Three
+facts, two in the hook payload and one in the environment:
 
 - ``cwd``: a T0 session is launched in ``<project>/.claude/terminals/T0``, and
   project-root settings are loaded for it (176 PreToolUse hook runs from the
@@ -42,16 +42,27 @@ facts, both in the hook payload, both measured:
   must END with it: the scratch sessions T0 itself starts from its own
   scratchpad carry that text in the middle and are not T0.
 
-Either fact makes the session T0. Anything else, and any payload that is not a
+- ``CLAUDE_ROLE=orchestrator`` in the environment: a T0 launched in the project
+  root matches neither fact above (measured 01-01-2027). The role does not count
+  for a builder, which may inherit it: a session with a dispatch id, with
+  ``VNX_WORKER_SCOPED`` on, or started by ``claude -p``.
+
+Any of the three makes the session T0. No signal at all does not: an ordinary
+session in the project root may start subagents. Anything else, and any payload that is not a
 JSON object naming one of the two tools, is left alone (empty stdout, exit 0).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
-from pathlib import PurePosixPath
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from actor_class import DISPATCH_MARKERS, ORCHESTRATOR_ROLE, ROLE_MARKER
 
 BLOCKED_TOOLS = frozenset({"Agent", "Task"})
 
@@ -77,8 +88,21 @@ def _launched_in_t0(transcript_path: Any) -> bool:
     return PurePosixPath(transcript_path).parent.name.endswith(_T0_TRANSCRIPT_DIR_SUFFIX)
 
 
-def is_t0_session(payload: dict) -> bool:
-    return _cwd_is_t0(payload.get("cwd")) or _launched_in_t0(payload.get("transcript_path"))
+def _has_orchestrator_role(env: Mapping[str, str]) -> bool:
+    """True for an orchestrator role that a builder did not merely inherit."""
+    if (env.get(ROLE_MARKER) or "").strip().lower() != ORCHESTRATOR_ROLE:
+        return False
+    if any((env.get(key) or "").strip() for key in DISPATCH_MARKERS):
+        return False
+    # Imported here: only an orchestrator session pays for the guard's modules.
+    from t0_context_guard import is_attended
+
+    return is_attended(env)
+
+
+def is_t0_session(payload: dict, env: Mapping[str, str]) -> bool:
+    return (_cwd_is_t0(payload.get("cwd")) or _launched_in_t0(payload.get("transcript_path"))
+            or _has_orchestrator_role(env))
 
 
 def decide(payload: Any) -> dict | None:
@@ -87,7 +111,7 @@ def decide(payload: Any) -> dict | None:
         return None
     if payload.get("tool_name") not in BLOCKED_TOOLS:
         return None
-    if not is_t0_session(payload):
+    if not is_t0_session(payload, os.environ):
         return None
     return {
         "hookSpecificOutput": {
