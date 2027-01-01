@@ -113,8 +113,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 _LIB = Path(__file__).resolve().parent / "lib"
-if str(_LIB) not in sys.path:
-    sys.path.insert(0, str(_LIB))
+sys.path.insert(0, str(_LIB))
 
 import tracks  # noqa: E402  (single-writer primitives — D1)
 from plan_gate_enforcement import PLAN_OI_PREFIX  # noqa: E402  (synthetic plan-gate OI prefix — canonical home)

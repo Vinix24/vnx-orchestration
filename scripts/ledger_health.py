@@ -98,8 +98,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 LIB_DIR = SCRIPT_DIR / "lib"
-if str(LIB_DIR) not in sys.path:
-    sys.path.insert(0, str(LIB_DIR))
+sys.path.insert(0, str(LIB_DIR))
 
 from ndjson_hash_chain import verify_ledger  # noqa: E402
 from ndjson_hash_chain import append_chains, ledger_segments, read_ledger_tail
@@ -638,8 +637,7 @@ def _resolve_default_dirs() -> Tuple[Path, Path]:
     """Ambient resolution via the canonical resolver — never a hardcoded
     ``.vnx-data/`` path (project CLAUDE.md)."""
     lib_dir = str(SCRIPT_DIR / "lib")
-    if lib_dir not in sys.path:
-        sys.path.insert(0, lib_dir)
+    sys.path.insert(0, lib_dir)
     from vnx_paths import resolve_paths
 
     paths = resolve_paths()

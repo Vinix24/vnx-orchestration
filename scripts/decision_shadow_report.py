@@ -16,8 +16,7 @@ import sys
 from pathlib import Path
 
 _LIB = Path(__file__).resolve().parent / "lib"
-if str(_LIB) not in sys.path:
-    sys.path.insert(0, str(_LIB))
+sys.path.insert(0, str(_LIB))
 
 from decision_shadow import DIVERGENCE_LEDGER, divergence_summary  # noqa: E402
 

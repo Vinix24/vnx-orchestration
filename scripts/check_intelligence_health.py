@@ -216,8 +216,7 @@ def check_pipeline_connected(db_path: Path) -> Dict[str, object]:
     # Probe the selector to verify it would return at least one item
     try:
         _lib_dir = Path(__file__).resolve().parent / "lib"
-        if str(_lib_dir) not in sys.path:
-            sys.path.insert(0, str(_lib_dir))
+        sys.path.insert(0, str(_lib_dir))
         from intelligence_selector import IntelligenceSelector
 
         selector = IntelligenceSelector(quality_db_path=db_path)

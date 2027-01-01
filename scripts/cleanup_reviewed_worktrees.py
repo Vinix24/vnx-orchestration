@@ -141,8 +141,7 @@ from pathlib import Path
 from typing import Any, Callable, NotRequired, TypedDict
 
 _LIB_DIR = Path(__file__).resolve().parent / "lib"
-if str(_LIB_DIR) not in sys.path:
-    sys.path.insert(0, str(_LIB_DIR))
+sys.path.insert(0, str(_LIB_DIR))
 
 _DISPATCH_DIR_RE = re.compile(r"^dispatch-(?P<id>[A-Za-z0-9][A-Za-z0-9_-]*)$")
 

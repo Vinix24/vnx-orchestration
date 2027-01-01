@@ -150,8 +150,7 @@ def _assert_vnx_home_renderable(vnx_home: str) -> None:
     pinned to, which accepts only the allowlist of ``hook_coverage.registered_command``.
     """
     lib_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
-    if lib_dir not in sys.path:
-        sys.path.insert(0, lib_dir)
+    sys.path.insert(0, lib_dir)
     import t0_subagent_block
 
     try:
@@ -166,8 +165,7 @@ def _print_done(message: str) -> None:
     it, so a regenerated project runs T0 without it until `vnx guard install` ran."""
     print(message)
     lib_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
-    if lib_dir not in sys.path:
-        sys.path.insert(0, lib_dir)
+    sys.path.insert(0, lib_dir)
     import guard_install
 
     notice = guard_install.missing_guard_notice(guard_install.home_dir())
