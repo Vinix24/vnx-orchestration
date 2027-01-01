@@ -364,6 +364,13 @@ def test_an_entry_that_links_to_the_default_list_is_left_out_whole(vnx_home: Pat
     assert {str(folder), str(default)} <= seat
 
 
+def test_a_folder_of_name_lists_that_is_a_link_is_denied_by_both_paths(worktree: Path, vnx_home: Path) -> None:
+    folder, other = vnx_home / ".config" / "vnx" / "private-names.d", vnx_home / "lists"
+    entry = _canary(other / "names.txt")
+    folder.symlink_to(other)
+    _assert_denied(build_sandbox(worktree, "d-1", home=vnx_home), folder, other, folder / "names.txt", entry)
+
+
 # (the folder, the default list, the refusal of the start, the publication cannot list the folder)
 NAME_FOLDER_CASES = {
     "link_to_nothing": ("dangling", "plain", "cannot be listed", True),
