@@ -1,0 +1,1 @@
+- The `vnx-heavy-run` tests that read stderr no longer depend on how fast the machine is: they run a copy of the script that takes no memory sample during the test.
