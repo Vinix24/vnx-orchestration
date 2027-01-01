@@ -61,7 +61,8 @@ def test_an_unreadable_ledger_is_named_and_help_runs_nothing(tmp_path, entrance)
     assert json.loads(status(tmp_path, entrance, "--json")[1]) == {"error": "ledger_unreadable", "field": "line 1"}
     code, out, _ = status(tmp_path, entrance, "--help")
     assert code == 0 and "usage:" in out and "ledger" not in out
-    assert os.listdir(state) == ["setup_steps.ndjson"]
+    assert [name for name in os.listdir(state) if name.startswith("setup")] == ["setup_steps.ndjson"]  # no lock made
+    assert (state / "setup_steps.ndjson").read_text() == "{\n"
 
 
 def test_setup_without_status_still_reaches_the_old_script(tmp_path):
@@ -88,12 +89,12 @@ def test_doctor(tmp_path, lines, verdict, says):
     ("", [], ""), ("s1 d1", [], ""), ("f1", ["failed"], "setup: 1 open step(s); see: vnx setup status"),
     ("{", None, "setup: the step ledger cannot be read (SetupRefused); see: vnx setup status")])
 def test_the_t0_state_and_its_index(env, lines, shown, line):  # noqa: F811
-    state = Path(env)
+    state, dispatches = env
     if lines == "{":
         (state / "setup_steps.ndjson").write_text("{\n")
     else:
         put(state, lines, project_id=bts._project_id_for(state))
-    doc = bts.build_t0_state(state, state.parent / "dispatches")
+    doc = bts.build_t0_state(state, dispatches)
     section = doc.get("setup_steps") or {}
     assert section.get("line") == line
     rows = section.get("open_steps")
