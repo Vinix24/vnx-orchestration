@@ -41,6 +41,7 @@ from gate_recorder import (
 )
 from gate_executor import _classify_sha_binding
 from gate_identity import REVIEWED_DISPATCH, gate_block
+from gate_lane_contract import gate_model
 from gate_lane_rows import GATE_LANE_ROWS
 import gate_run_guard
 from gate_obligations import (
@@ -643,6 +644,12 @@ def _with_reader_models(
     if isinstance(fields.get("builder_vendor"), dict):
         fields["builder_vendor"] = same_vendor_record(reader, builder, fields["builder_vendor"])
     return fields
+
+
+def _asked_reviewer(payload: Dict[str, Any], gate: str, status: str) -> Dict[str, Any]:
+    """*payload* for the identity block: a ``requested`` line names ``gate_model(gate)``, on a copy."""
+    model = gate_model(gate) if status == "requested" else None
+    return {**payload, "model": model} if model else payload
 
 
 def _hop_text(hop: Dict[str, Any]) -> str:
@@ -2199,9 +2206,14 @@ class GateRequestHandlerMixin:
         An absent field is neither invented nor stamped as ``None`` -- a
         receipt carries exactly the fields its request carried, so the
         append's identity (``contract_hash`` included) stays what it was.
+
+        The reviewer's model (ADR-119 decision 2) goes on the receipt only, never
+        on the record: ``gate_runner`` reads a record's ``model`` as a pin
+        (OI-2288), and a later run must use the default of that moment.
         """
         from review_gate_manager import emit_governance_receipt
 
+        status = status if status is not None else payload["status"]
         fields: Dict[str, Any] = {
             "pr_id": str(pr_id),
             "branch": branch,
@@ -2209,7 +2221,8 @@ class GateRequestHandlerMixin:
             "review_mode": mode,
             "risk_class": risk_class,
             "changed_files": changed_files,
-            **gate_block(payload, dispatch_id=dispatch_id, reviewed_dispatch=dispatch_id),
+            **gate_block(_asked_reviewer(payload, gate, status), dispatch_id=dispatch_id,
+                         reviewed_dispatch=dispatch_id),
         }
         if payload.get("commit_sha"):
             fields["commit_sha"] = payload["commit_sha"]
@@ -2230,7 +2243,7 @@ class GateRequestHandlerMixin:
         emit_governance_receipt(
             _REVIEW_REQUEST_EVENT,
             receipt_kind="review_gate",
-            status=status if status is not None else payload["status"],
+            status=status,
             terminal="T0",
             **fields,
         )
