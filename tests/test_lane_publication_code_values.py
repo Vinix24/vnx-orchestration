@@ -24,7 +24,19 @@ def kw(name, value):
     return f"{name}={value}"
 
 
+DUMPS, SHAPED = "json.dumps(x, ", '"' + "a1" * 10 + '"'
+USAGE = TOKEN + "_usage"
+PLAIN = [DUMPS + kw("sort_keys", "True") + ").encode()\n", "f(" + kw(USAGE, "{}") + ")\n"]
+PLAIN += [DUMPS + kw("sort_keys", v) + ").encode()\n" for v in ("[]", "()", '""', "None", "-1", "1.5")]
+PLAIN += [
+    "f(" + kw(USAGE, "{}") + ").encode().hex()\n",
+    "f(" + kw(USAGE, "{}") + ")[0]\n",
+    "f(\n    a,\n    " + kw(USAGE, "{}") + "\n).encode()\n",
+    'f("é€", ' + kw(USAGE, "{}") + ").encode()\n",
+]
+
 NO_HIT = [
+    *PLAIN,
     "json.dump(claim, fh, indent=2, " + kw("sort_keys", "True") + ")\n",
     "x = f(" + kw("max_tokens", "4096") + ")\n",
     "s = f\"" + kw("tokens", "{s['tokens']}") + " " + kw("duration", "1") + "\"\n",
@@ -51,6 +63,14 @@ NO_HIT = [
     'x = 1\r\nf("é", ' + kw("max_tokens", "4096") + ")\r\n",
 ]
 STILL_HIT = [
+    *("def (\n" + line for line in PLAIN),  # a text that is no Python
+    DUMPS + kw("sort_keys", '"hunter2x"') + ").encode()\n",
+    "f(" + kw(TOKEN, "True") + "," + kw(PASS.lower(), '"hunter2x"') + ")\n",
+    "f(" + kw(TOKEN, "{}") + "," + kw("key", SHAPED) + ")\n",
+    "f(" + kw(TOKEN, '{"a": ' + SHAPED + "}") + ")\n",
+    "f(" + kw(PASS.lower() + "_keys", "{}") + ").encode()\n",
+    "f(" + kw("secret_" + "keys", "None") + ").encode()\n",
+    kw(TOKEN, "{}") + "\n",
     "connect(" + kw("api_key", '"VNX_REG" "hunter2"') + ")\n",
     "f(" + kw("key", '"VNX_REG" + pw') + ")\n",
     "f(" + kw("max_tokens", "4096 + secret") + ")\n",
@@ -121,7 +141,7 @@ def test_the_table_rows_through_a_real_repo(env):
 
 
 def test_a_secret_row_is_refused_through_a_real_repo(env):
-    commit_files(env, {"code.py": kw(PASS, "hunter2") + "\n"})
+    commit_files(env, {"code.py": DUMPS + kw("sort_keys", '"hunter2"') + ").encode()\n"})
     reason, detail = _scan(env)
     assert reason == "secret_in_publication" and "secret_assignment" in detail
     assert "hunter2" not in detail

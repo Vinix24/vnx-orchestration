@@ -581,8 +581,21 @@ def _search_bound(text: str, breaks: "list[int]", start: int) -> int:
     return min(lines_end, start + VALUE_MAX_CHARS, len(text))
 
 
+def _is_plain(node: ast.expr) -> bool:
+    """``True``, ``False``, ``None``, a number with or without a sign, or an empty ``{}``, ``[]``, ``()``, ``""``."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        return isinstance(node.operand, ast.Constant) and type(node.operand.value) in (int, float)
+    if isinstance(node, ast.Constant):
+        return node.value is None or type(node.value) in (bool, int, float) or node.value == ""
+    if isinstance(node, ast.Dict):
+        return not node.keys
+    return isinstance(node, (ast.List, ast.Tuple)) and not node.elts
+
+
 class _CallKeywords:
     """``(name start, value start)`` of every keyword argument in a call, by Python's own parser.
+
+    For a plain value (``_is_plain``) it also holds where that value ends.
 
     Parsed at most once and only when asked. Text the parser rejects has no keyword argument at
     all: a literal in it is never excused (fail closed). A definition, lambda or class keyword is
@@ -591,13 +604,13 @@ class _CallKeywords:
 
     def __init__(self, text: str) -> None:
         self._text = text
-        self._offsets: "Optional[frozenset[tuple[int, int]]]" = None
+        self._offsets: "Optional[dict[tuple[int, int], Optional[int]]]" = None
 
-    def _parse(self) -> "frozenset[tuple[int, int]]":
+    def _parse(self) -> "dict[tuple[int, int], Optional[int]]":
         try:
             tree = ast.parse(self._text)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
-            return frozenset()  # not provably Python: no literal is excused
+            return {}  # not provably Python: no literal is excused
         # The parser's own line breaks; its columns count UTF-8 bytes, the scan counts characters.
         starts = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", self._text))]
         lines = [self._text[a:b].encode("utf-8") for a, b in zip(starts, [*starts[1:], len(self._text)])]
@@ -605,15 +618,20 @@ class _CallKeywords:
         def offset(line: int, column: int) -> int:
             return starts[line - 1] + len(lines[line - 1][:column].decode("utf-8"))
 
-        return frozenset(
-            (offset(kw.lineno, kw.col_offset), offset(kw.value.lineno, kw.value.col_offset))
+        return {
+            (offset(kw.lineno, kw.col_offset), offset(kw.value.lineno, kw.value.col_offset)):
+                offset(kw.value.end_lineno, kw.value.end_col_offset) if _is_plain(kw.value) else None
             for node in ast.walk(tree) if isinstance(node, ast.Call)
-            for kw in node.keywords if kw.arg is not None)
+            for kw in node.keywords if kw.arg is not None}
 
     def holds(self, name_start: int, value_start: int) -> bool:
         if self._offsets is None:
             self._offsets = self._parse()
         return (name_start, value_start) in self._offsets
+
+    def plain_end(self, name_start: int, value_start: int) -> "Optional[int]":
+        """End of the plain value of this keyword argument; ``None`` when it is not one."""
+        return self._offsets[(name_start, value_start)] if self.holds(name_start, value_start) else None
 
 
 def _is_keyword_argument(text: str, name_start: int, value_start: int, calls: "_CallKeywords") -> bool:
@@ -624,8 +642,15 @@ def _is_keyword_argument(text: str, name_start: int, value_start: int, calls: "_
 
 
 def _is_code_value(text: str, start: int, end: int, name_start: int, calls: "_CallKeywords") -> bool:
+    if _QUOTED_SECRET_RE.search(text, start, end):
+        return False
+    # Whatever follows the call, unless a text or a second assignment would be excused along with it.
+    if _is_keyword_argument(text, name_start, start, calls):
+        plain = calls.plain_end(name_start, start)
+        if plain is not None and not re.search("[\"'`=]", text[plain:end]):
+            return True
     code = _CODE_VALUE_RE.match(text, start)
-    if not code or _QUOTED_SECRET_RE.search(text, start, end):
+    if not code:
         return False
     if code["lit"] and not (_is_keyword_argument(text, name_start, start, calls)
                             and _CLOSES_ARGUMENT_RE.match(text, code.end())):
