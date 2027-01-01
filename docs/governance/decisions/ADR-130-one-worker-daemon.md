@@ -4,6 +4,7 @@
 **Date:** 2026-12-31
 **Decided by:** the operator approved the plan of track `one-worker-daemon`. The programme manager chose the small loop on the operator's behalf on 24 December 2026. Where this ADR fills a gap in that plan, the text says "filled in here".
 **Cross-refs:** ADR-005 (append-only ledger), ADR-006 (human gate), ADR-007 (composite keys over `project_id`), ADR-018 (the pool), ADR-042 (names the headless daemon for removal), ADR-062 (slot policy), ADR-063 (unknown is never zero), ADR-087 (configuration), ADR-096 (`select`, the claim section), ADR-106 (the door is the only route).
+**Amended by:** ADR-133, for decision 4: a red CI may start a repair round, at most two per delivery. Every other retry stays a decision of the T0, and the limit of one builder per project stays.
 
 **Deterministic or model.** Choosing, filtering, the limits, the claim, the ledger, the stale check and liveness are all deterministic: queries, path sets, file formats and fixed reason codes. One model may come later, to rewrite two sections of an old brief (decision 11), because describing what changed in the code is open language. It decides nothing, and code checks what it returns.
 

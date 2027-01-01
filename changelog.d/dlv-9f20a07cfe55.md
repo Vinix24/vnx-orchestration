@@ -1,0 +1,1 @@
+- ADR-133 (proposed): a red CI may start a repair round before the accept, inside two limits and a budget of two; off by default and not built yet.

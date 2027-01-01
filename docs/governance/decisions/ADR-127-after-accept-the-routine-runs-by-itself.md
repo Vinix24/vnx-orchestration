@@ -2,6 +2,7 @@
 
 **Status:** proposed
 **Date:** 2026-12-28
+**See also:** ADR-133 lets a red CI start a repair round before the accept. This chain does not change: after the accept it still starts no round.
 
 ## Context
 
