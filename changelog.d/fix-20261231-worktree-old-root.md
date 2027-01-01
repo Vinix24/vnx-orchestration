@@ -1,0 +1,1 @@
+- `vnx_worktree_setup.sh path` and `list` ask git for the worktrees, so a `wt-<name>` tree under an older `VNX_WORKTREE_ROOT` is still found by `finish-worktree` and `merge-preflight`; a name in two places is refused.
