@@ -1,0 +1,1 @@
+- Tests now fail on broken versions of the standstill alarm, the review vendor rule, finish-worktree and the report converter that stayed green, and the impact shadow step test compares with the merge base (OI-3879).

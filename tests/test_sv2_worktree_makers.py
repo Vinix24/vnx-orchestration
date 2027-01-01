@@ -384,6 +384,34 @@ def test_finish_worktree_stops_on_a_nested_repository(repo, layout):
     assert (wt / "inner" / "g.txt").read_text() == "b" and (wt / ".vnx-data" / "keep").exists()
 
 
+def _worktree_that_cannot_be_searched(repo, layout):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    (repo.parent / "home" / "scripts" / "lib" / "nested_repository.py").unlink()  # python3 then exits 2
+    (wt / ".vnx-data").mkdir(exist_ok=True)
+    (wt / ".vnx-data" / "keep").write_text("x")
+    return env, wt
+
+
+SEARCH_FAILED = "Could not look for a repository inside the worktree (exit 2); it was not read completely"
+
+
+def test_finish_worktree_removes_nothing_when_the_search_fails(repo, layout):
+    env, wt = _worktree_that_cannot_be_searched(repo, layout)
+    res = _command(repo, env, "finish_worktree", "fp1")
+    assert res.returncode != 0
+    assert f"ERR [finish-worktree] {SEARCH_FAILED}" in res.stderr
+    assert (wt / ".vnx-data" / "keep").exists() and _registered(repo, wt)
+
+
+def test_finish_worktree_force_warns_when_the_search_fails_and_goes_on(repo, layout):
+    env, wt = _worktree_that_cannot_be_searched(repo, layout)
+    res = _command(repo, env, "finish_worktree", "fp1", "--force")
+    assert res.returncode == 0, res.stderr
+    assert f"WARN: {SEARCH_FAILED} — proceeding with --force" in res.stdout
+    assert not wt.exists()
+
+
 def test_nested_repository_cli_cannot_look_is_not_none(tmp_path):
     cli = [sys.executable, str(LIB / "nested_repository.py")]
     for args in ([], [""], [str(tmp_path / "absent")]):

@@ -4884,3 +4884,42 @@ class TestErroredScanIsNeverHealthy:
         assert beacon["status"] == "fail"
         assert beacon["details"]["errors"] == [
             {"file": "20260601-locked.md", "reason": "cannot read: PermissionError"}]
+
+
+def _rejection_beacon(state_dir: Path) -> dict:
+    """``receipt_conversion_rejections.json`` after a run that saw no new refusal."""
+    from receipt_conversion_rejection_beacon import record_rejections
+
+    record_rejections(state_dir, [])
+    path = state_dir.parent / "health" / "receipt_conversion_rejections.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _refused_once(reports_dir: Path, state_dir: Path, name: str) -> Path:
+    """A report one scan refused and left in place, so it is retried."""
+    _seed_v3_start(state_dir, "20260601-refused")
+    report = _write_v3_attempt_report(reports_dir / name, "20260601-refused")
+    scan_and_convert([reports_dir], state_dir)
+    assert report.is_file() and _rejection_beacon(state_dir)["status"] == "fail"
+    return report
+
+
+def test_a_repaired_refusal_stays_resolved_after_its_report_is_gone(reports_dir, state_dir):
+    report = _refused_once(reports_dir, state_dir, "20260601-refused.md")
+    _write_v3_attempt_report(report, "20260601-refused", attempt=1)
+    assert scan_and_convert([reports_dir], state_dir).new_count == 1
+    report.unlink()
+    scan_and_convert([reports_dir], state_dir)
+
+    assert _converter_beacon(state_dir)["status"] == "ok"
+    assert _rejection_beacon(state_dir)["status"] == "ok"
+
+
+def test_a_refused_report_that_turns_malformed_keeps_its_refusal_open(reports_dir, state_dir):
+    report = _refused_once(reports_dir, state_dir, "unknown.md")
+    report.write_text("No dispatch ID anywhere.", encoding="utf-8")
+    assert scan_and_convert([reports_dir], state_dir).malformed_count == 1
+
+    beacon = _rejection_beacon(state_dir)
+    assert beacon["status"] == "fail"
+    assert [e["file"] for e in beacon["details"]["recent_rejected"]] == ["unknown.md"]

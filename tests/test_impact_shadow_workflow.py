@@ -133,17 +133,28 @@ def test_shadow_job_steps(shadow_jobs):
     assert uploads[0]["with"]["if-no-files-found"] == "warn"
 
 
-def test_other_profile_a_steps_keep_their_conditions(jobs):
-    """The shadow adds two steps and changes no `if` or `continue-on-error` of the others (C3 rewrote the suite steps)."""
-    shown = subprocess.run(["git", "show", "origin/main:.github/workflows/vnx-ci.yml"], cwd=REPO, capture_output=True, text=True)
-    if shown.returncode != 0:
-        pytest.skip("origin/main is not available")
+def assert_profile_a_steps_kept(repo: Path, workflow: Path) -> None:
+    """Compare with the main this branch started from, not with the main of the moment (OI-3879)."""
+    def read(*args: str):
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+
+    base = read("merge-base", "HEAD", "origin/main")
+    if base.returncode != 0:
+        pytest.skip("origin/main or its merge base is not available")
+    shown = read("show", f"{base.stdout.strip()}:.github/workflows/vnx-ci.yml")
+    assert shown.returncode == 0, shown.stderr
     before = [entry.step for entry in shape.profile_a(yaml.safe_load(shown.stdout)).steps]
-    now = {s.get("name"): s for s in profile_a_steps()}
+    now = {entry.step.get("name"): entry.step for entry in shape.profile_a(workflow).steps}
     for old in [s for s in before if s.get("name") not in C3_REWRITTEN]:
-        new = now[old.get("name")]
-        assert new.get("if") == old.get("if"), old.get("name")
-        assert new.get("continue-on-error") == old.get("continue-on-error"), old.get("name")
+        name = old.get("name")
+        assert name in now, f"Profile A step removed by this branch: {name!r}"
+        assert now[name].get("if") == old.get("if"), name
+        assert now[name].get("continue-on-error") == old.get("continue-on-error"), name
+
+
+def test_other_profile_a_steps_keep_their_conditions():
+    """The shadow adds two steps and changes no `if` or `continue-on-error` of the others (C3 rewrote the suite steps)."""
+    assert_profile_a_steps_kept(REPO, WORKFLOW)
 
 
 # --- behaviour on a small git repo -------------------------------------------------------------
@@ -326,3 +337,30 @@ def test_step_writes_no_record_when_the_shard_evidence_is_incomplete(sharded_tre
                GITHUB_EVENT_NAME="push", GITHUB_STEP_SUMMARY=str(summary), RUNNER_TEMP=str(tmp_path))
     assert done.returncode == 0
     assert summary.read_text().strip() == "impact shadow: no record (shard evidence: ValueError: shard-2: no manifest-shard.json)"
+
+
+def _workflow_with(*steps: str) -> str:
+    job = {"name": shape.REQUIRED_CHECK_NAME, "steps": [{"name": name, "run": "true"} for name in steps]}
+    return yaml.safe_dump({"jobs": {"profile-a": job}})
+
+
+def _branch_behind_main(repo: Path, on_branch: str) -> Path:
+    """A branch with *on_branch* as its workflow; origin/main is one commit further, with an added step."""
+    name = ".github/workflows/vnx-ci.yml"
+    commit(repo, name, _workflow_with("a", "b"))
+    git(repo, "checkout", "-q", "-b", "feature")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "update-ref", "refs/remotes/origin/main", commit(repo, name, _workflow_with("a", "b", "c")))
+    git(repo, "checkout", "-q", "feature")
+    commit(repo, name, on_branch)
+    return repo / name
+
+
+def test_a_step_main_added_after_the_branch_point_is_no_finding(repo):
+    assert_profile_a_steps_kept(repo, _branch_behind_main(repo, _workflow_with("a", "b") + "# branch\n"))
+
+
+def test_a_step_the_branch_removes_is_named(repo):
+    workflow = _branch_behind_main(repo, _workflow_with("a"))
+    with pytest.raises(AssertionError, match="step removed by this branch: 'b'"):
+        assert_profile_a_steps_kept(repo, workflow)

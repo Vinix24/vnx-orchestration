@@ -780,3 +780,22 @@ class TestModelRuleInTheWalk:
         assert seat["takeover_path"][-1]["gate"] == "deepseek_gate"
         assert seat["takeover_path"][-1]["reason"] == "model_matches_builder"
         assert not (store["requests"] / f"pr-{pr}-deepseek_gate.json").exists()
+
+
+@pytest.mark.parametrize("broken, said", [
+    (lambda spec: spec.write_text('["claude", "opus"]', encoding="utf-8"), "is not a JSON object"),
+    # a link to itself among the buckets: the search for the spec raises an OSError
+    (lambda spec: (spec.parents[2] / "loop").symlink_to("loop"), "cannot scan dispatch specs"),
+])
+def test_a_spec_that_cannot_be_read_passes_over_the_reviewers_vendor(tmp_path, broken, said):
+    builder = _builder(tmp_path, "claude", "opus")
+    _builder(tmp_path, "claude", "opus", "dlv-other")
+    assert review_vendor.vendor_match_hop("codex_gate", review_vendor.with_pr_builders(
+        builder, ["dlv-other"], "read", data_dir=tmp_path)) is None
+    broken(tmp_path / "dispatches" / "active" / "dlv-other" / "dispatch-spec.json")
+
+    unknown = review_vendor.resolve_builder_vendor("dlv-other", data_dir=tmp_path)
+    assert unknown.vendor is None and said in unknown.reason
+    hop = review_vendor.vendor_match_hop("codex_gate", review_vendor.with_pr_builders(
+        builder, ["dlv-other"], "read", data_dir=tmp_path))
+    assert hop is not None and hop["reason"] == "pr_builders_unknown" and said in hop["detail"]

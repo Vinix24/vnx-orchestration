@@ -1,10 +1,13 @@
 """The standstill step of ``vnx msg sweep``, run through ``msg_cli._sweep`` on a home in tmp_path (OI-3795)."""
 import json
+import subprocess
+import sys
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from test_agent_messages import A, NOW, am, listener, put
+from test_agent_messages import A, LIB, NOW, am, listener, put
 from test_msg_cli import msg_cli
 import dispatch_start
 
@@ -89,7 +92,8 @@ def test_a_command_that_fails_or_hangs_is_tried_three_times(box, end, limit):
     (3, "x\n<rest>", 0o600, 0, "damaged lines"), (4, '{"event": "att', 0o600, 1, "attempt=3"),  # middle; half a line
     (4, "", 0o400, 0, "not written"), (4, "", 0, 0, "not read: PermissionError"), *[
         (4, {name: bad}, 0o600, 1, "damaged lines") for name, bad in (
-        ("event", "x"), ("outcome", "ok"), ("attempt", None), ("kind", None), ("last_line_at", "x"), ("role", None))]])
+        ("event", "x"), ("outcome", "ok"), ("attempt", None), ("kind", None), ("last_line_at", "x"), ("role", None),
+        ("attempt", "1"), ("attempt", True), ("attempt", 1.0))]])
 def test_the_next_round_follows_from_the_lines(box, keep, more, mode, calls, said):
     box.command("exit 1"), box.say(31)
     assert [box.sweep()[0] for _ in range(3)] == [1, 1, 1]
@@ -124,3 +128,64 @@ def test_off_by_default_and_a_step_that_raises_leaves_the_messages_alone(box, mo
     box.setenv("VNX_STANDSTILL_AFTER_MIN", "30")
     assert box.sweep()[0] == 1 and "standstill not read: ZeroDivisionError" in box.caplog.text
     assert capsys.readouterr() == plain
+
+
+def test_a_second_standstill_of_the_same_role_starts_with_attempt_1(box):
+    box.command("exit 1"), box.say(31), box.sweep(), box.say(-10)
+    box.sweep(later=41)
+    last = json.loads(box.state.read_text().splitlines()[-1])
+    assert (last["minutes"], last["attempt"]) == (31, 1)
+
+
+def test_the_line_after_a_half_written_one_stands_on_its_own_and_is_read_back(box):
+    box.say(31), box.setenv("VNX_ALARM_COMMAND", "")
+    box.state.write_text('{"event": "att')
+    box.sweep()
+    half, line = box.state.read_text().splitlines()
+    assert half == '{"event": "att' and json.loads(line)["event"] == "no_command"
+    assert "alarm:" not in box.sweep()[2] and box.state.read_text().splitlines() == [half, line]
+
+
+# A round of its own process; it leaves a mark when it reaches for a file lock.
+ROUND = """
+import fcntl, pathlib, sys
+from datetime import datetime
+sys.path.insert(0, sys.argv[1])
+import standstill_alarm
+real = fcntl.flock
+fcntl.flock = lambda *args: (pathlib.Path(sys.argv[4]).touch(), real(*args))[1]
+alarm = {"kind": "standstill", "last_line_at": "2026-12-22T14:29:00+00:00", "minutes": 31, "live_work_not_read": None}
+sys.exit(standstill_alarm._deliver(pathlib.Path(sys.argv[2]), {"alpha/t0": alarm}, sys.argv[3], 60.0,
+                                   datetime.fromisoformat("2026-12-22T15:00:00+00:00")))
+"""
+
+
+def _until(done, rounds):
+    end = time.monotonic() + 60  # only a guard against a hang: the marks decide the outcome
+    while not done():
+        assert time.monotonic() < end and all(one.poll() in (None, 0) for one in rounds)
+        time.sleep(0.01)
+
+
+def test_two_rounds_at_the_same_time_deliver_one_alarm(box):
+    release, rounds = box.home / "release", []
+    box.command(f"while [ ! -f {release} ]; do sleep 0.01; done")
+    calls = lambda: box.calls.read_text().splitlines() if box.calls.exists() else []
+
+    def start(mark):
+        argv = [sys.executable, "-c", ROUND, str(LIB), str(box.state), str(box.script), str(mark)]
+        rounds.append(subprocess.Popen(argv))
+
+    try:
+        start(box.home / "first")
+        _until(lambda: len(calls()) == 1, rounds)
+        second = box.home / "second"
+        start(second)
+        _until(lambda: second.exists() or len(calls()) > 1, rounds)  # at the lock, or already past it
+        release.touch()
+        assert [one.wait(timeout=60) for one in rounds] == [0, 0]
+    finally:
+        release.touch()
+        for one in rounds:
+            one.kill(), one.wait()
+    assert calls() == [f"standstill {A} 31"]
