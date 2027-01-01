@@ -282,6 +282,7 @@ from vnx_paths import ensure_env, project_id_from_state_dir
 from main_window import active_store, read_admission_config, read_window, admit as admit_main
 from gate_identity import merge_identity
 from governance_receipts import emit_governance_receipt, utc_now_iso
+import forge
 import forge_gate_publisher
 import optional_features
 from forge_gate_publisher import CONCLUSION_FAILURE, DOOR_CHECK_NAME, REVOKE_FAILED, REVOKED, ForgeCheckRunError
@@ -607,10 +608,9 @@ def _gh(
 
 def _query_pr(pr_number: int) -> Optional[Dict[str, Any]]:
     """Return PR metadata from GitHub, or None on failure."""
-    result = _gh([
-        "pr", "view", str(pr_number),
-        "--json", "number,title,state,headRefName,baseRefName,headRefOid,mergedAt,mergeCommit",
-    ])
+    result = forge.change(
+        pr_number, "number,title,state,headRefName,baseRefName,headRefOid,mergedAt,mergeCommit", run=_gh,
+    )
     if result.returncode != 0:
         return None
     try:
@@ -1664,6 +1664,7 @@ def _no_go_protection(message: str, mode: str = "") -> Dict[str, Any]:
 #: ``forge_check_run.py``) decide whether a permit is published (OI-2667).
 #: The ``pr_size`` preflight (ADR-088) trusts ``pr_size_policy.py`` for its verdict
 #: and ``review_risk_class.py`` for the changed-line count it judges.
+#: ``forge.py`` writes the question about the change and the merge itself, with its pin (ADR-124, LF-3).
 _DOOR_INTEGRITY_PATHS = (
     "scripts/pr_merge.py",
     "scripts/lib/forge_protection_drift.py",
@@ -1677,6 +1678,7 @@ _DOOR_INTEGRITY_PATHS = (
     "scripts/lib/merge_target.py",
     "scripts/lib/vnx_paths.py",
     "scripts/lib/ci_contexts.py",
+    "scripts/lib/forge.py",
     "scripts/lib/forge_gate_publisher.py",
     "scripts/lib/forge_check_run.py",
     "scripts/lib/pr_size_policy.py",
@@ -2129,7 +2131,7 @@ def _repo_auto_merge_allowed() -> Optional[bool]:
     OI-1386 (``--auto`` requested on a repo where the setting is off, and
     ``gh`` rejects the merge outright for it).
     """
-    result = _gh(["api", "repos/{owner}/{repo}", "--jq", ".allow_auto_merge"])
+    result = forge.auto_merge_allowed(run=_gh)
     if result.returncode != 0:
         return None
     out = (result.stdout or "").strip().lower()
@@ -2180,14 +2182,7 @@ def _do_merge(pr_number: int, method: str, head_sha: str = "") -> tuple[bool, st
     exit 0 is not itself treated as success: the PR state is re-queried
     (``_pr_actually_merged``) and only ``state == "MERGED"`` counts (OI-1399).
     """
-    method_flag = f"--{method}"
-    args = ["pr", "merge", str(pr_number), method_flag]
-    if head_sha:
-        args += ["--match-head-commit", head_sha]
-    if _repo_auto_merge_allowed():
-        args = args + ["--auto"]
-
-    result = _gh(args)
+    result = forge.merge(pr_number, method, head=head_sha, auto=bool(_repo_auto_merge_allowed()), run=_gh)
     if result.returncode != 0:
         raw = (result.stderr or result.stdout or "gh pr merge failed").strip()
         if head_sha and _is_head_moved_refusal(raw):
@@ -2281,9 +2276,7 @@ def _read_merge_commit(
     or an empty ``oid`` each return a reason; only a non-empty oid is an answer.
     The read draws its timeout from the record's budget.
     """
-    result, error = budget.run(
-        gh, ["pr", "view", str(pr_number), "--json", "mergeCommit"], "gh pr view",
-    )
+    result, error = forge.change(pr_number, "mergeCommit", run=lambda args: budget.run(gh, args, "gh pr view"))
     if error:
         return "", error
     if result.returncode != 0:
@@ -3337,7 +3330,7 @@ def _merge_outcome_after_failure(pr_number: int) -> str:
     reported failure, an armed auto-merge or a missing key: ``unknown``.
     """
     try:
-        result = _gh(["pr", "view", str(pr_number), "--json", "state,autoMergeRequest"])
+        result = forge.change(pr_number, "state,autoMergeRequest", run=_gh)
         data = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, TypeError, json.JSONDecodeError):
         data = None

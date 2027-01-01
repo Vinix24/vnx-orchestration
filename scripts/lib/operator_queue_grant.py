@@ -9,11 +9,13 @@ from typing import Any, Dict, Mapping, Optional
 
 try:
     import actor_class
+    import forge
     import operator_queue as oq
     import pr_size_policy
     from forge_project_target import project_checkout_path
 except ImportError:  # vnx-silent-except: imported as scripts.lib.operator_queue_grant
     from scripts.lib import actor_class
+    from scripts.lib import forge
     from scripts.lib import operator_queue as oq
     from scripts.lib import pr_size_policy
     from scripts.lib.forge_project_target import project_checkout_path
@@ -33,8 +35,7 @@ def check_actor(env: Optional[Mapping[str, str]] = None, isatty: Optional[bool] 
 def pr_head(repo: Path, pr: int) -> Dict[str, str]:
     """``headRefOid``, ``baseRefName`` and ``state`` of an OPEN PR; QueueRefused naming why for anything else."""
     try:
-        done = subprocess.run(["gh", "pr", "view", str(pr), "--json", "headRefOid,baseRefName,state"],
-                              cwd=str(repo), capture_output=True, text=True, timeout=20)
+        done = forge.change(pr, "headRefOid,baseRefName,state", cwd=str(repo), timeout=20)
         data = json.loads(done.stdout) if done.returncode == 0 else None
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
         raise oq.QueueRefused(f"answer --grant: gh pr view {pr} unreadable ({type(exc).__name__})") from exc

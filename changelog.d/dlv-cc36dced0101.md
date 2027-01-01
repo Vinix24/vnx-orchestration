@@ -1,0 +1,1 @@
+- refactor(forge): the merge door and its readers ask `scripts/lib/forge.py` about a change and for the merge, with the start of `gh` they had; `forge.py` joins the files the door checks on itself before a merge, so a dev checkout must be up to date with it (ADR-124, LF-3 part A).

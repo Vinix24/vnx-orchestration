@@ -56,6 +56,7 @@ _FORGE_DIR = _SCRIPTS_DIR / "forge"
 if str(_FORGE_DIR) not in sys.path:
     sys.path.insert(0, str(_FORGE_DIR))
 
+import forge  # noqa: E402
 from forge_check_run import (  # noqa: E402
     RUNBOOK_PATH,
     AppConfig,
@@ -794,13 +795,7 @@ def _gh_pr_json(pr_number: int, field: str, repo: str) -> Dict[str, Any]:
             f"staat (runbook: {RUNBOOK_PATH}, faalmodus 'launchd-runner met kaal PATH')"
         )
     try:
-        proc = subprocess.run(
-            ["gh", "pr", "view", str(pr_number), "--repo", repo, "--json", field],
-            capture_output=True,
-            text=True,
-            timeout=_GH_TIMEOUT_SECONDS,
-            check=False,
-        )
+        proc = forge.change(pr_number, field, repo=repo, timeout=_GH_TIMEOUT_SECONDS, check=False)
     except (subprocess.TimeoutExpired, OSError) as exc:
         raise ForgePublishRefused(
             f"`gh pr view {pr_number} --json {field}` faalde ({exc}) — publicatie geweigerd"

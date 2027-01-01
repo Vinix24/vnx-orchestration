@@ -21,6 +21,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import forge
 from vnx_paths import ensure_env
 from governance_receipts import emit_governance_receipt
 from review_contract import ReviewContract
@@ -193,18 +194,9 @@ def _read_text(path: Path) -> str:
 
 
 def _find_branch_pr(branch: str) -> Optional[Dict[str, Any]]:
-    result = _run(
-        [
-            "gh",
-            "pr",
-            "list",
-            "--head",
-            branch,
-            "--state",
-            "all",
-            "--json",
-            "number,url,state,mergeStateStatus,mergeCommit,statusCheckRollup,headRefName,baseRefName",
-        ]
+    result = forge.of_branch(
+        branch, "number,url,state,mergeStateStatus,mergeCommit,statusCheckRollup,headRefName,baseRefName",
+        run=lambda args: _run(["gh", *args]),
     )
     if result.returncode != 0:
         return None

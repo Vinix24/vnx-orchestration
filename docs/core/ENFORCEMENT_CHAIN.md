@@ -51,7 +51,7 @@ CI is waived only when the optional-feature snapshot says no source requires it 
 | 4 | `contract_invalid` | `_run_contract_invalid_gate` | The latest deliverable-outcome receipt of the PR's dispatch is `contract_invalid` |
 | 5 | `branch_protection` | `_run_branch_protection_gate` | See below |
 
-The branch-protection preflight runs four steps: (a) the door's own files are unchanged (`_DOOR_INTEGRITY_PATHS`, ten files, including `forge_gate_publisher.py` and `forge_check_run.py` since OI-2667), (b) the protection YAML on `main` is read, (c) the live protection is compared to that YAML, (d) the YAML on the PR head must not weaken it.
+The branch-protection preflight runs four steps: (a) the door's own files are unchanged (`_DOOR_INTEGRITY_PATHS`, 19 files, including `forge_gate_publisher.py` and `forge_check_run.py` since OI-2667 and `forge.py` since ADR-124 LF-3), (b) the protection YAML on `main` is read, (c) the live protection is compared to that YAML, (d) the YAML on the PR head must not weaken it.
 
 The initial `ci` preflight also checks the PR's `baseRefName` against every staged
 dispatch spec's `base_ref` for the supplied `--dispatch-id` (OI-1572). Both sides
