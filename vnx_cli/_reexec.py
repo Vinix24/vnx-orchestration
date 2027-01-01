@@ -275,6 +275,12 @@ def _resolved_current_version(engine_root: Path) -> Optional[str]:
     return _normalize_version(target.name) or target.name
 
 
+def _pin_dir_names(pin: str) -> List[str]:
+    """The dir names that answer ``pin``: as written, then with and without the ``v``."""
+    norm = _normalize_version(pin)
+    return list(dict.fromkeys((pin, f"v{norm}", norm)))
+
+
 def _resolve_pinned_dir(versions_dir: Path, pin: str) -> Optional[Path]:
     """Find the pinned install in the central store.
 
@@ -283,12 +289,7 @@ def _resolve_pinned_dir(versions_dir: Path, pin: str) -> Optional[Path]:
     Refuses any entry that resolves outside ``versions_dir`` (symlink escape),
     mirroring the shim's realpath guard.
     """
-    candidates = [pin]
-    norm = _normalize_version(pin)
-    for alt in (f"v{norm}", norm):
-        if alt and alt not in candidates:
-            candidates.append(alt)
-    for name in candidates:
+    for name in _pin_dir_names(pin):
         candidate = versions_dir / name
         if not candidate.is_dir():
             continue

@@ -501,6 +501,8 @@ REGEN_TIMEOUT_SECONDS = 15
 PATCH_TIMEOUT_SECONDS = 15
 # A first migration took 0.6s; the rest is room for a loaded machine.
 MIGRATE_TIMEOUT_SECONDS = 120
+# A dead pin names two paths and the repair at the end; 200 characters cut the repair off.
+STDERR_LINE_LIMIT = 1000
 
 def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     """Deploy SessionStart hook and trigger settings merge."""
@@ -556,7 +558,7 @@ def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float,
     except OSError as exc:
         return f"{name} could not start: {exc}"[:200], ""
     lines = proc.stderr.strip().splitlines()
-    last = lines[-1].strip()[:200] if lines else "no stderr output"
+    last = lines[-1].strip()[:STDERR_LINE_LIMIT] if lines else "no stderr output"
     if proc.returncode != 0:
         return f"{name} exit {proc.returncode}: {last}", last
     return None, last

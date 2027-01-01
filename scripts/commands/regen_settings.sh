@@ -26,7 +26,8 @@
 # Sets REGEN_RENDER_HOME (the tree to render from) and REGEN_RENDER_PIN (the pin that
 # decided it; empty when the declared tree was used). Returns 1 when the render must
 # not happen at all: a dead, unreadable or escaping pin is a refusal, never a fallback
-# to $VNX_HOME.
+# to $VNX_HOME. Only --allow-checkout answers a pin without an install: the running tree,
+# when it is a git checkout whose own VERSION is the pinned version (a fresh clone).
 #
 # A tree that predates the resolver (every install older than PR-3) cannot honour a pin
 # at all; it renders from itself, exactly as before PR-5 — refusing there would make the
@@ -40,6 +41,7 @@ _regen_settings_render_tree() {
   local rc=0
   local render_home=""
   local pin_line=""
+  local engine_line=""
 
   REGEN_RENDER_HOME="$declared"
   REGEN_RENDER_PIN=""
@@ -48,7 +50,7 @@ _regen_settings_render_tree() {
   # stderr is folded in: a refusal is ONE line (exit 78) and must reach `err` as written.
   # `|| rc=$?` keeps `set -e` (bin/vnx runs under it) from aborting before the refusal
   # is read: without it a dead pin would leave the command with no message at all.
-  resolved="$(python3 "$resolver" --checkout "$checkout" --source "$declared" 2>&1)" || rc=$?
+  resolved="$(python3 "$resolver" --allow-checkout --checkout "$checkout" --source "$declared" 2>&1)" || rc=$?
   if [ "$rc" -eq 78 ]; then
     err "${resolved:-pinned_engine refused this render without a reason}"
     return 1
@@ -58,7 +60,7 @@ _regen_settings_render_tree() {
     return 1
   fi
 
-  { IFS= read -r render_home; IFS= read -r pin_line || true; } <<<"$resolved"
+  { IFS= read -r render_home; IFS= read -r pin_line || true; IFS= read -r engine_line || true; } <<<"$resolved"
   if [ ! -d "${render_home:-}" ]; then
     err "[regen-settings] the resolver named a render tree that is not a directory: ${render_home:-<empty>}"
     return 1
@@ -74,9 +76,15 @@ _regen_settings_render_tree() {
       return 1
       ;;
   esac
+  case "$engine_line" in
+    ""|engine=checkout) ;;
+    *) err "[regen-settings] unexpected resolver output: $engine_line"; return 1 ;;
+  esac
 
   REGEN_RENDER_HOME="$render_home"
-  if [ -n "$REGEN_RENDER_PIN" ]; then
+  if [ -n "$engine_line" ]; then
+    log "[regen-settings] $REGEN_RENDER_PIN is not installed, and this checkout is that version: rendering from $REGEN_RENDER_HOME"
+  elif [ -n "$REGEN_RENDER_PIN" ]; then
     log "[regen-settings] project pinned to $REGEN_RENDER_PIN: rendering from $REGEN_RENDER_HOME"
   fi
   return 0
@@ -132,7 +140,8 @@ Options:
 Render source:
   A project whose .vnx-version pins a version renders from that version's tree;
   with no pin, from the tree this command runs from. A pin that is not installed
-  refuses the render (exit 1) instead of falling back to the running tree.
+  refuses the render (exit 1) instead of falling back to the running tree, unless
+  the running tree is a git checkout whose own VERSION is the pinned version.
 
 Merge semantics:
   env          VNX_* keys managed, project keys preserved
