@@ -154,7 +154,7 @@ Under `single` every seat comes from that vendor, and no other vendor is ever st
 
 > Your orchestrator has its own folder. Start it there: `cd <project>/.claude/terminals/T0 && claude`. It knows your plan and starts the builders. An agent that you start in the project folder is an ordinary agent: it does not know the plan and starts no builders.
 
-The root `CLAUDE.md` that `vnx init` writes for a new project says the same. In a file that exists setup changes nothing and shows the lines.
+The root `CLAUDE.md` that `vnx init` writes for a new project says the same, with the path from the project folder, because that file is committed. In a file that exists setup changes nothing and shows the lines.
 
 ## Build contract
 

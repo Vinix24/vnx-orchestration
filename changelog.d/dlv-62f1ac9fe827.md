@@ -1,0 +1,1 @@
+- `vnx init` writes the project contract `.vnx/project.yml`, and `vnx doctor` starts with four stages that say how far a project is, what is missing and which command goes on (ADR-131, O5).

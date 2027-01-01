@@ -53,7 +53,7 @@ def test_nothing_to_read_is_a_skip_with_the_reason(tmp_path, folder, reason):
 def test_one_beacon_beside_a_fresh_one(tmp_path, name, age, interval, status, detail):
     _beacon(tmp_path / "data", "beta")
     _beacon(tmp_path / "data", name, age=age, interval=interval)
-    assert _check(tmp_path)[1:] == (status, detail)
+    assert _check(tmp_path)[1:3] == (status, detail)
 
 
 @pytest.mark.parametrize("status", ["fail", None, "degraded"])

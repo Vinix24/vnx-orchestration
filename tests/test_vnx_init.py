@@ -1023,9 +1023,9 @@ def test_init_next_steps_lead_with_git_only_without_a_work_tree(daily_metrics_in
     assert init_cmd.vnx_init(args) == 0
     steps = capsys.readouterr().out.split("Next steps:\n")[1]
     old = (
-        "  1. Edit .claude/terminals/T0/CLAUDE.md for project-specific T0 instructions\n"
-        "  2. Run `vnx doctor` to validate your setup\n"
-        "  3. `vnx track new <id> --project-id new-project --title '...' --goal '...'`\n"
+        "  1. Fill in .vnx/project.yml: what this project is for and how you see that it is done\n"
+        "  2. `vnx doctor` says how far the project is\n"
+        "  3. `vnx horizon add first-track 'First track' 'What is true when it is done' --plan-scope light`\n"
         "  4. Provision a signing key — see docs/governance/KEY_PROVISIONING.md\n"
     )
     if repository:

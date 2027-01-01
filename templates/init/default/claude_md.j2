@@ -5,6 +5,8 @@ VNX version: {{ vnx_version }}
 
 This project uses **VNX Glass Box Governance** for multi-agent orchestration.
 
+Your orchestrator has its own folder. Start it there, from the project folder: `cd .claude/terminals/T0 && claude`. It knows your plan and starts the builders. An agent that you start in the project folder is an ordinary agent: it does not know the plan and starts no builders.
+
 ### Terminals
 - **T0** (Orchestrator): Plans work, reviews results. Does NOT write code.
 - **T1** (Track A): Primary implementation.
@@ -20,6 +22,6 @@ This project uses **VNX Glass Box Governance** for multi-agent orchestration.
 ### Quick Start
 1. `vnx doctor` — validate setup
 2. Edit `.claude/terminals/T0/CLAUDE.md` for your project context
-3. `vnx track new <id> --project-id {{ project_id }} --title "..." --goal "..."`
+3. Fill in `.vnx/project.yml`, then make the first track: `{{ first_track }}`
 4. Start T0 terminal — the SessionStart hook auto-loads the `t0-orchestrator` playbook; if that
    heading is absent, invoke `@t0-orchestrator` via the Skill tool instead

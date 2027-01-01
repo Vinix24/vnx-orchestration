@@ -11,6 +11,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple
 from xml.parsers.expat import ExpatError
@@ -32,6 +34,7 @@ class Check(NamedTuple):
     name: str
     status: str
     detail: str
+    stage: str = ""  # a WARN that a stage reads as more: "holds" it back, or "unmeasured" (scripts/lib/readiness.py)
 
 
 def _check_tools() -> list[Check]:
@@ -69,6 +72,7 @@ def _check_tools() -> list[Check]:
             else "no worker CLI (claude/codex/gemini/kimi) on PATH; `vnx dispatch-agent` will fail at "
                  "spawn. Install + authenticate the lane you use (default: claude)."
         ),
+        stage="holds",
     ))
     return results
 
@@ -78,7 +82,8 @@ def _check_project_git(project_dir: Path) -> Check:
     state = git_readiness.check_git(project_dir, "origin/main")
     if state.reason == git_readiness.OK:
         return Check("project:git", PASS, state.headline)
-    return Check("project:git", WARN, state.one_line)  # never FAIL: doctor exits 0 right after init
+    return Check("project:git", WARN, state.one_line,  # never FAIL: doctor exits 0 right after init
+                 "unmeasured" if state.reason == git_readiness.UNMEASURED else "holds")
 
 
 CLAUDE_CLI_PROBE = "scripts/probe_claude_cli.sh"
@@ -356,6 +361,7 @@ def _check_install_mode(project_dir: Path) -> Check:
                     f"mode: central, pin: error (cannot read "
                     f"{project_dir / PIN_FILE_NAME} — check permissions), active: {active}"
                 ),
+                stage="unmeasured",
             )
         warnings: "list[str]" = []
         if marker_issue is not None:
@@ -407,6 +413,7 @@ def _check_install_mode(project_dir: Path) -> Check:
         name="install:mode",
         status=WARN,
         detail="no VNX install detected (no embedded, central, packaged, or source scripts/ tree found)",
+        stage="unmeasured",
     )
 
 
@@ -713,6 +720,7 @@ def _check_schema_versions(data_root: Path) -> list[Check]:
                 name=f"schema:{db_name}",
                 status=WARN,
                 detail=f"{db_name} not found (skipping schema check)",
+                stage="unmeasured",
             ))
             continue
 
@@ -787,6 +795,7 @@ def _check_skill_coverage(project_dir: Path, data_root: Path, strict: bool = Fal
             name="skills:coverage",
             status=WARN,
             detail="pending dispatch directory not found (skipping skill coverage check)",
+            stage="unmeasured",
         )
 
     skill_dirs: list[Path] = []
@@ -830,6 +839,7 @@ def _check_skill_coverage(project_dir: Path, data_root: Path, strict: bool = Fal
             name="skills:coverage",
             status=WARN,
             detail=f"cannot read {len(unreadable)} dispatch file(s) — skill audit incomplete",
+            stage="unmeasured",
         )
 
     if missing:
@@ -1095,13 +1105,13 @@ def _check_hook_paths(project_dir: Path) -> Check:
     try:
         json.loads(settings_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return _result(WARN, f".claude/settings.json is unparseable ({exc}); hook paths cannot be audited")
+        return _result(WARN, f".claude/settings.json is unparseable ({exc}); hook paths cannot be audited")._replace(stage="unmeasured")
 
     try:
         _engine.ensure_engine_on_path()
         from hookpin_check import check_project_hook_pins, STATUS_MISSING, STATUS_UNRESOLVED
     except Exception as exc:
-        return _result(WARN, f"could not load hookpin_check module: {exc}")
+        return _result(WARN, f"could not load hookpin_check module: {exc}")._replace(stage="unmeasured")
 
     findings = check_project_hook_pins(project_dir.resolve())
     missing = [f for f in findings if f.status == STATUS_MISSING]
@@ -1767,9 +1777,10 @@ def _check_claude_login() -> Check:
         import login_notice
         from datetime import datetime, timezone
         state = login_notice.measure(now=datetime.now(timezone.utc))
-        return Check("claude:login", PASS if state["status"] == "good" else WARN, state["line"])
+        return Check("claude:login", PASS if state["status"] == "good" else WARN, state["line"],
+                     {"good": "", "ending": "", "ended": "holds"}.get(state["status"], "unmeasured"))
     except Exception as exc:  # fail-closed: an unmeasurable login is a WARN, never a PASS and never a crash
-        return Check("claude:login", WARN, f"logins: not measured ({type(exc).__name__})")
+        return Check("claude:login", WARN, f"logins: not measured ({type(exc).__name__})", "unmeasured")
 
 
 def _check_dream(project_dir: Path) -> list[Check]:
@@ -1824,6 +1835,35 @@ def _check_optional_features(project_dir: Path, data_root: Path | None = None) -
     return checks
 
 
+def stage_checks(project_dir: Path, data_root: Path) -> list[Check]:
+    """The checks that ``readiness.STAGE_CHECKS`` names, and no other."""
+    return [*_check_tools(), _check_project_git(project_dir), *_check_directories(project_dir, data_root),
+            _check_install_mode(project_dir), _check_state_root_location(data_root), _check_dual_install(project_dir),
+            *_check_schema_versions(data_root), _check_skill_coverage(project_dir, data_root),
+            *_check_worktree_roots(project_dir, data_root), _check_hook_paths(project_dir), _check_claude_login()]
+
+
+def _print_report(project_dir: Path, data_root: Path, stages: tuple, checks: "list[Check]", optional: Check) -> None:
+    import readiness
+
+    for before, stage in zip((None, *stages), stages):
+        print(f"  [{stage.state}]  {stage.name}  {readiness.sentence(stage, before)}".rstrip())
+        if stage.state != readiness.REACHED and stage.missing:
+            print(f"      missing: {', '.join(stage.missing)}")
+            print(f"      next: {readiness.command(stage) or 'this version has no command for it yet'}")
+    for name in readiness.shown_differences(project_dir, data_root):
+        print(f"  shown.{name} in .vnx/project.yml is not what the configuration says; the configuration decides")
+    print("  not offered:", ", ".join(f"{route.name} ({route.reason})" for route in readiness.routes(project_dir, data_root)))
+    open_checks = [c for c in checks if c.status != PASS and any(
+        fnmatchcase(c.name, name) for names in readiness.STAGE_CHECKS.values() for name in names)]
+    for heading, shown in ("", open_checks), ("\n  for a maintainer", [c for c in checks if c not in open_checks]):
+        print(heading)
+        for c in shown:
+            if c is optional:
+                print("\n  current state")
+            print(f"  [{c.status}]  {c.name:<28}  {c.detail}")
+
+
 def vnx_doctor(args) -> int:
     project_dir = Path(args.project_dir).resolve()
     emit_json = getattr(args, "json", False)
@@ -1870,6 +1910,10 @@ def vnx_doctor(args) -> int:
     optional_checks = _check_optional_features(project_dir, data_root)
     checks.extend(optional_checks)
 
+    _engine.ensure_engine_on_path()
+    import readiness
+    stages = readiness.stages(project_dir, data_root, checks, now=datetime.now(timezone.utc))
+
     passed = sum(1 for c in checks if c.status == PASS)
     warned = sum(1 for c in checks if c.status == WARN)
     failed = sum(1 for c in checks if c.status == FAIL)
@@ -1883,14 +1927,11 @@ def vnx_doctor(args) -> int:
                 {"name": c.name, "status": c.status, "detail": c.detail}
                 for c in checks
             ],
+            "stages": [stage._asdict() for stage in stages],
         }
         print(json.dumps(output, indent=2))
     else:
-        for c in checks:
-            if c is optional_checks[0]:
-                print("\n  current state")
-            marker = {"PASS": "[PASS]", "WARN": "[WARN]", "FAIL": "[FAIL]"}[c.status]
-            print(f"  {marker}  {c.name:<28}  {c.detail}")
+        _print_report(project_dir, data_root, stages, checks, optional_checks[0])
         print()
         print(f"  Summary: {passed} passed, {warned} warned, {failed} failed")
         if strict and (warned > 0 or failed > 0):

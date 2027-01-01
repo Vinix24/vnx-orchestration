@@ -40,6 +40,8 @@ import tracks as tracks_lib
 ARCHITECTURE = "architecture"
 LIGHT = "light"
 PLAN_SCOPES = (ARCHITECTURE, LIGHT)
+# The one text for "make your first track": `vnx init`, its CLAUDE.md and `vnx horizon list` print it, and it runs as it stands.
+FIRST_TRACK_COMMAND = "vnx horizon add first-track 'First track' 'What is true when it is done' --plan-scope light"
 SCOPE_KEY = "plan_scope"
 RULE_KEY = "plan_scope_rule"
 QUESTION_KEY = "plan_question"
