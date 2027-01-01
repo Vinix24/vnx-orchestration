@@ -44,6 +44,17 @@ paths: the automated reconcile loop (`vnx objective reconcile --apply`, gh-verif
 system actor) or an explicit close command (`vnx objective close --apply --approval-id`;
 its actor `operator` is a fixed text, not proof of a person).
 
+### Current: how `build_t0_state.py` is started in the background
+
+`scripts/lib/state_rebuild_trigger.py` rebuilds `t0_state.json` after dispatch events. Two settings steer those builds. A build you start by hand ignores them.
+
+| setting | default | what it does |
+|---|---|---|
+| `VNX_STATE_REBUILD_NICE` | `15` | How far the build lowers its priority, so other work goes first. `0` keeps normal priority. The session-end reconcile uses the same value. |
+| `VNX_STATE_REBUILD_TIMEOUT_S` | `900` | Seconds one build may take. Then it is killed, `t0_state.json` is not refreshed, and `logs/build_t0_state.err` says `time limit`. |
+
+A value that cannot be used (not a number, a negative priority, a limit below 1) counts as the default, and the same log says so.
+
 ### Current — `live_work`, what is running right now
 
 `dispatches.state` says what a row claims. The `live_work` key of `t0_state.json` says whether the process behind it is alive. `scripts/build_t0_state.py` `_build_live_work` reads the rows of this project in `runtime_coordination.db` (read-only, filtered on `project_id`; without a project id it refuses an unscoped read) whose state is in `coordination_db.IN_FLIGHT_DISPATCH_STATES`: `accepted`, `claimed`, `delivering`, `running`. For each row `scripts/lib/dispatch_worktree_isolation.py` `probe_occupancy` looks at `<state-dir>/dispatch_worktree_claims/<dispatch-id>.occupancy`. The envelope process that owns the worktree holds an exclusive non-blocking `flock` on that file from worktree creation to removal (`_acquire_occupancy`); the kernel drops the lock when the process dies. The probe takes a non-blocking shared lock to see whether the holder is still there. It never creates the file and never measures its own lock. The claims directory belongs to the state directory, so another project's lock under a colliding dispatch id is never seen (ADR-007).

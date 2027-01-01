@@ -1,0 +1,1 @@
+- Docs: the settings of the review seats, the PR-size gate and the state rebuild each have a line.
