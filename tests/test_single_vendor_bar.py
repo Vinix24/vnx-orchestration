@@ -71,7 +71,8 @@ def test_a_missing_or_repeated_key_is_unreadable(tmp_path, key):
     ("{}", "bar_missing"), (json.dumps({"anthropic": ENTRY}), "bar_missing"),
     ("", "bar_unreadable"), ('{"openai": ', "bar_unreadable"), ("[]", "bar_unreadable"), ("null", "bar_unreadable"),
     ('{"openai": null}', "bar_unreadable"), ('{"openai": []}', "bar_unreadable"), (b"\xff{}", "bar_unreadable"),
-    ('{"anthropic": NaN}', "bar_unreadable"), ("[" * 200000, "bar_unreadable"),
+    ('{"anthropic": NaN}', "bar_unreadable"), pytest.param("[" * 200000, "bar_unreadable", id="too deep"),
+    (json.dumps({"openai": {**ENTRY, "cases": 0, "stack_caught": 0, "seat2_caught": 0}}), "bar_unreadable"),
     (f'{{"openai": {{}}, "openai": {json.dumps(ENTRY)}}}', "bar_unreadable")])
 def test_a_file_without_a_usable_entry_is_below_the_bar(tmp_path, text, reason):
     bar = read_text(tmp_path, text)
@@ -146,6 +147,8 @@ THREE = side("stub-two", "A3", "A4", "A5")
      (7, 2, 2, 0, "no_result", "too_few_completed")),  # each seat has 80%, the stack together has not
     (A + B + side("stub-two"), (10, 2, 0, 0, "no_result", "seat2_caught_nothing")),
     (A + B + THREE + [row("stub-a", "A6", RIGHT, repeat=2)], (10, 2, 3, 0, "not_met", None)),
+    (side("stub-a", "A1", skip=("A5",)) + B + THREE + [row("stub-a", "A5", RIGHT, repeat=2)],
+     (9, 2, 2, 0, "met", None)),  # a case with only repeat 2 is not completed
     (A + B + THREE + [row("stub-a", "A6", RIGHT)], (10, 2, 3, 0, "not_met", None)),  # a second record of repeat 1
     (A + B + THREE + [row("stub-a", "A6", UNREAD, repeat=2)], (10, 2, 3, 0, "not_met", None)),
     ([row("stub-a", "A6", RIGHT, month="2026-11")] + A + B + THREE, (10, 2, 3, 0, "not_met", None)),
