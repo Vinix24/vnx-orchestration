@@ -2260,8 +2260,7 @@ class GateRunner:
         Layer 1 of the provider switch (provider-schakelaar C): the gate name is
         the identifier, decided fresh right before the launch, and a switched-off
         family raises ``ProviderDisabledError`` without starting anything.
-        ``_run_subprocess_path`` books its reason. codex is never switched off,
-        and is refused here when the project has another single vendor (ADR-131).
+        ``_run_subprocess_path`` books its reason; codex is refused only under another single vendor (ADR-131).
         """
         provider_switch.require(gate, consumer=_SWITCH_CONSUMER, project_id=_rec.switch_project_id(self._state_dir), state_dir=self._state_dir)
         # OI-2591: only the codex seat gets one, and only to name the interpreter

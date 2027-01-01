@@ -1184,13 +1184,12 @@ VENDOR_GUARDED: Tuple[str, ...] = (
     "scripts/lib/adapters/codex_guard_live_test.py:run_codex", "scripts/lib/classifier_providers/codex_provider.py:CodexProvider.classify",
     "scripts/lib/classifier_providers/haiku_provider.py:HaikuProvider.classify", "scripts/lib/codex_wrapper.py:codex_exec",
     "scripts/lib/llm_decision_router.py:_decide_claude_cli", "scripts/lib/provider_spawns/codex_spawn.py:_launch_codex_proc",
-    "scripts/lib/report_classifier.py:_call_haiku", "scripts/lib/subprocess_adapter.py:SubprocessAdapter.deliver",
+    "scripts/lib/report_classifier.py:_call_haiku", "scripts/lib/subprocess_adapter.py:SubprocessAdapter.deliver", "scripts/weekly_digest.py:_cli_narrative",
     "scripts/lib/t0_decision_summarizer.py:summarize_with_haiku", "scripts/llm_benchmark.py:run_claude", "scripts/probes/permission_proof_claude.py:run_cli",
-    "scripts/weekly_digest.py:_cli_narrative",
 )
 
 # Flagged by the detector or named by the plan, and deliberately outside layer 1. An entry is a
-# function (``path:qualname``), a file or a directory (trailing slash). A "decision 2b" start is in VENDOR_GUARDED.
+# function (``path:qualname``), a file or a directory (trailing slash).
 EXEMPT: Dict[str, str] = {
     "scripts/lib/provider_spawns/claude_spawn.py":
         "claude launches are never switchable (decision 2b); spawn_claude is in the census "

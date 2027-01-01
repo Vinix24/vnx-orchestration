@@ -22,7 +22,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 import provider_switch  # noqa: E402
-
 WT_ROOT = Path.home() / ".vnx-bench-worktrees"
 CELL = ".vnx-benchmark-cell"
 SYNTH_MODEL = "claude-opus-4-8"
