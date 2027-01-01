@@ -1,0 +1,1 @@
+- `VNX_PUBLICATION_NAME_CHECK=refuse` asks for the default list of private names, or the file that `VNX_PRIVATE_NAMES_FILE` names, next to any other list (ADR-100).

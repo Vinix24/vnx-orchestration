@@ -187,9 +187,9 @@ def refusal(texts: Iterable[Text], private: Callable[[], bool]) -> Tuple[Optiona
         boundary, path = load_boundary(), _private_list()
         client = boundary.file_state == "unusable" or boundary.client_name_lists is not None or boundary.client_name_lists_error
         entries, unlisted = _folder_lists()
+        if path is None and mode == "refuse":  # another list does not stand in for it
+            return UNAVAILABLE, "the default list of private names is absent"
         if path is None and not entries and not unlisted and not client:
-            if mode == "refuse":
-                return UNAVAILABLE, "this machine has no list of private names or client domains"
             _notice_absent()
             return None, ""
         if mode == "public" and private():
