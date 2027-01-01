@@ -25,31 +25,50 @@ def _keep_reason(entry: Mapping[str, Any]) -> str:
     return "dirty" if "niet schoon" in entry["reason"] else "unproven"
 
 
-def _details(path: Path, trees: int | None, report: Sequence[Mapping[str, Any]]) -> tuple[str, dict[str, Any]]:
-    previous, unreadable = None, False
+def _is_count(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _previous(path: Path) -> tuple[int | None, int | None, bool]:
+    """``(trees, trees without an open PR, unreadable)`` of the last beacon; no file is not unreadable."""
     try:
         last = json.loads(path.read_text(encoding="utf-8"))["details"]
-        previous = last["trees"] if last["trees"] is not None else last["previous_trees"]
-        unreadable = previous is not None and type(previous) is not int
+        trees = last["trees"]
+        if trees is None:  # that run could not measure: carry the last known numbers
+            trees, free = last["previous_trees"], last.get("previous_trees_without_open_pr")
+        else:
+            open_prs = last["keep_reasons"].get("open_pr", 0)
+            if not (_is_count(trees) and _is_count(open_prs)):
+                return None, None, True
+            free = trees - open_prs
     except FileNotFoundError:
-        previous = None
-    except (OSError, ValueError, KeyError, TypeError):
-        unreadable = True
-    if unreadable:
-        previous = None
+        return None, None, False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None, None, True
+    if trees is None and free is None:
+        return None, None, False
+    if not _is_count(trees) or (free is not None and not (_is_count(free) and free <= trees)):
+        return None, None, True
+    return trees, free, False
+
+
+def _details(path: Path, trees: int | None, report: Sequence[Mapping[str, Any]]) -> tuple[str, dict[str, Any]]:
+    previous, previous_free, unreadable = _previous(path)
     released = sum(1 for e in report if e["released"])
+    kept = dict(Counter(_keep_reason(e) for e in report if not e["released"]))
+    free = None if trees is None else trees - kept.get("open_pr", 0)
     details: dict[str, Any] = {
-        "trees": trees, "released": released, "previous_trees": previous,
-        "keep_reasons": dict(Counter(_keep_reason(e) for e in report if not e["released"])),
+        "trees": trees, "released": released, "previous_trees": previous, "keep_reasons": kept,
+        "trees_without_open_pr": free, "previous_trees_without_open_pr": previous_free,
     }
     if trees is None:
         details["reason"] = "the worktree inventory could not be measured"
     elif unreadable and released == 0:
         details["reason"] = "released 0 and the previous beacon is unreadable: growth unknown"
-    elif previous is None:
+    elif previous_free is None:
         details["growth"] = "unmeasured"
-    elif released == 0 and trees > previous:
-        details["reason"] = f"released 0 while the trees grew from {previous} to {trees}"
+    elif released == 0 and free > previous_free:
+        details["reason"] = f"released 0 while the trees without an open PR grew from {previous_free} to {free}"
     return ("fail" if "reason" in details else "ok"), details
 
 
