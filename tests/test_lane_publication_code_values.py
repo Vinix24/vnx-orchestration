@@ -71,6 +71,9 @@ STILL_HIT = [
     "f(" + kw(PASS.lower() + "_keys", "{}") + ").encode()\n",
     "f(" + kw("secret_" + "keys", "None") + ").encode()\n",
     kw(TOKEN, "{}") + "\n",
+    "f(" + kw(TOKEN, "0x" + "ab12" * 16) + ")\n",  # a key can be a number in another base
+    *("f(" + kw(TOKEN, a + "#hunter2x\n" + b) + ")\n" for a, b in ("()", "[]", "{}")),
+    *("f(" + kw(TOKEN, "None") + tail + ")\n" for tail in (",#hunter2x\n" + kw("b", "1"), ',*["hunter2x"]', "," + kw("b", "hunter2x"))),
     "connect(" + kw("api_key", '"VNX_REG" "hunter2"') + ")\n",
     "f(" + kw("key", '"VNX_REG" + pw') + ")\n",
     "f(" + kw("max_tokens", "4096 + secret") + ")\n",

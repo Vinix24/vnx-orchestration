@@ -83,6 +83,9 @@ VALUE_MAX_LINES = 50
 VALUE_MAX_CHARS = 4000
 # A literal is excused only as the complete argument value: blanks (a newline too), then "," or ")".
 _CLOSES_ARGUMENT_RE = re.compile(r"\s*[,)]")
+# A plain value as it is written: a number in another base can be a key, and an empty container can hold a comment.
+_PLAIN_VALUE_RE = re.compile(
+    r"""True|False|None|[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?|\{\s*\}|\[\s*\]|\(\s*\)|""|''""")
 _OUTER_CLOSE_RE = re.compile(r"[,;:.)\]}|+]*(?:\s|$)")
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -581,21 +584,10 @@ def _search_bound(text: str, breaks: "list[int]", start: int) -> int:
     return min(lines_end, start + VALUE_MAX_CHARS, len(text))
 
 
-def _is_plain(node: ast.expr) -> bool:
-    """``True``, ``False``, ``None``, a number with or without a sign, or an empty ``{}``, ``[]``, ``()``, ``""``."""
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        return isinstance(node.operand, ast.Constant) and type(node.operand.value) in (int, float)
-    if isinstance(node, ast.Constant):
-        return node.value is None or type(node.value) in (bool, int, float) or node.value == ""
-    if isinstance(node, ast.Dict):
-        return not node.keys
-    return isinstance(node, (ast.List, ast.Tuple)) and not node.elts
-
-
 class _CallKeywords:
     """``(name start, value start)`` of every keyword argument in a call, by Python's own parser.
 
-    For a plain value (``_is_plain``) it also holds where that value ends.
+    It also holds where that value ends.
 
     Parsed at most once and only when asked. Text the parser rejects has no keyword argument at
     all: a literal in it is never excused (fail closed). A definition, lambda or class keyword is
@@ -604,9 +596,9 @@ class _CallKeywords:
 
     def __init__(self, text: str) -> None:
         self._text = text
-        self._offsets: "Optional[dict[tuple[int, int], Optional[int]]]" = None
+        self._offsets: "Optional[dict[tuple[int, int], int]]" = None
 
-    def _parse(self) -> "dict[tuple[int, int], Optional[int]]":
+    def _parse(self) -> "dict[tuple[int, int], int]":
         try:
             tree = ast.parse(self._text)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -620,7 +612,7 @@ class _CallKeywords:
 
         return {
             (offset(kw.lineno, kw.col_offset), offset(kw.value.lineno, kw.value.col_offset)):
-                offset(kw.value.end_lineno, kw.value.end_col_offset) if _is_plain(kw.value) else None
+                offset(kw.value.end_lineno, kw.value.end_col_offset)
             for node in ast.walk(tree) if isinstance(node, ast.Call)
             for kw in node.keywords if kw.arg is not None}
 
@@ -631,7 +623,10 @@ class _CallKeywords:
 
     def plain_end(self, name_start: int, value_start: int) -> "Optional[int]":
         """End of the plain value of this keyword argument; ``None`` when it is not one."""
-        return self._offsets[(name_start, value_start)] if self.holds(name_start, value_start) else None
+        if not self.holds(name_start, value_start):
+            return None
+        end = self._offsets[(name_start, value_start)]
+        return end if _PLAIN_VALUE_RE.fullmatch(self._text, value_start, end) else None
 
 
 def _is_keyword_argument(text: str, name_start: int, value_start: int, calls: "_CallKeywords") -> bool:
@@ -644,10 +639,10 @@ def _is_keyword_argument(text: str, name_start: int, value_start: int, calls: "_
 def _is_code_value(text: str, start: int, end: int, name_start: int, calls: "_CallKeywords") -> bool:
     if _QUOTED_SECRET_RE.search(text, start, end):
         return False
-    # Whatever follows the call, unless a text or a second assignment would be excused along with it.
+    # Whatever follows the call, unless a text, a comment or a second assignment would be excused along with it.
     if _is_keyword_argument(text, name_start, start, calls):
         plain = calls.plain_end(name_start, start)
-        if plain is not None and not re.search("[\"'`=]", text[plain:end]):
+        if plain is not None and not re.search("[\"'`=#]", text[plain:end]):
             return True
     code = _CODE_VALUE_RE.match(text, start)
     if not code:
