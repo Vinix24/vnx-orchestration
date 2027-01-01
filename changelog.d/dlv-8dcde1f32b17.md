@@ -1,0 +1,1 @@
+- One module reads, writes and repairs the launcher pointers of launchd, and `vnx update` keeps the releases they name (ADR-111 L4b1); nothing writes them yet.

@@ -799,6 +799,14 @@ def test_prune_protects_versions_from_protected_versions_file(tmp_path, monkeypa
     assert pruned == ["v1.0.2"]
 
 
+def test_prune_removes_nothing_when_a_launcher_pointer_cannot_be_read(tmp_path, monkeypatch):
+    _empty_registry(tmp_path, monkeypatch)
+    _version_dirs(tmp_path, ["v1.0.1", "v1.0.2"])
+    (tmp_path / "bin" / "launcher-tree").mkdir(parents=True)
+    _prune_old_versions(tmp_path, keep_last=1, dry_run=False, audit_log=tmp_path / "audit.ndjson")
+    assert len(list((tmp_path / "versions").iterdir())) == 2
+
+
 def test_prune_protects_fleet_registry_pins(tmp_path, monkeypatch):
     """A pin in any registered consumer project's .vnx-version protects the dir."""
     consumer = tmp_path / "consumer-project"

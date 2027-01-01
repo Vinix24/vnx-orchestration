@@ -4,7 +4,9 @@
 Atomic symlink flip via os.replace() ensures no partial-swap window.
 """
 
+import contextlib
 import fcntl
+import functools
 import json
 import os
 import re
@@ -959,6 +961,24 @@ def _scan_disk_for_pins(
     return protected
 
 
+def _launcher_state():
+    from vnx_cli import _engine
+    _engine.ensure_engine_on_path()
+    import launcher_state
+    return launcher_state
+
+
+def _load_launcher_trees(root: Path) -> dict:
+    """The releases that the launchd launcher names or can roll back to (ADR-111 decision 3), normalized."""
+    launcher_state, protected = _launcher_state(), {}
+    try:
+        for name, reasons in launcher_state.protected_trees(root).items():
+            protected.setdefault(_normalize_version(name), set()).update(reasons)
+    except (launcher_state.LauncherStateError, OSError) as exc:
+        raise ProtectionSetUnavailable(getattr(exc, "path", root), exc) from exc
+    return protected
+
+
 def _collect_protected_versions(
     root: Path,
     protect_pins: "str | list | None" = None,
@@ -975,14 +995,16 @@ def _collect_protected_versions(
     3. ``--protect-pins``: explicit comma-separated CLI argument.
     4. Disk scan (``_resolve_pin_scan_roots``): ``.vnx-version`` pins belonging to
        consumer projects that were never registered in source 1 (OI-1379).
+    5. The launchd launcher: ``protected_trees`` in ``scripts/lib/launcher_state.py``.
 
     Normalization matches ``vnx_cli._reexec._normalize_version`` so a pin of
     ``1.3.0`` protects the version dir ``v1.3.0`` (and vice versa).
     """
     protected = _load_fleet_pins(registry_path)
 
-    for norm, reasons in _scan_disk_for_pins(pin_scan_roots).items():
-        protected.setdefault(norm, set()).update(reasons)
+    for source in (_scan_disk_for_pins(pin_scan_roots), _load_launcher_trees(root)):
+        for norm, reasons in source.items():
+            protected.setdefault(norm, set()).update(reasons)
 
     pfile = protected_file or (root / PROTECTED_VERSIONS_FILE)
     if pfile.is_file():
@@ -1156,6 +1178,45 @@ def _symlink_references_to(root: Path, version_dir: Path) -> list:
     return reasons
 
 
+def _prune_aborted(exc: ProtectionSetUnavailable, keep_last: int, dry_run: bool, audit_log: "Path | None") -> None:
+    print(
+        f"[warn] GC prune ABORTED (fail-closed): {exc}. "
+        "No versions were deleted.",
+        file=sys.stderr,
+    )
+    if not dry_run:
+        _emit_audit_event(
+            "central_install_prune_aborted",
+            {
+                "reason": str(exc),
+                "source": exc.source,
+                "keep_last_N": keep_last,
+            },
+            audit_log=audit_log,
+        )
+
+
+def _under_launcher_lock(prune):
+    """One cleanup holds the lock of the launcher files from its first reading to its last removal (ADR-111 decision 3).
+
+    Without it an install or a promotion could name a release after the reading and before the removal. A lock that
+    cannot be had removes nothing. A dry run removes nothing either, so it takes no lock and writes no file.
+    """
+    @functools.wraps(prune)
+    def run(root: Path, keep_last: int, dry_run: bool, audit_log: "Path | None" = None, **sources) -> None:
+        with contextlib.ExitStack() as held:
+            if not dry_run:
+                launcher_state = _launcher_state()
+                try:
+                    held.enter_context(launcher_state.locked(root))
+                except (launcher_state.LauncherLocked, OSError) as exc:
+                    return _prune_aborted(ProtectionSetUnavailable(root / launcher_state.LOCK, exc),
+                                          keep_last, dry_run, audit_log)
+            return prune(root, keep_last, dry_run, audit_log=audit_log, **sources)
+    return run
+
+
+@_under_launcher_lock
 def _prune_old_versions(
     root: Path,
     keep_last: int,
@@ -1179,22 +1240,7 @@ def _prune_old_versions(
             pin_scan_roots=pin_scan_roots,
         )
     except ProtectionSetUnavailable as exc:
-        print(
-            f"[warn] GC prune ABORTED (fail-closed): {exc}. "
-            "No versions were deleted.",
-            file=sys.stderr,
-        )
-        if not dry_run:
-            _emit_audit_event(
-                "central_install_prune_aborted",
-                {
-                    "reason": str(exc),
-                    "source": exc.source,
-                    "keep_last_N": keep_last,
-                },
-                audit_log=audit_log,
-            )
-        return
+        return _prune_aborted(exc, keep_last, dry_run, audit_log)
 
     # Keep the newest keep_last dirs; prune anything older, skip current
     if len(versions) <= keep_last:
