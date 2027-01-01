@@ -37,6 +37,7 @@ VALID_PLAN_SCOPES = frozenset({"architecture", "light"})
 
 # A track's descriptive dispatch-routing hint (lane_hint in metadata_json).
 VALID_LANE_HINTS = frozenset({"governed", "direct", "unset"})
+VALID_OUTPUT_KINDS = ("pr", "post", "deal", "doc")  # of a deliverable: `vnx deliverable add` and the plan bundle (ADR-131)
 
 # The keys the planning layer keeps in tracks.metadata_json. Only set_plan_scope
 # and set_lane_hint write them; update_authored_fields, the writer for a source

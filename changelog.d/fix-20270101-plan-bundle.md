@@ -1,0 +1,1 @@
+- A plan bundle (`scripts/lib/plan_bundle.py`, ADR-131) ties what is read, approved and published of a project plan to one digest; nothing calls it yet.
