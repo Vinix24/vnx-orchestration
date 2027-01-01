@@ -1,20 +1,26 @@
-"""The proof of one process (ADR-123): the daily check of its project, one line in the ledger of the box (decision 13)."""
+"""The proof of one process (ADR-123): the daily check (decision 13), and the report of who decided and who had to help (15)."""
 from __future__ import annotations
 
 import contextlib
 import json
 import sqlite3
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 import action_content
 import action_ledger as al
 import action_ledger_write as w
+import action_settings
+import operator_queue as oq
 from action_classes import ActionRefused
 from action_offer import _form, _need
 
 _FORM = {name: al.DAY_CHECKED[name] for name in ("day", "ran", "items_in", "items_offered", "items_incomplete")}
+FAST_S, MIN_CHAINS = 10, 30  # constants: another number is a change of ADR-123
+_COUNTED = ("approved_fast", "dropped", "withdrawn", "expired", "replaced", "changed_after_execution")
 
 
 def parse(data: bytes) -> Dict[str, Any]:
@@ -86,3 +92,117 @@ def check(data: Any, *, project_id: str, state_dir: Path, now: datetime,
     if stands is not None:
         stands.extend(earlier or [line])
     return bool(earlier)
+
+
+@dataclass
+class _Seen:
+    """What the lines say about one proposal."""
+    steered_by: Set[str] = field(default_factory=set)
+    unsure: bool = False  # a steering fact may be there that nobody can read
+    decided: bool = False  # a decision of a person stands
+    opened: Optional[str] = None  # when it became ``open``, as far as the lines tell
+    first: Optional[Tuple[int, Optional[int]]] = None  # the first decision: its ``seq``, and the seconds since ``opened``
+    between: Tuple[str, str] = ("", "")  # only for a lost offer: it was written after the first and before the second
+    counts: Counter = field(default_factory=Counter)
+
+
+def _walk(picture: al.Fold) -> Dict[str, _Seen]:
+    """The lines once, in their order. Who a ``repaired`` line names may have lost a line of each kind."""
+    seen: Dict[str, _Seen] = {own: _Seen() for own in picture.proposals}
+    seq, ts, gap, taken = 0, "", None, None
+    for line in picture.lines:
+        event, one = line["event"], seen.get(line["proposal_id"])
+        sha = picture.proposals[line["proposal_id"]].offered["content_sha256"] if one else None  # None: it was lost
+        gap = ts if gap is None and line["seq"] != seq + 1 else gap  # the last good line before the first lost one
+        if event in ("approved", "rejected", "resolved"):
+            taken = one.opened and int((al._parse_ts(line["ts"]) - al._parse_ts(one.opened)).total_seconds())
+            one.decided, one.first = True, one.first or (line["seq"], taken)
+        if event == "repaired":
+            around = (ts, line["ts"], ts if gap is None else gap)  # ``--clock`` can turn the order around
+            for lost in map(seen.__getitem__, line["unknown"]):
+                lost.unsure, lost.decided, lost.opened, lost.between = True, False, None, (min(around), max(around))
+            gap = None
+        elif event == "offered":
+            one.opened, one.unsure = (line["ts"] if line["state"] == "open" else None), line["reason"] == "offer_lost"
+        elif event == "approved":
+            one.counts.update([line["method"]] + ["approved_fast"] * (taken is not None and taken <= FAST_S))
+            one.opened = line["approval_expires_at"]  # a lapse opens it again then; after a void nobody can approve it
+        elif event == "rejected":
+            choice = line.get("follow_up", "not known")  # a line of the first form has no such field
+            one.unsure |= choice == "not known"
+            one.steered_by |= {"revise"} & {choice}
+            one.counts[{"drop": "dropped", None: "withdrawn"}.get(choice, choice)] += 1
+        elif event == "resolved" and line["state"] == "done_by_hand" and line["final_sha256"] != sha:
+            known = sha is not None and line["final_sha256"] != "not_readable"
+            one.steered_by |= {"changed_by_hand"} if known else set()
+            one.unsure |= not known
+        elif event in ("approval_voided", "approval_lapsed"):
+            one.decided = False
+        elif event == "expired" or event == "observed" and line["final_sha256"] != sha:
+            one.counts["expired" if event == "expired" else "changed_after_execution"] = 1
+        seq, ts = line["seq"], line["ts"]
+    return seen
+
+
+def _answers(own: str, one: al.Proposal, decided: bool) -> Dict[str, str]:
+    """The four answers of decision 9. Only a value that has the form of the ledger is ``present``."""
+    offered, producer = one.offered, one.offered["producer"] or {}  # of a lost offer: each value is missing then
+    by_rule = al._WORD(offered["class"]) and al._SHA(offered["register_sha256"])
+    who = {"operator": decided or one.state == "expired" and one.reason in ("clock_passed", "superseded"),
+           "log": by_rule, "rule": by_rule}.get(offered["gate"], False)
+    found = {"who": who, "model": al._REF(producer.get("provider")) and al._MODEL(producer.get("model")),
+             "account": al._REF(producer.get("account")), "reason": al._REF(offered["trigger_ref"])}
+    return {"proposal_id": own, **{name: "present" if there is True else "missing" for name, there in found.items()}}
+
+
+def _chain(chain_id: str, members: Mapping[str, al.Proposal], seen: Mapping[str, _Seen], asked: Optional[Set[str]],
+           limit: int) -> Dict[str, Any]:
+    facts, last = [seen[own] for own in members], list(members.values())[-1]
+    found = set().union(*(one.steered_by for one in facts), ["question"] if (asked or set()) & members.keys() else [])
+    rounds = None if any(one.offered["ts"] is None for one in members.values()) else len(members)
+    ended = last.state == "done_by_hand" or (last.state, last.follow_up) == ("rejected", "drop")
+    unknown = last.reason == "ledger_repaired" or ended and rounds is None
+    return {"chain_id": chain_id, "started_at": next(iter(members.values())).offered["ts"],
+            "steered": True if found else None if asked is None or any(one.unsure for one in facts) else False,
+            "steered_by": [name for name in ("revise", "changed_by_hand", "question") if name in found],
+            "rounds": rounds, "state": last.state, "escalated": None if unknown else ended and rounds - 1 >= limit,
+            "open_to_decision_s": min((one.first for one in facts if one.first), default=(0, None))[1],
+            "answers": [_answers(own, one, seen[own].decided) for own, one in members.items()]}
+
+
+def report(project_id: str, *, state_dir: Path, first: object, last: object, now: datetime) -> Mapping[str, Any]:
+    """The chains that started on a UTC day from ``first`` to ``last``, as they stand at ``now``. It writes no line.
+
+    ``open_to_decision_s``: for the first decision of the chain, from the ``offered`` line with state ``open`` to the first
+    ``approved``, ``rejected`` or ``resolved`` line of that proposal. It is None without one of the two lines.
+    A chain of which the offer was lost has no ``started_at``. It counts in each period in which it can have started."""
+    w._aware(now)
+    _need(al._day(last) and last <= now.astimezone(timezone.utc).date().isoformat(), "input_invalid", "to")
+    _need(al._day(first) and first <= last, "input_invalid", "from")
+    held, swept = w.at_now(Path(state_dir) / "action_proposals.ndjson", project_id, now)
+    if swept is None:
+        raise ActionRefused(held.code or "clock_went_back")
+    try:  # no file is an inbox without questions
+        asked = {line["about"] for line in oq.read_lines(project_id, state_dir=state_dir) if "about" in line}
+    except (oq.QueueUnreadable, TypeError, RecursionError):  # the last two: a form that its reader does not expect
+        asked = None  # each chain without another fact is ``steered: null`` then
+    limit = action_settings.read(project_id, state_dir).revision_rounds
+    seen, chains, found, counts = _walk(swept), {}, [], Counter()
+    for own, one in swept.proposals.items():
+        before = swept.proposals.get(one.offered["revision_of"])  # a lost offer: the rule of ``action_ledger._offer``
+        chains.setdefault(one.offered["chain_id"] or (before and before.offered["chain_id"]) or own, {})[own] = one
+    for chain_id, members in chains.items():
+        head, start = next(iter(members)), next(iter(members.values())).offered["ts"]
+        early, late = (start, start) if start else seen[head].between
+        if early[:10] <= last and first <= late[:10]:
+            found.append(_chain(chain_id, members, seen, asked, limit))
+            counts.update(replaced=sum(one.reason == "superseded" for one in members.values()))
+            counts += sum((seen[own].counts for own in members), Counter())
+    found.sort(key=lambda one: one["started_at"] or "")  # the same second: the order of the ledger
+    steered, unknown = (sum(one["steered"] is value for one in found) for value in (True, None))
+    reason = "too_few" if len(found) < MIN_CHAINS else "steered_unknown" if unknown else None
+    return {"from": first, "to": last, "chains": found, "totals": {
+        "chains": len(found), "steered": steered, "steered_unknown": unknown,
+        "share": None if reason else steered / len(found), "share_reason": reason,
+        "approved_by_method": {name: counts[name] for name in ("terminal", "passkey")},
+        **{name: counts[name] for name in _COUNTED}}}
