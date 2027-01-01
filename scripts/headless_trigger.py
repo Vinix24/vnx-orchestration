@@ -32,8 +32,7 @@ from watchdog.observers import Observer
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 # scripts/lib on path so the operator-config façade (config_runtime) is importable module-wide.
 _LIB_DIR = str(_REPO_ROOT / "scripts" / "lib")
-if _LIB_DIR not in sys.path:
-    sys.path.insert(0, _LIB_DIR)
+sys.path.insert(0, _LIB_DIR)
 from completion_reading import completion_status  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
 from governance_emit import is_attempt_sidecar  # noqa: E402

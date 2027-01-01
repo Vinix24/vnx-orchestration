@@ -85,10 +85,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR / "lib") not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR / "lib"))
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
+sys.path.insert(0, str(SCRIPT_DIR))
+sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 from content_class import load_boundary
 from ghost_receipt_filter import gate_events_file

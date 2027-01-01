@@ -46,9 +46,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-for _p in (str(SCRIPT_DIR / "lib"), str(SCRIPT_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+for _p in (str(SCRIPT_DIR), str(SCRIPT_DIR / "lib")):
+    sys.path.insert(0, _p)
 
 REPLAY_SCRIPT = SCRIPT_DIR / "cost_ledger_replay.py"
 TIMEOUT_ENV = "VNX_COST_LEDGER_TICK_TIMEOUT_SEC"

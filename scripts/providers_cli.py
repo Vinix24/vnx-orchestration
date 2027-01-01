@@ -31,8 +31,7 @@ from xml.parsers.expat import ExpatError
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 for _path in (SCRIPT_DIR, SCRIPT_DIR / "lib"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+    sys.path.insert(0, str(_path))
 
 import provider_switch as ps  # noqa: E402
 

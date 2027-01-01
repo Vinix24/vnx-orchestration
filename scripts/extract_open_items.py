@@ -17,8 +17,7 @@ VNX_ROOT = Path(__file__).parent.parent
 
 # Ensure lib/ is on sys.path for vnx_paths import
 _lib_dir = str(Path(__file__).resolve().parent / "lib")
-if _lib_dir not in sys.path:
-    sys.path.insert(0, _lib_dir)
+sys.path.insert(0, _lib_dir)
 
 from vnx_paths import resolve_paths as _resolve_vnx_paths
 from governance_emit import is_attempt_sidecar

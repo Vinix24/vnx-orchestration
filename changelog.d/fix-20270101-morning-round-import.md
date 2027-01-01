@@ -1,0 +1,1 @@
+- `vnx morning-round` and other scripts no longer fail with an ImportError from a checkout: `scripts/lib` now comes before `scripts/` on the Python path.

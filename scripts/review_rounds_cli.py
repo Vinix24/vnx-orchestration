@@ -81,9 +81,8 @@ from pathlib import Path
 from typing import List, Optional
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-for _p in (str(SCRIPT_DIR / "lib"), str(SCRIPT_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+for _p in (str(SCRIPT_DIR), str(SCRIPT_DIR / "lib")):
+    sys.path.insert(0, _p)
 
 EXIT_OK = 0
 EXIT_RECEIPT_FAILED = 1

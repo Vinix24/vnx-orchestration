@@ -23,8 +23,7 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 for _path in (SCRIPT_DIR, SCRIPT_DIR / "lib"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+    sys.path.insert(0, str(_path))
 
 import config_registry as cr  # noqa: E402
 import secret_patterns  # noqa: E402

@@ -39,8 +39,7 @@ from typing import Any, Dict, Optional
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 LIB_DIR = SCRIPT_DIR / "lib"
-if str(LIB_DIR) not in sys.path:
-    sys.path.insert(0, str(LIB_DIR))
+sys.path.insert(0, str(LIB_DIR))
 
 try:
     from vnx_paths import ensure_env

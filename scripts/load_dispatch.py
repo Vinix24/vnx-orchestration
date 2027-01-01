@@ -40,8 +40,7 @@ def _main_checkout_data_dir() -> Path | None:
     names the main checkout from any worktree.
     """
     lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
+    sys.path.insert(0, lib)
     from worktree_location import WorktreeLocationError, repo_root_from_worktree
     try:
         return repo_root_from_worktree(Path(__file__).resolve().parent) / ".vnx-data"
