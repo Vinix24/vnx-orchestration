@@ -1,0 +1,1 @@
+- fix(secrets): the provider scrubber redacts an app password written as four groups of four letters, with or without quotes (OI-3842).

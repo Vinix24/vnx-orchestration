@@ -48,3 +48,46 @@ def test_a_quote_after_equals_masks_the_whole_shell_value(quote):
     neighbour = f"note={quote}{value} tail{quote} next"
     assert sp.find(neighbour) == []
     assert sp.mask(neighbour) == neighbour
+
+
+_GROUPS = " ".join(c * 4 for c in "qzxv")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["api" + "key", "api_" + "key", "api-" + "key", "to" + "ken", "sec" + "ret", "pass" + "word",
+     "mail_" + "pass", "mail_" + "passwd", "mail_" + "passphrase"],
+)
+@pytest.mark.parametrize("sign", ["=", ": ", ":\t"])
+def test_the_scrubber_takes_four_groups_whole(name, sign):
+    assert pr._scrub(f"{name}{sign}{_GROUPS} next") == f"{name}{sign}[redacted] next"
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_the_scrubber_takes_quoted_four_groups_whole(quote):
+    name = "pass" + "word"
+    assert pr._scrub(f"{name}={quote}{_GROUPS}{quote} next") == f"{name}=[redacted] next"
+
+
+def test_three_groups_stay_and_a_fifth_group_is_outside_the_value():
+    # The shared form is exactly four: three is ordinary text, a fifth is the next word.
+    name = "pass" + "word"
+    three = f"{name}: {_GROUPS[:14]}"
+    assert pr._scrub(three) == three
+    assert pr._scrub(f"{name}: {_GROUPS} wwww") == f"{name}: [redacted] wwww"
+
+
+def test_a_sentence_without_a_secret_stays_readable():
+    text = "to" + "ken limit: this is four word text here"
+    assert pr._scrub(text) == text
+
+
+def test_the_stored_detail_of_a_failed_probe_holds_no_four_group_value(tmp_path):
+    name = "SOME_" + "PASSWORD"
+    record = pr.record_unreachable(
+        "kimi", pr.REASON_AUTH_401, f"401 {name}={_GROUPS} refused", source="probe", state_dir=tmp_path,
+    )
+    assert record is not None
+    assert record.detail == f"401 {name}=[redacted] refused"
+    stored = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
+    assert "[redacted]" in stored and _GROUPS not in stored
