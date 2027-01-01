@@ -205,7 +205,7 @@ At most 300 changed lines per part.
 | LF-16 | the return, second half: the rule in the door, the checks after the merge, moving open changes | 18 (3 to 6), 19, 26 | LF-15 |
 | LF-17 | the proof run: from dispatch to merge without a network, and the return, as a script that anybody can repeat | all | LF-16 |
 
-LF-3 and LF-4 may each be split into two parts when they do not fit in 300 lines, along the rows of the table of callers.
+LF-3 did not fit in 300 lines and was split into three parts, along the rows of the table of callers; the third part is `lib/forge_protection_drift.py`. LF-4 may be split into two parts in the same way.
 
 ## The callers of GitHub
 

@@ -136,6 +136,11 @@ def commit_files(sha: str, *, run: Optional[Callable[..., Any]] = None, **start:
     return _gh(["api", f"repos/{{owner}}/{{repo}}/commits/{sha}", "--jq", ".files[].filename"], run, start)
 
 
+def commit_at(ref: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The sha of the commit that ``ref`` names."""
+    return _gh(["api", f"repos/{{owner}}/{{repo}}/commits/{quote(ref, safe='/')}", "--jq", ".sha"], run, start)
+
+
 def contents_at(path: str, ref: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
     """A file, or the listing of a folder, at ``ref``."""
     return _gh(["api", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={quote(ref, safe='')}"], run, start)
@@ -151,9 +156,25 @@ def repository_name(*, run: Optional[Callable[..., Any]] = None, **start: Any) -
     return _gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], run, start)
 
 
+def repository(*, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The repository with its settings."""
+    return _gh(["api", "repos/{owner}/{repo}"], run, start)
+
+
+def rulesets(*, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The rulesets of the repository."""
+    return _gh(["api", "repos/{owner}/{repo}/rulesets"], run, start)
+
+
 def branch_protection(branch: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
     """The protection of a branch."""
     return _gh(["api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection"], run, start)
+
+
+def merge_queue(branch: str, query: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The answer to the GraphQL ``query`` about the merge queue of a branch."""
+    return _gh(["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
+                "-f", f"branch={branch}", "-f", f"query={query}"], run, start)
 
 
 def main() -> int:

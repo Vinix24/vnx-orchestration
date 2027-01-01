@@ -21,12 +21,13 @@ MOVED = ["gate_runner.py", "gate_reanchor_cli.py", *(f"lib/{name}.py" for name i
     "governed_lane", "wiring_gate", "review_cap_tiebreaker", "gate_executor", "governance_enforcer")),
          "pr_merge.py", "pre_merge_gate.py", "closure_verifier.py", *(f"lib/{name}.py" for name in (
              "pr_readiness", "operator_queue_grant", "pr_queue_state", "forge_gate_publisher", "ci_contexts",
-             "merge_preflight_ci_check", "main_window", "merge_preflight_adr_check", "file_scope_overlap", "merge_target"))]
+             "merge_preflight_ci_check", "main_window", "merge_preflight_adr_check", "file_scope_overlap", "merge_target",
+             "forge_protection_drift"))]
 # What a moved file still says to ``gh`` itself: a runner without a question, and questions about something else.
 KEPT = {"pr_merge.py": ["api", "api repos/{owner}/{repo}/commits/main", "gh"], "closure_verifier.py": ["gh"],
         "lib/pr_queue_state.py": ["gh"], "lib/ci_contexts.py": ["gh"], "lib/merge_preflight_ci_check.py": ["gh", "gh auth"],
         "lib/main_window.py": ["gh"] * 3, "lib/merge_preflight_adr_check.py": ["gh"] * 2, "lib/file_scope_overlap.py": ["gh"],
-        "lib/merge_target.py": ["gh"]}
+        "lib/merge_target.py": ["gh"], "lib/forge_protection_drift.py": ["gh"] * 6}
 STAT = "additions,deletions,changedFiles,files"
 CFG = NS(name="x", level=1)
 DIFF = ["pr", "diff", "7"]
@@ -83,10 +84,11 @@ JOBS, PROTECTION = _api("/actions/runs/9/jobs?per_page=100"), _api("/branches/de
 ON_COMMIT = ["run", "list", "--commit", "abc", "--workflow", "CI", "--limit", "10", "--json"]
 ON_BRANCH = ["run", "list", "--branch", "a/b", "--workflow", "CI"]
 COMMITS = _api("/commits?sha=dev&per_page=5", "--jq", ".[] | [.sha, .commit.committer.date] | @tsv")
-COMMIT_FILES = _api("/commits/abc", "--jq", ".files[].filename")
+COMMIT_FILES, COMMIT_AT = _api("/commits/abc", "--jq", ".files[].filename"), _api("/commits/a/b%23", "--jq", ".sha")
 PR_FILES, AT_REF = _api("/pulls/7/files", "--paginate", "--slurp"), _api("/contents/docs/x?ref=a%2Fb")
 MERGED = ["pr", "list", "--state", "merged", "--json"]
 REPO_NAME = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+QUEUE = ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "branch=dev", "-f"]
 DOOR = [
     ("check_runs", ("abc", "all"), {}, CHECK_RUNS), ("commit_statuses", ("abc",), {}, STATUSES),
     ("workflow_runs", ("abc",), {}, RUNS), ("run_jobs", (9,), {}, JOBS), ("branch_protection", ("dev",), {}, PROTECTION),
@@ -95,8 +97,9 @@ DOOR = [
     ("runs_on_branch", ("a/b", "CI", "3", "url"), {"event": "push"},
         [*ON_BRANCH, "--event", "push", "--limit", "3", "--json", "url"]),
     ("commits", ("dev", 5), {}, COMMITS), ("commit_files", ("abc",), {}, COMMIT_FILES),
-    ("contents_at", ("docs/x", "a/b"), {}, AT_REF),
-    ("files_with_status", (7,), {}, PR_FILES), ("repository_name", (), {}, REPO_NAME),
+    ("commit_at", ("a/b#",), {}, COMMIT_AT), ("contents_at", ("docs/x", "a/b"), {}, AT_REF),
+    ("files_with_status", (7,), {}, PR_FILES), ("repository_name", (), {}, REPO_NAME), ("repository", (), {}, _api("")),
+    ("rulesets", (), {}, _api("/rulesets")), ("merge_queue", ("dev", "q"), {}, [*QUEUE, "query=q"]),
     ("change", (7, "state"), {}, _view("state")),
     ("change", (7, "state"), {"repo": "o/r"}, IN_REPO),
     ("change", (7, "state"), {"repo": ""}, ["pr", "view", "7", "--repo", "", "--json", "state"]),
@@ -172,6 +175,8 @@ FACTS = "number,state,isDraft,title,headRefName,headRefOid,baseRefName,mergeable
 BRANCH_FIELDS = "number,url,state,mergeStateStatus,mergeCommit,statusCheckRollup,headRefName,baseRefName"
 BUDGET = NS(run=lambda call, args, label: (call(args, timeout=9), ""))
 RUN_FIELDS = "conclusion,headSha,status,databaseId"
+QUEUE_QUERY = ("query=query($owner:String!,$name:String!,$branch:String!)"
+               "{repository(owner:$owner,name:$name){mergeQueue(branch:$branch){id}}}")
 NAMED_GH = [  # (module, timeout, question, argument lists); the caller can name another program than ``gh``
     ("merge_preflight_ci_check", 15, lambda m, t, gh="gh": m._query_commit_runs(t, gh, "abc", "CI"),
         [*ON_COMMIT, RUN_FIELDS + ",createdAt"]),
@@ -183,6 +188,11 @@ NAMED_GH = [  # (module, timeout, question, argument lists); the caller can name
     ("merge_preflight_adr_check", 20, lambda m, t, gh="gh": m.get_main_adr_numbers(
         gh_bin=gh, project_root=t, base_ref="a/b"), _api("/contents/docs/governance/decisions?ref=a%2Fb")),
     ("merge_target", 15, lambda m, t, gh="gh": m.resolve_target_repo(t, gh_bin=gh), REPO_NAME),
+    ("forge_protection_drift", 20, lambda m, t, gh="gh": m._fetch_rest_protection(t, branch="dev", gh_bin=gh),
+        PROTECTION, _api(""), _api("/rulesets")),
+    ("forge_protection_drift", 20, lambda m, t, gh="gh": m.fetch_merge_queue(t, branch="dev", gh_bin=gh), [*QUEUE, QUEUE_QUERY]),
+    ("forge_protection_drift", 20, lambda m, t, gh="gh": m.fetch_yaml_from_ref(t, "a/b", "docs/x", gh_bin=gh), AT_REF),
+    ("forge_protection_drift", 8, lambda m, t, gh="gh": m._confirm_ref_exists(t, "a/b#", gh_bin=gh, timeout=8), COMMIT_AT),
 ]
 CHECKS = [*NAMED_GH,
     ("ci_contexts", 20, lambda m, t: m.fetch_required_checks(t, "dev"), PROTECTION),
