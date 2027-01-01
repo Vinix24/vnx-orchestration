@@ -1,7 +1,8 @@
-"""The real ``install-central.sh`` places the stub once and lets ``launcher-tree`` follow each release (ADR-111)."""
+"""The real ``install-central.sh`` places the stub once and lets the launcher files follow each release (ADR-111)."""
 from __future__ import annotations
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -13,9 +14,12 @@ import launcher_state as ls
 import test_launchd_stub as stub
 import test_launcher_state as state
 
-V1, V2, V3, BARE = "v1.0.0", "v2.0.0", "v3.0.0", "v9.0.0"  # BARE has no version launcher
+V1, V2, V3, V4, BARE = "v1.0.0", "v2.0.0", "v3.0.0", "v4.0.0", "v9.0.0"  # BARE has no version launcher
 ROUTES = {"install": [], "materialize": ["--materialize-only"], "publish": None}
 RUNS = "state/launcher-canary-runs.ndjson"
+# The canary job of ADR-111 decision 3, with the script as its own plist hands it to the stub.
+JOB = ("vnx-dev", plistlib.loads((stub.LAUNCHD / "com.vnx.cleanup-reviewed-worktrees.plist").read_bytes())["ProgramArguments"][3])
+FLAG = "--replace-canary"
 pytestmark = pytest.mark.usefixtures("restore_writable_tmp")
 
 
@@ -28,7 +32,7 @@ def source(tmp_path_factory) -> Path:
     launcher = repo / stub.LAUNCHER
     launcher.parent.mkdir(parents=True)
     launcher.write_text(stub.FAKE)
-    for tag in (V1, V2, V3, BARE):
+    for tag in (V1, V2, V3, V4, BARE):
         (repo / "VERSION").write_text(tag[1:] + "\n")
         if tag == BARE:
             launcher.unlink()
@@ -139,6 +143,128 @@ def test_the_next_install_closes_one_that_stopped(place, phase, shown, install) 
     assert (store / ls.TREE).read_text() == V3 + "\n"
 
 
+def _migrate(store: Path) -> None:
+    state._run(store, f"stage {V1}", "promote", kind="migration")
+
+
+def _canary(store: Path) -> dict:
+    assert (store / ls.CANARY).is_file(), "nothing is staged"
+    return dict(line.split("=", 1) for line in (store / ls.CANARY).read_text().splitlines())
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_after_the_migration_a_release_is_staged_for_a_night(route, install) -> None:
+    store, again = install.store, "install" if route == "install" else "materialize"
+    _ok(install(V1, route=again))
+    _migrate(store)
+    seen, before = _seen(store), _phases(store)
+    dry = _ok(install(V2, "--dry-run", route=again))
+    assert f"[dry-run] stage {V2} in launcher-canary: " in dry.stdout and _seen(store) == seen
+    result = _ok(install(V2, route=route))
+    [line] = [line for line in result.stdout.splitlines() if f"staged {V2} in launcher-canary: " in line]
+    assert "waits for a night" in line and "`vnx launcher promote`" in line
+    *_, intent, done = state._history(store)
+    assert _canary(store) == {"staging_id": done["staging_id"], "tree": V2, "staged_at": intent["at"],
+                              "project_id": JOB[0], "script": JOB[1], "kind": "release"}
+    assert _phases(store) == [*before, ("intent", "stage", None, V2), ("done", "stage", None, V2)]
+    assert _seen(store)["launcher-tree"] == seen["launcher-tree"]
+    for job, release in ((JOB, V2), ((JOB[0], "scripts/other.py"), V1), (("other", JOB[1]), V1)):
+        assert stub._handed_over(stub._start(install.home, *job))["tree"] == stub._release(install.home, release)
+    seen = _seen(store)
+    for release, name in ((V2, "launcher-canary"), (V1, "launcher-tree")):
+        for flags in ((), (FLAG,), (FLAG, "--dry-run")):
+            result = _ok(install(release, *flags, route=again))
+            assert f"{name} already names {release}" in result.stdout and _seen(store) == seen
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_only_the_flag_replaces_a_release_canary(route, install) -> None:
+    store = install.store
+    _ok(install(V1))
+    _migrate(store)
+    _ok(install(V2, FLAG, route=route))  # without a canary the flag changes nothing about the staging
+    first, seen = _canary(store), _seen(store)
+    assert first["tree"] == V2
+    for flags in ((), ("--dry-run",)):
+        held = _ok(install(V3, *flags))
+        assert f"{V3} is not staged; {FLAG} stages it" in held.stderr and _seen(store) == seen
+    dry = _ok(install(V4, FLAG, "--dry-run", route=route))
+    assert (f"--materialize-only {FLAG})" if route == "publish" else f"stage {V4} in launcher-canary in the place of {V2}") in dry.stdout
+    assert _seen(store) == seen
+    _ok(install(V4, FLAG, route=route))
+    assert _canary(store)["tree"] == V4 and _canary(store)["staging_id"] != first["staging_id"]
+    assert _phases(store)[-2:] == [("intent", "stage", V2, V4), ("done", "stage", V2, V4)]
+    assert _seen(store)["launcher-tree"] == seen["launcher-tree"]
+
+
+@pytest.mark.parametrize("migrated", [False, True])
+def test_a_migration_canary_is_never_replaced(migrated, install) -> None:
+    store = install.store
+    _ok(install(V1))
+    if migrated:
+        _migrate(store)
+    state._run(store, f"stage {V1}", kind="migration")
+    seen = _seen(store)
+    for flags in ((), (FLAG,), (FLAG, "--dry-run")):
+        result = _ok(install(V2, *flags))
+        assert f"{V2} is not staged" in result.stderr and "`vnx launcher cancel`" in result.stderr
+        assert _seen(store) == seen
+
+
+def test_before_the_migration_the_flag_does_nothing_and_says_so(install) -> None:
+    store, said = install.store, f"{FLAG} does nothing before the migration"
+    _ok(install(V1, FLAG))
+    assert said in _ok(install(V2, FLAG, "--dry-run")).stdout and (store / ls.TREE).read_text() == V1 + "\n"
+    assert said in _ok(install(V2, FLAG)).stdout
+    assert _phases(store)[-1] == ("done", "install", V1, V2) and not (store / ls.CANARY).exists()
+    state._run(store, f"stage {V1}")
+    seen = _seen(store)
+    assert said in _ok(install(V3, FLAG)).stdout and _seen(store) == seen
+
+
+@pytest.mark.parametrize("before, step, place, closed, old", [
+    ([f"stage {V1}", "promote"], f"stage {V2}", "intent", ("put_back", "stage", None, V2), None),
+    ([f"stage {V1}", "promote"], f"stage {V2}", "pointer", ("finished", "stage", None, V2), V2),
+    ([f"stage {V1}"], "promote", "between", ("finished", "promote", V1, V1), None),
+])
+def test_the_next_install_closes_what_stopped_and_stages(before, step, place, closed, old, install) -> None:
+    store = install.store
+    _ok(install(V2))
+    _ok(install(V1))
+    state._run(store, *before, kind="migration")
+    state._stop(store, step, place)
+    seen = _seen(store)
+    dry = _ok(install(V3, FLAG, "--dry-run")).stdout
+    assert f"stopped halfway: {closed[0]}" in dry and f"[dry-run] stage {V3} in" in dry and _seen(store) == seen
+    _ok(install(V3, FLAG))
+    assert _phases(store)[-3:] == [closed, ("intent", "stage", old, V3), ("done", "stage", old, V3)]
+    assert _canary(store)["tree"] == V3 and (store / ls.TREE).read_text() == V1 + "\n"
+
+
+def test_a_rolled_back_migration_promotion_still_counts_as_migrated(install) -> None:
+    store = install.store
+    _ok(install(V1))
+    state._run(store, f"stage {V1}", "promote")
+    _migrate(store)
+    state._run(store, "rollback")
+    assert [row["kind"] for row in ls.promotions(store)] == ["release"]
+    _ok(install(V2))
+    assert _canary(store)["tree"] == V2 and (store / ls.TREE).read_text() == V1 + "\n"
+
+
+def test_a_canary_changed_by_hand_is_not_replaced_and_a_dry_run_says_so(install) -> None:
+    store = install.store
+    _ok(install(V1))
+    _migrate(store)
+    _ok(install(V2))
+    (store / ls.CANARY).write_text(stub._canary(**{**_canary(store), "staging_id": "s-1"}))
+    seen = _seen(store)
+    for flags in ((FLAG, "--dry-run"), (FLAG,)):
+        result = _ok(install(V3, *flags))
+        assert "changed by hand" in result.stderr and f"{V3} in launcher-canary" not in result.stdout
+        assert _seen(store) == seen
+
+
 def _lost(store: Path) -> None:
     shutil.rmtree(store / "state")
     (store / ls.TREE).unlink()
@@ -158,7 +284,9 @@ def _no_ledger_lock(store: Path) -> None:
 
 
 @pytest.mark.parametrize("change, release, reason", [
-    (lambda store: state._run(store, f"stage {V1}", "promote", kind="migration"), V2, "finished promotion of the kind migration"),
+    (_migrate, BARE, "which is no release with"),
+    (lambda store: _migrate(store) or (store / ls.HISTORY).write_text("no json\n"), V2, "launcher-history.ndjson cannot be read"),
+    (lambda store: _migrate(store) or (store / ls.CANARY).write_text(f"tree={V1}\n"), V2, "launcher-canary misses"),
     (lambda store: state._run(store, f"stage {V1}"), V2, "canary of the kind release"),
     (lambda store: state._run(store, f"stage {V1}", kind="migration"), V2, "canary of the kind migration"),
     (_lost, V2, "the history was lost"), (_by_hand, V2, "changed by hand"),
@@ -166,8 +294,8 @@ def _no_ledger_lock(store: Path) -> None:
     (lambda store: (store / ls.CANARY).write_text(f"tree={V1}\n"), V2, "launcher-canary misses"),
     (lambda store: (store / ls.TREE).unlink(), V2, f"is missing although the history says that it holds '{V1}'"),
     (lambda store: None, BARE, "which is no release with"), (_no_ledger_lock, V2, "Is a directory"),
-], ids=["promoted", "release canary", "migration canary", "lost", "by hand", "history", "malformed canary",
-        "no launcher-tree", "no launcher", "write error"])
+], ids=["migrated, no launcher", "migrated, history", "migrated, malformed canary", "release canary", "migration canary", "lost",
+        "by hand", "history", "malformed canary", "no launcher-tree", "no launcher", "write error"])
 def test_the_launcher_step_touches_nothing_and_the_install_goes_on(change, release, reason, install) -> None:
     store = install.store
     _ok(install(V1))
@@ -201,11 +329,14 @@ def test_a_lock_that_stays_held_gives_a_warning_and_a_dry_run_takes_none(install
         assert _seen(store) == seen and Path(os.readlink(store / "current")).name == V2
 
 
-def test_a_dry_run_judges_a_release_that_is_there(install) -> None:
+@pytest.mark.parametrize("migrated, action", [(False, "write"), (True, "stage")])
+def test_a_dry_run_judges_a_release_that_is_there(migrated, action, install) -> None:
     _ok(install(V1))
+    if migrated:
+        _migrate(install.store)
     _ok(install(BARE))
     result = _ok(install(BARE, "--dry-run"))
-    assert "which is no release with" in result.stderr and f"write {BARE} to" not in result.stdout
+    assert "which is no release with" in result.stderr and f"{action} {BARE} " not in result.stdout
 
 
 @pytest.mark.parametrize("route", ["install", "materialize"])

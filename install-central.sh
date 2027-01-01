@@ -13,12 +13,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #     bin/vnx                   (shim that reads .vnx-version from project root)
 #     bin/vnx_pinned_launcher.sh  (frozen launchd stub, written once; ADR-111)
 #     bin/launcher-tree         (the release that supplies the launchd launcher)
+#     bin/launcher-canary       (after the migration: the release that waits for a night)
 
 VERSION="v1.0.0"
 TARGET_DIR="${HOME}/.vnx-system"
 SOURCE_URL="https://github.com/Vinix24/vnx-orchestration"
 DRY_RUN=false
 MATERIALIZE_ONLY=false
+REPLACE_CANARY=false
 
 # Defined early so arg parsing can call it before helpers are defined.
 validate_version() {
@@ -56,6 +58,8 @@ while [ $# -gt 0 ]; do
       # current-symlink swap, shim install, and post-install verification. Used by `vnx release publish`,
       # which owns the (optional, --set-current-gated) cutover itself.
       MATERIALIZE_ONLY=true; shift ;;
+    --replace-canary)
+      REPLACE_CANARY=true; shift ;;
     -h|--help)
       cat <<HELP
 Usage: install-central.sh [OPTIONS]
@@ -66,6 +70,7 @@ Options:
   --source <url>    Git source URL (default: github.com/Vinix24/vnx-orchestration)
   --dry-run         Print steps without touching filesystem
   --materialize-only  Only versions/<version>/ and the launchd files (no current flip, no shim)
+  --replace-canary  Stage this release in the place of the launcher candidate that waits now
   -h, --help        Show this help
 
 Examples:
@@ -375,11 +380,12 @@ install_stub() {
   success "Launchd stub installed: ${stub}"
 }
 
-# No job depends on launcher-tree before the migration, so a fault here is a warning. The
+# A fault here leaves every job on the launcher it had, so it is a warning. The
 # `||` also keeps the ERR trap, which puts `current` back, from firing on it.
 follow_launcher_tree() {
   set -- "$TARGET_DIR" "$VERSION"
   if [ "$DRY_RUN" = "true" ]; then set -- --dry-run "$@"; fi
+  if [ "$REPLACE_CANARY" = "true" ]; then set -- --replace-canary "$@"; fi
   PYTHONDONTWRITEBYTECODE=1 python3 "${SCRIPT_DIR}/scripts/lib/launcher_install.py" "$@" \
     || warn "The launcher step did not finish for ${VERSION}; the install itself is not affected"
 }
