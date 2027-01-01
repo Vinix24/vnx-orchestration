@@ -2345,7 +2345,7 @@ def cmd_objective_reopen(args: argparse.Namespace) -> int:
     return 0
 
 
-_VALID_OUTPUT_KINDS = ("pr", "post", "deal", "doc")
+_VALID_OUTPUT_KINDS = tracks_lib.VALID_OUTPUT_KINDS
 
 
 def _now_utc() -> str:

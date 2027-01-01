@@ -49,6 +49,9 @@ PLANNING_METADATA_KEYS = (
 # (ADR-056, "Wie mag promoveren"). Default false; only an explicit setter writes it.
 AUTONOMOUS_PROMOTION_KEY = "autonomous_promotion_eligible"
 
+# What a planned deliverable can be: `vnx deliverable add` and the plan bundle (ADR-131) take the same list.
+VALID_OUTPUT_KINDS = ("pr", "post", "deal", "doc")
+
 # Deliverable kinds an agent never promotes, whatever the track opt-in says: learning
 # and dreaming outcomes stay proposals the operator approves (ADR-056).
 OPERATOR_ONLY_OUTPUT_KINDS = frozenset({"learning", "dreaming"})
