@@ -284,7 +284,7 @@ def test_secret_in_an_added_line_refuses_before_the_push(env, skip_pr):
     (f"feat: {CANARY}", "pr_title"), (f"feat: x\n\nuse {CANARY}", "pr_body")],
     ids=["subject", "body"])
 def test_secret_in_the_commit_message_refuses_as_pr_text(env, message, where):
-    commit_files(env, {}, message)
+    commit_with(env, message)
     assert f"{where}: github_token" in refused(env).detail
 
 
