@@ -327,6 +327,7 @@ Commands:
   update --check         Dry-run: show current vs available version
   update --latest        Update ignoring version.lock
   release publish|verify  Publish a tag as an immutable version / verify it against its tag
+  launcher status|promote|cancel|rollback  The release that starts the launchd jobs, and its candidate
   preflight [--project <id>] [--json]  Measure rollout readiness against the pinned
                      release (read-only; exit 1 blocking, 2 unmeasurable)
   rework-attribution run|install|uninstall|status  Nightly rework attribution job (05:30 launchd; install --dry-run prints the plist)
@@ -2800,6 +2801,9 @@ main() {
       # $VNX_HOME comes first so the tree's own code runs, not a pip-installed
       # vnx_cli of another version.
       PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main release "$@"
+      ;;
+    launcher)
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main launcher "$@"
       ;;
     preflight)
       # `vnx preflight` lives in the pip CLI too (vnx_cli/commands/preflight.py,

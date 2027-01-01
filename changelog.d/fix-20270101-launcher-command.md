@@ -1,0 +1,1 @@
+- `vnx launcher status|promote|cancel|rollback`: a new launchd launcher reaches the other jobs only on the evidence of its night in the canary job, and no flag skips that (ADR-111 L4d). The help of `vnx dispatch-agent --deadline-seconds` says that a deadline ends no Claude builder.

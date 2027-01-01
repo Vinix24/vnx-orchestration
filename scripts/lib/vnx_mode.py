@@ -91,7 +91,7 @@ TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({
     "smoke", "package-check", "fabric-audit", "subsystems",
     "dispatch", "gate", "gate-reanchor", "review", "dream", "memory",
     "snapshot", "restore", "quiesce-check", "pause", "resume",
-    "pool", "release", "learning", "rework-attribution", "slot", "inbox",
+    "pool", "release", "launcher", "learning", "rework-attribution", "slot", "inbox",
     "morning-round", "update-main",
     "grant", "merge-result",
 })

@@ -242,6 +242,19 @@ def test_the_next_install_closes_what_stopped_and_stages(before, step, place, cl
     assert _canary(store)["tree"] == V3 and (store / ls.TREE).read_text() == V1 + "\n"
 
 
+def test_a_migration_promote_that_was_put_back_does_not_count_as_migrated(install) -> None:
+    store = install.store
+    _ok(install(V2))
+    _ok(install(V1))
+    state._run(store, f"stage {V2}", kind="migration")
+    state._stop(store, "promote", "intent")
+    result = _ok(install(V3))
+    assert "stopped halfway: put_back" in result.stdout and "canary of the kind migration" in result.stderr
+    state._run(store, "cancel")
+    _ok(install(V3))
+    assert (store / ls.TREE).read_text() == V3 + "\n" and not (store / ls.CANARY).exists()
+
+
 def test_a_rolled_back_migration_promotion_still_counts_as_migrated(install) -> None:
     store = install.store
     _ok(install(V1))
