@@ -195,10 +195,23 @@ def seed_plan_blocker(
     """
     conn = _connect(state_dir)
     try:
+        if not insert_plan_blocker(conn, track_id=track_id, project_id=project_id, reason=reason):
+            return False
+        conn.commit()
+    finally:
+        conn.close()
+    track_reconciler.reconcile_track(state_dir, track_id, project_id)
+    return True
+
+
+def insert_plan_blocker(
+    conn: sqlite3.Connection, *, track_id: str, project_id: str, reason: Optional[str] = None,
+) -> bool:
+    """The rows of ``seed_plan_blocker`` on the caller's connection, who commits and then reconciles the track.
+    False, and nothing written, on a store without the plan-gate schema."""
+    if plan_gate_supported(conn):
         # plan_gate_supported requires resolved_at (0030), which implies project_id
         # (0024) — both are present here by migration ordering.
-        if not plan_gate_supported(conn):
-            return False
         oi = plan_blocker_oi(track_id)
         conn.execute(
             "INSERT OR IGNORE INTO track_open_items "
@@ -221,11 +234,8 @@ def seed_plan_blocker(
                 "WHERE track_id = ? AND project_id = ? AND oi_id = ? AND link_type = 'blocks'",
                 (reason, track_id, project_id, oi),
             )
-        conn.commit()
-    finally:
-        conn.close()
-    track_reconciler.reconcile_track(state_dir, track_id, project_id)
-    return True
+        return True
+    return False
 
 
 def _plan_rows_in(conn: sqlite3.Connection, track_id: str, project_id: str) -> list[dict]:

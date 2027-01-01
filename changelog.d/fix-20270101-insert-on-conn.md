@@ -1,0 +1,1 @@
+- A track, a dependency, a plan blocker and a proposed deliverable each have an insert function that works on the caller's connection, so a later part can publish a whole plan in one transaction; the existing commands call them and behave as before (ADR-131 O7).
