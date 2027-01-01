@@ -1,0 +1,1 @@
+- docs: the README, the quickstart, the docs index and the provider key page describe how VNX works now, and four settings (`VNX_PROVIDER_ACCESS`, the two provider probe limits and `VNX_ACTION_REVISION_DUE_H`) have a line for a user.

@@ -16,8 +16,6 @@ VNX runs Claude Code, Codex and other coding CLIs in parallel, has a second mode
 
 </div>
 
----
-
 ## The problem
 
 AI coding agents write code fast. Fast code is not the same as good software.
@@ -30,9 +28,10 @@ VNX takes a different route. I do not ask the agents to govern themselves. I put
 
 <table>
 <tr><td width="34%"><b>Uses the CLIs you already have</b></td><td>VNX drives <code>claude</code>, <code>codex</code>, <code>gemini</code> and <code>kimi</code> as they are. No vendor SDK. Claude Code and Codex run on the subscriptions logged in on your machine, not on per-call API credit.</td></tr>
-<tr><td><b>A second opinion by default</b></td><td>Before a change merges, a second model reads the diff and CI runs. The default reviewers are Codex and DeepSeek. A high-risk change needs both to pass on the exact commit.</td></tr>
+<tr><td><b>A second opinion by default</b></td><td>Before a change merges, a second model reads the diff and CI runs. The default reviewers are Codex and DeepSeek. A high-risk change needs both to pass on the exact commit. By default no reviewer reads a build of its own model.</td></tr>
+<tr><td><b>Read before it leaves</b></td><td>What VNX sends to GitHub is read for secrets first. With your own list of private names, names are checked too, by default before a push to a public repository.</td></tr>
 <tr><td><b>A receipt for every dispatch</b></td><td>Each dispatch leaves an append-only receipt: what was asked, which model did it and how it ended. The central ledger of my projects held 74,898 receipts on 22 November 2026. The hash chain exists but is off by default per project, so the ledger is a trail you can read back, not a tamper-proof record.</td></tr>
-<tr><td><b>Each worker gets its own branch</b></td><td>Every worker runs in its own git worktree and branch, so several can run at once. Unfinished work is kept, not wiped.</td></tr>
+<tr><td><b>Each worker gets its own branch</b></td><td>Every worker runs in its own git worktree and branch, so several can run at once. Unfinished work is kept, not wiped. No time limit ends a Claude builder: it is stopped when it is proven to hang, or when you cancel it.</td></tr>
 <tr><td><b>You decide what runs</b></td><td>A plan can be reviewed by several models before anything is built. That review is advisory by default and blocking when you switch it on. More autonomy is a per-project setting.</td></tr>
 <tr><td><b>The right model per task</b></td><td>For example: Sonnet builds, Opus takes the harder builds, Codex reviews. The build model is one line in the dispatch.</td></tr>
 </table>
@@ -42,7 +41,7 @@ VNX takes a different route. I do not ask the agents to govern themselves. I put
 | CLI or model | Builds | Reviews | Billing |
 |---|:---:|:---:|---|
 | **Claude Code** (Opus, Sonnet) | yes | yes | your Claude subscription |
-| **Codex CLI** | no | yes, default first reviewer | your ChatGPT subscription |
+| **Codex CLI** | off by default, you switch it on | yes, default first reviewer | your ChatGPT subscription |
 | **Gemini CLI** | no, analysis only | no | your Google plan or credits |
 | **Kimi CLI** (K2, K3) | no | no, plan reviews only | your Kimi subscription |
 | **DeepSeek V4 family**, inside Claude Code with your own key | no | yes, default second reviewer | your DeepSeek key |
@@ -56,7 +55,7 @@ Details per provider: [docs/core/PROVIDER_LANES.md](docs/core/PROVIDER_LANES.md)
 
 ## Quickstart
 
-You need macOS, because the sandbox a builder runs in exists only there today. You also need Python 3.11 to 3.13, a git repo with a GitHub remote, `gh` logged in, and a logged-in `claude` CLI, the only one that builds.
+You need macOS, because the sandbox a builder runs in exists only there today. You also need Python 3.11 to 3.13, a git repo with a GitHub remote, `gh` logged in, and a logged-in `claude` CLI, the builder unless you switch Codex on.
 
 `pip install vnx-orchestration` can start a dispatch from the first version after 1.16.0. Until that version is out, install from a checkout.
 
@@ -66,12 +65,29 @@ pip install -e ./vnx-orchestration
 cd /path/to/your/repo       # your own project, not the checkout
 export VNX_PROJECT_ROOT="$PWD"   # or the worker gets a worktree of the VNX checkout
 vnx init                    # inside your repo; `vnx migrate` only after an upgrade, or when init says so
-vnx doctor                  # checks that a worker CLI is on your PATH
+vnx doctor                  # says what is missing and which command goes on
 vnx dispatch-agent --agent research-analyst \
   --instruction "Summarise what this repo does in three bullets."
 ```
 
-The worker runs in its own worktree and opens a pull request. It leaves a report and a receipt you can read back.
+The worker runs in its own worktree and opens a pull request. It leaves a report and a receipt you can read back. Without a visible Claude login no builder starts, and the refusal names the command that renews it.
+
+## Day to day
+
+`vnx` is the pip CLI. `./bin/vnx` is the operator CLI in a checkout of this repository; run it from your project folder by its full path.
+
+| You want to | Command |
+|---|---|
+| See what runs | `vnx status` |
+| Read how a dispatch ended | `vnx receipt show <dispatch-id>` |
+| Check a pull request before merging | `vnx pr-ready <pr>` |
+| Stop a running Claude builder | `./bin/vnx dispatch cancel <id> --reason "<text>"` |
+| Let an accepted pull request wait for CI and reviews by itself | `./bin/vnx pr-carry start <pr> --dispatch-id <id> --head <commit>` |
+| Test a pull request together with the newest main | `./bin/vnx merge-result run <pr>` |
+| See which agents wait for you | `vnx agents` |
+| Send a message to another agent role (off until you turn it on) | `vnx msg send --help` |
+
+`pr-carry` does not merge unless you turn that on. The merge door asks for a merge-result test only after you set it to do so. Both settings are in [docs/DOCS_INDEX.md](docs/DOCS_INDEX.md#for-users).
 
 [docs/QUICKSTART.md](docs/QUICKSTART.md) shows how to read both, plus the two things that trip up a fresh project.
 
@@ -124,8 +140,6 @@ flowchart LR
 
 The architecture in depth: [docs/core/00_VNX_ARCHITECTURE.md](docs/core/00_VNX_ARCHITECTURE.md).
 
-[CI Profile A](docs/core/CI_PROFILE_A.md) runs its tests in parallel with pytest-xdist by default.
-
 ## Built with VNX
 
 I use VNX to build VNX. Measured on 2026-12-01 with the commands in the block below:
@@ -159,7 +173,6 @@ These are open. Some are built, some are experiments, some are planned:
 
 - Persistent scheduling and a deterministic dispatch lifecycle.
 - Worker isolation with stronger security boundaries.
-- Pre-merge integration checks.
 - Measuring how well AI reviewers catch real defects.
 - Fewer orchestration paths and less legacy code.
 - Learning from operational failures with evidence.

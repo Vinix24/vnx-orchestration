@@ -11,8 +11,9 @@ and governs the result. You need Python 3.11 to 3.13.
 You need macOS: a builder runs in a sandbox, and that sandbox exists on macOS only today.
 A dispatch that builds needs an installed and authenticated `claude` CLI on your
 PATH, and using it incurs that provider's subscription or credit usage. No other
-CLI builds: the door refuses `codex` and `kimi`, and refuses `gemini` for a role
-that may write. `codex` is the default first reviewer. `vnx dispatch-agent` fails at spawn if no worker CLI is present.
+CLI builds unless you switch Codex on (`VNX_CODEX_BUILDER`, off by default). The
+door refuses `kimi`, and refuses `gemini` for a role that may write. `codex` is the
+default first reviewer. `vnx dispatch-agent` fails at spawn if no worker CLI is present.
 `vnx doctor` flags this with a `tool:worker-cli` warning. A zero-key exploration
 of the governance flow is not shipped, and the old replay demo was retired.
 
@@ -23,10 +24,12 @@ There are two binaries on purpose. The pip `vnx` covers the essentials: `init`,
 `gate-check` (the same deterministic pre-merge GO/HOLD check the fabric's own CI
 runs, usable without a checkout), `horizon` and `objective`, `deliverable`,
 `attest`, `handoff`, `role`, `update`, `release`, `learning`, `fabric-audit`,
-`subsystems`, `version`, `pr-ready`, `worktree-release`, `providers`, `guard` and
-`preflight`. Checkout-only operator commands live behind `./bin/vnx`:
-`new-worktree` and the rest of the operator surface (worktree lifecycle,
-snapshot and restore, staging). For those, clone the repository and run
+`subsystems`, `version`, `pr-ready`, `review`, `worktree-release`, `providers`,
+`costs`, `guard`, `preflight`, `daily-metrics`, `msg`, `agents`, `action` and
+`receipt`. Checkout-only operator commands live behind `./bin/vnx`: `config`,
+`dispatch` (with `dispatch cancel`), `pr-carry`, `merge-result`, `grant`, `ci`,
+`align`, `inbox`, `new-worktree` and the rest of the operator surface (worktree
+lifecycle, snapshot and restore, staging). For those, clone the repository and run
 `pip install -e .` from the checkout.
 
 For a shared central install, measure a rollout before it happens. The
@@ -71,6 +74,13 @@ init reuse an existing project marker, otherwise slugify the directory basename
 init anchors `<data-root>/.vnx-project-id` before initializing its store; it needs
 no pre-created marker or `VNX_PROJECT_ID`. An existing data marker wins over a
 renamed directory. Conflicting project/data markers or store layouts refuse.
+`vnx init` also writes the T0 files, skills and settings under `.claude/`, a `.vnx-version`
+pin, an attestation scaffold (`.vnx-attest/`, `CODEOWNERS`) and a CI workflow under
+`.github/workflows/`. On macOS it loads background jobs with launchd for this project:
+the receipt processor, the review obligation runner, a ledger health check and the
+cleanup of reviewed worktrees. It prepares the daily-metrics job and prints the command
+that installs it. From a temporary folder or a linked worktree the jobs are skipped, with the reason.
+
 In a new project both write `.vnx-project-id` in the project root; commit that file, so every command uses the same store.
 Source init takes the id from `VNX_PROJECT_ID`, else from the registry or git remote (both may join an existing store), else from the folder name,
 which it refuses when that is already a store id; then choose one with `VNX_PROJECT_ID=<id> vnx init`.
@@ -95,7 +105,8 @@ it records the dispatch as done. A local-only remote is not enough. The worker
 still does real work, but the receipt reads `failed`.
 
 It also needs an authenticated `claude` CLI on your PATH. `vnx doctor` flags a
-missing worker CLI.
+missing worker CLI, and the door refuses with `claude-login-ended` when it sees no
+login that works; `claude auth login` renews it.
 
 ```bash
 git init -q -b main && git add -A && git commit -q -m "initial scaffold"
@@ -112,6 +123,15 @@ here), not `examples/hello-world`:
 vnx dispatch-agent --agent research-analyst \
   --instruction "Quick depth research: what does 'orchestration' mean in software systems? 3 bullet points."
 ```
+
+No time limit ends a Claude builder. It is stopped when it has been silent for
+`VNX_BUILDER_STALL_SECONDS` (default 1800) and is proven to hang, or when you run
+`./bin/vnx dispatch cancel <dispatch-id> --reason "<text>"`.
+
+Before a builder's work goes to GitHub, VNX reads it for secrets. Private names are
+read from `~/.config/vnx/private-names.txt` and `~/.config/vnx/private-names.d/`,
+by default for a push to a public repository (`VNX_PUBLICATION_NAME_CHECK`). A hit
+stops the push.
 
 ## Step 4: Read the Result
 

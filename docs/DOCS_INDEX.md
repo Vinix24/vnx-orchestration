@@ -17,6 +17,11 @@
 | Migration Guide | `docs/MIGRATION_GUIDE.md` | Upgrading between versions; includes the runtime DB migration runbook (§6, operator-gated) |
 | Exit Codes | `docs/EXIT_CODES.md` | Process exit code reference, including the open-item → track bridge codes (3–6) |
 | Waiting for CI | `docs/governance/decisions/ADR-120-shared-ci-snapshot.md` | `vnx ci wait` and `vnx ci status`: one shared snapshot of the CI runs; the exit codes are in `docs/EXIT_CODES.md` |
+| Stopping a builder | `docs/core/DISPATCH_RULES.md` | `./bin/vnx dispatch cancel <id> --reason "<text>"`. `VNX_BUILDER_STALL_SECONDS` (default 1800) is the silence after which a builder that is proven to hang is stopped |
+| Publication check | `docs/core/safeguards/review-and-merge.md` | What is read before a push: `VNX_PUBLICATION_NAME_CHECK` (default `public`) and `VNX_PUBLICATION_FORBIDDEN_PATHS` (default empty) |
+| Carrying a pull request | `docs/governance/decisions/ADR-127-after-accept-the-routine-runs-by-itself.md` | `./bin/vnx pr-carry start`, `wait` and `status`. It merges only with `VNX_PR_CARRY_MERGE` set to `1` (default `0`); exit codes in `docs/EXIT_CODES.md` |
+| Merge result and test stability | `docs/governance/decisions/ADR-109-local-gate-tests-the-merge-result.md` | `./bin/vnx merge-result run`, `status` and `cancel`. The merge door asks only with `VNX_MERGE_RESULT_MODE=enforce` (default `off`). `VNX_TEST_STABILITY_MODE` (default `off`) does the same for the CI job `Test stability` |
+| Approval box | `docs/governance/decisions/ADR-118-approval-box.md` | `vnx action`; off while `VNX_BUSINESS` is `off`, its default. `VNX_ACTION_REVISION_DUE_H` (default `24`): hours after a rejection in which its new version is due; set it with `vnx config set` and an `--approval-id` |
 | Changelog | `CHANGELOG.md` | Release notes. A PR never edits it: it adds a fragment under `changelog.d/` and the release PR folds the fragments in |
 | Changelog Fragments | `changelog.d/README.md` | The fragment format, the check that enforces it, and the release step that assembles `CHANGELOG.md` |
 | Context-Rotation Plugin | `packages/claude-code-toolkit/context-rotation/README.md` | Claude Code plugin that hands a long session over to a fresh one before it degrades. The source has been in this repository since `v1.7.2`; the README installs the released plugin from the public toolkit repository |
