@@ -60,6 +60,7 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.9`` (ADR-131) adds ``setup_steps``: the T0 start line, empty without an open step.
   - t0_index.json schema ``t0_index/1.8`` (RA-1d, ADR-128) adds ``pr_chains``: the pr-carry chains that no longer run.
   - t0_index.json schema ``t0_index/1.7`` adds ``review_silence`` (OI-3660) and ``logins`` (OI-3664): status and line.
   - t0_index.json schema ``t0_index/1.6`` (permissieblokkades-leren L6) adds ``permission_proposals``: the open
@@ -2847,6 +2848,18 @@ def _logins_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
         return {"status": "unseen", "logins": [], "renew": None, "line": f"logins: not measured ({type(exc).__name__})"}
 
 
+def _setup_steps_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
+    """ADR-131 decision 5: the open setup steps and the line for the T0 start; an error is ``unreadable``, never a raise."""
+    try:
+        import setup_steps  # noqa: PLC0415
+        rows = [row._asdict() for row in setup_steps.open_steps(state_dir, project_id, now=_now_utc())]
+    except Exception as exc:  # vnx-silent-except: reported as status=unreadable in the section itself
+        return {"status": "unreadable", "open_steps": None,
+                "line": f"setup: the step ledger cannot be read ({type(exc).__name__}); see: vnx setup status"}
+    return {"status": "ok", "open_steps": rows,
+            "line": f"setup: {len(rows)} open step(s); see: vnx setup status" if rows else ""}
+
+
 def _lifecycle_count_index_summary(state_dir: Path) -> Dict[str, Any]:
     """ADR-045 K-9 rule 6: the count beacon, compact, for the SessionStart briefing.
 
@@ -3046,7 +3059,7 @@ def build_t0_state(
         "review_silence": review_silence,
         "logins": logins,
         "operator_inbox": operator_inbox,
-        "besluiten": besluiten,
+        "besluiten": besluiten, "setup_steps": _setup_steps_section(project_id, state_dir),
         "_strategic_state_heavy": strategic_state_heavy,
         "_build_seconds": round(elapsed, 2),
     }
@@ -3210,7 +3223,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.8",
+        "schema": "t0_index/1.9",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
@@ -3234,7 +3247,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
         "last_rebuild_seconds": state.get("_build_seconds"),
         "operator_inbox": state.get("operator_inbox")
         or {"status": "error", "reason": "operator_inbox missing from the state"},
-        "besluiten": _besluiten_index(state.get("besluiten")),
+        "besluiten": _besluiten_index(state.get("besluiten")), "setup_steps": {"line": (state.get("setup_steps") or {}).get("line", "setup: not measured; see: vnx setup status")},
         "permission_proposals": state.get("permission_proposals")
         or {"available": False, "reason": "permission_proposals missing from the state"},
     }

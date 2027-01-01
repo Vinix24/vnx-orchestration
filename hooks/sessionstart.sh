@@ -194,6 +194,9 @@ ${_top_items}"
       # OI-3664: a claude login that ends within days or has ended. Nothing on `good`, `unseen` or without the field.
       T0_LOGINS=$(jq -r 'select(.logins.status == "ending" or .logins.status == "ended") | .logins.line // empty' "$_ci_file" 2>/dev/null || true)
 
+      # ADR-131 decision 5: empty without an open step or a ledger; an unreadable ledger has its own line.
+      T0_SETUP=$(jq -r '.setup_steps.line // empty' "$_ci_file" 2>/dev/null || true)
+
       T0_STATE_SECTION="${T0_OPEN_ITEMS:-No open items data}
 ${T0_CONTRACT_INVALID}"
       if [ -n "$T0_LIFECYCLE" ]; then
@@ -203,6 +206,10 @@ ${T0_LIFECYCLE}"
       if [ -n "$T0_REVIEW_SILENCE" ]; then
         T0_STATE_SECTION="${T0_STATE_SECTION}
 ${T0_REVIEW_SILENCE}"
+      fi
+      if [ -n "$T0_SETUP" ]; then
+        T0_STATE_SECTION="${T0_STATE_SECTION}
+${T0_SETUP}"
       fi
       if [ -n "$T0_LOGINS" ]; then
         T0_STATE_SECTION="${T0_STATE_SECTION}

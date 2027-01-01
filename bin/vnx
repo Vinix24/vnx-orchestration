@@ -529,6 +529,7 @@ Shell helper:
 
   setup              One-command project setup (init + doctor + register)
                      Options: --starter (default), --operator, --skip-doctor
+                     setup status [--json]: the setup steps that are not done
   install-check      Check prerequisites without installing
   install-validate   Validate an existing VNX installation
 
@@ -3005,6 +3006,9 @@ main() {
       bash "$VNX_HOME/scripts/vnx_shell_helper.sh" "$@"
       ;;
     setup)
+      if [ "${1:-}" = status ]; then
+        PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main setup status --project-dir "$PROJECT_ROOT" "${@:2}"
+      fi
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_setup.py" "$@"
       ;;
     install-check)

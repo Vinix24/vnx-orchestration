@@ -1768,6 +1768,19 @@ def _check_review_silence(project_dir: Path, data_root: Path) -> Check:
         return Check("reviews:silence", WARN, f"reviews: unmeasured ({type(exc).__name__}: {exc})")
 
 
+def _check_setup_steps(project_dir: Path, data_root: Path) -> Check:
+    """ADR-131 decision 5: the rows of ``vnx setup status``; no ledger is no open step, an unreadable one is a FAIL."""
+    try:
+        _engine.ensure_engine_on_path()
+        import setup_steps
+        rows = setup_steps.open_steps(
+            data_root / "state", _engine.derive_project_id(project_dir), now=datetime.now(timezone.utc))
+    except Exception as exc:  # fail-closed: a ledger that cannot be read is never "no open step"
+        return Check("setup:steps", FAIL, f"the step ledger cannot be read ({type(exc).__name__}: {exc})")
+    listed = "; ".join(f"{r.step} {r.state} ({r.reason or 'no cause known'}) since {r.since}: {r.command}" for r in rows)
+    return Check("setup:steps", WARN if rows else PASS, listed or "no setup step is open")
+
+
 def _check_claude_login() -> Check:
     """OI-3664: when the claude logins end, measured here; a machine without claude has none."""
     if shutil.which("claude") is None:
@@ -1907,6 +1920,7 @@ def vnx_doctor(args) -> int:
     checks.extend(_check_t0_state_freshness(project_dir, data_root))
     checks.extend(_check_dream(project_dir))
     checks.extend([_check_steering(data_root), _check_review_silence(project_dir, data_root), _check_claude_login()])
+    checks.append(_check_setup_steps(project_dir, data_root))
     optional_checks = _check_optional_features(project_dir, data_root)
     checks.extend(optional_checks)
 
