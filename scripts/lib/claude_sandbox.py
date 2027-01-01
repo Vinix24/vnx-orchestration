@@ -168,21 +168,27 @@ def _refuse_default_list_in_folder(home: Path, folder: Path) -> None:
 def _name_folder_paths(home: Path) -> Set[str]:
     """The folder with more lists of private names, also when absent, and each entry, as written and by its real path.
 
-    The default list is left out: the commit check of a builder reads it. A link to nothing and a file refuse, as in
+    An entry that leads to the default list (or the override) is left out whole, the link too: Claude Code follows a denied
+    link and denies its target, and the commit check of a builder reads that list. A link to nothing and a file refuse, as in
     ``publication_names._folder_lists``; with ``VNX_PRIVATE_NAMES_FILE`` set neither reads the folder."""
     folder = home / ".config" / "vnx" / "private-names.d"
-    paths = [folder]
+    entries: List[Path] = []
     override = os.environ.get("VNX_PRIVATE_NAMES_FILE")
     if not override:
         _refuse_default_list_in_folder(home, folder)
     try:
-        paths += folder.iterdir()
+        entries = list(folder.iterdir())
     except OSError as exc:  # where its links lead is unknown
         absent = isinstance(exc, FileNotFoundError) and not folder.is_symlink()
         if not (absent or (override and isinstance(exc, (FileNotFoundError, NotADirectoryError)))):
             raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: the folder of private-name lists cannot be listed") from exc
-    spelled = {str(p) for path in paths for p in (path, Path(os.path.realpath(path)))}
-    return spelled - {str(p) for p in _names_list_paths(home)}
+    names = _names_list_paths(home)
+    denied = {folder, *({Path(os.path.realpath(folder))} - names)}
+    for entry in entries:
+        real = Path(os.path.realpath(entry))
+        if real not in names:
+            denied |= {entry, real}
+    return {str(p) for p in denied}
 
 
 def deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -> List[str]:

@@ -1,0 +1,1 @@
+- A builder can read the default list of private names again when `~/.config/vnx/private-names.d/` holds a link to it: Claude Code also denies the target of a denied link, so that link no longer stands on the deny list (ADR-100).

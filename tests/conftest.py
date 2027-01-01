@@ -138,6 +138,12 @@ _PROVIDER_SWITCH_ISOLATION_FILE = Path(_CONFTEST_ISOLATION_TMP) / "provider-swit
 os.environ["VNX_PROVIDER_SWITCH_FILE"] = str(_PROVIDER_SWITCH_ISOLATION_FILE)
 for _env_key in [k for k in os.environ if k.startswith("VNX_OVERRIDE_PROVIDER_")]:
     del os.environ[_env_key]
+# The publication check reads the private-names lists in ~/.config/vnx, which a CI host lacks and the sandbox of a
+# builder may deny (``publication_names_unavailable``). An invented list stands in for all of them, in every test and
+# in every subprocess; a test of the default place or the folder removes the variable with monkeypatch.delenv.
+_INVENTED_NAMES_FILE = Path(_CONFTEST_ISOLATION_TMP) / "invented-names.txt"
+_INVENTED_NAMES_FILE.write_text("qqinventednameqq\n", encoding="utf-8")
+os.environ["VNX_PRIVATE_NAMES_FILE"] = str(_INVENTED_NAMES_FILE)
 # The pip command writes its call down in a detached child (`_recorded` in vnx_cli/main.py). That child can outlive
 # its test and make folders in the same numbered tmp_path of the next one: `home.mkdir()` then failed on a file that
 # exists (VNX CI run 53078643335). With the id of this process the command sees that its parent records the call.
