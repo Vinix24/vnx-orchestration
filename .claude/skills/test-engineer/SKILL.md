@@ -71,7 +71,7 @@ For accessing proven patterns and solutions, see: `@.claude/skills/test-engineer
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: test-engineer
+🔧 Skill actief: test-engineer
 ```
 
 No exceptions. This must appear before any other content.

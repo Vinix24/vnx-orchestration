@@ -56,7 +56,7 @@ Generate report: `.claude/vnx-system/quality_reports/QUALITY_VALIDATION_[date].m
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: quality-engineer
+🔧 Skill actief: quality-engineer
 ```
 
 No exceptions. This must appear before any other content.

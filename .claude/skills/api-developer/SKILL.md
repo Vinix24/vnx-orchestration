@@ -77,7 +77,7 @@ For accessing proven patterns and solutions, see: `@.claude/skills/api-developer
 **MANDATORY — first line of every response after skill load:**
 
 ```
-Skill actief: api-developer
+🔧 Skill actief: api-developer
 ```
 
 No exceptions. This must appear before any other content.

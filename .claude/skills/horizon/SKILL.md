@@ -40,6 +40,16 @@ You never write FEATURE_PLAN.md, never run `vnx dispatch`, never `transition_pha
 Per feature, in order. Every call carries `--project-id <pid>` explicitly (ADR-007; never
 trust the silent `vnx-dev` default in a multi-project context).
 
+A track is `architecture` when it brings new functionality or a large change AND the "how" is
+still open; a repair, docs, a decided removal or a small addition on an existing pattern is `light`:
+1. The operator asks.
+2. T0 makes a track with the question (`--plan-scope architecture --plan-question "..."`) and writes a short plan.
+3. One model reads it once.
+4. The operator approves the approach.
+5. Builders start. Without an open question (`--plan-scope light`) only a track is made: no plan, read or approval.
+
+**In detail:**
+
 1. **Objective** — add the feature with `vnx horizon add` (alias: `vnx objective add`; both
    are thin wrappers over the single-writer — do NOT touch the DB directly). The tracks DB is
    the SSOT and is DECOUPLED from the repo ROADMAP.yaml (a generic example since the 1.0
@@ -50,7 +60,7 @@ trust the silent `vnx-dev` default in a multi-project context).
      sets it. Until the verb exists, report to the operator which tracks belong in now/next/later
      and never edit the DB.
 2. **Plan-first GATE (hard, see below)** — produce the plan doc, run the plan-gate (one
-   seat, a second on BLOCK, then the tiebreaker). No deliverable promotes until
+   seat, a second on BLOCK). No deliverable promotes until
    this passes.
 3. **Deliverables** — `vnx horizon deliverable add --objective <track> --output-kind
    {pr,doc,...} --title "..."` (alias: `vnx deliverable add`) per planned output. Each lands
@@ -94,7 +104,8 @@ trust the silent `vnx-dev` default in a multi-project context).
      `dispatches` and carries none). Until it has one, the done condition of each deliverable
      belongs in the track `goal_state`, numbered, one point per deliverable, each provable with a
      command. The build instruction of a dispatch is not the place for it: it lives outside
-     horizon and is gone after the session.
+     horizon and is gone after the session. Declare a command that proves it on its own line,
+     starting with ``check: `<command>` `` (optionally ` expect: <text>`); `vnx objective closeout <track> --run-commands` runs those lines on current main.
    - **A track closes only when every linked PR is `complete`** (`_delivery_hold` in
      `scripts/lib/track_reconciler.py`, OI-1098; OI-2274). One explicit `partial` holds the
      track. Keep slice PRs on `partial` while the track is open. When the last slice merges,
@@ -113,7 +124,17 @@ trust the silent `vnx-dev` default in a multi-project context).
 
 ## The plan-first gate (one seat, a second on BLOCK)
 
-Every feature is preceded by an architect/plan phase. The PLAN (not the code) is reviewed by
+When planning a feature, load `skills/proportionality/SKILL.md` and apply its
+three questions. It is the sole source for the T1-T8 classes, their minimum
+mechanisms and the O1-O6 removal triggers; do not duplicate the rubric here.
+State the smallest version that delivers the whole user flow, with deliverable
+1 proving that flow end to end. For every deliverable, write its touched T1-T8
+classes and their minimum mechanisms, current users, acceptance evidence and
+smaller alternative. Include an explicit removal list per deliverable: an
+explained "None" counts; an omitted section does not. Keep this alongside the
+existing order, paths, task class and size limit.
+
+Every `architecture` track is preceded by a plan phase. The PLAN (not the code) is reviewed by
 one seat BEFORE any implementation, on scope, PR split, decisions and ADRs, and feasibility.
 Line numbers and test details belong to the builder and codex in the PR review.
 
@@ -147,8 +168,7 @@ Line numbers and test details belong to the builder and codex in the PR review.
   over the seat's self-reported `exit_code`, and the divergence itself is reported
   (OI-1519; see the `/panel` skill). Quorum: 1 for the default seat, min(2, panel size) for
   an override, so one flake among several seats never forces REVISE. Operational
-  preconditions: the codex CLI, a claude login for the escalation seat, `DEEPSEEK_API_KEY`
-  for the tiebreaker.
+  preconditions: the codex CLI, a claude login for the escalation seat.
 - **Run it**: `vnx horizon plan-gate run <track> --doc <plan.md> --project-id <pid>`. The
   panel runs on the **governed worker path**, and each panelist routes by its lane (the
   single-entry dispatch door decides this; until PR-12 wires/flips that door, the engine calls
@@ -164,13 +184,10 @@ Line numbers and test details belong to the builder and codex in the PR review.
   trail). Each appends a fenced `vnx-plan-verdict` JSON block; the runner parses it (a
   missing/garbled verdict fails safe to REVISE, never a silent PASS). Engine:
   `scripts/lib/plan_gate_panel.py`.
-- **Pass/fail and rounds**: one readable PASS from the default seat -> PASS. BLOCK or REVISE
-  -> not cleared (an override with several seats needs two readable verdicts, more passes than
-  revises and no BLOCK). Rounds count per plan VERSION, by the plan's sha256 on the round
-  record: a revised plan always gets its own seat round first. Once `max_rounds` (1) versions
-  were read without a PASS, the tiebreaker decides in the same run, on the latest version and
-  the seat's verdict on it: START or STOP, both clear the blocker, and STOP files the seat's
-  findings as open items. A version already read below the threshold must change first.
+- **Pass/fail and rounds**: one read round per plan version. A readable PASS or REVISE clears the
+  gate; on REVISE, work the findings into the plan or the dispatch brief before building. A BLOCK
+  holds it: change the plan, then run again (the same version is refused). An override with several
+  seats needs two readable verdicts. A round a required seat did not read holds the gate, unread.
 - **Structural enforcement** (not prose): seed a synthetic blocker OI `OI-PLAN-<track>` linked
   to the track. While it is open the reconciler shows `derived_status: blocked` and
   `vnx horizon deliverable promote` refuses. The panel-pass closes it. A worker that never

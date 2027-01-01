@@ -1,26 +1,7 @@
 # Skills whose copy in .claude/skills/<name> is behind its source skills/<name>; tests/test_skill_copy_drift.py reads it.
 # Add a name in the pull request that changes its source; take it out once the T0 has brought the copy up to date.
-api-developer
 architect
 backend-developer
-data-analyst
-database-engineer
 debugger
-excel-reporter
-fabric-reference
 featureplan-kickoff
-frontend-developer
-horizon
-intelligence-engineer
-monitoring-specialist
-performance-profiler
-planner
-proportionality
-python-optimizer
-quality-engineer
-reviewer
-security-engineer
-supabase-expert
 t0-orchestrator
-test-engineer
-vnx-manager
