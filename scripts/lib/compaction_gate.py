@@ -53,7 +53,7 @@ class Decision:
 
 def _entries(path: Path) -> Iterator[dict]:
     """The entries, newest first, without sidechains and without broken lines."""
-    for raw in budget._read_lines_backwards(path):
+    for raw in budget.read_lines_backwards(path):
         try:
             entry = json.loads(raw)
         except (ValueError, RecursionError):
