@@ -6,7 +6,10 @@ is ``credited`` only after ``confirm ... right``. Every finding on a clean case 
 ``unadjudicated`` until ``adjudicate`` labels it. A finding index counts from 0.
 ``confirm`` and ``adjudicate`` append to ``confirmations.ndjson`` and ``adjudications.ndjson``
 next to the runs; the last line per key wins.
-Exit 0: done. Exit 1: refused, or ``score`` left a record unscored (listed under ``unscored``).
+``compare`` holds a stack of seats against seat 2 (ADR-131, decision 8) and prints the entry for
+``configs/single_vendor_bar.json``; a person writes that file, this command writes nothing.
+Exit 0: done. Exit 1: refused, ``score`` left a record unscored (listed under ``unscored``), or
+``compare`` has no result.
 Exit 2: internal error.
 """
 from __future__ import annotations
@@ -23,6 +26,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 import review_calibration_run as rcr  # noqa: E402
 import review_calibration_set as rcs  # noqa: E402
+import single_vendor_bar  # noqa: E402  (scripts/lib is on the path through rcr)
 
 SCORER_VERSION = 1  # raise on any change to what a status or a false alarm means
 DIAGNOSES, LABELS = ("right", "wrong"), ("known_minor", "new_defect", "false_alarm")
@@ -255,6 +259,19 @@ def cmd_adjudicate(args, state_dir: Path) -> int:
     return 0
 
 
+def cmd_compare(args, state_dir: Path) -> int:
+    if not re.fullmatch(r"\d{4}-\d{2}", args.month):
+        raise rcr.Refused("month_invalid")
+    found = single_vendor_bar.compare(state_dir, Path(args.root), args.month,
+                                      stack=[seat.strip() for seat in args.stack.split(",")], seat2=args.seat2)
+    print(" ".join(f"{key}={getattr(found, key)}" for key in (
+        "result", "reason", "total", "cases", "stack_caught", "seat2_caught", "open_findings")))
+    if found.result == single_vendor_bar.NO_RESULT:
+        return 1
+    print(json.dumps(single_vendor_bar.proposed_entry(found), indent=1, allow_nan=False))
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", default=str(SCRIPTS.parent), help="repository that holds the case set")
@@ -264,6 +281,10 @@ def _parser() -> argparse.ArgumentParser:
     score = sub.add_parser("score", parents=[common], help="status per finding of the completed runs")
     score.add_argument("--month", help="YYYY-MM")
     score.add_argument("--json", action="store_true")
+    compare = sub.add_parser("compare", parents=[common], help="a stack of one vendor against seat 2")
+    compare.add_argument("--month", required=True, help="YYYY-MM")
+    compare.add_argument("--stack", required=True, metavar="SEAT,SEAT", help="the seats of the one vendor")
+    compare.add_argument("--seat2", required=True, metavar="SEAT")
     for name, field, values, text in (
             ("confirm", "diagnosis", DIAGNOSES, "is a candidate's diagnosis right"),
             ("adjudicate", "label", LABELS, "label a finding on a clean case")):

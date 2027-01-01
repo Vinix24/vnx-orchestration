@@ -57,6 +57,7 @@
 | Consumer Pre-push | `docs/operations/CONSUMER_PRE_PUSH.md` | How a consumer project plugs its own `pre_push_command` into the lane, with the `src/` layout example |
 | Forge Gate | `docs/operations/FORGE_GATE.md` | Operator runbook for gate-enforcement-to-forge: GitHub refuses any merge to `main` without a published gate verdict on the PR head |
 | CI Cost Measurement | `docs/operations/CI_COST_METING.md` | The measurement behind ADR-073: docs-only CI before and after, the merge-chain wait, and ready-for-merge to merge, each number with its command |
+| Review Calibration | `docs/operations/REVIEW_CALIBRATION.md` | Run the locked calibration set, compare the seats of one vendor with seat 2, and who writes the bar |
 | T0 Runbooks | `docs/operations/T0_RUNBOOKS.md` | Operational recipes for the `t0-orchestrator` role |
 | T0 Context Rotation | `docs/operations/T0_CONTEXT_ROTATION.md` | The 500K rotation contract: the guard hook, `vnx guard install/check`, the handoff, and the rotation spawner |
 | Handoff Reader | `docs/operations/CONTEXT_ROTATION.md` | What `vnx handoff show` reads, and the `context_rotation_continuation` event |

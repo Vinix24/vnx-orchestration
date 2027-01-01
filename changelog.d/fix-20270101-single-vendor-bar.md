@@ -1,0 +1,1 @@
+- Reviews: `configs/single_vendor_bar.json` holds the measured bar for a project with one vendor (ADR-131, decision 8), and `scripts/review_calibration_score.py compare` makes the comparison on the calibration set. No vendor is measured yet.
