@@ -26,7 +26,8 @@
 # Behind the frozen stub (VNX_VIA_STUB=1, ADR-111 decision 2) the declared home is this
 # launcher's own tree, pins resolve under $VNX_STORE/versions, a project without a pin
 # needs VNX_ENGINE_MODE/VNX_ENGINE_PATH, and VNX_LAUNCHER_EXPLAIN=1 prints the choice
-# without starting the script.
+# without starting the script. For the canary pair the last step is launcher_canary_run.py of
+# this launcher's tree: it runs the script as a child and writes one line of evidence.
 #
 # Undo: revert the commit that pointed a plist at this launcher and run
 # `bash scripts/launchd/reload_plist.sh <template>`, which restores the direct call.
@@ -115,8 +116,24 @@ if [ "$VIA_STUB" = 1 ] && [ "${VNX_LAUNCHER_EXPLAIN:-}" = 1 ]; then
     printf 'tree=%s\nengine=%s\ninterpreter=%s\n' "$DECLARED_HOME" "$ENGINE_ROOT" "$INTERPRETER"
     exit 0
 fi
+# A canary run leaves one line of evidence (ADR-111 decision 4). Without evidence the job starts as any other.
+canary_staging_id=""
+if [ "$VIA_STUB" = 1 ] && [ -n "${VNX_CANARY_STAGING_ID:-}${VNX_CANARY_TREE:-}" ]; then
+    if [ -n "${VNX_CANARY_STAGING_ID:-}" ] && [ "${VNX_CANARY_TREE:-}" = "${DECLARED_HOME##*/}" ] \
+        && [ -f "$SCRIPT_DIR/../lib/launcher_canary_run.py" ]; then
+        canary_staging_id="$VNX_CANARY_STAGING_ID"
+    else
+        echo "vnx launcher: this run is no evidence: staging id '${VNX_CANARY_STAGING_ID:-}' and tree '${VNX_CANARY_TREE:-}' do not fit the launcher of $DECLARED_HOME" >&2
+    fi
+fi
 # A job that starts another launcher must not inherit what the stub and the plist said.
 unset VNX_STORE VNX_VIA_STUB VNX_CANARY_STAGING_ID VNX_CANARY_TREE VNX_LAUNCHER_EXPLAIN
 unset VNX_ENGINE_MODE VNX_ENGINE_PATH
+
+if [ -n "$canary_staging_id" ]; then
+    exec "$RESOLVER_PYTHON" "$SCRIPT_DIR/../lib/launcher_canary_run.py" "$STORE_ROOT" "$canary_staging_id" \
+        "${DECLARED_HOME##*/}" "$PROJECT_ID" "$RELATIVE_SCRIPT" "${LC_CTYPE-}" "${__CF_USER_TEXT_ENCODING-}" \
+        "$INTERPRETER" "$ENGINE_ROOT/$RELATIVE_SCRIPT" "$@"
+fi
 
 exec "$INTERPRETER" "$ENGINE_ROOT/$RELATIVE_SCRIPT" "$@"

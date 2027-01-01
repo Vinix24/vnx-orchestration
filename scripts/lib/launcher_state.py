@@ -14,7 +14,7 @@ import time
 from collections import namedtuple
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Mapping, Optional, Tuple
 
 from atomic_io import atomic_write_text
 from ndjson_io import TORN_TAIL_CLOSED, read_ndjson_strict_bytes
@@ -22,6 +22,7 @@ from state_writer import append_locked, rewrite_locked
 
 TREE, CANARY, LOCK = "bin/launcher-tree", "bin/launcher-canary", "bin/.launcher.lock"
 HISTORY = "state/launcher-history.ndjson"
+RUNS = "state/launcher-canary-runs.ndjson"  # the evidence of the canary (ADR-111 decision 4)
 LAUNCHER = "scripts/launchd/vnx_pinned_launcher.sh"
 KINDS, KEPT_PROMOTIONS = ("release", "migration"), 3
 ARGUMENTS = {"install": {"tree"}, "stage": {"tree", "kind", "project_id", "script"},
@@ -266,15 +267,19 @@ def _sync_folder(folder: Path) -> None:
         os.close(descriptor)
 
 
-def _append(store: Path, phase: str, action: Row) -> Row:
+def append_line(store: Path, path: Path, row: Mapping[str, object]) -> None:
     """One line on disk, or ``OSError``. A torn last line is sealed first, so that this one stands on its own."""
-    path, at = store / HISTORY, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    row = {**dict.fromkeys(_FIELDS), **action, "at": at, "phase": phase}
     if _present(path):
         rewrite_locked(path, lambda data: data if data.endswith(b"\n") or not data else data + TORN_TAIL_CLOSED + b"\n")
-    append_locked(path, row)
+    append_locked(path, dict(row))
     for folder in (path.parent, store):  # the first line can be in a new folder
         _sync_folder(folder)
+
+
+def _append(store: Path, phase: str, action: Row) -> Row:
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    row = {**dict.fromkeys(_FIELDS), **action, "at": at, "phase": phase}
+    append_line(store, store / HISTORY, row)
     return row
 
 

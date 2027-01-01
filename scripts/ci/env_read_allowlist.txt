@@ -9,6 +9,8 @@ VNX_DB_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_DISPATCH_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_EXECUTABLE intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
 VNX_HEADLESS_REPORTS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_CANARY_STAGING_ID intern: set by the launchd stub for scripts/launchd/vnx_pinned_launcher.sh
+VNX_CANARY_TREE intern: set by the launchd stub for scripts/launchd/vnx_pinned_launcher.sh
 VNX_ENGINE_MODE intern: set per job in a launchd plist, read by scripts/lib/pinned_engine.py for a project without a pin
 VNX_ENGINE_PATH intern: set per job in a launchd plist, read by scripts/lib/pinned_engine.py for a project without a pin
 VNX_LAUNCHER_EXPLAIN intern: set by a caller of the launchd stub, read by scripts/launchd/vnx_pinned_launcher.sh

@@ -1,0 +1,1 @@
+- A launchd job that runs as the canary of a new launcher leaves one line of evidence in `state/launcher-canary-runs.ndjson` of the store (ADR-111 L4c); nothing stages a canary yet.
