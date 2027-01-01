@@ -662,14 +662,18 @@ An unregistered project, a pin that is malformed or escapes the versions root, a
 pinned tree without the script the job needs also exit `78` from the launcher, each with
 one line naming what was missing. There is no fallback to another tree.
 
+One render needs no install: when nothing under the versions root has the name of the pin,
+and `vnx` runs from a git checkout whose own `VERSION` is the pinned version,
+`vnx regen-settings` (and so `vnx init --operator`) renders from it and says so in one line.
+
 **Cause:** `.vnx-version` names a version that is not installed under
 `~/.vnx-system/versions/`, or the pin is not usable.
 
 **Fix:** install the pinned version, or change the pin to an installed one:
 
 ```bash
-# Install the pinned version
-bash install-central.sh --version <pin>
+# Install the pinned version: the release tag, so v1.0.9 for the pin 1.0.9
+bash install-central.sh --version <tag>
 
 # Or change the pin to an installed version
 ls ~/.vnx-system/versions/

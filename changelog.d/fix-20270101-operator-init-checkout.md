@@ -1,0 +1,1 @@
+- Init (OI-3883): `./bin/vnx init --operator` works in a clone without a central install. `vnx regen-settings` renders from the running git checkout when its own `VERSION` is the pinned version and no release under the versions root has that name; any other dead pin is refused with the two ways on. Launchd jobs keep refusing.

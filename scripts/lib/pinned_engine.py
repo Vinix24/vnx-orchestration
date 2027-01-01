@@ -28,6 +28,13 @@ Without the flag they are never read. Only ``vnx_pinned_launcher.sh`` passes the
 only behind the frozen launchd stub (``VNX_VIA_STUB=1``), which no job calls yet. It is a usage error with ``--checkout``: ``vnx
 regen-settings`` renders checkouts without a pin on purpose.
 
+``--allow-checkout`` (``allow_checkout=`` on :func:`resolve_engine_for_checkout`) is for the
+render of the settings only: ``vnx init`` in a clone pins the version of that clone. When no
+entry of the versions root has the name of the pin, and the running engine is a git checkout
+whose own ``VERSION`` is that version, it is the pinned engine. Any other dead pin is refused
+with the two ways on. Never a default, and a usage error in project mode: a background job
+must not follow a checkout that changes under it.
+
 Every start and every render resolves again: a run in progress is never switched -- it
 finishes on the tree it started from -- and only the NEXT start picks up a changed pin.
 Resolving at run time is the point: a forgotten reload would otherwise run an old tree
@@ -36,13 +43,14 @@ silently.
 CLI::
 
     python3 pinned_engine.py [--source] [--with-checkout] [--require-pin] <project_id> <declared_home> [relative_script]
-    python3 pinned_engine.py [--source] --checkout <checkout> <declared_home> [relative_script]
+    python3 pinned_engine.py [--source] [--allow-checkout] --checkout <checkout> <declared_home> [relative_script]
 
 prints the engine root, or exits 78 with one line. ``--with-checkout`` adds a
 ``checkout=<path>`` line (project mode only), so a launcher learns the project checkout
 from the same resolution that picked the engine. ``--source`` adds a ``pin=`` stdout line
 ``pin=<pin>`` when a pin decided the tree (and nothing when it did not), so a caller can
-say WHY it renders from there without re-reading the pin itself. ``relative_script`` is
+say WHY it renders from there without re-reading the pin itself. An ``engine=checkout`` line
+follows when the running checkout answered the pin. ``relative_script`` is
 the caller's check on the chosen tree: a pin older than the script is refused naming pin
 and missing path, never patched from another tree.
 """
@@ -80,6 +88,7 @@ EX_USAGE = 64
 
 SOURCE_PIN = "pin"
 SOURCE_DECLARED = "declared"
+SOURCE_CHECKOUT = "checkout"  # the running checkout is the pinned version; only on request
 
 
 class PinnedEngineRefused(Exception):
@@ -91,7 +100,7 @@ class EngineChoice:
     """The tree a start may use, and where that choice came from."""
 
     engine_root: Path
-    source: str  # SOURCE_PIN | SOURCE_DECLARED
+    source: str  # SOURCE_PIN | SOURCE_DECLARED | SOURCE_CHECKOUT
     pin: Optional[str] = None
     checkout: Optional[Path] = None  # the project checkout; set by resolve_engine only
 
@@ -118,7 +127,37 @@ def _checkout_label(checkout) -> str:
     return f"checkout {str(Path(checkout).expanduser().resolve())!r}"
 
 
-def _resolve_pinned(checkout: Path, declared: Path, subject: str) -> EngineChoice:
+def _checkout_answers(declared: Path, versions_dir: Path, pin: str) -> bool:
+    """True when the running engine is a git checkout of the pinned version, not a release.
+
+    What cannot be read answers False: the caller refuses. So does an entry with the name of
+    the pin that is no usable release: that is a broken install, and no checkout replaces it.
+    """
+    try:
+        if declared != _ENGINE_ROOT or declared.parent.name == "versions":
+            return False
+        if os.path.lexists(declared / _reexec.INSTALL_MODE_MARKER) or not (declared / ".git").exists():
+            return False
+        for name in _reexec._pin_dir_names(pin):
+            try:
+                os.lstat(versions_dir / name)
+            except FileNotFoundError:
+                continue
+            return False
+        version = (declared / "VERSION").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return _reexec._normalize_version(version) == _reexec._normalize_version(pin)
+
+
+def _ways_on(pin: str, pin_file: Path) -> str:
+    """What a user can do about a dead pin. A release tag carries the ``v``, a pin may not."""
+    norm = _reexec._normalize_version(pin)
+    tag = f"v{norm}" if norm[0].isdigit() else pin
+    return f"; install it with `install-central.sh --version {tag}`, or change the pin in {pin_file}"
+
+
+def _resolve_pinned(checkout: Path, declared: Path, subject: str, *, allow_checkout: bool = False) -> EngineChoice:
     """The pin rules, applied to an already-resolved ``checkout`` and declared home."""
     versions_dir = _reexec._versions_dir(declared)
     with _quiet_pin_reader():
@@ -130,12 +169,16 @@ def _resolve_pinned(checkout: Path, declared: Path, subject: str) -> EngineChoic
             raise PinnedEngineRefused(
                 f"{subject} has an unreadable or invalid pin in "
                 f"{pin_dir / _reexec.PIN_FILE_NAME}; looked for it under {versions_dir}"
+                + ("; change the pin in that file" if allow_checkout else "")
             )
         pinned_root = _reexec._resolve_pinned_dir(versions_dir, pin)
     if pinned_root is None:
+        if allow_checkout and _checkout_answers(declared, versions_dir, pin):
+            return EngineChoice(declared, SOURCE_CHECKOUT, pin)
         raise PinnedEngineRefused(
             f"{subject} pins {pin!r}, but nothing under {versions_dir} "
             "answers it (not installed, or it escapes the versions root)"
+            + (_ways_on(pin, pin_dir / _reexec.PIN_FILE_NAME) if allow_checkout else "")
         )
     return EngineChoice(pinned_root, SOURCE_PIN, pin)
 
@@ -183,15 +226,17 @@ def resolve_engine(project_id: str, declared_home, *, require_pin: bool = False)
     return replace(choice, checkout=resolved)
 
 
-def resolve_engine_for_checkout(checkout, declared_home) -> EngineChoice:
+def resolve_engine_for_checkout(checkout, declared_home, *, allow_checkout: bool = False) -> EngineChoice:
     """The engine root a render of ``checkout`` must use; raises rather than falls back.
 
     Same rules as :func:`resolve_engine`, read straight from ``checkout`` so a caller
     that holds one (``vnx regen-settings`` has ``PROJECT_ROOT``) needs no registry entry.
+    ``allow_checkout`` lets a running checkout of the pinned version answer a dead pin.
     """
     declared = Path(declared_home).expanduser().resolve()
     resolved_checkout = Path(checkout).expanduser().resolve()
-    return _resolve_pinned(resolved_checkout, declared, _checkout_label(resolved_checkout))
+    subject = _checkout_label(resolved_checkout)
+    return _resolve_pinned(resolved_checkout, declared, subject, allow_checkout=allow_checkout)
 
 
 def _require_script(choice: EngineChoice, subject: str, relative_script: str) -> None:
@@ -208,7 +253,7 @@ def _require_script(choice: EngineChoice, subject: str, relative_script: str) ->
 
 USAGE = (
     "usage: pinned_engine.py [--source] [--with-checkout] [--require-pin] <project_id> <declared_home> [relative_script]\n"
-    "       pinned_engine.py [--source] --checkout <checkout> <declared_home> [relative_script]"
+    "       pinned_engine.py [--source] [--allow-checkout] --checkout <checkout> <declared_home> [relative_script]"
 )
 
 
@@ -252,8 +297,10 @@ def main(argv: Optional[list] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     with_checkout = "--with-checkout" in args
     require_pin = "--require-pin" in args
-    parsed = _parse_args([arg for arg in args if arg not in ("--with-checkout", "--require-pin")])
-    if parsed is None or (require_pin and parsed[0] is not None):
+    allow_checkout = "--allow-checkout" in args
+    switches = ("--with-checkout", "--require-pin", "--allow-checkout")
+    parsed = _parse_args([arg for arg in args if arg not in switches])
+    if parsed is None or (require_pin and parsed[0] is not None) or (allow_checkout and parsed[0] is None):
         print(USAGE, file=sys.stderr)
         return EX_USAGE
     checkout, project_id, declared_home, relative_script, with_source = parsed
@@ -262,7 +309,7 @@ def main(argv: Optional[list] = None) -> int:
             choice = resolve_engine(project_id, declared_home, require_pin=require_pin)
             subject = f"project {project_id!r}"
         else:
-            choice = resolve_engine_for_checkout(checkout, declared_home)
+            choice = resolve_engine_for_checkout(checkout, declared_home, allow_checkout=allow_checkout)
             subject = _checkout_label(checkout)
         if relative_script:
             _require_script(choice, subject, relative_script)
@@ -279,6 +326,8 @@ def main(argv: Optional[list] = None) -> int:
     print(choice.engine_root)
     if with_source and choice.pin is not None:
         print(f"pin={choice.pin}")
+        if choice.source == SOURCE_CHECKOUT:
+            print("engine=checkout")
     if with_checkout and choice.checkout is not None:
         print(f"checkout={choice.checkout}")
     return 0

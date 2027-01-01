@@ -80,9 +80,10 @@ def test_failed_merge_is_a_fail_with_reason_and_repair(tmp_path, script, reason)
 
 
 def test_long_stderr_line_is_cut(tmp_path):
-    result = _bootstrap(tmp_path, f"echo {'x' * 500} >&2; exit 1")
-    assert "x" * 200 in result.message
-    assert "x" * 201 not in result.message
+    limit = vnx_init.STDERR_LINE_LIMIT
+    result = _bootstrap(tmp_path, f"echo {'x' * (limit + 300)} >&2; exit 1")
+    assert "x" * limit in result.message
+    assert "x" * (limit + 1) not in result.message
 
 
 def test_hanging_merge_is_a_fail(tmp_path, monkeypatch):

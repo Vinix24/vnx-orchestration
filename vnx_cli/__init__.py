@@ -17,7 +17,7 @@ def _read_version() -> str:
     version_file = Path(__file__).resolve().parent.parent / "VERSION"
     try:
         text = version_file.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         text = ""
     if text:
         return text
