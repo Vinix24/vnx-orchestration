@@ -114,6 +114,7 @@ def _init_args(project_dir: Path) -> argparse.Namespace:
 
 def test_vnx_init_writes_no_feature_plan(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
     monkeypatch.delenv("VNX_PROJECT_ID", raising=False)

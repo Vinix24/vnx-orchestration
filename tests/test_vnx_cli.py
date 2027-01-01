@@ -170,6 +170,7 @@ def test_doctor_passes_valid_project(tmp_path, capsys, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setenv("HOME", str(home))
     vnx_init(_init_args(tmp_path))
 
     # Add a dummy agent dir so the agents check is PASS not WARN

@@ -222,6 +222,7 @@ class TestVnxInitSweepsTheProject:
         home = tmp_path / "home"
         home.mkdir()
         monkeypatch.setattr(Path, "home", lambda: home)
+        monkeypatch.setenv("HOME", str(home))
         engine = register_engine(home, tmp_path / "engine", "engine")
         for name in ("scripts", "templates"):
             (engine / name).symlink_to(
