@@ -209,9 +209,9 @@ class Store:
         found = open_outcomes.build_open_outcomes(self.dir, project_id=self.project_id, limit=None)
         need(found.get("available") is True, "source_unreadable")
         plans = sum(one["dispatch_id"].startswith((*readings, "review-cap-tiebreak-")) for one in found["items"])
-        if plans:
+        if plans and recorded != found["total"] - plans:
             raise Untrue("counts_plan_readings", recorded, found["total"] - plans)
-        return found["total"]
+        return found["total"] - plans
 
     def beacons(self, _recorded: Any) -> str:
         from beacon_register import expected_component_names, parked_component_names

@@ -152,7 +152,7 @@ def test_a_planted_wrong_value_names_its_field(state, capsys, field):
 def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     put(state / "t0_receipts.ndjson", *map(receipt, ("plan-gate-x-opus-1", "panel-x-synth-1", "plan-tiebreak-1", "review-cap-tiebreak-1", "d-1")))
     put(state / "t0_state.json", {**STATE, "tracks": {**STATE["tracks"], "A": {**TRACK, "active_dispatch_id": "d-gone"}}})
-    put(state / "t0_index.json", {**INDEX, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}, "recent_receipts": [{"dispatch_id": CLIENT}]})
+    put(state / "t0_index.json", {**INDEX, "open_outcomes": {"total": 5}, "queue": {"pending": 2, "blocking_open_items": 5}, "stale_staged": {"count": 0}, "recent_receipts": [{"dispatch_id": CLIENT}]})
     os.utime(state / "open_items.json", (datetime.fromisoformat(BUILT).timestamp() + 60,) * 2)
     with sqlite3.connect(state / DBS[1]) as conn:
         conn.executescript("ALTER TABLE improvement_suggestions DROP COLUMN project_id; DELETE FROM pattern_activation")  # as in three of the real stores
@@ -162,10 +162,10 @@ def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     writer.close()
     assert [(one["count"], one["code"]) for one in map(learning.get, ("suggestions.captured", "rules.captured", "rules.used"))] == [(3, "counted_without_project"), (1, "counted"), (None, "source_empty")]
     assert fields["t0_index.live_work.counts"]["source"] == 2 and fields["t0_index.stale_staged.count"]["code"] == "worktrees_not_visible"
-    assert fields["t0_index.open_outcomes.total"] | {"field": 0} == {
-        "field": 0, "result": "untrue", "code": "counts_plan_readings", "recorded": 1, "source": 1}
-    assert fields["t0_state.tracks.A"]["code"] == "names_work_that_does_not_run"
-    assert fields["t0_index.queue.blocking_open_items"]["code"] == "source_changed_after_build"
+    assert [*fields["t0_index.open_outcomes.total"].values()][1:] == ["untrue", "counts_plan_readings", 5, 1]
+    assert [fields[one]["code"] for one in ("t0_state.tracks.A", "t0_index.queue.blocking_open_items")] == ["names_work_that_does_not_run", "source_changed_after_build"]
+    put(state / "t0_index.json", INDEX)  # a total that already leaves the readings out is right
+    assert rows(state, capsys)[1]["t0_index.open_outcomes.total"]["result"] == "true"
 
 
 SOURCES = sorted({one[0] for one in sta.COMPARISONS.values()} - {"t0_state.json"} | {
