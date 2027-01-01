@@ -737,6 +737,17 @@ rotating, new work is refused as at FORCE, and the pending rotation is marked. T
 Stop block name the compaction too, and no band limit, because the count is below it. The rotation latch
 ends the rule.
 
+**After a compaction the brief is read again.** A summary loses work rules, so after any compaction
+(automatic, by hand, or with an unknown trigger) the guard asks a T0 to read `daily-log/handoff.md` of
+its project before new work. Until then, in every band, the actions of "Starting new work" above are
+refused (finishing, reading and merging stay allowed), every prompt carries the request, a new `/goal`
+is refused, and the end of a turn is blocked once, never for a latched session.
+
+One `Read` of the absolute path in the text, without `offset` or `limit`, satisfies it, once its result
+came back without an error. `cat`, a partial read, a subagent's read and a read before the newest
+compaction do not count. Without a brief (missing, empty, no regular file, or a symlink out of the
+project) the guard asks nothing. A band's text comes first. Check: `scripts/lib/compaction_brief.py`.
+
 ## The retired worker monitor
 
 `hooks/vnx_context_monitor.sh` read `context_window_T{1,2,3}.json`, which nothing writes any
