@@ -18,6 +18,7 @@ from project_root import resolve_project_id
 from vnx_ids import PROJECT_ID_RE
 
 ACTIVE = ("open", "unresolved")
+SHOWN = {"head_sha": 9, "base_sha": 9}  # characters in the history; any other value in full
 
 
 def _shown(text: str) -> str:  # a builder's text, for a terminal
@@ -71,23 +72,16 @@ def _list(args, state_dir: Path, project_id: str) -> int:
     return 0
 
 
-def _step(name: str, old: str, new: str) -> str:
-    if name in ("head_sha", "base_sha"):
-        return f"{name.split('_')[0]} {old[:9]} -> {new[:9]}"
-    return f"{name} {old} -> {new}"
-
-
 def _history(lines: list) -> list:
     """(time, what changed) per ledger line of one change, oldest first."""
-    history, before = [], None
-    for line in lines:
+    history = []
+    for before, line in zip([None, *lines], lines):
         if before is None:
             what = [f"{line['state']}, head {line['head_sha'][:9]}"]
         else:
-            what = [_step(name, before[name], line[name])
+            what = [f"{name.removesuffix('_sha')} {before[name][:SHOWN.get(name)]} -> {line[name][:SHOWN.get(name)]}"
                     for name in ("state", "head_sha", "base_sha", "branch", "title") if before[name] != line[name]]
         history.append({"time": line["updated_at"], "what": ", ".join(what) or "no field changed"})
-        before = line
     return history
 
 
