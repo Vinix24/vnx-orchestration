@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""T0 context guard — enforce the 500K rotation rule on a T0 orchestrator session.
-
-Operator decision 2026-09-25: at 500K context a T0 MUST rotate to a fresh session. Work in
-flight may be finished; nothing new is started. A running /goal carries over to the successor.
+"""T0 context guard — a full T0 compacts itself, on a brief that is fresh (B-20270101-f8e0ae49).
 
 Registered on UserPromptSubmit, PreToolUse and Stop. T0 only. A session is guarded when all
 three rules hold (``guarded_root``, plan t0-guard-gebruikersniveau), and is a silent
@@ -34,14 +31,11 @@ found, whose ``.vnx-project-id`` is known to be readable.
 Bands (``scripts/lib/t0_context_budget.py``, thresholds from the config registry, read for the session's project):
 
   < WARN              nothing.
-  >= WARN   (400K)    UserPromptSubmit adds context: the size, "wind down, prepare the rotation".
-  >= FORCE  (500K)    rotation is pending.
-                      PreToolUse denies STARTING new work (``BLOCKED_STARTS`` below).
-                      UserPromptSubmit refuses a new ``/goal``.
-                      Stop blocks the end of the turn once: finish what runs to a boundary,
-                      start nothing, then run the rotate flow.
-  >= HARD   (600K)    Stop demands the rotation now, work in flight included; the handoff
-                      carries that work over.
+  >= WARN   (400K)    brief fresh (``compaction_gate.decide``): silent, in every band. Not fresh: UserPromptSubmit
+                      adds why and what to write where; Stop blocks with that text, once per band.
+  >= FORCE  (500K)    the same, and PreToolUse denies STARTING new work (``BLOCKED_STARTS`` below),
+                      UserPromptSubmit a new ``/goal``. Writes the pending marker and its receipt.
+  >= HARD   (600K)    as FORCE; the text adds that the compaction goes through without a fresh brief.
 
 After any compaction, until ``daily-log/handoff.md`` was read again (``scripts/lib/compaction_brief.py``),
 in every band: PreToolUse denies the same starts, UserPromptSubmit adds the request and refuses a new
@@ -94,13 +88,6 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 # Matches .claude/terminals/T1, T2, or T3 anywhere in a cwd. T0 has no such
 # segment (it runs at the project root), so its absence is the T0 signal.
 _WORKER_TERMINAL_CWD_RE = re.compile(r"(?:^|/)\.claude/terminals/(T[1-3])(?:/|$)")
-
-_SPAWN = rotation_state.rotate_spawn_command(__file__)  # not _HOOKS_DIR: that one is resolved
-ROTATE_HOW = (
-    "Rotatie = de rotate-skill: /build-log wrap (schrijft daily-log/handoff.md met genummerde "
-    "next steps en, als er een /goal loopt, een sectie '## Actief /goal'), daarna "
-    f"{_SPAWN}, dat een verse T0 start die de handoff via /kickoff oppakt."
-) if _SPAWN else "Rotatie = de rotate-skill."
 
 
 def _is_t0_session(cwd: str, env: dict) -> bool:
@@ -294,21 +281,19 @@ def _bash(predicate: Callable[[str], bool]) -> Callable[[str, dict], bool]:
 BLOCKED_STARTS: List[BlockedStart] = [
     BlockedStart(
         "vnx dispatch",
-        "vuurt een nieuwe worker af (ook `vnx dispatch stage` en `vnx dispatch-agent`); "
-        "`--dry-run` blijft toegestaan",
+        "fires a new worker (also `vnx dispatch stage` and `vnx dispatch-agent`); `--dry-run` stays allowed",
         _bash(_starts_dispatch)),
     BlockedStart(
         "dispatch_bridge staging",
-        "zet een nieuwe dispatch klaar in de pending-map, de eerste stap van nieuw werk",
+        "stages a new dispatch, the first step of new work",
         _bash(_stages_via_bridge)),
     BlockedStart(
         "gh pr create",
-        "opent een nieuwe PR die een gate-ronde en een merge vraagt die deze sessie niet meer "
-        "afmaakt",
+        "opens a new PR that needs a gate round and a merge",
         _bash(_creates_pr)),
     BlockedStart(
         "/goal",
-        "start een nieuwe autonome opdracht; een lopende /goal gaat via de handoff mee",
+        "starts a new autonomous run",
         _starts_goal),
 ]
 
@@ -323,53 +308,25 @@ def blocked_start(tool_name: str, tool_input: dict) -> Optional[BlockedStart]:
 # ── messages ─────────────────────────────────────────────────────────────────
 
 
-def _k(tokens: int) -> str:
-    return f"{tokens:,}".replace(",", ".")
-
-
-def _warn_context(tokens: int, th: budget.Thresholds) -> str:
+def _stale_brief_text(payload: dict, root: Path, tokens: int, th: budget.Thresholds, pending: bool) -> Optional[str]:
+    """Why the brief is not fresh and what to do about it; None when it is fresh or that cannot be measured."""
+    brief = compaction_brief.brief_path(root)
+    decision = compaction_gate.decide(payload.get("transcript_path"), brief, "auto", hard_tokens=int(th.hard))
+    if decision.reason in (compaction_gate.UNREADABLE, compaction_gate.FRESH):
+        sys.stderr.write(f"t0_context_guard: the bands stay silent: {decision.code}\n" if decision.code else "")
+        return None
     return (
-        f"[VNX T0 context-guard] Context is {_k(tokens)} tokens (waarschuwing vanaf {_k(th.warn)}, "
-        f"rotatie verplicht vanaf {_k(th.force)}). Rond af en bereid de rotatie voor: breng "
-        f"lopend werk naar een grens en houd de handoff bij. {ROTATE_HOW}"
-    )
+        f"[VNX T0 context-guard] Context is {tokens:,} tokens: "
+        f"{_HELD[decision.code].format(brief or root / 'daily-log' / 'handoff.md')} "
+        "Bring it up to date (a change through Bash does not count): rules, decisions with their numbers, open questions, "
+        "running work and the numbered next steps. The session then compacts by itself; nobody types a command."
+        + (" Until then, finish what runs and start no new work." if pending else "")
+        + (" At this size the compaction goes through also without a fresh brief, and what is not in the brief may be lost."
+           if decision.reason == compaction_gate.CEILING else ""))
 
 
-def _force_context(tokens: int, th: budget.Thresholds, level: str) -> str:
-    if level == budget.LEVEL_HARD:
-        return (
-            f"[VNX T0 context-guard] Context is {_k(tokens)} tokens, boven de harde grens "
-            f"{_k(th.hard)}. Roteer NU, ook met werk in de lucht; de handoff draagt dat werk "
-            f"over. {ROTATE_HOW}"
-        )
-    return (
-        f"[VNX T0 context-guard] Context is {_k(tokens)} tokens, boven {_k(th.force)}: rotatie "
-        f"staat klaar. Maak lopend werk af, start niets nieuws (geen dispatch, geen staging, "
-        f"geen gh pr create, geen nieuwe /goal) en roteer op de eerstvolgende grens. {ROTATE_HOW}"
-    )
-
-
-def _deny_reason(rule: BlockedStart, tokens: int, th: budget.Thresholds) -> str:
-    return (
-        f"[VNX T0 context-guard] Geweigerd: {rule.name} {rule.why}. Context is {_k(tokens)} "
-        f"tokens (grens {_k(th.force)}); na die grens start T0 geen nieuw werk meer. Maak lopend "
-        f"werk af en roteer; de verse T0 pakt dit op via de handoff. {ROTATE_HOW}"
-    )
-
-
-def _stop_reason(tokens: int, th: budget.Thresholds, level: str) -> str:
-    if level == budget.LEVEL_HARD:
-        return (
-            f"[VNX T0 context-guard] Context is {_k(tokens)} tokens, boven de harde grens "
-            f"{_k(th.hard)}. Voer de rotatie NU uit (de rotate-skill), ook als er nog werk loopt: "
-            f"zet wat in de lucht is in de handoff onder de genummerde next steps, zodat de verse "
-            f"T0 het afmaakt. {ROTATE_HOW}"
-        )
-    return (
-        f"[VNX T0 context-guard] Context is {_k(tokens)} tokens, boven {_k(th.force)}: deze T0 "
-        f"moet roteren. Rond af wat nog loopt tot een grens, start niets nieuws, en voer daarna "
-        f"de rotatie uit (de rotate-skill). {ROTATE_HOW}"
-    )
+def _deny_reason(rule: BlockedStart, text: str) -> str:
+    return f"{text} Refused: {rule.name} {rule.why}."
 
 
 def _unread_brief_text(brief: Path) -> str:
@@ -409,6 +366,26 @@ def _mark_pending(root: Path, session_id: str, pane: str, tokens: int, level: st
     except Exception as exc:  # vnx-silent-except: state trouble must not break the session; reported
         sys.stderr.write(f"t0_context_guard: rotation state unavailable: {exc}\n")
         return False
+
+
+def _first_stop(root: Path, session_id: str, pane: str, tokens: int, level: str) -> bool:
+    """True when this band may block Stop: no latch, and not asked before. The mark names the bands that asked, ledger
+    first (ADR-005): without the receipt there is no mark, and the next Stop asks again. LEVEL_OK removes the mark, so
+    the bands ask again after a compaction. One session has one Stop at a time."""
+    try:
+        sdir = rotation_state.state_dir(str(root))
+        mark = sdir / f"brief-asked-{rotation_state._safe_key(session_id or pane or 'no-session')}"
+        if level == budget.LEVEL_OK:
+            mark.unlink(missing_ok=True)
+        asked = mark.read_text(encoding="utf-8").split() if mark.exists() else []
+        if level in (budget.LEVEL_OK, *asked) or rotation_state.is_latched(sdir, session_id=session_id, pane=pane):
+            return False
+        if rotation_state.emit_event("t0_brief_asked", file=str(mark), lock_timeout=_RECEIPT_LOCK_SECONDS,
+                                     session_id=session_id or None, pane=pane or None, tokens=int(tokens), level=level):
+            rotation_state.atomic_write_text(mark, " ".join([*asked, level]))
+    except Exception as exc:  # vnx-silent-except: without its mark the Stop asks every turn; reported
+        sys.stderr.write(f"t0_context_guard: Stop mark unavailable: {exc}\n")
+    return True
 
 
 def _with_unread_brief(decision: Optional[dict], event: str, payload: dict, root: Path,
@@ -501,37 +478,44 @@ def handle(payload: dict, env: Dict[str, str]) -> Union[dict, str, None]:
     if project_covers(event, payload, env):
         return None
     if event == "PreCompact":
-        return _pre_compact(payload, root)
+        answer = _pre_compact(payload, root)
+        if isinstance(answer, str):  # let through: the bands ask again in the new context
+            _first_stop(root, str(payload.get("session_id") or ""), env.get("TMUX_PANE", ""), 0, budget.LEVEL_OK)
+        return answer
+    tool_input = payload.get("tool_input")
+    if event == "PreToolUse" and blocked_start(str(payload.get("tool_name") or ""),
+                                               tool_input if isinstance(tool_input, dict) else {}) is None:
+        return None
     transcript_path = str(payload.get("transcript_path") or "")
     tokens = budget.context_tokens(transcript_path)
     th = budget.thresholds(root)
     level = budget.level(tokens, th)
 
-    pending = level in (budget.LEVEL_FORCE, budget.LEVEL_HARD)
     session_id = str(payload.get("session_id") or "")
     pane = env.get("TMUX_PANE", "")
+    text = None
+    if tokens is None:
+        sys.stderr.write(f"t0_context_guard: the bands stay silent: {compaction_gate.NO_SIZE}\n")
+    elif level != budget.LEVEL_OK and (event, level) != ("PreToolUse", budget.LEVEL_WARN):
+        text = _stale_brief_text(payload, root, tokens, th, level != budget.LEVEL_WARN)
+    elif level == budget.LEVEL_OK:
+        _first_stop(root, session_id, pane, tokens, level)
+    pending = text is not None and level != budget.LEVEL_WARN
     latched = _mark_pending(root, session_id, pane, tokens, level, transcript_path) if pending else False
-    decision = (None if level == budget.LEVEL_OK or tokens is None
-                else _band_decision(event, payload, tokens, th, level, latched))
+    decision = text and _band_decision(event, payload, text, pending, lambda: _first_stop(root, session_id, pane, tokens, level))
     return _with_unread_brief(decision, event, payload, root,
                               lambda: latched if pending else rotation_state.is_latched(
                                   rotation_state.state_dir(str(root)), session_id=session_id, pane=pane))
 
 
-def _band_decision(event: str, payload: dict, tokens: int, th: budget.Thresholds, level: str,
-                   latched: bool) -> Optional[dict]:
-    """What the band says at this event."""
-    pending = level in (budget.LEVEL_FORCE, budget.LEVEL_HARD)
+def _band_decision(event: str, payload: dict, text: str, pending: bool, first_stop: Callable[[], bool]) -> Optional[dict]:
+    """What the band says at this event, on a brief that is not fresh."""
     if event == "UserPromptSubmit":
         if pending and _is_goal_prompt(str(payload.get("prompt") or "")):
             goal = BLOCKED_STARTS[-1]
-            return {"decision": "block", "reason": _deny_reason(goal, tokens, th)}
-        text = _force_context(tokens, th, level) if pending else _warn_context(tokens, th)
+            return {"decision": "block", "reason": _deny_reason(goal, text)}
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                        "additionalContext": text}}
-
-    if not pending:
-        return None
 
     if event == "PreToolUse":
         tool_input = payload.get("tool_input")
@@ -541,12 +525,12 @@ def _band_decision(event: str, payload: dict, tokens: int, th: budget.Thresholds
             return None
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                        "permissionDecision": "deny",
-                                       "permissionDecisionReason": _deny_reason(rule, tokens, th)}}
+                                       "permissionDecisionReason": _deny_reason(rule, text)}}
 
     if event == "Stop":
-        if latched or payload.get("stop_hook_active"):
+        if payload.get("stop_hook_active") or not first_stop():
             return None
-        return {"decision": "block", "reason": _stop_reason(tokens, th, level)}
+        return {"decision": "block", "reason": text}
 
     return None
 

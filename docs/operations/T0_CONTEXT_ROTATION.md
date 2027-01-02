@@ -63,12 +63,14 @@ warn < force < hard give the defaults for all three, with a stderr line:
 
 ## What the guard does per band
 
+A band asks for a fresh `daily-log/handoff.md` (`compaction_gate.decide`), not for a rotation. Fresh, or not measurable (one stderr line): silent in every band. Not fresh: one text with the cause, the path and what to write; the session then compacts.
+
 | Band | UserPromptSubmit | PreToolUse | Stop |
 |---|---|---|---|
 | below warn | nothing | nothing | nothing |
-| warn | adds context: size, "wind down and prepare the rotation" | nothing | nothing |
-| force | adds context; refuses a prompt that starts a new `/goal` | denies starting new work (list below) | blocks the end of the turn once: finish to a boundary, start nothing, then rotate |
-| hard | as force | as force | blocks once: rotate now, even with work in flight |
+| warn | adds the text | nothing | blocks with the text, once per band |
+| force | adds the text; refuses a prompt that starts a new `/goal` | denies starting new work (list below) | as warn |
+| hard | as force; the text adds that the compaction now goes through without a fresh brief | as force | as warn |
 
 **Starting new work** (denied at force and above), and why each is on the list:
 
@@ -94,7 +96,7 @@ unquoted end word a body that holds `$(...)` or backticks stays a command as a w
 shell runs that part; quote the end word (`<<'EOF'`) for a handoff. The guard helps against a
 mistake and is no lock: a file written this way and then run is not noticed.
 
-**Loop protection.** The Stop block fires at most once per turn: on the stop that follows a
+**Loop protection.** A band blocks Stop once (the mark `brief-asked-<session>`, gone after any event measured below warn and after an allowed compaction), never twice in a turn: on the stop after a
 Stop-hook continuation Claude Code sets `stop_hook_active`, and the guard lets that one through.
 Once the spawner started the successor it writes a latch for the session (and for the tmux
 pane); a latched session is not Stop-blocked again. A latch older than 30 minutes no longer
@@ -673,7 +675,8 @@ All `state_mutation`, `source: t0_context_rotation`:
 
 | Trigger | When |
 |---|---|
-| `t0_context_rotation_pending` | a T0 session first crosses force, and again when it crosses hard |
+| `t0_context_rotation_pending` | force, and again hard, first refuses new work on a brief that is not fresh. The name is old: no rotation is waiting, and no program acts on it |
+| `t0_brief_asked` | a band blocks Stop for the first time: `session_id`, `pane`, `tokens`, `level`. Booked before the mark `brief-asked-<session>`; a refused append leaves no mark, so the next Stop asks and books again |
 | `t0_compaction_allowed` | the guard let a compaction through (a held one has no receipt): `session_id`, `compaction_trigger`, `reason`, `code`, `tokens`, `growth`, `ceiling`, `brief` (relative to the project root), `brief_sha256`. A value that was not measured is left out; a `brief` without `brief_sha256` could not be read |
 | `t0_context_rotation_wrap_skipped` | a `--skip-wrap-reason` run, before any window opens: `reason`, `transcript`, `handoff`, `run_dir` (also `file`), `old_window`, `pane`, `session_id` |
 | `t0_context_rotation_started` | the successor window is up and was started with the kickoff as start argument |

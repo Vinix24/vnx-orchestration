@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -127,14 +126,12 @@ def test_warn_injects_additional_context_on_prompt(tmp_path, env_base):
     decision = _run(tmp_path, env_base, "UserPromptSubmit", 426_361, prompt="ga door")
     ctx = decision["hookSpecificOutput"]
     assert ctx["hookEventName"] == "UserPromptSubmit"
-    assert "426.361" in ctx["additionalContext"]
-    assert "Rond af en bereid de rotatie voor" in ctx["additionalContext"]
+    assert "426,361 tokens: there is no usable brief yet" in ctx["additionalContext"]
     assert "decision" not in decision
 
 
-def test_warn_does_not_block_tools_or_stop(tmp_path, env_base):
+def test_warn_does_not_block_tools(tmp_path, env_base):
     assert _bash_pre(tmp_path, env_base, 450_000, "vnx dispatch 20260925-x") is None
-    assert _run(tmp_path, env_base, "Stop", 450_000) is None
 
 
 def test_force_blocks_vnx_dispatch_and_gh_pr_create(tmp_path, env_base):
@@ -147,7 +144,6 @@ def test_force_blocks_vnx_dispatch_and_gh_pr_create(tmp_path, env_base):
                     "python3 -c 'from dispatch_bridge import stage_spec_bundle; stage_spec_bundle(x)'"):
         decision = _bash_pre(tmp_path, env_base, 500_000, command)
         assert _denied(decision), command
-        assert "rotate" in decision["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 def test_force_lets_finishing_work_through(tmp_path, env_base):
@@ -180,18 +176,14 @@ def test_force_blocks_a_new_goal(tmp_path, env_base):
 
 def test_force_prompt_gets_force_context(tmp_path, env_base):
     decision = _run(tmp_path, env_base, "UserPromptSubmit", 510_000, prompt="status?")
-    assert "start niets nieuws" in decision["hookSpecificOutput"]["additionalContext"]
+    assert "start no new work" in decision["hookSpecificOutput"]["additionalContext"]
 
 
 def test_force_stop_blocks_once_per_turn(tmp_path, env_base):
     decision = _run(tmp_path, env_base, "Stop", 500_000, stop_hook_active=False)
     assert decision["decision"] == "block"
-    assert "Rond af wat nog loopt" in decision["reason"]
-    assert "rotate-skill" in decision["reason"]
     # the stop that follows the continuation passes
     assert _run(tmp_path, env_base, "Stop", 500_000, stop_hook_active=True) is None
-    # the next turn is blocked again
-    assert _run(tmp_path, env_base, "Stop", 500_000, stop_hook_active=False)["decision"] == "block"
 
 
 def test_force_stop_respects_the_session_latch(tmp_path, env_base):
@@ -217,11 +209,10 @@ def test_expired_latch_rearms_the_stop(tmp_path, env_base):
     assert _run(tmp_path, env_base, "Stop", 500_000)["decision"] == "block"
 
 
-def test_hard_stop_demands_rotation_now(tmp_path, env_base):
+def test_hard_stop_says_what_may_be_lost(tmp_path, env_base):
     decision = _run(tmp_path, env_base, "Stop", 600_000)
     assert decision["decision"] == "block"
-    assert "NU" in decision["reason"]
-    assert "ook als er nog werk loopt" in decision["reason"]
+    assert "what is not in the brief may be lost" in decision["reason"]
 
 
 def test_force_writes_pending_marker_and_one_receipt_per_transition(tmp_path, env_base):
@@ -230,11 +221,12 @@ def test_force_writes_pending_marker_and_one_receipt_per_transition(tmp_path, en
     sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
     assert rotation_state.pending_session_id(sdir, PANE) == SESSION
     receipts = _receipts(env_base)
-    assert [r["trigger"] for r in receipts] == ["t0_context_rotation_pending"]
+    assert [[r[k] for k in ("trigger", "session_id", "pane", "tokens", "level")] for r in receipts] == [
+        [name, SESSION, PANE, 500_000, "force"] for name in ("t0_context_rotation_pending", "t0_brief_asked")]
     assert receipts[0]["receipt_kind"] == "state_mutation"
     assert receipts[0]["level"] == "force"
     _run(tmp_path, env_base, "Stop", 600_000)
-    assert [r["level"] for r in _receipts(env_base)] == ["force", "hard"]
+    assert [r["level"] for r in _receipts(env_base)] == ["force", "force", "hard", "hard"]
 
 
 def test_a_repeat_in_the_same_band_does_not_touch_the_marker(tmp_path, env_base):
@@ -248,7 +240,7 @@ def test_a_repeat_in_the_same_band_does_not_touch_the_marker(tmp_path, env_base)
 
     assert marker.read_bytes() == before
     assert marker.stat().st_mtime == 1_000_000_000
-    assert len(_receipts(env_base)) == 1
+    assert len(_receipts(env_base)) == 2  # the marker and the question, each once
 
 
 def test_a_refusing_ledger_keeps_the_guard_working_and_the_transition_retries(tmp_path, env_base):
@@ -264,7 +256,9 @@ def test_a_refusing_ledger_keeps_the_guard_working_and_the_transition_retries(tm
 
     assert _run(tmp_path, env_base, "Stop", 505_000)["decision"] == "block"
     assert marker.exists()
-    assert [r["trigger"] for r in _receipts(env_base)] == ["t0_context_rotation_pending"]
+    assert [r["trigger"] for r in _receipts(env_base)] == ["t0_context_rotation_pending", "t0_brief_asked"]
+    assert _run(tmp_path, {**env_base, "VNX_T0_ROTATION_STATE_DIR": str(blocker)}, "Stop", 450_000)["decision"] == "block"
+    assert _receipts(env_base)[-1]["level"] == "warn"  # no folder for the mark, and its receipt is there: it came first
 
 
 # ── worker sessions are always a no-op ──────────────────────────────────────
@@ -537,10 +531,10 @@ def test_user_scope_without_claude_project_dir_runs(tmp_path, env_base):
     assert _run(tmp_path, env, "Stop", 520_000)["decision"] == "block"
 
 
-# ── the script the messages name (OI-3742) ───────────────────────────────────
+# ── the brief the messages name (OI-3742) ────────────────────────────────────
 
 
-def _rotation_texts(tmp_path, env, hook) -> list:
+def _band_texts(tmp_path, env, hook) -> list:
     """The prompt, refusal and stop text at 520K tokens, from a project without ``scripts``."""
     prompt = _run(tmp_path, env, "UserPromptSubmit", 520_000, hook=hook, prompt="status")
     deny = _run(tmp_path, env, "PreToolUse", 520_000, hook=hook, tool_name="Bash",
@@ -551,25 +545,21 @@ def _rotation_texts(tmp_path, env, hook) -> list:
             _run(tmp_path, env, "Stop", 520_000, hook=hook)["reason"]]
 
 
-def test_the_rotation_text_names_one_absolute_script_that_exists(tmp_path, env_base):
-    for text in _rotation_texts(tmp_path, env_base, HOOK):
-        [path] = re.findall(r"(/[^\s'\"]*t0_rotate_spawn\.sh)", text)
-        assert Path(path).is_file()
+def test_the_band_text_names_one_absolute_brief_that_exists(tmp_path, env_base, brief):
+    assert [re.findall(r"/\S+", text) for text in _band_texts(tmp_path, env_base, HOOK)] == [[str(brief)]] * 3
 
 
-def test_a_guard_started_through_a_symlink_names_the_symlink_quoted(tmp_path, env_base):
+def test_a_guard_started_through_a_symlink_names_the_same_brief(tmp_path, env_base, brief):
     link = tmp_path / "cur rent"
     link.symlink_to(REPO_ROOT / "scripts", target_is_directory=True)
-    for text in _rotation_texts(tmp_path, env_base, link / "hooks" / HOOK.name):
-        assert shlex.quote(str(link / "t0_rotate_spawn.sh")) in text
+    assert [re.findall(r"/\S+", text) for text in _band_texts(tmp_path, env_base, link / "hooks" / HOOK.name)] == [[str(brief)]] * 3
 
 
-def test_a_guard_without_the_script_names_the_skill_and_no_path(tmp_path, env_base):
+def test_a_guard_without_the_other_scripts_names_the_same_brief(tmp_path, env_base, brief):
     scripts = tmp_path / "release" / "scripts"
     for folder in ("hooks", "lib"):
         shutil.copytree(REPO_ROOT / "scripts" / folder, scripts / folder)
-    for text in _rotation_texts(tmp_path, env_base, scripts / "hooks" / HOOK.name):
-        assert "rotate-skill" in text and "t0_rotate_spawn" not in text
+    assert [re.findall(r"/\S+", text) for text in _band_texts(tmp_path, env_base, scripts / "hooks" / HOOK.name)] == [[str(brief)]] * 3
 
 
 # ── fix-forward on #2075: what does not decide does not cover ───────────────
@@ -619,7 +609,7 @@ def test_user_scope_decides_where_the_project_registration_decides_nothing(tmp_p
         project = _covering_project(tmp_path, {"Stop": [{"hooks": [hook]}]})
         env = {**_user_env(env_base, project, trusted=trusted), **extra,
                "CLAUDE_CONFIG_DIR": env_base["HOME"]}
-        decision = _run(tmp_path, env, "Stop", 520_000)
+        decision = _run(tmp_path, env, "Stop", 520_000, session_id=label)
         assert decision is not None and decision["decision"] == "block", label
 
 
@@ -822,8 +812,8 @@ def test_a_complete_read_ends_the_request(tmp_path, env_base, brief, trigger):
 
 
 def test_after_an_automatic_compaction_the_force_band_follows_the_size(tmp_path, env_base, brief):
-    usage = {"type": "assistant", "message": {"model": "m", "usage": {"input_tokens": 510_000}}}
-    for event, extra in ASKING:
+    usage = {"type": "assistant", "message": {"model": "claude-opus-5-6", "usage": {"input_tokens": 510_000}}}
+    for event, extra in ASKING[:-1]:  # one session asks at Stop once
         out = _compacted_run(tmp_path, env_base, event, "auto", after=[*_read_of(brief), usage], **extra)
         assert out is not None and out == _run(tmp_path, env_base, event, 510_000, **extra)
     assert [r["level"] for r in _receipts(env_base)] == ["force"]
@@ -831,10 +821,10 @@ def test_after_an_automatic_compaction_the_force_band_follows_the_size(tmp_path,
 
 @pytest.mark.parametrize("tokens", [450_000, 510_000, 610_000])
 def test_a_band_speaks_first_and_the_brief_last_in_one_answer(tmp_path, env_base, brief, tokens):
-    usage = {"type": "assistant", "message": {"model": "m", "usage": {"input_tokens": tokens}}}
+    usage = {"type": "assistant", "message": {"model": "claude-opus-5-6", "usage": {"input_tokens": tokens}}}
     for event, extra in ASKING:
         band = _run(tmp_path, env_base, event, tokens, **extra)
-        text = _reason(_compacted_run(tmp_path, env_base, event, "manual", after=[usage], **extra))
+        text = _reason(_compacted_run(tmp_path, env_base, event, "manual", after=[usage], session_id="s2", **extra))
         assert text.startswith(_reason(band) + "\n\n[VNX" if band else "[VNX T0 context-guard] This")
         assert text.endswith(LAST_WORDS)
 
@@ -858,34 +848,27 @@ def _reason(decision: dict) -> str:
             or specific["additionalContext"])
 
 
-def test_the_ordinary_force_and_hard_texts_are_unchanged(tmp_path, env_base):
-    how = ("Rotatie = de rotate-skill: /build-log wrap (schrijft daily-log/handoff.md met "
-           "genummerde next steps en, als er een /goal loopt, een sectie '## Actief /goal'), daarna "
-           f"{rotation_state.rotate_spawn_command(str(HOOK))}, dat een verse T0 start die de handoff "
-           "via /kickoff oppakt.")
-    pre = "[VNX T0 context-guard] "
-    deny = (pre + "Geweigerd: gh pr create opent een nieuwe PR die een gate-ronde en een merge vraagt "
-            "die deze sessie niet meer afmaakt. Context is {} tokens (grens 500.000); na die grens "
-            "start T0 geen nieuw werk meer. Maak lopend werk af en roteer; de verse T0 pakt dit op "
-            "via de handoff. " + how)
-    expected = {
-        (510_000, "UserPromptSubmit"): pre + "Context is 510.000 tokens, boven 500.000: rotatie "
-        "staat klaar. Maak lopend werk af, start niets nieuws (geen dispatch, geen staging, geen gh "
-        "pr create, geen nieuwe /goal) en roteer op de eerstvolgende grens. " + how,
-        (510_000, "PreToolUse"): deny.format("510.000"),
-        (510_000, "Stop"): pre + "Context is 510.000 tokens, boven 500.000: deze T0 moet roteren. "
-        "Rond af wat nog loopt tot een grens, start niets nieuws, en voer daarna de rotatie uit (de "
-        "rotate-skill). " + how,
-        (610_000, "UserPromptSubmit"): pre + "Context is 610.000 tokens, boven de harde grens "
-        "600.000. Roteer NU, ook met werk in de lucht; de handoff draagt dat werk over. " + how,
-        (610_000, "PreToolUse"): deny.format("610.000"),
-        (610_000, "Stop"): pre + "Context is 610.000 tokens, boven de harde grens 600.000. Voer de "
-        "rotatie NU uit (de rotate-skill), ook als er nog werk loopt: zet wat in de lucht is in de "
-        "handoff onder de genummerde next steps, zodat de verse T0 het afmaakt. " + how,
-    }
-    for (tokens, event), text in expected.items():
-        assert _reason(_run(tmp_path, env_base, event, tokens, prompt="status", tool_name="Bash",
-                            tool_input={"command": "gh pr create"})) == text, (tokens, event)
+@pytest.mark.parametrize("now, band", [(400_000, "warn"), (500_000, "force"), (600_000, "hard")])
+@pytest.mark.parametrize("growth, name, cause", [
+    (40_000, "Edit", None), (40_001, "Write", "much was added"), (0, "Bash", "did not write the brief as it is now"),
+    (-1, "Write", "older than the previous compaction"), (None, "Write", "no usable brief yet")])
+def test_a_band_asks_for_the_brief_only_when_it_is_not_fresh(tmp_path, env_base, brief, now, band, growth, name, cause):
+    lines = _wrote(brief, now, name)
+    lines[0]["message"]["usage"]["input_tokens"] = now - (growth or 0)
+    lines[2:2] = [{"type": "system", "subtype": "compact_boundary"}, *_read_of(brief)] if growth == -1 else []
+    if growth is None:
+        brief.unlink()
+    spoke = []
+    for event, extra in [*ASKING, ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "git status"}}), ("Stop", {})]:
+        out, err = _precompact(tmp_path, env_base, lines, event=event, **extra)
+        spoke.append(bool(out))
+        if out:
+            text = _reason(json.loads(out))
+            assert all(part in text for part in (cause, f"{now:,} tokens", f" {brief} ", "numbered next steps"))
+            assert ("may be lost" in text) is (band == "hard") and not re.search("rotat|roteer", out + err, re.I)
+            assert ("Refused: " in text) is (band != "warn" and (event, extra) in ASKING[1:5])
+    assert spoke == ([True, True, *[band != "warn"] * 3, True, False, False] if cause else [False] * 8)  # the second Stop is silent
+    assert [r["level"] for r in _receipts(env_base)] == ([band] * (1 if band == "warn" else 2) if cause else [])
 
 
 # ── a heredoc that only mentions a start (OI-3580) ───────────────────────────
@@ -987,20 +970,33 @@ def _wrote(brief: Path, now: int, name: str = "Write") -> list:
         "content": [{"type": "tool_result", "tool_use_id": "w", "content": "SECRET-IN-BRIEF"}]}}, _size(20, now)]
 
 
-def _precompact(tmp_path, env, lines, trigger="auto", shell=None, cwd=None):
+def _precompact(tmp_path, env, lines, trigger="auto", shell=None, cwd=None, event="PreCompact", **extra):
     """(stdout, stderr) of the hook; ``lines`` None is a transcript that does not exist. No child process, ever.
     The JSON log lines of the receipt writer (a tmp store has no config database) are left out of stderr."""
     transcript = tmp_path / "pre.jsonl"
     if lines is not None:
         transcript.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
     cwd = cwd or tmp_path / "project"
-    payload = {"hook_event_name": "PreCompact", "trigger": trigger, "session_id": SESSION,
+    payload = {**extra, "hook_event_name": event, "trigger": trigger, "session_id": SESSION,
                "transcript_path": str(transcript), "cwd": str(cwd)}
     proc = subprocess.run([sys.executable, "-c", NO_CHILD, str(HOOK)], input=json.dumps(payload), env=env,
                           cwd=shell or cwd, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0 and "STARTED A PROCESS" not in proc.stderr, proc.stderr
     assert "SECRET-IN-BRIEF" not in proc.stdout + proc.stderr
     return proc.stdout, "".join(line for line in proc.stderr.splitlines(True) if not line.startswith('{"code":'))
+
+
+@pytest.mark.parametrize("event, trigger, entry, said, again", [
+    *(("Stop", None, _size(1, size), said, False) for size, said in ((450_000, ""), (500_000, "text"), (600_000, "text"))),
+    *((event, None, _size(1, 90_000), "", True) for event in ("Stop", "UserPromptSubmit", "PreToolUse")),
+    ("PreCompact", "manual", _size(1, 450_000), "text", True), ("PreCompact", "auto", _size(1, 450_000), "text", False),  # auto: held
+    ("Stop", None, {"type": "assistant", "message": {"model": "claude-opus-5-6", "usage": None}}, "no_size", False),
+    ("Stop", None, {"type": "assistant", "message": {"model": "x-9", "usage": {"input_tokens": 510_000}}}, "unknown_model", False)])
+def test_a_band_asks_once_until_a_compaction(tmp_path, env_base, event, trigger, entry, said, again):
+    assert _run(tmp_path, env_base, "Stop", 450_000)["decision"] == "block"
+    out, err = _precompact(tmp_path, env_base, [entry], trigger, event=event, **ASKING[3][1])
+    assert ("text" if out else err.removeprefix("t0_context_guard: the bands stay silent: ").strip()) == said
+    assert bool(_run(tmp_path, env_base, "Stop", 450_000)) is again
 
 
 @pytest.mark.parametrize("trigger, has_brief, now, reason, code", [

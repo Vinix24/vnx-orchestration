@@ -1,6 +1,6 @@
 # t0-context-rotation
 
-Measures T0 context from transcript usage or the latest compaction boundary and applies warning, force and hard bands. At the force threshold (500,000 tokens by default), the hook denies recognized new-work starts and blocks Stop unless its latch or an active Stop hook suppresses another block; unmeasurable context leaves the hook silent.
+Measures T0 context from transcript usage or the latest compaction boundary and applies warning, force and hard bands. At the force threshold (500,000 tokens by default), the hook denies recognized new-work starts while the brief is not fresh; from the warning band on it then blocks Stop once per band unless its latch or an active Stop hook suppresses another block; unmeasurable context leaves the hook silent.
 
 Background: [T0 context rotation](../operations/T0_CONTEXT_ROTATION.md).
 
