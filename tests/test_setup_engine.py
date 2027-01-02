@@ -1,6 +1,7 @@
 """The engine of ``vnx setup`` (ADR-131, O8 part a): the real steps on a project in ``tmp_path``, no launchctl, no model."""
 import importlib.util
 import json
+import logging
 import re
 import shutil
 from datetime import datetime, timezone
@@ -269,7 +270,8 @@ def test_a_secret_in_what_a_step_says_reaches_nobody(shop, monkeypatch):
     def breaks(*_, **__):
         raise RuntimeError("no luck with " + SECRET)
     monkeypatch.setattr(vnx_init, "bootstrap_terminals", breaks)
-    assert shop.run(**GOOD).open_steps[0][:2] == ("bootstraps", "unknown")
+    monkeypatch.setattr(logging.root, "handlers", [])
+    assert shop.run(**GOOD).open_steps[0][:2] == ("bootstraps", "unknown") and not logging.root.handlers
     log = (shop.data / "logs/setup.log").read_text()
     for text in "\n".join(shop.said), log:
         assert "RuntimeError: no luck with <secret>" in text and ("VNX project initialised." in text) == (text is log)  # it went well: no line for the user

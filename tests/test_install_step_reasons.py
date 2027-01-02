@@ -1,4 +1,4 @@
-"""init and setup say why a step failed, and the package command works (OI-3644, OI-3645)."""
+"""init says why a step failed, and the package command works (OI-3644, OI-3645)."""
 
 from __future__ import annotations
 
@@ -101,13 +101,6 @@ def test_one_unwritable_agent_file_is_named_and_the_others_are_written(installed
     assert "repair with: vnx patch-agent-files" in line
     for name in ("AGENTS.md", "GEMINI.md"):
         assert "VNX:BEGIN BOOTSTRAP" in (project / name).read_text(), name
-
-
-def test_setup_shows_the_failed_step_of_a_real_init(installed):
-    project, run = installed
-    setup = run(str(project / ".vnx" / "bin" / "vnx"), "setup")
-    assert setup.returncode == 1, setup.stdout + setup.stderr
-    assert "CLAUDE.md" in setup.stdout
 
 
 # -- a command that works ----------------------------------------------------

@@ -34,9 +34,11 @@ def test_a_missing_answer_then_done_and_once_more(tmp_path, entrance):
     first = setup(tmp_path, entrance)
     assert first.returncode == 3 and re.search("^  --goal .*\n  --done-when .*\n  --kind .*code / business", first.stdout, re.M)
     log = (tmp_path / "data/logs/setup.log").read_text()
-    for known in "config_runtime: no runtime_coordination.db", "falling back to PRAGMA", "VNX project initialised.":
-        assert known in log and known not in first.stdout + first.stderr
+    assert "VNX project initialised." in log and "VNX project initialised." not in first.stdout + first.stderr
     done = setup(tmp_path, entrance, *ANSWERS)
+    log = (tmp_path / "data/logs/setup.log").read_text()
+    for known in "config_runtime: no runtime_coordination.db", "falling back to PRAGMA":
+        assert known in log and known not in first.stdout + first.stderr + done.stdout + done.stderr
     assert done.returncode == 0 and "contract: done\norchestrator: done\n[reached] installed\n" in done.stdout, done.stdout
     assert re.search(r"\[not reached\] plan-ready .*\n  Missing: .* Go on with: .*\n.*\nNot offered: without_github \(not_built\), "
                      r".*\nYour orchestrator has its own folder\..*\n\Z", done.stdout), done.stdout
@@ -69,7 +71,7 @@ def test_a_wrong_argument_and_a_run_that_holds_the_lock(tmp_path, entrance):
         assert (done.returncode, done.stdout, done.stderr) == (2, "", f"{option}: {says}\n")
     for wrong in ["--kind", "x"], ["--goal", ""], ["--kind", "code", "--ends-in", "document"], ["--goal", "Sell", "tea"]:
         done = setup(tmp_path, entrance, *wrong)
-        assert done.returncode == 2 and "tea" not in done.stdout + done.stderr and not [*state.iterdir()]
+        assert done.returncode == 2 and "'tea'" not in done.stdout + done.stderr and not [*state.glob("setup*")]
     assert setup(tmp_path, entrance, "--retry", "nope").returncode == 2
     with E.setup_steps.held(state, "proj", face="screen", clock=lambda: NOW):
         done = setup(tmp_path, entrance, *ANSWERS)

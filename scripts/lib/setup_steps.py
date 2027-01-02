@@ -121,7 +121,8 @@ class Run:
             got = call(ctx)
             return got if got.state in ("done", "failed") else got._replace(state="unknown")
         except Exception as exc:  # nobody knows how far it came; its text can hold a secret, its type cannot
-            logging.warning("run %s: a setup step raised %s", self.run_id, type(exc).__name__)
+            # Not ``logging.warning``: that sets up the root logger, and later warnings then pass by the engine, unmasked.
+            logging.getLogger(__name__).warning("run %s: a setup step raised %s", self.run_id, type(exc).__name__)
             return StepResult("unknown")
 
     def _write(self, step: str, digest: str, attempt: int, result: StepResult) -> StepRow:
