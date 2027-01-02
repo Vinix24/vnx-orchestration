@@ -57,15 +57,17 @@ def summary(fields: List[Dict[str, Any]], index_built_at: Optional[str]) -> Dict
             "names": names, "line": _line(counts, _moment(checked))}
 
 
-def measure(state_dir: Path, project_id: str, limit: Optional[int]) -> Dict[str, Any]:
-    """The summary of a comparison that may take ``limit`` seconds; without an answer ``not_measured`` with its code."""
+def measure(state_dir: Path, project_id: str, limit: Optional[int], checkout: Optional[Path] = None) -> Dict[str, Any]:
+    """The summary of a comparison that may take ``limit`` seconds; without an answer ``not_measured`` with its code.
+
+    ``checkout``: the folder to run in, default the current one; the expected beacons come from the checkout there."""
     if not limit:
         return not_measured("limit_unreadable" if limit is None else "limit_is_zero")
     if not project_id:
         return not_measured("project_unknown")
-    command = [sys.executable, str(CHECK), "check", "--json", "--state-dir", str(state_dir), "--project-id", project_id]
+    command = [sys.executable, str(CHECK), "check", "--json", "--state-dir", str(state_dir.absolute()), "--project-id", project_id]
     try:  # the alarm ends the check when the caller dies before its own limit
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit,
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit, cwd=checkout,
                               preexec_fn=lambda: signal.alarm(limit + 5))
         found = json.loads(done.stdout)
         return summary(found["fields"], found["index_built_at"])
@@ -109,7 +111,7 @@ def doctor_row(state_dir: Path, project_root: Path) -> Optional[Tuple[str, str]]
         project_id = project_id_from_state_dir(state_dir) or resolve_project_id(project_root)
     except RuntimeError:  # vnx-silent-except: measure() answers project_unknown, which warns
         project_id = ""
-    found = measure(state_dir, project_id, DOCTOR_LIMIT_S)
+    found = measure(state_dir, project_id, DOCTOR_LIMIT_S, project_root)
     if found["status"] != "measured":
         return "warn", found["line"]
     bad = {**found["names"]["untrue"], **found["names"]["not_measured"]}

@@ -25,8 +25,9 @@ LATER = datetime.fromisoformat(BUILT).timestamp() + 60
 
 
 @pytest.fixture
-def ready(state, monkeypatch):  # noqa: F811
+def ready(state, monkeypatch, tmp_path):  # noqa: F811
     assert st, "scripts/lib/state_truth.py is not there"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # the expected beacons come from the checkout
     monkeypatch.setenv("VNX_PROJECT_ID", PID)
     monkeypatch.setenv("VNX_STATE_TRUTH_LIMIT_S", "60")  # only a test about the limit may reach it
     return state
@@ -148,11 +149,12 @@ def doctors(folder):
         (one.status.lower(), one.detail) for one in pip_doctor._check_state_truth(folder.parent, folder.parent)]
 
 
-def test_both_doctors_fail_on_untrue_and_warn_on_not_measured(ready, monkeypatch):
+def test_both_doctors_fail_on_untrue_and_warn_on_not_measured(ready, monkeypatch, tmp_path_factory):
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))  # no checkout: the doctor looks from the project, not from here
     assert [(status, "t0_index.pr_chains.counts (source_corrupt)" in text) for status, text in doctors(ready)] == [("warn", True)] * 2
     plant(ready, pending=9)
     for status, text in doctors(ready):
-        assert status == "fail" and f"1 untrue, 0 moved, 1 not measured" in text and f": {PENDING} (mismatch), " in text
+        assert status == "fail" and "1 untrue, 0 moved, 1 not measured" in text and f": {PENDING} (mismatch), " in text
     put(ready / "t0_index.json", {})
     for status, text in doctors(ready):  # 18 fields without an index, five of them named
         assert status == "warn" and text.count("(record_empty)") == 5
