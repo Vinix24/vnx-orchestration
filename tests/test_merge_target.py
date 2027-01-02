@@ -69,7 +69,7 @@ class TestDoorReference:
     def test_an_install_with_an_empty_version_cannot_be_judged(self, tmp_path):
         install = make_install(tmp_path)
         (install / "VERSION").write_text("\n", encoding="utf-8")
-        with pytest.raises(mt.MergeTargetError, match="leeg"):
+        with pytest.raises(mt.MergeTargetError, match="empty"):
             mt.door_reference(install)
 
 
@@ -142,7 +142,7 @@ class TestResolveMergeTarget:
         isolate_project_env(monkeypatch, install)
         monkeypatch.chdir(install)
 
-        with pytest.raises(mt.MergeTargetError, match="installatie zelf"):
+        with pytest.raises(mt.MergeTargetError, match="install itself"):
             mt.resolve_merge_target(install)
 
     def test_a_fabric_checkout_is_its_own_target(self, tmp_path, monkeypatch):

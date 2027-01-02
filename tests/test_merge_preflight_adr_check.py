@@ -115,7 +115,7 @@ class TestGetPrAddedAdrFiles:
 
         assert added is None
         assert err["verdict"] == "NO-GO"
-        assert "niet toetsbaar" in err["message"]
+        assert "cannot be verified" in err["message"]
 
     def test_gh_missing_binary_is_no_go(self, monkeypatch):
         monkeypatch.setattr(adr_check, "_capture", lambda argv, *, timeout, cwd=None: (None, "missing"))
@@ -124,7 +124,7 @@ class TestGetPrAddedAdrFiles:
 
         assert added is None
         assert err["verdict"] == "NO-GO"
-        assert "gh CLI niet beschikbaar" in err["message"]
+        assert "gh CLI not available" in err["message"]
 
     def test_unparseable_json_is_no_go(self, monkeypatch):
         monkeypatch.setattr(
@@ -135,7 +135,7 @@ class TestGetPrAddedAdrFiles:
 
         assert added is None
         assert err["verdict"] == "NO-GO"
-        assert "niet te parsen" in err["message"]
+        assert "could not be parsed" in err["message"]
 
 
 class TestGetPrAddedAdrFilesPagination:
@@ -188,7 +188,7 @@ class TestGetPrAddedAdrFilesPagination:
 
         assert added is None
         assert err["verdict"] == "NO-GO"
-        assert "slurp" in err["message"].lower() or "paginering" in err["message"].lower()
+        assert "slurp" in err["message"].lower() or "pagination" in err["message"].lower()
 
     def test_slurped_page_that_is_not_an_array_is_no_go(self, monkeypatch):
         """A slurped page must itself be an array (the files endpoint returns
@@ -203,7 +203,7 @@ class TestGetPrAddedAdrFilesPagination:
 
         assert added is None
         assert err["verdict"] == "NO-GO"
-        assert "onverwacht antwoordformaat" in err["message"]
+        assert "unexpected response format" in err["message"]
 
 
 class TestMalformedApiEntriesFailClosed:
@@ -231,7 +231,7 @@ class TestMalformedApiEntriesFailClosed:
         assert err["verdict"] == "NO-GO"
         assert "entry 1" in err["message"]
         assert "not-an-object" in err["message"]
-        assert "niet toetsbaar" in err["message"]
+        assert "cannot be verified" in err["message"]
 
     def test_pr_entry_without_filename_is_no_go(self, monkeypatch):
         entries = [{"status": "added"}]
@@ -303,7 +303,7 @@ class TestMalformedApiEntriesFailClosed:
         assert numbers is None
         assert err["verdict"] == "NO-GO"
         assert "entry 1" in err["message"]
-        assert "niet toetsbaar" in err["message"]
+        assert "cannot be verified" in err["message"]
 
     def test_main_listing_entry_without_name_is_no_go(self, monkeypatch):
         entries = [{"type": "file"}]
@@ -359,7 +359,7 @@ class TestMalformedApiEntriesFailClosed:
         result = adr_check.check_adr_numbers_for_pr(1790)
 
         assert result["verdict"] == "NO-GO"
-        assert "niet toetsbaar" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_check_refuses_end_to_end_on_a_malformed_main_listing_entry(self, monkeypatch):
         """Same for the base-branch listing: an unreadable entry there could
@@ -383,7 +383,7 @@ class TestMalformedApiEntriesFailClosed:
         result = adr_check.check_adr_numbers_for_pr(1790)
 
         assert result["verdict"] == "NO-GO"
-        assert "niet toetsbaar" in result["message"]
+        assert "cannot be verified" in result["message"]
 
 
 class TestGetMainAdrNumbers:
@@ -429,7 +429,7 @@ class TestGetMainAdrNumbers:
 
         assert numbers is None
         assert err["verdict"] == "NO-GO"
-        assert "niet toetsbaar" in err["message"]
+        assert "cannot be verified" in err["message"]
 
     def test_base_ref_with_special_characters_is_url_encoded(self, monkeypatch):
         """B6 fix-forward 2: ``base_ref`` is spliced straight into a query
@@ -542,7 +542,7 @@ class TestCheckAdrNumbersForPr:
         result = adr_check.check_adr_numbers_for_pr(1790)
 
         assert result["verdict"] == "NO-GO"
-        assert "niet toetsbaar" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_no_new_adr_files_is_go_and_skips_the_main_call(self, monkeypatch):
         """No added ADR files -> GO without ever querying the main-listing."""
@@ -562,7 +562,7 @@ class TestCheckAdrNumbersForPr:
         result = adr_check.check_adr_numbers_for_pr(1790)
 
         assert result["verdict"] == "NO-GO"
-        assert "gh CLI niet beschikbaar" in result["message"]
+        assert "gh CLI not available" in result["message"]
 
     def test_renamed_into_a_number_already_on_main_is_a_collision(self, monkeypatch):
         """Leeszetel finding 3: main has ADR-038; a PR renames an UNRELATED

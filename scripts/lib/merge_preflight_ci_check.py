@@ -2,10 +2,10 @@
 """Fail-closed CI-run check for ``vnx merge-preflight`` (OI-1216).
 
 Determines whether the configured CI workflow has a *successful* run for the
-exact HEAD SHA being merged. The check toetst op het BESTAAN van een geslaagde
-run voor die head, niet op de afwezigheid van een gefaalde run:
+exact HEAD SHA being merged. The check tests for the PRESENCE of a successful
+run for that head, not for the absence of a failed one:
 
-  - zero runs for the head sha              -> NO-GO ("niet toetsbaar")
+  - zero runs for the head sha              -> NO-GO (cannot be verified)
   - any run for the head sha is running     -> NO-GO (in_progress/queued blocks)
   - exactly one completed run for the head  -> its conclusion decides
   - multiple completed runs for the head    -> the LATEST one decides (OI-1613)
@@ -47,7 +47,7 @@ explicitly and sorts itself; ``gh run list``'s own return order is not
 documented as time-ordered and is never relied on. When order cannot be
 established — ``createdAt`` missing or unparseable on any completed run, or
 two completed runs sharing the exact same timestamp — that is a distinct
-NO-GO ("kan de volgorde ... niet vaststellen"), never a silent fall-through to
+NO-GO (the order cannot be established), never a silent fall-through to
 "first in the list" or back to the old all-must-succeed rule.
 
 Escape hatch (OI-1216 merge-gate): an operator may override the gate by
@@ -104,7 +104,7 @@ GH_RUN_LIST_TIMEOUT = 15
 GIT_TIMEOUT = 10
 
 # Closed set of ``reason`` codes: every return path of ``check_ci_run_for_head``
-# carries exactly one, so a caller never has to parse the Dutch message.
+# carries exactly one, so a caller never has to parse the message.
 REASON_CODES = frozenset({
     "go", "overridden", "running", "conclusion", "no_run", "order_undeterminable",
     "gh_missing", "gh_auth_timeout", "gh_unauthenticated", "gh_run_list_timeout",
@@ -202,7 +202,7 @@ def _overridden_go(reason: str, head_sha: Optional[str], workflow_name: str) -> 
     return {
         "verdict": "GO",
         "reason": "overridden",
-        "message": f"OVERRIDE: VNX CI-check overgeslagen voor merge ({reason})",
+        "message": f"OVERRIDE: VNX CI check skipped for merge ({reason})",
         "ci_conclusion": None,
         "ran_on_sha": False,
         "head_sha": head_sha,
@@ -217,7 +217,7 @@ def _go(workflow: str, head_sha: str, run_id: Any, detail: str) -> Dict[str, Any
     return {
         "verdict": "GO",
         "reason": "go",
-        "message": f"{workflow} geslaagd op {head_sha[:12]} ({detail})",
+        "message": f"{workflow} succeeded on {head_sha[:12]} ({detail})",
         "ci_conclusion": "success",
         "ran_on_sha": True,
         "head_sha": head_sha,
@@ -231,8 +231,8 @@ def _go(workflow: str, head_sha: str, run_id: Any, detail: str) -> Dict[str, Any
 def _fail(workflow: str, head_sha: str, run_id: Any, conclusion: str, detail: str) -> Dict[str, Any]:
     return _no_go(
         "conclusion",
-        f"{workflow} conclusion is '{conclusion}' op {head_sha[:12]} ({detail}): "
-        "deze merge is niet toetsbaar",
+        f"{workflow} conclusion is '{conclusion}' on {head_sha[:12]} ({detail}): "
+        "this merge cannot be verified",
         ci_conclusion=conclusion or None,
         ran_on_sha=True,
         head_sha=head_sha,
@@ -279,7 +279,7 @@ def check_ci_run_for_head(
     # ── gh availability ────────────────────────────────────────────────────
     if shutil.which(gh_bin) is None:
         return _no_go("gh_missing",
-            "gh CLI niet beschikbaar: deze merge is niet toetsbaar",
+            "gh CLI not available: this merge cannot be verified",
             workflow_name=resolved_workflow,
         )
 
@@ -290,7 +290,7 @@ def check_ci_run_for_head(
         head_sha = _git(project_root, ["rev-parse", "HEAD"])
         if not head_sha:
             return _no_go("head_unresolved",
-                "HEAD-SHA kon niet worden bepaald: deze merge is niet toetsbaar",
+                "HEAD SHA could not be determined: this merge cannot be verified",
                 workflow_name=resolved_workflow,
             )
 
@@ -300,9 +300,9 @@ def check_ci_run_for_head(
     # that exact false-NO-GO, so it is refused explicitly rather than queried.
     if len(head_sha) < 40:
         return _no_go("short_sha",
-            f"head_sha '{head_sha}' is afgekort ({len(head_sha)} tekens): "
-            "gh run list --commit vereist de volle 40-teken sha, anders komt er stil nul "
-            "rijen terug: deze merge is niet toetsbaar",
+            f"head_sha '{head_sha}' is abbreviated ({len(head_sha)} characters): "
+            "gh run list --commit requires the full 40-character sha, otherwise it silently returns "
+            "zero rows: this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
@@ -322,8 +322,8 @@ def _override_verdict(reason: str, head_sha: Optional[str], resolved_workflow: s
     """Verdict for an attempted override: refused without a reason, else a visible GO."""
     if not reason:
         return _no_go("override_without_reason",
-            "override zonder reden geweigerd: een override vereist een niet-lege reden "
-            "(geen stille bypass)",
+            "override without a reason refused: an override requires a non-empty reason "
+            "(no silent bypass)",
             workflow_name=resolved_workflow,
             overridden=True,
             override_reason=reason,
@@ -336,19 +336,19 @@ def _check_gh_auth(project_root: Path, gh_bin: str, head_sha: str, resolved_work
     auth, auth_err = _capture([gh_bin, "auth", "status"], timeout=GH_AUTH_TIMEOUT, cwd=str(project_root))
     if auth_err == "missing":
         return _no_go("gh_missing",
-            "gh CLI niet beschikbaar: deze merge is niet toetsbaar",
+            "gh CLI not available: this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
     if auth_err == "timeout":
         return _no_go("gh_auth_timeout",
-            "gh auth status liep vast: deze merge is niet toetsbaar",
+            "gh auth status hung: this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
     if auth is None or auth.returncode != 0:
         return _no_go("gh_unauthenticated",
-            "gh is niet geauthenticeerd (gh auth status faalde): deze merge is niet toetsbaar",
+            "gh is not authenticated (gh auth status failed): this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
@@ -369,13 +369,13 @@ def _query_commit_runs(
     )
     if run_err == "missing":
         return None, _no_go("gh_missing",
-            "gh CLI niet beschikbaar: deze merge is niet toetsbaar",
+            "gh CLI not available: this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
     if run_err == "timeout":
         return None, _no_go("gh_run_list_timeout",
-            f"gh run list liep vast voor workflow '{resolved_workflow}': deze merge is niet toetsbaar",
+            f"gh run list hung for workflow '{resolved_workflow}': this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
@@ -392,7 +392,7 @@ def _query_commit_runs(
         return json.loads(run_list.stdout), None
     except json.JSONDecodeError:
         return None, _no_go("unparseable",
-            f"gh-uitvoer niet te parsen voor workflow '{resolved_workflow}': deze merge is niet toetsbaar",
+            f"gh output could not be parsed for workflow '{resolved_workflow}': this merge cannot be verified",
             head_sha=head_sha,
             workflow_name=resolved_workflow,
         )
@@ -478,7 +478,7 @@ def _latest_completed_verdict(completed: List[Any], head_sha: str, resolved_work
 
     run_id = latest_run.get("databaseId")
     conclusion = latest_run.get("conclusion") or ""
-    detail = f"laatste van {len(completed)} runs: {run_id}, createdAt {latest_run.get('createdAt')}"
+    detail = f"latest of {len(completed)} runs: {run_id}, createdAt {latest_run.get('createdAt')}"
     if conclusion != "success":
         return _fail(resolved_workflow, head_sha, run_id, conclusion, detail)
     return _go(resolved_workflow, head_sha, run_id, detail)
@@ -520,7 +520,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             Path(args.project_root), gh_bin=args.gh_bin,
         )
         if workflow_error:
-            print(f"CI-workflow van het project kon niet worden bepaald: {workflow_error}", file=sys.stderr)
+            print(f"The project's CI workflow could not be determined: {workflow_error}", file=sys.stderr)
             return 1
 
     result = check_ci_run_for_head(

@@ -99,7 +99,7 @@ def test_override_with_reason_is_visible_go_and_runs_nothing(env):
     runner = env.install({})
     result = mpci.check_ci_run_for_head(env.root, head_sha=SHA, override_reason="  hotfix  ")
     assert result == {"verdict": "GO", "reason": "overridden",
-                      "message": "OVERRIDE: VNX CI-check overgeslagen voor merge (hotfix)",
+                      "message": "OVERRIDE: VNX CI check skipped for merge (hotfix)",
                       "ci_conclusion": None, "ran_on_sha": False, "head_sha": SHA, "ci_run_id": None,
                       "workflow_name": WF, "overridden": True, "override_reason": "hotfix"}
     assert runner.calls == []
@@ -110,7 +110,7 @@ def test_override_with_a_blank_reason_is_refused(env):
     result = mpci.check_ci_run_for_head(env.root, head_sha=SHA, override_reason="   ")
     assert result == _no_go(
         "override_without_reason",
-        "override zonder reden geweigerd: een override vereist een niet-lege reden (geen stille bypass)",
+        "override without a reason refused: an override requires a non-empty reason (no silent bypass)",
         workflow_name=WF, overridden=True, override_reason="")
     assert runner.calls == []
 
@@ -126,7 +126,7 @@ def test_gh_missing_on_which(env):
     env.monkeypatch.setattr(mpci.shutil, "which", lambda name: None)
     runner = env.install({})
     result = mpci.check_ci_run_for_head(env.root, head_sha=SHA, workflow_name="CI")
-    assert result == _no_go("gh_missing", "gh CLI niet beschikbaar: deze merge is niet toetsbaar",
+    assert result == _no_go("gh_missing", "gh CLI not available: this merge cannot be verified",
                             workflow_name="CI")
     assert runner.calls == []
 
@@ -135,7 +135,7 @@ def test_head_unresolved(env):
     runner = env.install({"rev-parse": _proc(returncode=128)})
     result = mpci.check_ci_run_for_head(env.root)
     assert result == _no_go("head_unresolved",
-                            "HEAD-SHA kon niet worden bepaald: deze merge is niet toetsbaar",
+                            "HEAD SHA could not be determined: this merge cannot be verified",
                             workflow_name=WF)
     assert runner.calls == [(["git", "rev-parse", "HEAD"], mpci.GIT_TIMEOUT, str(env.root))]
 
@@ -145,8 +145,8 @@ def test_short_sha_is_refused_before_gh(env):
     result = mpci.check_ci_run_for_head(env.root, head_sha="abc1234")
     assert result == _no_go(
         "short_sha",
-        "head_sha 'abc1234' is afgekort (7 tekens): gh run list --commit vereist de volle 40-teken "
-        "sha, anders komt er stil nul rijen terug: deze merge is niet toetsbaar",
+        "head_sha 'abc1234' is abbreviated (7 characters): gh run list --commit requires the full 40-character "
+        "sha, otherwise it silently returns zero rows: this merge cannot be verified",
         head_sha="abc1234", workflow_name=WF)
     assert runner.calls == []
 
@@ -154,11 +154,11 @@ def test_short_sha_is_refused_before_gh(env):
 # ── gh auth ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("answer, reason, message", [
-    (FileNotFoundError(), "gh_missing", "gh CLI niet beschikbaar: deze merge is niet toetsbaar"),
+    (FileNotFoundError(), "gh_missing", "gh CLI not available: this merge cannot be verified"),
     (subprocess.TimeoutExpired("gh", 10), "gh_auth_timeout",
-     "gh auth status liep vast: deze merge is niet toetsbaar"),
+     "gh auth status hung: this merge cannot be verified"),
     (_proc(returncode=1), "gh_unauthenticated",
-     "gh is niet geauthenticeerd (gh auth status faalde): deze merge is niet toetsbaar"),
+     "gh is not authenticated (gh auth status failed): this merge cannot be verified"),
 ])
 def test_gh_auth_failures(env, answer, reason, message):
     runner = env.install({"auth status": answer})
@@ -170,15 +170,15 @@ def test_gh_auth_failures(env, answer, reason, message):
 # ── gh run list ─────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("answer, reason, message", [
-    (FileNotFoundError(), "gh_missing", "gh CLI niet beschikbaar: deze merge is niet toetsbaar"),
+    (FileNotFoundError(), "gh_missing", "gh CLI not available: this merge cannot be verified"),
     (subprocess.TimeoutExpired("gh", 15), "gh_run_list_timeout",
-     "gh run list liep vast voor workflow 'VNX CI': deze merge is niet toetsbaar"),
+     "gh run list hung for workflow 'VNX CI': this merge cannot be verified"),
     (_proc(returncode=1, stderr="  " + "e" * 200 + "  "), "gh_run_list_failed",
      "gh run list faalde voor workflow 'VNX CI': deze merge is niet toetsbaar (" + "e" * 120 + ")"),
     (_proc(returncode=1, stderr="   "), "gh_run_list_failed",
      "gh run list faalde voor workflow 'VNX CI': deze merge is niet toetsbaar"),
     (_proc(stdout="not json"), "unparseable",
-     "gh-uitvoer niet te parsen voor workflow 'VNX CI': deze merge is niet toetsbaar"),
+     "gh output could not be parsed for workflow 'VNX CI': this merge cannot be verified"),
     (_runs(), "no_run", "Geen VNX CI-run gevonden voor aaaaaaaaaaaa: deze merge is niet toetsbaar"),
     (_runs(_run(sha="b" * 40)), "no_run",
      "Geen VNX CI-run gevonden voor aaaaaaaaaaaa: deze merge is niet toetsbaar"),
@@ -215,7 +215,7 @@ def test_running_blocks_even_next_to_success(env):
 def test_single_success_is_go(env):
     env.install(_auth_ok(_runs(_run(db=42))))
     result = mpci.check_ci_run_for_head(env.root, head_sha=SHA)
-    assert result == {"verdict": "GO", "reason": "go", "message": "VNX CI geslaagd op aaaaaaaaaaaa (run 42)",
+    assert result == {"verdict": "GO", "reason": "go", "message": "VNX CI succeeded on aaaaaaaaaaaa (run 42)",
                       "ci_conclusion": "success", "ran_on_sha": True, "head_sha": SHA, "ci_run_id": 42,
                       "workflow_name": WF, "overridden": False, "override_reason": None}
 
@@ -227,7 +227,7 @@ def test_single_non_success_is_conclusion_no_go(env, conclusion, expected_ci):
     shown = conclusion or ""
     assert result == _no_go(
         "conclusion",
-        f"VNX CI conclusion is '{shown}' op aaaaaaaaaaaa (run 42): deze merge is niet toetsbaar",
+        f"VNX CI conclusion is '{shown}' on aaaaaaaaaaaa (run 42): this merge cannot be verified",
         ci_conclusion=expected_ci, ran_on_sha=True, head_sha=SHA, ci_run_id=42, workflow_name=WF)
 
 
@@ -238,8 +238,8 @@ def test_latest_of_many_decides_go(env):
     result = mpci.check_ci_run_for_head(env.root, head_sha=SHA)
     assert result["reason"] == "go"
     assert result["ci_run_id"] == 2
-    assert result["message"] == ("VNX CI geslaagd op aaaaaaaaaaaa "
-                                 "(laatste van 3 runs: 2, createdAt 2026-01-02T00:00:00Z)")
+    assert result["message"] == ("VNX CI succeeded on aaaaaaaaaaaa "
+                                 "(latest of 3 runs: 2, createdAt 2026-01-02T00:00:00Z)")
 
 
 def test_latest_of_many_decides_fail(env):
@@ -248,8 +248,8 @@ def test_latest_of_many_decides_fail(env):
     result = mpci.check_ci_run_for_head(env.root, head_sha=SHA)
     assert result == _no_go(
         "conclusion",
-        "VNX CI conclusion is 'failure' op aaaaaaaaaaaa (laatste van 2 runs: 2, createdAt "
-        "2026-01-02T00:00:00Z): deze merge is niet toetsbaar",
+        "VNX CI conclusion is 'failure' on aaaaaaaaaaaa (latest of 2 runs: 2, createdAt "
+        "2026-01-02T00:00:00Z): this merge cannot be verified",
         ci_conclusion="failure", ran_on_sha=True, head_sha=SHA, ci_run_id=2, workflow_name=WF)
 
 

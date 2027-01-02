@@ -151,13 +151,13 @@ def _malformed_entry_reason(entry: Any, required_fields: Tuple[str, ...]) -> Opt
     like "nothing collides".
     """
     if not isinstance(entry, dict):
-        return "is geen object"
+        return "is not an object"
     for field in required_fields:
         if field not in entry:
-            return f"mist het veld '{field}'"
+            return f"is missing the field '{field}'"
         value = entry[field]
         if not isinstance(value, str) or not value:
-            return f"heeft geen bruikbare string in '{field}'"
+            return f"has no usable string in '{field}'"
     return None
 
 
@@ -178,10 +178,10 @@ def get_pr_added_adr_files(
     result, err = forge.files_with_status(pr_number, run=lambda args: _capture(
         [gh_bin, *args], timeout=GH_PR_FILES_TIMEOUT, cwd=str(project_root) if project_root else None))
     if err == "missing":
-        return None, _no_go("gh CLI niet beschikbaar: ADR-preflight is niet toetsbaar")
+        return None, _no_go("gh CLI not available: ADR preflight cannot be verified")
     if err == "timeout":
         return None, _no_go(
-            f"gh api pulls/{pr_number}/files liep vast: ADR-preflight is niet toetsbaar"
+            f"gh api pulls/{pr_number}/files hung: ADR preflight cannot be verified"
         )
     if result is None or result.returncode != 0:
         # Fail-closed also catches an old gh binary that does not know
@@ -189,7 +189,7 @@ def get_pr_added_adr_files(
         # silent fallback to unpaginated/unslurped output here.
         stderr = (result.stderr if result else "").strip()
         return None, _no_go(
-            f"gh api pulls/{pr_number}/files faalde: ADR-preflight is niet toetsbaar"
+            f"gh api pulls/{pr_number}/files failed: ADR preflight cannot be verified"
             + (f" ({stderr[:160]})" if stderr else "")
         )
     try:
@@ -199,22 +199,22 @@ def get_pr_added_adr_files(
         # PAGE back-to-back without --slurp, which is not valid JSON as a
         # whole once there is more than one page.
         return None, _no_go(
-            f"gh-uitvoer voor pulls/{pr_number}/files niet te parsen als geslurpte "
-            f"paginering (elke pagina moet een JSON-array binnen de buitenste "
-            f"array zijn): ADR-preflight is niet toetsbaar ({exc})"
+            f"gh output for pulls/{pr_number}/files could not be parsed as slurped "
+            f"pagination (each page must be a JSON array inside the outer "
+            f"array): ADR preflight cannot be verified ({exc})"
         )
     if not isinstance(pages, list):
         return None, _no_go(
-            f"onverwacht antwoordformaat voor pulls/{pr_number}/files: "
-            "ADR-preflight is niet toetsbaar"
+            f"unexpected response format for pulls/{pr_number}/files: "
+            "ADR preflight cannot be verified"
         )
 
     files: List[Any] = []
     for page in pages:
         if not isinstance(page, list):
             return None, _no_go(
-                f"onverwacht antwoordformaat voor pulls/{pr_number}/files "
-                "(geslurpte pagina is geen array): ADR-preflight is niet toetsbaar"
+                f"unexpected response format for pulls/{pr_number}/files "
+                "(slurped page is not an array): ADR preflight cannot be verified"
             )
         files.extend(page)
 
@@ -223,8 +223,8 @@ def get_pr_added_adr_files(
         reason = _malformed_entry_reason(entry, ("filename", "status"))
         if reason is not None:
             return None, _no_go(
-                f"misvormde entry {index} in pulls/{pr_number}/files ({reason}): "
-                f"{_describe_entry(entry)} — ADR-preflight is niet toetsbaar"
+                f"malformed entry {index} in pulls/{pr_number}/files ({reason}): "
+                f"{_describe_entry(entry)} — ADR preflight cannot be verified"
             )
         status = entry["status"]
         if status not in STATUSES_THAT_CAN_CLAIM_A_NEW_NUMBER:
@@ -241,9 +241,9 @@ def get_pr_added_adr_files(
                 # gate instead of refusing; an unreadable rename source is the
                 # same malformed-entry case as the fields above.
                 return None, _no_go(
-                    f"misvormde entry {index} in pulls/{pr_number}/files (heeft geen "
-                    f"bruikbare string in 'previous_filename'): {_describe_entry(entry)} "
-                    "— ADR-preflight is niet toetsbaar"
+                    f"malformed entry {index} in pulls/{pr_number}/files (has no "
+                    f"usable string in 'previous_filename'): {_describe_entry(entry)} "
+                    "— ADR preflight cannot be verified"
                 )
             prev_m = ADR_PATH_RE.match(previous or "")
             if prev_m and str(int(prev_m.group(1))) == number:
@@ -270,28 +270,28 @@ def get_main_adr_numbers(
         [gh_bin, *args], timeout=GH_CONTENTS_TIMEOUT, cwd=str(project_root) if project_root else None))
     if err == "missing":
         return None, _no_go(
-            "gh CLI niet beschikbaar: ADR-preflight is niet toetsbaar (base-ref-listing)"
+            "gh CLI not available: ADR preflight cannot be verified (base-ref listing)"
         )
     if err == "timeout":
         return None, _no_go(
-            "gh api contents-listing liep vast: ADR-preflight is niet toetsbaar (base-ref-listing)"
+            "gh api contents listing hung: ADR preflight cannot be verified (base-ref listing)"
         )
     if result is None or result.returncode != 0:
         stderr = (result.stderr if result else "").strip()
         return None, _no_go(
-            f"gh api contents-listing van {ADR_DECISIONS_DIR} op {base_ref} faalde: "
-            "ADR-preflight is niet toetsbaar" + (f" ({stderr[:160]})" if stderr else "")
+            f"gh api contents listing of {ADR_DECISIONS_DIR} on {base_ref} failed: "
+            "ADR preflight cannot be verified" + (f" ({stderr[:160]})" if stderr else "")
         )
     try:
         entries = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         return None, _no_go(
-            f"gh-uitvoer voor de main-listing niet te parsen: "
-            f"ADR-preflight is niet toetsbaar ({exc})"
+            f"gh output for the main listing could not be parsed: "
+            f"ADR preflight cannot be verified ({exc})"
         )
     if not isinstance(entries, list):
         return None, _no_go(
-            "onverwacht antwoordformaat voor de main-listing: ADR-preflight is niet toetsbaar"
+            "unexpected response format for the main listing: ADR preflight cannot be verified"
         )
 
     numbers: Dict[str, str] = {}
@@ -299,8 +299,8 @@ def get_main_adr_numbers(
         reason = _malformed_entry_reason(entry, ("name", "type"))
         if reason is not None:
             return None, _no_go(
-                f"misvormde entry {index} in de {ADR_DECISIONS_DIR}-listing op {base_ref} "
-                f"({reason}): {_describe_entry(entry)} — ADR-preflight is niet toetsbaar"
+                f"malformed entry {index} in the {ADR_DECISIONS_DIR} listing on {base_ref} "
+                f"({reason}): {_describe_entry(entry)} — ADR preflight cannot be verified"
             )
         if entry["type"] != "file":
             continue
@@ -328,7 +328,7 @@ def check_adr_numbers_for_pr(
     otherwise silently compared against main's numbers instead of its own base.
     """
     if shutil.which(gh_bin) is None:
-        return _no_go("gh CLI niet beschikbaar: ADR-preflight is niet toetsbaar")
+        return _no_go("gh CLI not available: ADR preflight cannot be verified")
 
     pr_adrs, err = get_pr_added_adr_files(pr_number, gh_bin=gh_bin, project_root=project_root)
     if err is not None:
@@ -336,7 +336,7 @@ def check_adr_numbers_for_pr(
     assert pr_adrs is not None  # narrows for type-checkers: err is None -> value set
 
     if not pr_adrs:
-        return _go("Geen nieuwe ADR-bestanden in deze PR: geen ADR-nummerbotsing mogelijk")
+        return _go("No new ADR files in this PR: no ADR number collision possible")
 
     main_numbers, err = get_main_adr_numbers(
         gh_bin=gh_bin, project_root=project_root, base_ref=base_ref
@@ -359,7 +359,7 @@ def check_adr_numbers_for_pr(
             )
 
     return _go(
-        f"Geen ADR-nummerbotsing: {len(pr_adrs)} nieuw(e) ADR-bestand(en) getoetst tegen {base_ref}"
+        f"No ADR number collision: {len(pr_adrs)} new ADR file(s) checked against {base_ref}"
     )
 
 
