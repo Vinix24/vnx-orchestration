@@ -13,7 +13,11 @@ def register_recall_subparser(subparsers) -> None:
 
 def vnx_recall(args) -> int:
     script = _engine.engine_root() / "scripts" / "recall_cli.py"
-    if script.is_file():
+    if not script.is_file():
+        print("vnx recall: recall_cli.py is not installed", file=sys.stderr)
+        return 69
+    try:
         return subprocess.run([sys.executable, str(script), *args.recall_args]).returncode
-    print("vnx recall: recall_cli.py is not installed", file=sys.stderr)
-    return 69
+    except (OSError, subprocess.SubprocessError) as exc:  # the type only: the text can repeat an argument
+        print(f"vnx recall: could not start recall_cli.py: {type(exc).__name__}", file=sys.stderr)
+        return 1

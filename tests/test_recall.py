@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from test_agent_messages import FAKES, World, am, put, sent, tear
@@ -11,7 +13,11 @@ from test_vnx_cli_msg import _process
 
 import besluiten_adapter as ba
 import operator_queue_ask as qa
+import recall
 import recall_cli
+import secret_patterns
+from vnx_cli import _engine
+from vnx_cli.commands import recall as pip_recall
 
 PLANTED = "ghp_" + "a1" * 12
 ROWS = """The gate waits for the newest build|Backups of the database run every night|A builder never merges its own work
@@ -96,12 +102,18 @@ def test_nothing_of_a_project_whose_name_differs_in_one_letter(desk, monkeypatch
     ("messages", "none", "empty"), ("messages", "absent", "unreadable"), ("also", "absent", "unreadable"),  # the role is in that ledger
     ("decisions", "{broken\n", "partly"), ("decisions", "{torn", "partly"), ("messages", "{", "partly"), ("also", "no heading", "partly"),
     ("questions", "{broken\n", "unreadable"), ("decisions", "package", "unreadable"),  # its reader refuses a ledger with one bad line
-    *((s, "folder", "unreadable") for s in ("decisions", "questions", "messages", "also"))])
+    *((s, "folder", "unreadable") for s in ("decisions", "questions", "messages", "also")),
+    *((s, "dangling", "unreadable") for s in ("decisions", "questions", "messages", "also")),
+    ("also", b"## 1\n\xff\xfe\n", "unreadable")])
 def test_a_source_that_was_not_read_in_full_is_never_nothing_found(desk, monkeypatch, source, damage, state):
     path = desk.paths[source]
     path.parent.mkdir(parents=True, exist_ok=True)
-    if damage in ("absent", "folder"):
-        path.unlink(missing_ok=True) or (path.mkdir() if damage == "folder" else None)
+    if damage in ("absent", "folder", "dangling"):
+        path.unlink(missing_ok=True)
+        if damage == "folder": path.mkdir()
+        if damage == "dangling": path.symlink_to(desk.world.root / "gone")
+    elif isinstance(damage, bytes):
+        path.write_bytes(damage)
     elif source == "messages":
         tear(path.parent, f'{{"message_id":"{add(desk, source, "oak")}","event":"transition",') if damage != "none" else None
     else:
@@ -142,3 +154,47 @@ def test_both_commands_pass_arguments_and_exit_code(tmp_path):
     for argv in (["of"], ["fir", "--limit", "0"], ["fir", f"--{PLANTED}"]):
         done = _process(*command, "recall", *argv, home=tmp_path)
         assert done.returncode == 2 and "vnx recall: " in done.stderr and PLANTED not in done.stderr
+
+def test_a_torn_last_line_of_the_question_ledger(desk):
+    add(desk, "questions", "Which rowan?")
+    with desk.paths["questions"].open("a") as ledger:
+        ledger.write('{"kind":"opened",')
+    code, out, _ = desk("rowan")
+    assert code == 5 and "questions: unreadable, unknown rows; cannot be parsed: line 2" in out and "Nothing found" not in out
+
+def test_the_same_path_twice_is_one_source(desk):
+    add(desk, "also", "1 larch")
+    data = json.loads(desk("larch", "--also", str(desk.file), "--also", str(desk.file), "--json")[1])
+    assert len(data["sources"]) == 4 and len(data["hits"]) == 1
+
+@pytest.mark.parametrize("text, half", [
+    (f"{'x ' * 100}{PLANTED}{' y' * 20} hazel{' z' * 100}", "a1a1a1"),  # the excerpt begins inside the key
+    (f"{'x ' * 100}hazel{' y' * 61} {PLANTED}{' z' * 100}", "ghp_a1"),  # the excerpt ends inside the key
+], ids=["begin", "end"])
+def test_a_key_that_the_excerpt_would_cut_in_half_never_leaves(desk, text, half):
+    add(desk, "also", text)
+    row = recall._also("also", desk.file)[0][0]
+    cut = recall._hit(row._replace(withheld=False), row.text.index("hazel"))["excerpt"]
+    assert half in cut and not secret_patterns.find(cut)  # without the row check the last check passes this
+    for flags in ([], ["--json"]):
+        code, out, err = desk("hazel", "--also", str(desk.file), *flags)
+        assert code == 0 and "withheld" in out and half not in out + err
+
+def test_the_pip_command_without_the_script(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(_engine, "engine_root", lambda: tmp_path)
+    assert pip_recall.vnx_recall(SimpleNamespace(recall_args=[PLANTED])) == 69
+    assert capsys.readouterr().err == "vnx recall: recall_cli.py is not installed\n"
+
+@pytest.mark.parametrize("error", [OSError(7, "Argument list too long", PLANTED), subprocess.SubprocessError(PLANTED)])
+def test_a_child_that_cannot_start_is_one_line_without_the_arguments(monkeypatch, capsys, error):
+    def refuse(*a, **k):
+        raise error
+    monkeypatch.setattr(pip_recall.subprocess, "run", refuse)
+    assert pip_recall.vnx_recall(SimpleNamespace(recall_args=[PLANTED])) == 1
+    assert capsys.readouterr().err == f"vnx recall: could not start recall_cli.py: {type(error).__name__}\n"
+
+def test_an_unexpected_error_names_its_type_only(desk, monkeypatch):
+    def fail(*a, **k):
+        raise KeyError(PLANTED)
+    monkeypatch.setattr(recall, "recall", fail)
+    assert desk("hazel") == (1, "", "vnx recall: unexpected error: KeyError\n")
