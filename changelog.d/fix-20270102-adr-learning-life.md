@@ -1,0 +1,1 @@
+- Decision record ADR-135: every learning proposal is adopted, rejected or expires, a person gets at most a fixed number per week, and a text that nobody decided on no longer reaches a prompt. It decides only; the pieces to build are listed in it.

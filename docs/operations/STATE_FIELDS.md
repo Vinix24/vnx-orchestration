@@ -85,7 +85,7 @@ Each is read at the start itself, so there is no stored copy to compare: `not me
 
 ## The learning route
 
-Counts come from the script, per project; `learning_stops_at` names the first step without a row. Tables are in `quality_intelligence.db`.
+Counts come from the script, per project; `learning_stops_at` names the first step without a row. Tables are in `quality_intelligence.db`. ADR-135 decides how each proposal ends.
 
 | Route and step | Written by | Read by |
 |---|---|---|
