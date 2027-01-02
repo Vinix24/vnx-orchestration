@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Dict, Optional
@@ -32,6 +33,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
 import hook_coverage
 import t0_rotation_state as rotation_state
+from atomic_io import slot_lock
 
 SESSION = "sess-abc-123"
 PANE = "%42"
@@ -79,7 +81,8 @@ def env_base(tmp_path) -> Dict[str, str]:
 
 
 def _run(tmp_path: Path, env: Dict[str, str], event: str, tokens: Optional[int], *,
-         cwd: Optional[Path] = None, hook: Path = HOOK, **extra) -> Optional[dict]:
+         cwd: Optional[Path] = None, hook: Path = HOOK, timeout: float = 60,
+         errors: Optional[list] = None, **extra) -> Optional[dict]:
     project = cwd or _vnx_project(tmp_path / "project")
     project.mkdir(parents=True, exist_ok=True)
     transcript = _transcript(tmp_path / "t.jsonl", tokens) if tokens is not None else tmp_path / "none.jsonl"
@@ -87,8 +90,10 @@ def _run(tmp_path: Path, env: Dict[str, str], event: str, tokens: Optional[int],
                "transcript_path": str(transcript)}
     payload.update(extra)
     proc = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload), env=env,
-                          cwd=project, capture_output=True, text=True, timeout=60)
+                          cwd=project, capture_output=True, text=True, timeout=timeout)
     assert proc.returncode == 0, proc.stderr
+    if errors is not None:
+        errors.extend(proc.stderr.splitlines())
     out = proc.stdout.strip()
     return json.loads(out) if out else None
 
@@ -259,6 +264,50 @@ def test_a_refusing_ledger_keeps_the_guard_working_and_the_transition_retries(tm
     assert [r["trigger"] for r in _receipts(env_base)] == ["t0_context_rotation_pending", "t0_brief_asked"]
     assert _run(tmp_path, {**env_base, "VNX_T0_ROTATION_STATE_DIR": str(blocker)}, "Stop", 450_000)["decision"] == "block"
     assert _receipts(env_base)[-1]["level"] == "warn"  # no folder for the mark, and its receipt is there: it came first
+
+
+@pytest.mark.parametrize("held_lock", ["append", "marker"])
+def test_a_held_lock_never_takes_the_answer_of_the_hook(tmp_path, env_base, held_lock):
+    """The hook has 10 s: 5 s leaves the other half for a loaded machine."""
+    marker = rotation_state.pending_path(Path(env_base["VNX_T0_ROTATION_STATE_DIR"]), PANE)
+    ledger = Path(env_base["VNX_T0_ROTATION_RECEIPTS_FILE"])
+    lock = ledger.parent / "append_receipt.lock" if held_lock == "append" else marker.parent / f".{marker.name}.lock"
+    lock.parent.mkdir(parents=True)
+    events = [("UserPromptSubmit", {"prompt": "status?"}),
+              ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "gh pr create"}}),
+              ("Stop", {})]
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        for event, extra in events:
+            errors: list = []
+            assert _run(tmp_path, env_base, event, 520_000, timeout=5, errors=errors, **extra), event
+            wanted = ("receipt for t0_context_rotation_pending not written" if held_lock == "append"
+                      else "rotation state unavailable")
+            assert len([line for line in errors if wanted in line]) == 1, errors
+            assert not marker.exists()
+    _run(tmp_path, env_base, "Stop", 520_000)
+    assert marker.exists()
+    assert "t0_context_rotation_pending" in [r["trigger"] for r in _receipts(env_base)]
+
+
+def test_slot_lock_gives_up_on_a_thread_of_its_own_process(tmp_path):
+    taken, release = threading.Event(), threading.Event()
+
+    def hold():
+        with slot_lock(tmp_path / "slot"):
+            taken.set()
+            release.wait(30)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert taken.wait(30)
+        with pytest.raises(TimeoutError):
+            with slot_lock(tmp_path / "slot", timeout=0.1):
+                pass
+    finally:
+        release.set()
+        holder.join()
 
 
 # ── worker sessions are always a no-op ──────────────────────────────────────

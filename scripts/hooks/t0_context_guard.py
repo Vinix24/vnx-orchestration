@@ -356,9 +356,9 @@ def _mark_pending(root: Path, session_id: str, pane: str, tokens: int, level: st
         marker = str(rotation_state.pending_path(sdir, pane or "no-pane"))
         rotation_state.write_pending(
             sdir, pane=pane, session_id=session_id, tokens=tokens, level=level,
-            transcript_path=transcript_path,
+            transcript_path=transcript_path, lock_timeout=_RECEIPT_LOCK_SECONDS,
             record_transition=lambda: rotation_state.emit_event(
-                "t0_context_rotation_pending", file=marker,
+                "t0_context_rotation_pending", file=marker, lock_timeout=_RECEIPT_LOCK_SECONDS,
                 session_id=session_id or None, pane=pane or None, tokens=tokens, level=level,
             ),
         )
@@ -426,7 +426,7 @@ _HELD = {
     compaction_gate.GROWN: "much was added to the context since the brief was written, so write the brief at {} "
                            "with Write or Edit.",
 }
-# The hook has 10 s and the append lock is shared: a receipt that waits longer is given up.
+# The hook has 10 s and its locks are shared: a wait longer than this is given up.
 _RECEIPT_LOCK_SECONDS = 2.0
 
 
