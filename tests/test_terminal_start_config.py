@@ -90,8 +90,6 @@ def test_worker_model_env_is_restored_by_registry(monkeypatch):
 # ── T0 auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────
 
 FALLBACK_SETTINGS = '{"autoCompactWindow":700000,"idleCompaction":false}'
-
-
 NOTICE = "This T0 does not compact by itself"
 
 
