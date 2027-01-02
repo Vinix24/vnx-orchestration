@@ -38,11 +38,17 @@ def _asked(proposal_id: object, outcome: object) -> None:
     _need(al._one(*al._BY_HAND)(outcome), "input_invalid", "outcome")
 
 
+def said(reason: object) -> str:
+    """The one rule for a reason of the operator, for each command that takes one."""
+    text = reason.strip() if isinstance(reason, str) else None
+    _need(al._TEXT(text) and len(text) <= MAX_REASON, "input_invalid", "reason")
+    return text
+
+
 def asked(proposal_id: object, outcome: object, reason: object, final_sha256: object) -> Tuple[str, str]:
     """The reason and the final hash as ``resolve`` takes them, or ``input_invalid``. It reads no file."""
     _asked(proposal_id, outcome)
-    text = reason.strip() if isinstance(reason, str) else None
-    _need(al._TEXT(text) and len(text) <= MAX_REASON, "input_invalid", "reason")
+    text = said(reason)
     final = _NOT_READABLE if final_sha256 is None else final_sha256
     _need(final == _NOT_READABLE or outcome == "done_by_hand" and al._SHA(final), "input_invalid", "final_sha256")
     return text, final

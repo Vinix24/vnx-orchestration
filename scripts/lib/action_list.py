@@ -3,6 +3,7 @@
 A ledger that cannot be read never looks like an empty box: its source says why and ``open_total`` is None."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import action_ledger as al
 import action_ledger_write as w
+import action_proof
 import action_settings
 from action_classes import ActionRefused
 from action_output import masked
@@ -80,7 +82,17 @@ def _item(own: str, one: al.Proposal, project_id: str, at: datetime, unclaimed_h
 
 def _blank(project_id: str, reason: Optional[str], mode: Optional[str]) -> Dict[str, Any]:
     return {"project_id": project_id, "read": "unknown", "reason": reason, "mode": mode, "open_total": None,
-            "last_seq": None, "last_repair": None}
+            "last_seq": None, "last_repair": None, "proof": None}
+
+
+def _proof(project_id: str, state_dir: Path, now: datetime) -> Optional[str]:
+    try:
+        return action_proof.line(project_id, state_dir=state_dir, now=now)
+    except Exception as error:  # vnx-silent-except: null is no number of days, stderr names the fault, and the list stands
+        why = error.code if isinstance(error, ActionRefused) else type(error).__name__  # never its text
+    with contextlib.suppress(OSError):  # a closed stderr leaves the list as it is
+        os.write(2, f"vnx action: no proof line for {project_id}: {why}\n".encode())
+    return None
 
 
 def _source(project_id: str, now: datetime) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -97,7 +109,8 @@ def _source(project_id: str, now: datetime) -> Tuple[Dict[str, Any], List[Dict[s
         items = [_item(own, one, project_id, at, settings.unclaimed_h)
                  for own, one in (swept or held).proposals.items()]
         if swept:
-            source.update(read="read", open_total=sum(bool(item["decisions"]) for item in items))
+            source.update(read="read", open_total=sum(bool(item["decisions"]) for item in items),
+                          proof=_proof(project_id, state_dir, now))
         else:
             source.update(read="partial", reason="clock_went_back")
     except ActionRefused as error:

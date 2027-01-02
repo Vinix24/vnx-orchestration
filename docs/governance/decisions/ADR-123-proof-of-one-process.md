@@ -111,6 +111,7 @@ Yesterday is `pending` while its check can still come, and today always is. A pe
 **14. The run is the longest row of days up to now without `broken`.** A `quiet` day keeps the row alive and does not count toward the fourteen, because fourteen days with nothing to do prove nothing. The row goes back from the newest day that is not `pending`, and does not depend on the period that was asked for.
 
 - **A broken day starts the count again.** The operator can decide otherwise for one day with `vnx action proof-accept --project <p> --day <date> --reason <text>`, at a terminal, with the check of ADR-118 decision 8. That writes `day_accepted`. A day that is not broken gives `day_not_broken`. The day stays `broken` in the report with that decision beside it. It no longer ends the row, and it does not count (filled in here).
+- **Only what the screen showed is accepted** (filled in here). The day is judged again under the lock, and with other reasons it is `confirmation_differs`. A day that was accepted already is `repeated`, also with another reason: the first one stands.
 
 **15. `vnx action proof --project <p> --from <date> --to <date> --json` computes all this.** Both dates count. It writes nothing, uses no model and asks nobody.
 
@@ -241,7 +242,7 @@ These four give the operator another promise, so they are not chosen here. "Unti
 - **A new reader** judges each line by the form of its own number, so one file can hold both. It writes only `/2`.
 - **A `rejected` line of `/1`** has no `follow_up` and no `round`. It reads as "no choice known": it is never in `revisions`, gets no point, does allow a successor as today, and makes the chain `steered_unknown`. It is never read as `drop` or as `revise`. `--revise` or `--drop` on it is `already_decided`.
 - **An older engine** finds the higher number, calls the ledger `ledger_newer` with exit 78, and writes nothing. That is the rule of ADR-118 decision 7. Every installation that reads a ledger therefore needs PP-1 before the first new line in it.
-- A `/1` line with a new field, or a `/2` line without one, is damage.
+- A `/1` line with a new field, or a `/2` line without one, is damage. One exception (added 2027-01-02): a `day_checked` line without `items_no_action` is from before that field. It is readable, the number is unknown, and its day is `broken` with `items_unexplained`.
 
 ## Relation to other ADRs
 
@@ -262,10 +263,10 @@ Every part gets its tests in `tests/`, with `tmp_path`, a given `now` and invent
 |---|---|---|---|
 | PP-1. Choice and round | the forms of `/2` in `action_ledger.py`, `action_ledger_write.py`; `action_decide.py`; the check on `drop` in `action_offer.py`; the voided line in `action_claim.py`; the copy command in `action_list.py`; `VNX_ACTION_REVISION_ROUNDS` in `action_settings.py` and `config_registry.py`; its codes in `action_classes.py` | PP-0 | a mixed file folds, and an old one byte for byte as before; no choice is refused; the third `--revise` is `revision_limit`; a successor of `drop` is refused |
 | PP-2. Asking for a revision | `scripts/lib/action_revisions.py`; `action_point.py`; `may_have` in `action_output.py`; the ref `revision:` in `operator_queue_ask.py`; `VNX_ACTION_REVISION_DUE_H` | PP-1 | a provider that may not have the words does not get them, on any path; one point per revision, also after two sweeps; an unreadable ledger closes no point |
-| PP-3. The report | `scripts/lib/action_proof.py`; `--action` in `scripts/inbox_cli.py` and `operator_queue_ask.py` | PP-2 | each reason of decision 12 alone breaks a day; 29 chains give no share; an unreadable inbox never gives "not steered"; two runs over the same files give the same bytes |
+| PP-3. The report | `scripts/lib/action_proof.py`; `proof` on the source in `action_list.py`; `--action` in `scripts/inbox_cli.py` and `operator_queue_ask.py` | PP-2 | each reason of decision 12 alone breaks a day; 29 chains give no share; an unreadable inbox never gives "not steered"; two runs over the same files give the same bytes |
 | PP-4. The keys | `scripts/lib/action_keys.py`; the extra `phone-approval` with `cryptography` in `pyproject.toml`; the question of `claim` in `action_claim.py` | PP-1 and the check below | a stop after each write of enrolling and withdrawing, and then no approval passes; an approved proposal that nobody claimed is not claimable after the withdrawal; without the extra the fixed code |
 | PP-5. The signed decision | `scripts/lib/action_signed.py`; `--signed` in `action_decide.py` | PP-3, PP-4, the answer to Q1 | each row of decision 19 alone; the recorded real signature as a fixed case; two projects with the same content; withdrawal and approval at the same moment, in both orders; a valid signature of the unlock list is refused; the terminal works without the extra; a search of every file the run wrote finds no key or signature outside the list of keys |
-| PP-6. The run | `proof` on the source in `action_list.py`; one document in `docs/investigations/` | PP-5 and the work of the consumer project | before day 1: the box `on` for this action, four answers in each offer, one revision and one phone approval on real work, three daily checks in a row |
+| PP-6. The run | one document in `docs/investigations/` | PP-5 and the work of the consumer project | before day 1: the box `on` for this action, four answers in each offer, one revision and one phone approval on real work, three daily checks in a row |
 
 **Order:** PP-1, PP-2, PP-3, PP-4, PP-5, PP-6. All but PP-6 also write `scripts/action_cli.py`, so they follow each other. When the check for PP-4 is late, PP-1 to PP-3 do not wait.
 
@@ -286,7 +287,7 @@ action_output.may_have(provider, *, text, data_class, project_id, project_root, 
 action_revisions.waiting(project_id, state_dir: Path, now) -> tuple[Revision, ...]                                    # PP-2: oldest first; no text judged yet
 action_revisions.answer(project_id, *, state_dir: Path, project_root: Path, provider, boundary, now) -> Mapping       # PP-2
 action_proof.check(data, *, project_id, state_dir: Path, now) -> bool                                                 # PP-3: True when repeated
-action_proof.accept(project_id, *, state_dir: Path, day, reason, now) -> bool                                         # PP-3: True when repeated
+action_proof.accept(project_id, *, state_dir: Path, day, reason, shown, now) -> bool                                  # PP-3: True when repeated; `shown`: the reasons on the screen
 action_proof.report(project_id, *, state_dir: Path, first, last, now) -> Mapping                                      # PP-3: the answer without `contract` and `ok`
 action_proof.line(project_id, *, state_dir: Path, now) -> Optional[str]                                               # PP-3: decision 16
 action_keys.held(path: Path, *, shared: bool) -> ContextManager[Keys]                                                 # PP-4: the first lock

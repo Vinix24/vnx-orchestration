@@ -1,0 +1,1 @@
+- `vnx action proof-accept` lets the operator accept one broken day at a terminal, so that the run of good days goes on, and `vnx action list` and `vnx action proof` show that run in one line (ADR-123 decisions 14 and 16).

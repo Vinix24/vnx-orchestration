@@ -1,15 +1,20 @@
 """The days of a process and the run of good days (ADR-123 decisions 12 to 14). The home, ids and numbers are invented."""
 import fcntl
+import io
 import json
+import sys
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from test_action_cli import home, ledger  # noqa: F401  a fixture
+from test_action_cli import INPUT, TOKEN, action_cli, answered, call, home, ledger, no  # noqa: F401  two are fixtures
 from test_action_ledger import P, al, hurt, raw
 from test_action_ledger_schema2 import step
 from test_action_probe_ledger import FAILED, PARTIAL, PASSED
-from test_action_proof_report import put
+from test_action_proof_report import chain, put
 from test_action_repair import r
+from test_action_resolve_cli import MARKS, action_operator
 
 import action_ledger_write as w
 import action_proof as ap
@@ -153,3 +158,125 @@ def test_a_line_from_before_items_no_action_stays_readable_and_its_day_is_broken
         ap.check({"day": D(3), **{k: v for k, v in GOOD.items() if k != "box"}}, project_id=P, state_dir=box.parent, now=at(4))
     check(box, 4)
     assert box.read_bytes().startswith(old) and days(box, 4, 4) == {4: OK}
+
+
+@pytest.fixture
+def accept(box, call, monkeypatch):  # noqa: F811
+    """The command on day 7 with a stand-in for the terminal: the exit code, the answer and the screen."""
+    for name in MARKS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(action_cli, "datetime", SimpleNamespace(now=lambda _zone: at(7)))
+
+    def run(day, reason="seen", typed=P, tty=True):
+        keys, screen = SimpleNamespace(isatty=lambda: tty, buffer=io.BytesIO(f"{typed}\n".encode())), io.StringIO()
+        with monkeypatch.context() as patch:
+            patch.setattr(action_operator, "_terminal", lambda _stream: tty), patch.setattr(sys, "stderr", screen)
+            return *call("proof-accept", "--project", P, "--day", day, "--reason", reason, stdin=keys), screen.getvalue()
+    return run
+
+
+def test_only_the_operator_accepts_and_only_a_broken_day(box, accept, monkeypatch):
+    check(box, 3), check(box, 4, box="not_on"), check(box, 5, **QUIET)
+    before = box.read_bytes()
+    assert accept(D(4), tty=False) == (*no("actor_not_operator"), "")
+    for mark in ("CLAUDE_ROLE", "VNX_AGENT_ID", "VNX_DISPATCH_ID"):
+        with monkeypatch.context() as patch:
+            patch.setenv(mark, "worker")
+            assert accept(D(4)) == (*no("actor_not_operator"), "")
+    for typed in ("proj-b", "", D(4)):
+        assert accept(D(4), typed=typed)[:2] == no("confirmation_differs")
+    for n in (3, 5, 6, 7, 9):  # counted, quiet, yesterday without its check, today, later
+        assert accept(D(n)) == (*no("day_not_broken"), "")
+    for day, reason, name in (("2027-1-4", "seen", "day"), ("", "seen", "day"), (D(4), " ", "reason"), (D(4), "x" * 501, "reason")):
+        assert accept(day, reason) == (*no(INPUT, field=name), "")
+    assert box.read_bytes() == before
+
+
+def test_an_accepted_day_stays_broken_goes_on_with_the_run_and_shows_no_secret(box, accept):
+    check(box, 3), check(box, 4, box="not_on", ran=False), check(box, 5)
+    before = box.read_bytes()
+    code, answer, screen = accept(D(4), f"the switch {TOKEN}")
+    assert (code, answer) == (0, {"day": D(4), "repeated": False}) and TOKEN not in screen
+    assert screen == (f"Day {D(4)} of {P} is broken:\n  box_off\n  process_not_run\nAn accepted day stays broken. It no longer ends "
+                      "the run, and it does not count.\nType the project id to accept this day: ")
+    after = box.read_bytes()
+    assert after.startswith(before) and TOKEN.encode() not in after
+    assert json.loads(after[len(before):]) == {
+        "proposal_id": None, "event": "day_accepted", "revision_of": None, "seq": 4, "schema": "action_proposal/2",
+        "project_id": P, "ts": "2027-01-07T06:00:00Z", "day": D(4), "method": "terminal", "text": "the switch <secret>"}
+    assert accept(D(4), "another reason") == (0, {"day": D(4), "repeated": True}, "") and box.read_bytes() == after
+    got = report(box, 4, 4, at(7))
+    assert (got["days"][0]["state"], got["days"][0]["accepted"]["text"]) == ("broken", "the switch <secret>")
+    assert tuple(got["run"].values()) == (2, 0, 1, D(3), D(5)) and TOKEN not in json.dumps(got)
+
+
+def test_a_day_with_other_reasons_than_the_screen_showed(box):
+    assert hasattr(ap, "accept"), "no day can be accepted yet"
+    own = {"state_dir": box.parent, "day": D(4), "now": at(7)}
+    check(box, 3), check(box, 4, box="not_on")
+    shown, before = ap.plan(P, **own)["reasons"], box.read_bytes()
+    assert shown == ["box_off"]
+    for other in (None, [], "box_off", ["process_not_run"], [*shown, "check_failed"]):
+        with pytest.raises(w.ActionRefused, match="^confirmation_differs$"):
+            ap.accept(P, reason="seen", shown=other, **own)
+    assert box.read_bytes() == before
+    probed(box, (PASSED, at(3))).write_bytes(b"x\n")  # while the operator reads
+    with pytest.raises(w.ActionRefused, match="^confirmation_differs$"):
+        ap.accept(P, reason="seen", shown=shown, **own)
+    assert box.read_bytes() == before
+    assert ap.accept(P, reason="seen", shown=["box_off", "probe_unreadable"], **own) is False
+
+
+def test_the_line_of_the_run_in_the_report_and_in_the_list(box, call, monkeypatch):  # noqa: F811
+    assert hasattr(ap, "line"), "there is no line yet"
+
+    def line(now=at(7)):
+        monkeypatch.setattr(action_cli, "datetime", SimpleNamespace(now=lambda _zone: now))
+        before, both = box.read_bytes(), [call("list", "--project", P) for _ in "12"]
+        found = ap.line(P, state_dir=box.parent, now=now)
+        assert both[0] == both[1] and both[0][0] == 0 and both[0][1]["sources"][0]["proof"] == found
+        assert json.dumps(report(box, 1, 2, now)) == json.dumps(report(box, 1, 2, now)) and box.read_bytes() == before
+        assert report(box, 1, 2, now)["line"] == found
+        return found
+    put(box, at(2), chain(7))  # before the run
+    put(box, at(3), ("offer", 1, {"expires_at": None}), ("reject", 1, {"follow_up": "revise"}))
+    assert line() is None
+    check(box, 3), put(box, at(4, 7), chain(8)), check(box, 4, box="not_on"), check(box, 5)
+    assert line() == "Proof: day 1 of 14, 0 chains, 0 steered, 0 broken"
+    put(box, at(6, 7), ("accept", 1, {"day": D(4)}))
+    assert line() == "Proof: day 2 of 14, 2 chains, 1 steered, 1 broken"
+    assert line(at(9)) == "Proof: day 0 of 14, 0 chains, 0 steered, 0 broken"
+
+
+@pytest.mark.parametrize("fault, why", [(RuntimeError(f"{TOKEN} /srv/x"), "RuntimeError"), (w.ActionRefused("lock_timeout"), "lock_timeout"), (None, "")])
+def test_a_proof_line_that_cannot_be_made_is_named_on_stderr(box, home, monkeypatch, capfdbinary, fault, why):  # noqa: F811
+    put(box, at(3), ("offer", 1, {"expires_at": None}))
+    monkeypatch.setattr(action_cli, "datetime", SimpleNamespace(now=lambda _zone: at(7)))
+    fault and monkeypatch.setattr(ap, "line", Mock(side_effect=fault))
+    code, (out, err) = action_cli.main(["list", "--project", P]), capfdbinary.readouterr()
+    answer = answered(home, code, out, err)[1]  # stdout is one JSON object, and the secret is nowhere
+    assert (code, answer["open_total"], answer["sources"][0]["proof"]) == (0, 1, None)
+    assert err.decode() == (why and f"vnx action: no proof line for {P}: {why}\n")
+
+
+def test_a_secret_in_a_line_that_another_hand_wrote_is_masked(box):
+    check(box, 3, box="not_on"), put(box, at(5), ("accept", 1, {"day": D(3), "text": f"see {TOKEN}"}))
+    assert report(box, 3, 3)["days"][0]["accepted"]["text"] == "see <secret>"
+
+
+@pytest.mark.parametrize("last, want", [
+    (("reject", 3, {"follow_up": "revise", "round": 2}), OK), (("reject", 3, {"follow_up": "drop", "round": 2}), ("broken", ["answer_missing"])),
+    (("hand", 2, {"state": "dead_letter"}), ("broken", ["answer_missing"]))], ids=["revise", "drop", "dead_letter"])
+def test_a_missing_answer_counts_only_when_the_chain_has_ended(box, last, want):
+    put(box, at(3), ("offer", 1, {"expires_at": None}), ("reject", 1, {"follow_up": "revise"})), check(box, 3)
+    box.write_bytes(box.read_bytes() + hurt(step(4, "offer", 2, of=1)))  # nobody can read the answers of this one
+    mend(box, at(6)), put(box, at(7), *([("offer", 3, {"of": 1, "expires_at": None})] if last[1] == 3 else []), last)
+    assert days(box, 3, 3) == {3: want}
+
+
+def test_a_second_check_of_a_day_is_damage_and_the_first_counts(box):
+    check(box, 3), box.write_bytes(box.read_bytes() + step(2, "day", day=D(3), ts="2027-01-05T06:00:00Z", box="not_on"))
+    with pytest.raises(w.ActionRefused, match="^ledger_damaged$"):
+        report(box, 3, 3)
+    mend(box, at(6))
+    assert days(box, 3, 3) == {3: OK}

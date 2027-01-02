@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 import action_content
 import action_ledger as al
 import action_ledger_write as w
+import action_resolve
 import action_settings
 import operator_queue as oq
 from action_classes import ActionRefused
@@ -21,7 +22,7 @@ from action_offer import _form, _need
 from action_output import masked
 
 _FORM = {n: al.DAY_CHECKED[n] for n in ("day", "ran", "items_in", "items_offered", "items_incomplete", "items_no_action")}
-FAST_S, MIN_CHAINS = 10, 30  # constants: another number is a change of ADR-123
+FAST_S, MIN_CHAINS, DAYS = 10, 30, 14  # constants: another number is a change of ADR-123
 _COUNTED = ("approved_fast", "dropped", "withdrawn", "expired", "replaced", "changed_after_execution")
 _REASONS = ("box_off", "box_unknown", "ledger_unreadable", "probe_unreadable", "check_missing", "check_failed",
             "items_unexplained", "process_not_run", "answer_missing")  # the order of decision 12
@@ -185,6 +186,7 @@ def _chain(chain_id: str, members: Mapping[str, al.Proposal], seen: Mapping[str,
 
 def _unanswered(one: Mapping[str, Any], members: Mapping[str, al.Proposal]) -> bool:
     """The chain has ended (decision 8), and one of its proposals misses an answer."""
+    # A rejection of the first form is ``not known`` in ``_walk``; here it counts as ended, which can only break a day.
     ended = one["state"] in ("executed", "done_by_hand", "dead_letter", "expired") \
         or one["state"] == "rejected" and list(members.values())[-1].follow_up != "revise"
     return ended and any(value != "present" for own in one["answers"] for name, value in own.items() if name != "proposal_id")
@@ -247,6 +249,92 @@ class _Days:
                 "first": row[-1]["day"] if row else None, "last": row[0]["day"] if row else None}
 
 
+def _swept(project_id: str, state_dir: Path, now: datetime) -> al.Fold:
+    held, swept = w.at_now(Path(state_dir) / "action_proposals.ndjson", project_id, now)
+    if swept is None:
+        raise ActionRefused(held.code or "clock_went_back")
+    return swept
+
+
+_Every = List[Tuple[str, str, Dict[str, Any], Counter]]  # the first and last moment that a chain can have started, it, its counts
+
+
+def _judged(swept: al.Fold, project_id: str, state_dir: Path, now: datetime) -> Tuple[_Every, _Days]:
+    """Every chain of the ledger, and the judge of its days."""
+    try:  # no file is an inbox without questions
+        asked = {line["about"] for line in oq.read_lines(project_id, state_dir=state_dir) if "about" in line}
+    except (oq.QueueUnreadable, TypeError, RecursionError):  # the last two: a form that its reader does not expect
+        asked = None  # each chain without another fact is ``steered: null`` then
+    limit = action_settings.read(project_id, state_dir).revision_rounds
+    seen, chains, every, unanswered = _walk(swept), {}, [], []
+    for own, one in swept.proposals.items():
+        before = swept.proposals.get(one.offered["revision_of"])  # a lost offer: the rule of ``action_ledger._offer``
+        chains.setdefault(one.offered["chain_id"] or (before and before.offered["chain_id"]) or own, {})[own] = one
+    for chain_id, members in chains.items():
+        head, start = next(iter(members)), next(iter(members.values())).offered["ts"]
+        early, late = (start, start) if start else seen[head].between
+        chain = _chain(chain_id, members, seen, asked, limit)
+        unanswered += [(early, late)] if _unanswered(chain, members) else []
+        replaced = Counter(replaced=sum(one.reason == "superseded" for one in members.values()))
+        every.append((early, late, chain, sum((seen[own].counts for own in members), replaced)))
+    return every, _Days(swept, unanswered, project_id, state_dir, now)
+
+
+def _within(every: _Every, first: str, last: str) -> _Every:
+    return [one for one in every if one[0][:10] <= last and first <= one[1][:10]]
+
+
+def _line(every: _Every, days: _Days, run: Mapping[str, Any]) -> Optional[str]:
+    if not days.checks:
+        return None
+    own = [chain for _, _, chain, _ in _within(every, run["first"], run["last"])] if run["first"] else []
+    return (f"Proof: day {run['counted']} of {DAYS}, {len(own)} chains, {sum(one['steered'] is True for one in own)} steered, "
+            f"{run['accepted']} broken")
+
+
+def line(project_id: str, *, state_dir: Path, now: datetime) -> Optional[str]:
+    """The one line of decision 16, over the days of the run. None until the first daily check."""
+    every, days = _judged(_swept(project_id, state_dir, now), project_id, state_dir, now)
+    return _line(every, days, days.run())
+
+
+def asked(day: object, reason: object) -> str:
+    """The reason as ``accept`` takes it, or ``input_invalid``. It reads no file."""
+    _need(al._day(day), "input_invalid", "day")
+    return action_resolve.said(reason)
+
+
+def _to_accept(picture: al.Fold, project_id: str, state_dir: Path, day: str, now: datetime) -> Dict[str, Any]:
+    """The day as the report has it, when it is ``broken`` or was accepted already."""
+    found = _judged(picture, project_id, state_dir, now)[1].day(day)
+    _need(found["accepted"] is not None or found["state"] == "broken", "day_not_broken")
+    return found
+
+
+def plan(project_id: str, *, state_dir: Path, day: str, now: datetime) -> Mapping[str, Any]:
+    """The day that the screen shows, or the refusal of ``accept``. It writes nothing."""
+    _need(al._day(day), "input_invalid", "day")
+    return _to_accept(_swept(project_id, state_dir, now), project_id, state_dir, day, now)
+
+
+def accept(project_id: str, *, state_dir: Path, day: str, reason: object, shown: object, now: datetime) -> bool:
+    """The operator accepts one broken day (decision 14). True when it was accepted already, and then the first stands.
+
+    ``shown`` holds the reasons that the screen showed: the day is judged again under the lock, and must still have them."""
+    repeated, text = False, asked(day, reason)
+
+    def build(picture: al.Fold) -> List[Mapping[str, Any]]:
+        nonlocal repeated
+        found = _to_accept(picture, project_id, state_dir, day, now)
+        if repeated := found["accepted"] is not None:
+            return []
+        _need(isinstance(shown, (list, tuple)) and list(shown) == found["reasons"], "confirmation_differs")
+        return [{"proposal_id": None, "event": "day_accepted", "day": day, "method": "terminal", "text": masked(text)}]
+
+    w.transact(Path(state_dir) / "action_proposals.ndjson", project_id, build, now=now)
+    return repeated
+
+
 def report(project_id: str, *, state_dir: Path, first: object, last: object, now: datetime) -> Mapping[str, Any]:
     """The chains that started on a UTC day from ``first`` to ``last``, as they stand at ``now``. It writes no line.
 
@@ -256,35 +344,17 @@ def report(project_id: str, *, state_dir: Path, first: object, last: object, now
     w._aware(now)
     _need(al._day(last) and last <= now.astimezone(timezone.utc).date().isoformat(), "input_invalid", "to")
     _need(al._day(first) and first <= last, "input_invalid", "from")
-    held, swept = w.at_now(Path(state_dir) / "action_proposals.ndjson", project_id, now)
-    if swept is None:
-        raise ActionRefused(held.code or "clock_went_back")
-    try:  # no file is an inbox without questions
-        asked = {line["about"] for line in oq.read_lines(project_id, state_dir=state_dir) if "about" in line}
-    except (oq.QueueUnreadable, TypeError, RecursionError):  # the last two: a form that its reader does not expect
-        asked = None  # each chain without another fact is ``steered: null`` then
-    limit = action_settings.read(project_id, state_dir).revision_rounds
-    seen, chains, found, counts, unanswered = _walk(swept), {}, [], Counter(), []
-    for own, one in swept.proposals.items():
-        before = swept.proposals.get(one.offered["revision_of"])  # a lost offer: the rule of ``action_ledger._offer``
-        chains.setdefault(one.offered["chain_id"] or (before and before.offered["chain_id"]) or own, {})[own] = one
-    for chain_id, members in chains.items():
-        head, start = next(iter(members)), next(iter(members.values())).offered["ts"]
-        early, late = (start, start) if start else seen[head].between
-        chain = _chain(chain_id, members, seen, asked, limit)
-        unanswered += [(early, late)] if _unanswered(chain, members) else []
-        if early[:10] <= last and first <= late[:10]:
-            found.append(chain)
-            counts.update(replaced=sum(one.reason == "superseded" for one in members.values()))
-            counts += sum((seen[own].counts for own in members), Counter())
+    every, days = _judged(_swept(project_id, state_dir, now), project_id, state_dir, now)
+    own, run = _within(every, first, last), days.run()
+    found, counts = [chain for _, _, chain, _ in own], sum((one for *_, one in own), Counter())
     found.sort(key=lambda one: one["started_at"] or "")  # the same second: the order of the ledger
     steered, unknown = (sum(one["steered"] is value for one in found) for value in (True, None))
     reason = "too_few" if len(found) < MIN_CHAINS else "steered_unknown" if unknown else None
-    start, days = date.fromisoformat(first), _Days(swept, unanswered, project_id, state_dir, now)
+    start = date.fromisoformat(first)
     return {"from": first, "to": last, "chains": found, "totals": {
         "chains": len(found), "steered": steered, "steered_unknown": unknown,
         "share": None if reason else steered / len(found), "share_reason": reason,
         "approved_by_method": {name: counts[name] for name in ("terminal", "passkey")},
         **{name: counts[name] for name in _COUNTED}},
         "days": [days.day((start + timedelta(days=n)).isoformat()) for n in range((date.fromisoformat(last) - start).days + 1)],
-        "run": days.run()}
+        "run": run, "line": _line(every, days, run)}

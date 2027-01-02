@@ -70,7 +70,7 @@ def test_the_first_bad_source_that_is_not_off_gives_the_code(home, ask, monkeypa
 def test_no_ledger_is_zero_and_makes_no_file(home, ask):  # noqa: F811
     before = sorted(home.rglob("*"))
     source = {"project_id": "proj-a", "read": "read", "reason": None, "mode": "shadow", "open_total": 0, "last_seq": 0,
-              "last_repair": None}
+              "last_repair": None, "proof": None}
     assert ask(*ONE) == (0, {"items": [], "sources": [source], "open_total": 0}) and sorted(home.rglob("*")) == before
 
 
