@@ -308,18 +308,29 @@ def listener_states(fold: "Fold", book: RoleBook) -> Dict[str, str]:
     return states
 
 
+def _returns(fold: "Fold", role: str, session: Session) -> bool:
+    """Whether this conversation was the last one on the role and nothing shows another holder since. Its process and
+    account do not count. It still knows what it was doing, so its messages stay (amendment of 2 January 2027)."""
+    last = fold.last_line.get(role)
+    return (last is not None and (last.session, last.harness) == (session.session, session.harness)
+            and not _damaged_after(fold, last))
+
+
+def to_unknown(fold: "Fold", role: str, cause: str, holder: Any = None) -> List[dict]:
+    """The transitions of what ``role`` has ``taken`` or ``waiting``, stamped with the last listener line of the role:
+    the holder that lost them, also after its release. ``holder`` stands in for a role without a readable line."""
+    ids = [i for i, m in fold.messages.items() if m.to_role == role and m.kind != "info" and m.state in ("taken", "waiting")]
+    last = fold.last_line.get(role)
+    return [{"message_id": i, "event": "transition", "project_id": role.split("/")[0], "from": fold.messages[i].state,
+             "to": "unknown", "by_role": role, "session": (last or holder).session, "note": None, "decision": None,
+             "generation": last.generation if last else fold.line_count + len(ids) + 1, "cause": cause} for i in ids]
+
+
 def _lines(fold: "Fold", role: str, who: Any, action: str, frees: bool, run_id: Optional[str] = None,
            decision: Optional[str] = None) -> List[dict]:
-    """The transitions to ``unknown``, stamped with the holder that lost them, then the listener line."""
-    prior = _prior(fold, role)
-    ids = [i for i, m in fold.messages.items() if frees and m.to_role == role and m.kind != "info"
-           and m.state in ("taken", "waiting")]
-    project, generation = role.split("/")[0], fold.line_count + len(ids) + 1
-    lines: List[dict] = [
-        {"message_id": i, "event": "transition", "project_id": project, "from": fold.messages[i].state,
-         "to": "unknown", "by_role": role, "session": (prior or who).session, "note": None, "decision": None,
-         "generation": prior.generation if prior else generation,
-         "cause": "release" if action == "released" else "takeover"} for i in ids]
+    """The transitions to ``unknown`` when the messages are lost, then the listener line."""
+    lines = to_unknown(fold, role, "release" if action == "released" else "takeover", who) if frees else []
+    project, generation = role.split("/")[0], fold.line_count + len(lines) + 1
     lines.append({"message_id": None, "event": "listener", "project_id": project, "role": role,
                   "action": action, "session": who.session, "harness": who.harness, "account": who.account,
                   "pid": who.pid, "pid_started": who.pid_started, "generation": generation,
@@ -336,14 +347,14 @@ def _decide(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: 
         why = _run_refusal(fold, book, role, prior, session, run_id)
         if why:
             raise _refused("run_id_refused", f"run id refused for {role.role}: {why}. Repair the rotation; do "
-                           "not release the role, a release moves its taken messages to unknown")
+                           "not release the role, without this holder its taken messages become unknown")
         return "registered" if prior is None else "taken_over", False
     if prior is None:
-        return "registered", True  # only a damaged ledger still has taken messages here
+        return "registered", not _returns(fold, role.role, session)
     if _is_session(prior, session) or _same_process(prior, session):
         return "renewed", False
     if _is_dead(prior):
-        return "taken_over", True
+        return "taken_over", not _returns(fold, role.role, session)
     raise _refused("role_held", f"{role.role} is held by session {prior.session} ({prior.harness}, account "
                                 f"{prior.account}, process {prior.pid}, generation {prior.generation})")
 
@@ -407,8 +418,9 @@ def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) 
 
 def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Optional[str],
             now: datetime) -> Tuple[str, ...]:
-    """Let go of a role; returns the ids that became ``unknown``. Without ``role`` only the holder may do
-    it. A named role needs a decision id and no session, so the operator can run it anywhere."""
+    """Let go of a role; returns the ids that became ``unknown``. Without ``role`` only the holder may do it, and its
+    messages stay for its return. A named role needs a decision id and no session, so the operator can run it
+    anywhere; it says that the holder does not come back, so its messages become ``unknown``."""
     from agent_messages import transact
     with _recording(directory, "release", now) as acting:
         book = load_roles()
@@ -425,11 +437,11 @@ def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Option
         def build(fold: "Fold") -> List[dict]:
             holder = current_listener(fold, name, session) if session else _prior(fold, name)
             last = None if session else fold.last_line.get(name)
-            if holder is None and last is not None and _damaged_after(fold, last):
-                holder = last  # already released, but a later damaged line makes that doubtful: release once more
+            if holder is None and last is not None and (_damaged_after(fold, last) or to_unknown(fold, name, "release")):
+                holder = last  # already released, but a later damaged line makes that doubtful or messages are left
             if holder is None:
                 raise _refused("not_listener", f"nobody holds {name}")
-            return _lines(fold, name, holder, "released", True, decision=decision)
+            return _lines(fold, name, holder, "released", role is not None, decision=decision)
 
         lines = transact(directory, build, now=now)[1]
     return tuple(line["message_id"] for line in lines if line["event"] == "transition")

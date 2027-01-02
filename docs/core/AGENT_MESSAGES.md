@@ -23,8 +23,8 @@ any directory; the mode of a project (`vnx init`) does not limit `vnx msg`. Ever
 | `vnx msg update <id> --state new\|done\|declined --decision <id>` | The sender's only way out of `unknown`, after the operator answered; the sender gets no ring for it and its `inbox` shows no outcome of that message |
 | `vnx msg show <id>` | One message with its history and notes |
 | `vnx msg status` | Counts, errors, unfinished messages (id, roles, kind, state and age, never text), who listens and whether messages are on |
-| `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back |
-| `vnx msg sweep [--runner <name>]` | Ring again (one ring per role per round; `rung` counts rings) and report what was left lying; run by a fixed runner |
+| `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back. What you had taken stays yours when the same conversation comes back; with `--role` it becomes `unknown` at once, also when the holder already released the role |
+| `vnx msg sweep [--runner <name>]` | Ring again (one ring per role per round; `rung` counts rings) and report what was left lying; makes messages `unknown` when nobody came back after a release; run by a fixed runner |
 
 A `send` or `update --note` refused with `class_unknown` names on the sender's terminal the words that cause it (at most
 5, each cut at 60 characters). Write such a word without the slash, or put the text in a file of your own project and
@@ -36,8 +36,13 @@ code and the roles.
 ## States
 
 `new` becomes `taken` with `ack`. A `request` or `blocker` then goes to `waiting`, `done` or `declined`; an `info` ends
-at `taken`. A message becomes `unknown` when its holder went away without a planned rotation, or when a line of the
-ledger is damaged. It is never executed again by itself.
+at `taken`. It is `unknown` when a line of the ledger is damaged, or when its holder went away without a planned rotation
+and did not come back. It is never executed again by itself.
+
+The same conversation (session id and harness) that comes back after a release or a crash keeps what it had `taken` or
+`waiting`, also in a new process or on the other account. It becomes `unknown` when another conversation takes the role,
+or when the sweep finds a release of more than `VNX_MSG_RETURN_S` seconds ago (7200). A conversation that crashed and
+stays away keeps it until another one listens; the operator gets a report after `VNX_MSG_STALE_H` hours.
 
 A damaged line is never repaired or removed. `status` prints its line number and exits 5.
 
@@ -98,7 +103,7 @@ has 20 seconds, and three rounds when it fails. The alarm is also on stderr and 
 ## The doorbell
 
 `SessionStart` takes the role of the directory and watches its bell file, `FileChanged` wakes the session when that file
-is replaced, and `SessionEnd` gives the role back. A `cd` clears the watch, so `CwdChanged` (`moved`) sets it again. A failure is one line on stderr with exit 1 and blocks nothing.
+is replaced, and `SessionEnd` gives the role back; its messages wait for the return of the conversation. A `cd` clears the watch, so `CwdChanged` (`moved`) sets it again. A failure is one line on stderr with exit 1 and blocks nothing.
 
 At every start, also after `/clear` and after a compaction, a session that holds its role is told which role it holds,
 which roles it can write to now, which it has a route to but cannot write to (with the reason code), and how to send and

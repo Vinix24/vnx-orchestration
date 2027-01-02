@@ -18,7 +18,7 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "scripts" / "lib")]
 import agent_turns  # noqa: E402,F401  (loaded with the real roles module, before a test puts its fake there)
 import msg_cli  # noqa: E402
 from cli_invocations import build_vorm  # noqa: E402
-from test_agent_messages import World, am, ledger, put, sent, tear  # noqa: E402
+from test_agent_messages import World, am, ledger, moved, put, sent, tear  # noqa: E402
 
 SEND = ["send", "--to", "beta/t0", "--kind", "request", "--class", "own", "--key", "k1"]
 
@@ -168,8 +168,18 @@ def test_the_calls_of_the_session_hooks(machine):
     done = machine(alpha, "listen", "--run-id", "rotation-20261222-150000-4242", **{**env, "CLAUDE_CODE_SESSION_ID": "s-2"}, **pid)
     assert done.returncode == 3 and done.stderr.split()[0] == "run_id_refused"
     assert am.read_fold(machine.box).listeners["alpha/t0"].session == "s-1"
+    held = sent(project_id="beta", from_role="beta/t0", to_role="alpha/t0")
+    mid = held["message_id"]
+    put(machine.box, held, moved(mid, "new", "taken", by_role="alpha/t0", project_id="alpha"))
     done = machine(alpha, "release", **env, **pid)
     assert (done.returncode, done.stdout) == (0, "released\n") and am.read_fold(machine.box).listeners == {}
+    assert am.read_fold(machine.box).messages[mid].state == "taken"
+    # The operator, outside every project and without a session: the conversation does not come back.
+    forced = ["release", "--role", "alpha/t0", "--decision", "B-20261222-0a1b2c3d", "--json"]
+    done = machine(machine.home, *forced, VNX_MSG_DOORBELL="0")
+    assert done.returncode == 0 and json.loads(done.stdout)["unknown"] == [mid], done.stderr
+    done = machine(machine.home, *forced, VNX_MSG_DOORBELL="0")
+    assert done.returncode == 3 and done.stderr.split()[0] == "not_listener", done.stderr
 
 
 @pytest.mark.parametrize("mode", ["operator", "starter"])

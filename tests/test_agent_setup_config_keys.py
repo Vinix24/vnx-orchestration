@@ -23,6 +23,7 @@ ROWS = {
     "VNX_MSG_RING_AFTER_S": ("integer", "120", False),
     "VNX_MSG_RING_RETRIES": ("integer", "2", False),
     "VNX_MSG_STALE_H": ("integer", "24", False),
+    "VNX_MSG_RETURN_S": ("integer", "7200", False),
     "VNX_MSG_SWEEP_FRESH_S": ("integer", "900", False),
     "VNX_MSG_RATE_PER_HOUR": ("integer", "20", False),
     "VNX_CODEX_INSTRUCTION_SOURCES": ("string", "", True),
