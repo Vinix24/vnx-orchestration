@@ -14,7 +14,6 @@ from review_seat_support import VNX_ROOT as ROOT, pin_review_stack
 import change_store as cs
 
 sys.path.insert(0, str(ROOT))
-
 A, B, C, FIRST = "a" * 40, "b" * 40, "c" * 40, 900000001
 
 
@@ -31,8 +30,8 @@ def desk(tmp_path, monkeypatch, capsys):
     pin_review_stack(monkeypatch, "codex_gate")
     state = tmp_path / "state"
     state.mkdir()
-    for name, value in {"HOME": str(tmp_path), "VNX_STATE_DIR": str(state), "VNX_PROJECT_ID": "proj-a"}.items():
-        monkeypatch.setenv(name, value)
+    for name, value in {"HOME": tmp_path, "VNX_STATE_DIR": state, "VNX_PROJECT_ID": "proj-a"}.items():
+        monkeypatch.setenv(name, str(value))
     monkeypatch.chdir(tmp_path)
 
     def run(*argv):
@@ -46,12 +45,10 @@ def desk(tmp_path, monkeypatch, capsys):
     run.state = state
     return run
 
-
 def _result(state, number, head, **over):
     results = state / "review_gates" / "results"
     results.mkdir(parents=True, exist_ok=True)
-    report = state / "report.md"
-    report.write_text("# Report\n")
+    (report := state / "report.md").write_text("# Report\n")
     record = {"gate": "codex_gate", "pr_id": str(number), "pr_number": number, "branch": "work", "commit_sha": head,
               "status": "completed", "contract_hash": "h1", "report_path": str(report), "blocking_findings": [], **over}
     (results / f"pr-{number}-codex_gate.json").write_text(json.dumps(record))

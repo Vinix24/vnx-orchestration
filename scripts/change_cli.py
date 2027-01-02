@@ -20,16 +20,13 @@ from vnx_ids import PROJECT_ID_RE
 ACTIVE = ("open", "unresolved")
 
 
-def _shown(text: str) -> str:
-    """A builder's text for a terminal."""
+def _shown(text: str) -> str:  # a builder's text, for a terminal
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def _number(text: str) -> int:
-    if re.fullmatch(r"9[0-9]{8}", text):
-        number = int(text)
-    else:
-        number = pr_number_from_pr_id(text) if re.fullmatch(r"(?i)L-[0-9]+", text) else None
+    local = pr_number_from_pr_id(text) if re.fullmatch(r"(?i)L-[0-9]+", text) else None
+    number = int(text) if re.fullmatch(r"9[0-9]{8}", text) else local
     if number is None or number <= LOCAL_BASE:
         raise argparse.ArgumentTypeError("not the number of a local change (L-12 or 900000012)")
     return number
@@ -66,10 +63,9 @@ def _list(args, state_dir: Path, project_id: str) -> int:
     for row in shown:
         print(f"{change_label(row['change_number'])}  {row['state']}  {_shown(row['branch'])}  "
               f"{_shown(row['head_sha'][:9])}  {_shown(row['title'])}")
-    if others:
-        print(f"{others} more in another state (merged or closed)")
-    elif not shown:
-        print(f"No {args.state} changes." if args.state else "No local changes.")
+    if others or not shown:
+        none = f"No {args.state} changes." if args.state else "No local changes."
+        print(f"{others} more in another state (merged or closed)" if others else none)
     for found in differences:
         print(_difference_text(found))
     return 0
@@ -79,11 +75,8 @@ def _history(lines: list) -> list:
     """(time, what changed) per ledger line of one change, oldest first."""
     history, before = [], None
     for line in lines:
-        if before is None:
-            what = [f"{line['state']}, head {line['head_sha'][:9]}"]
-        else:
-            what = [f"{name.split('_')[0]} {before[name][:9]} -> {line[name][:9]}"
-                    for name in ("state", "head_sha", "base_sha", "branch", "title") if before[name] != line[name]]
+        what = [f"{line['state']}, head {line['head_sha'][:9]}"] if before is None else [f"{name.split('_')[0]} {before[name][:9]} -> {line[name][:9]}"
+            for name in ("state", "head_sha", "base_sha", "branch", "title") if before[name] != line[name]]
         history.append({"time": line["updated_at"], "what": ", ".join(what) or "no field changed"})
         before = line
     return history
@@ -95,7 +88,6 @@ def _unreadable_results(results_dir: Path, number: int) -> list:
         return []
     os.listdir(results_dir)  # a folder that cannot be listed must raise, a glob would answer "no file"
     import closure_verifier
-
     bad = []
     for path in closure_verifier._pr_scoped_json_candidates(results_dir, str(number)):
         try:
@@ -110,7 +102,6 @@ def _verdicts(state_dir: Path, row: dict) -> dict:
     """The verdict per review seat for this head, by the seat evaluation of the merge door (no round count)."""
     import review_seat_evaluation as seats
     from vnx_paths import ensure_env
-
     ensure_env()
     number, results_dir = row["change_number"], state_dir / "review_gates" / "results"
     bad = _unreadable_results(results_dir, number)
@@ -133,8 +124,7 @@ def _verdicts(state_dir: Path, row: dict) -> dict:
 
 def _show(args, state_dir: Path, project_id: str) -> int:
     rows, lines, differences = _read(state_dir, project_id)
-    number = args.number
-    row = rows.get(number)
+    number, row = args.number, rows.get(args.number)
     mine = [line for line in lines if line["change_number"] == number]
     if row is None and not mine:
         print(f"vnx change: unknown_change: this project has no {change_label(number)}", file=sys.stderr)
@@ -169,7 +159,7 @@ def _show(args, state_dir: Path, project_id: str) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="vnx change", allow_abbrev=False, description="The local changes of this project.")
+    parser = argparse.ArgumentParser(prog="vnx change", allow_abbrev=False)
     subs = parser.add_subparsers(dest="command", required=True)
     listing = subs.add_parser("list", allow_abbrev=False, help="open and unresolved changes")
     listing.add_argument("--state", choices=cs.STATES)
@@ -193,7 +183,6 @@ def main(argv=None) -> int:
         return 2
     try:
         from vnx_paths import resolve_paths
-
         return args.run(args, Path(resolve_paths()["VNX_STATE_DIR"]), project_id)
     except cs.ChangeError as exc:
         print(f"vnx change: {_shown(str(exc))}", file=sys.stderr)
