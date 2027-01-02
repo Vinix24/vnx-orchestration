@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterator, Optional, Union
 
 from event_outcome_semantics import COMPLETION_EVENT_TYPES
 
@@ -105,8 +105,8 @@ def setting(key: str, state_dir: Optional[Path] = None, least: int = 0) -> Optio
 
 def _reap_and_log_on_failure(
     proc: "subprocess.Popen[bytes]", state_dir: Path, limit: Optional[int] = None,
-) -> None:
-    """Wait for the fired rebuild in the background; leave evidence if it failed.
+) -> Union[int, str, None]:
+    """Wait for the fired rebuild; leave evidence if it failed. The exit code, ``timeout``, or None when unknown.
 
     D1 (poort E): before this, a rebuild fired here had exactly two outcomes
     in the code — throttled, or "fired" (Popen didn't raise) — while a third,
@@ -128,7 +128,7 @@ def _reap_and_log_on_failure(
     except Exception:
         return
     if rc == 0:
-        return
+        return rc
     # D1 split (same as the hook had): rc=1 means the build succeeded and wrote
     # t0_state.json but system_health is degraded/failed; any other non-zero rc
     # means the build raised before a state file could be produced.
@@ -139,6 +139,7 @@ def _reap_and_log_on_failure(
     else:
         outcome = "failed build, t0_state.json not refreshed"
     _log_incident(state_dir, f"(rc={rc}, fired async via state_rebuild_trigger) {outcome}")
+    return rc
 
 
 def _log_incident(state_dir: Path, text: str, name: str = "build_t0_state.err") -> None:
@@ -154,8 +155,8 @@ def _log_incident(state_dir: Path, text: str, name: str = "build_t0_state.err") 
         pass
 
 
-def _build_once(state_dir: Path, lock_fd: int) -> None:
-    """Run one build. When the runner dies, the build still holds the lock and ends itself."""
+def _build_once(state_dir: Path, lock_fd: int, **where: Any) -> Union[int, str, None]:
+    """Run one build. When the runner dies, the build still holds the lock and ends itself. ``where``: its ``env`` and ``cwd``."""
     limit = setting("VNX_STATE_REBUILD_TIMEOUT_S", state_dir, least=1)
     proc = subprocess.Popen(
         [_resolve_interpreter(), str(_REPO_ROOT / "scripts" / "build_t0_state.py")],
@@ -164,8 +165,9 @@ def _build_once(state_dir: Path, lock_fd: int) -> None:
         start_new_session=True,
         pass_fds=(lock_fd,),
         preexec_fn=None if limit is None else lambda: signal.alarm(limit + _ORPHAN_EXTRA_S),
+        **where,
     )
-    _reap_and_log_on_failure(proc, state_dir, limit)
+    return _reap_and_log_on_failure(proc, state_dir, limit)
 
 
 def _take_request(request: Path) -> bool:
@@ -190,6 +192,40 @@ def _run_builds(state_dir: Path) -> None:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             if not request.exists():  # else: made between the last look and the release
                 return
+
+
+def _start_runner(state_dir: Path, **where: Any) -> "subprocess.Popen[bytes]":
+    runner = str(_REPO_ROOT / "scripts" / "lib" / "state_rebuild_trigger.py")
+    return subprocess.Popen([_resolve_interpreter(), runner, "--run", "--state-dir", str(state_dir)], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **where)
+
+
+@contextlib.contextmanager
+def held_build(state_dir: Path, **where: Any) -> Iterator[Union[int, str, None]]:
+    """One build for a caller that needs its outcome: the exit code, ``timeout``, ``locked``, or None when unknown.
+
+    No runner builds while the caller is inside, so it reads the files of this build. It waits for a runner at work as
+    long as one build may take. A request made meanwhile still gets its build, as after any other runner."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    limit = setting("VNX_STATE_REBUILD_TIMEOUT_S", state_dir, least=1)
+    until = time.monotonic() + (limit or 0)
+    with (state_dir / _RUN_LOCK).open("a+", encoding="utf-8") as lock:
+        while True:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    yield "locked"
+                    return
+                time.sleep(0.2)
+        try:
+            _take_request(state_dir / _REQUEST)
+            yield _build_once(state_dir, lock.fileno(), **where)
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            if (state_dir / _REQUEST).exists():
+                _start_runner(state_dir, **where)
 
 
 def maybe_trigger_state_rebuild(
@@ -253,13 +289,7 @@ def maybe_trigger_state_rebuild(
 
             try:
                 (state_dir / _REQUEST).touch()
-                runner = str(_REPO_ROOT / "scripts" / "lib" / "state_rebuild_trigger.py")
-                proc = subprocess.Popen(
-                    [_resolve_interpreter(), runner, "--run", "--state-dir", str(state_dir)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+                proc = _start_runner(state_dir)
                 if reaper_out is not None:
                     reaper_out.append(proc)
                 # Atomic throttle marker — write ONLY after Popen succeeded
