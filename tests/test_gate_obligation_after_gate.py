@@ -30,7 +30,7 @@ def _verdict(state, tmp_path, **fields):
     """The sister test's pass record, booked by the named gate."""
     _pass_result(state, tmp_path)
     own = state / "review_gates" / "results" / f"pr-{PR}-codex_gate.json"
-    record = {**json.loads(own.read_text(encoding="utf-8")), "gate": NAMED, **fields}
+    record = {**json.loads(own.read_text(encoding="utf-8")), "gate": NAMED, "pr_id": str(PR), **fields}
     own.unlink()
     own.with_name(f"pr-{PR}-{NAMED}.json").write_text(json.dumps(record), encoding="utf-8")
     return record
@@ -47,7 +47,7 @@ def test_off_by_default_the_review_starts(tmp_path, monkeypatch):
     runner.run(state)
     assert _started(manager) == [["codex_gate"]]
     entry = config_registry.CONFIG_REGISTRY[KEY]
-    assert (entry.type, entry.default, entry.scope, entry.approval_required) == ("string", "", "project", False)
+    assert (entry.type, entry.default, entry.scope, entry.requires_approval) == ("string", "", "project", False)
 
 
 @pytest.mark.parametrize("fields, parts", (
