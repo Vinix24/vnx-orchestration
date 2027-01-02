@@ -255,6 +255,26 @@ def test_a_list_that_git_cannot_read_stops_every_branch(world):
         lo.create(world.bare, ["main"])
 
 
+@pytest.mark.parametrize("case,code", [("prune", 0), ("locked", 1), ("not packed", 1), ("packed on another tip", 1),
+                                       ("another old value", 1)])
+def test_the_hook_lets_only_the_prune_of_a_loose_ref_delete(world, case, code):
+    """The hook is started as git does: git itself refuses most of these before it asks, so no git command shows them."""
+    store(world.bare, "both")
+    packed, line = world.bare / "packed-refs", f"{world.one} {MAIN}\n"
+    assert line in packed.read_text()
+    if case == "locked":
+        (world.bare / "packed-refs.lock").touch()
+    if case == "not packed":
+        packed.write_text(packed.read_text().replace(line, ""))
+    if case == "packed on another tip":
+        packed.write_text(packed.read_text().replace(line, f"{world.two} {MAIN}\n"))
+    old = world.two if case == "another old value" else world.one
+    done = subprocess.run([str(world.bare / "hooks" / lo.HOOK_NAME), "prepared"], input=f"{old} {'0' * 40} {MAIN}\n",
+                          cwd=world.bare, env={**os.environ, "GIT_DIR": str(world.bare)},
+                          capture_output=True, text=True, timeout=60)
+    assert (done.returncode, REFUSED + "main" in done.stderr) == (code, code == 1), done.stderr
+
+
 def test_a_hook_of_somebody_else_stays(world):
     hook = world.work / ".git" / "hooks" / lo.HOOK_NAME
     lo.unguard_checkout(world.work)
