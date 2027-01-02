@@ -240,8 +240,7 @@ def _with_measurement_details(beacons: Dict[str, Dict[str, Any]], state_dir: Pat
 def all_beacons(
     state_dir: Path,
     expected: Optional[Sequence[str]] = None,
-    parked: Optional[Sequence[str]] = None,
-    now: Optional[float] = None,
+    parked: Optional[Sequence[str]] = None, now: Optional[float] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Read all beacons under ``state_dir/health`` and classify each.
 
