@@ -75,6 +75,11 @@ def _gate_reports(data_dir: Path, state_dir: Path, branch: str, head: str) -> "d
     return found
 
 
+def failed_test(text: str) -> str:
+    """What a FAILED or ERROR line of a CI log names (without its job, step and time), or ""."""
+    return text.split(" ", 1)[1] if re.match(r"(?:FAILED|ERROR) \S", text) else ""
+
+
 def _ci_part(run_id: str, workflow: str, sha: str, log: str) -> "list[str]":
     """One run in ``ci-failure.txt``: the lines that say what is wrong, then the end of its log."""
     head = f"CI run {run_id} ({workflow}) on {sha}"
@@ -86,7 +91,7 @@ def _ci_part(run_id: str, workflow: str, sha: str, log: str) -> "list[str]":
         text = re.sub(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", parts[-1])
         line = (f"{parts[0]}\t{text}" if len(parts) == 3 else text)[:400]
         lines.append(line)
-        if re.match(r"(?:FAILED|ERROR) \S", text):
+        if failed_test(text):
             named.append(line)
         elif re.match(r"E {2,}|##\[error\]|\S+\.py:\d+: ", text):
             errors.append(line)

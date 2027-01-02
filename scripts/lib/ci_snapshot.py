@@ -57,6 +57,8 @@ def _newest(body: Any) -> Dict[str, Dict[str, Any]]:
         head = _SHA.fullmatch(row["head_sha"]).group()
         if not _good_run(run):
             raise ValueError("run")
+        if run["status"] == "completed" and isinstance(row.get("updated_at"), str):
+            run["ended_at"] = row["updated_at"]  # the last change of an ended run; a reader that does not know it ignores it
         if head not in best or (run["id"], run["attempt"]) > (best[head]["id"], best[head]["attempt"]):
             best[head] = run
     return best

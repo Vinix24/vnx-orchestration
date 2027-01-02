@@ -1,0 +1,1 @@
+- `vnx ci-repair decide` says whether a program may repair a red pull request and names the command or file to go on with when not; `vnx ci-repair list` shows the repair rounds that wait for a T0. Nothing starts a round yet.
