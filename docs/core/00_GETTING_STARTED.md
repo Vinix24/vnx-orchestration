@@ -43,6 +43,11 @@ vnx migrate
 # Health check
 vnx doctor
 
+# Set up a project, or go on where the setup stopped. It asks what it needs; without a terminal, and with --json,
+# it asks nothing: give --goal, --done-when (once per line), --kind, --test-command and --ends-in.
+# --retry <step> runs a step again that waits for you. Exit: 0 done, 1 failed, 2 wrong argument, 3 waits for you, 4 another run.
+vnx setup
+
 # Setup steps that are not done (also: doctor `setup:steps`, and one line at the T0 start)
 vnx setup status
 

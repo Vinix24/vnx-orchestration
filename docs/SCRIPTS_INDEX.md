@@ -78,7 +78,7 @@ Read `vnx` in this table as `./bin/vnx`, run from a checkout.
 
 | command | what it does |
 |---|---|
-| `vnx setup`, `vnx install-check`, `vnx install-validate` | set up a project, check the prerequisites, check an installation |
+| `vnx install-check`, `vnx install-validate` | check the prerequisites, check an installation |
 | `vnx regen-worker-permissions` | write or check `.vnx/worker_permissions.yaml` |
 | `vnx roadmap` | load a roadmap and step through its features |
 | `vnx dispatch-cleanup` | move old staged bundles aside (dry run unless `--apply`) |

@@ -38,8 +38,6 @@ Examples:
 
 Post-install:
   .vnx/bin/vnx setup              # One-command setup (recommended)
-  .vnx/bin/vnx setup --starter    # Starter mode (no tmux needed)
-  .vnx/bin/vnx setup --operator   # Operator mode (full tmux grid)
 HELP
       exit 0
       ;;
@@ -397,8 +395,6 @@ log "[install] Next steps:"
 log ""
 log "  Quick start (recommended):"
 log "    $TARGET_VNX_DIR/bin/vnx setup              # One-command setup"
-log "    $TARGET_VNX_DIR/bin/vnx setup --starter    # Starter mode (no tmux)"
-log "    $TARGET_VNX_DIR/bin/vnx setup --operator   # Operator mode (full grid)"
 log ""
 log "  Manual steps (if you prefer):"
 log "    $TARGET_VNX_DIR/bin/vnx init"

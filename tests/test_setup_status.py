@@ -15,16 +15,26 @@ REPO = Path(__file__).resolve().parent.parent
 ENTRANCES = {"pip": [sys.executable, "-m", "vnx_cli.main"], "bin": ["bash", str(REPO / "bin" / "vnx")]}
 
 
-def vnx(tmp_path, entrance, *args):
-    """The real command on an invented project and store; returns exit code, output and the state folder."""
+def place(tmp_path):
+    """An invented project and store, and programs that do nothing: a real setup would reach launchd."""
     project, state = tmp_path / "project", tmp_path / "data" / "state"
     project.mkdir(exist_ok=True), state.mkdir(parents=True, exist_ok=True)
     (project / ".vnx-project-id").write_text("proj\n")
     clean = {key: value for key, value in os.environ.items() if not key.startswith("VNX_")}
-    clean.update(HOME=str(tmp_path), VNX_DATA_DIR=str(state.parent), VNX_DATA_DIR_EXPLICIT="1",
-                 VNX_PROJECT_ROOT=str(project), PYTHONPATH=str(REPO))
-    done = subprocess.run(ENTRANCES[entrance] + list(args), cwd=project, env=clean, capture_output=True, text=True,
-                          timeout=120)
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    for name in "launchctl", "claude", "gh", "npm":
+        (tmp_path / "bin" / name).write_text("#!/bin/sh\nexit 0\n"), (tmp_path / "bin" / name).chmod(0o755)
+    clean.update(HOME=str(tmp_path), VNX_DATA_DIR=str(state.parent), VNX_DATA_DIR_EXPLICIT="1", VNX_PROJECT_ROOT=str(project),
+                 PYTHONPATH=str(REPO), PATH=f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                 VNX_TEST_LAUNCHCTL_SHIM=str(tmp_path / "bin" / "launchctl"))
+    return project, state, clean
+
+
+def vnx(tmp_path, entrance, *args):
+    """The real command; returns exit code, output and the state folder."""
+    project, state, clean = place(tmp_path)
+    done = subprocess.run(ENTRANCES[entrance] + list(args), cwd=project, env=clean, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=120)
     return done.returncode, done.stdout, state
 
 
@@ -35,9 +45,9 @@ def status(tmp_path, entrance, *flags):
 
 @pytest.mark.parametrize("entrance", ENTRANCES)
 @pytest.mark.parametrize("lines, says", [
-    ("", "Setup has not started.\n"), ("s1 d1", "No setup step is open."),
-    ("f1", "gate: it did not happen (no cause known), since " + NOW.isoformat() + ". No command goes on with it yet.\n"),
-    ("u1 u1", "(needs_person), since " + NOW.isoformat() + ". It waits for you. No command goes on with it yet.\n"),
+    ("", "Setup has not started. Start it with: vnx setup\n"), ("s1 d1", "No setup step is open."),
+    ("f1", "gate: it did not happen (no cause known), since " + NOW.isoformat() + ". Go on with: vnx setup\n"),
+    ("u1 u1", "(needs_person), since " + NOW.isoformat() + ". It waits for you. Go on with: vnx setup --retry gate\n"),
     ("s1", "nobody knows whether it happened (run_ended)"), ("running", "gate: it is running now (no cause known), since " + NOW.isoformat() + ". Go on with: vnx setup status\n")])
 def test_status(tmp_path, entrance, lines, says):
     (tmp_path / "data" / "state").mkdir(parents=True)
@@ -49,9 +59,9 @@ def test_status(tmp_path, entrance, lines, says):
         assert code == 0 and says in out, out
         shown = json.loads(status(tmp_path, entrance, "--json")[1])
         rows = S.open_steps(tmp_path / "data" / "state", "proj", now=NOW)
-        named = [row.command for row in rows if row.command]
-        assert [vnx(tmp_path, entrance, *command.split()[1:])[0] for command in named] == [0] * (lines == "running")  # it is taken
     assert shown == {"started": bool(lines), "open_steps": [row._asdict() for row in rows]}
+    for row in rows:  # each command is taken; a setup of this project waits for an answer
+        assert vnx(tmp_path, entrance, *row.command.split()[1:])[0] == (0 if lines == "running" else 3)
 
 
 @pytest.mark.parametrize("entrance", ENTRANCES)
@@ -82,13 +92,8 @@ def test_the_named_project_counts_and_not_the_folder_of_the_caller(tmp_path, ent
     assert done.returncode == 0 and "gate: it did not happen" in done.stdout, done.stdout + done.stderr
 
 
-def test_setup_without_status_still_reaches_the_old_script(tmp_path):
-    code, out, _ = vnx(tmp_path, "bin", "setup", "--help")
-    assert code == 0 and "--skip-doctor" in out and "VERB" not in out
-
-
 @pytest.mark.parametrize("lines, verdict, says", [
-    ("", "PASS", "no setup step is open"), ("f1", "WARN", f"gate failed (no cause known) since {NOW.isoformat()}"),
+    ("", "PASS", "no setup step is open"), ("f1", "WARN", f"gate failed (no cause known) since {NOW.isoformat()}: vnx setup"),
     ("{", "FAIL", "ledger_unreadable")])
 def test_doctor(tmp_path, lines, verdict, says):
     state = tmp_path / "data" / "state"

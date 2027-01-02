@@ -117,13 +117,13 @@ def _mode_file_path(data_dir: Optional[str] = None) -> Path:
     Resolution order (the same two-key contract as ``project_root.resolve_data_dir``
     and ``vnx_paths.resolve_paths``):
 
-      1. A caller-supplied ``data_dir`` wins (callers like ``vnx_setup`` /
-         ``vnx_starter`` pass the already-resolved ``VNX_DATA_DIR``).
+      1. A caller-supplied ``data_dir`` wins (a caller like
+         ``vnx_starter`` passes the already-resolved ``VNX_DATA_DIR``).
       2. ``VNX_DATA_DIR`` — honored ONLY when ``VNX_DATA_DIR_EXPLICIT=1`` is also
          set. A bare inherited ``VNX_DATA_DIR`` is pollution, not config.
       3. The fabric-controlled store for the active project:
          ``vnx_paths.resolve_paths()["VNX_DATA_DIR"]`` — the SAME resolver the rest
-         of the fabric uses (``vnx_init``, ``vnx_setup``, ``vnx_starter``), which
+         of the fabric uses (``vnx_init``, ``vnx_starter``), which
          applies the two-key contract and the data-dir/project-id guard.
 
     Previously this read ``os.environ["VNX_DATA_DIR"]`` raw — the fourth data-dir

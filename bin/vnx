@@ -531,8 +531,7 @@ Shell helper:
   install-git-hooks  Install VNX git hooks (prepare-commit-msg, commit-msg, pre-push) for trace token enforcement
   uninstall-git-hooks  Remove the VNX git hooks and restore backed-up originals
 
-  setup              One-command project setup (init + doctor + register)
-                     Options: --starter (default), --operator, --skip-doctor
+  setup              Set up this project, or go on where the setup stopped (options: setup --help)
                      setup status [--json]: the setup steps that are not done
   install-check      Check prerequisites without installing
   install-validate   Validate an existing VNX installation
@@ -3016,10 +3015,7 @@ main() {
       bash "$VNX_HOME/scripts/vnx_shell_helper.sh" "$@"
       ;;
     setup)
-      if [ "${1:-}" = status ]; then
-        PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main setup status --project-dir "$PROJECT_ROOT" "${@:2}"
-      fi
-      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_setup.py" "$@"
+      PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME:$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" -m vnx_cli.main setup --project-dir "$PROJECT_ROOT" "$@"
       ;;
     install-check)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_install.py" --check "$@"

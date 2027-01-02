@@ -310,7 +310,6 @@ has its release in a row above and says so here.
 - `--skip-beacon-checks`: `scripts/producer_freshness_monitor.py`. Omits one section of a read-only freshness report. The report records `skipped: true`.
 - `--skip-job-exits`: `scripts/producer_freshness_monitor.py`. Omits the harvest of launchd exit codes from the same report.
 - `--skip-decisions`, `--skip-roadmap`: `scripts/build_strategy_projection.py` `main`. Choose which parts of the strategy projection are written. They touch no horizon lock.
-- `--skip-doctor`, `--skip-register`: `scripts/vnx_setup.py` `run_setup`. Setup steps: the closing health check and the project registration.
 - `--skip-hooks`: `scripts/vnx_init.py` `run_init`. Skips `bootstrap_hooks`, so the target project gets no hook-based locks. A setup state, not a bypass of a running lock.
 - `--skip-enrichment`: `scripts/append_receipt.py`, `scripts/lib/append_receipt_internals/payload.py` `append_receipt_payload`. Skips the quality advisory and the provenance enrichment. Validation of model, status and event name still runs. Used by state-mutation writers and the converter.
 - `--skip-judged`: `scripts/benchmark/judge_quality.py` `main`. Skips benchmark files that already have judge scores.
