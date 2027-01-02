@@ -471,6 +471,7 @@ Process commands (visibility and control):
                      Which agents wait for you and which answers are unread (docs/core/AGENT_OVERVIEW.md)
   msg send|inbox|ack|update|show|status|listen|release|sweep [--json]
                      Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
+  recall "<words or a number>" [--also <path>] [--limit <n>] [--json]  Search the decisions, questions and messages of this project
   action classes  Show the register of action classes and actions, as JSON
   action offer --project <id>  Offer the action on stdin to the approval box; the answer is JSON (ADR-118)
   action claim <proposal_id> --project <id> [--observed-account <ref>]  Claim an approved proposal once, content on stdin; act only on exit 0
@@ -2917,6 +2918,9 @@ main() {
       ;;
     msg)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/msg_cli.py" "$@"
+      ;;
+    recall)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/recall_cli.py" "$@"
       ;;
     action)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/action_cli.py" "$@"
