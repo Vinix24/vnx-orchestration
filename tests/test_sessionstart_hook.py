@@ -94,6 +94,29 @@ def _run_in_fabric(fabric: Path, cwd: Path, home: Path) -> dict:
     return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
 
 
+_RESOLVE = """
+import dataclasses, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/lib")
+import t0_playbook
+found = t0_playbook.resolve(
+    Path(sys.argv[2]), scripts_root=Path(sys.argv[1]), vnx_home="", home=sys.argv[3])
+print(json.dumps(dataclasses.asdict(found)))
+"""
+
+
+def _resolve_in_fabric(w) -> dict:
+    """Ask the copy's resolver in a process of its own: an import of the copy here
+    would stay in sys.path and sys.modules and serve every later test."""
+    r = subprocess.run(
+        [sys.executable, "-c", _RESOLVE, str(w["fabric"] / "scripts"),
+         str(w["project"]), str(w["home"])],
+        capture_output=True, text=True, env=_env(w["home"]), timeout=60,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    return json.loads(r.stdout)
+
+
 def _put(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -168,19 +191,18 @@ class TestT0SkillBodyInjection:
     def test_hook_path_equals_resolver_path(self, world):
         _put(_installed_skill(world), SKILL_BODY)
         _put(_legacy_skill(world), SKILL_BODY + "LEGACY\n")
-        sys.path.insert(0, str(world["fabric"] / "scripts" / "lib"))
-        try:
-            import t0_playbook
-            expected = t0_playbook.resolve(
-                world["project"], scripts_root=world["fabric"] / "scripts",
-                vnx_home="", home=str(world["home"]),
-            )
-        finally:
-            sys.path.remove(str(world["fabric"] / "scripts" / "lib"))
-            sys.modules.pop("t0_playbook", None)
+        expected = _resolve_in_fabric(world)
         ctx = _run_in_fabric(world["fabric"], world["cwd"], world["home"])
-        assert expected.state == "ok"
-        assert f"{expected.path} (source: {expected.source_id})" in ctx
+        assert expected["state"] == "ok"
+        assert f"{expected['path']} (source: {expected['source_id']})" in ctx
+
+    def test_resolver_comparison_leaves_nothing_of_the_copy(self, world):
+        self.test_hook_path_equals_resolver_path(world)
+        copy = world["fabric"].resolve()
+        loaded = [getattr(m, "__file__", None) for m in list(sys.modules.values())]
+        left = [e for e in [*sys.path, *loaded]
+                if e and Path(e).resolve().is_relative_to(copy)]
+        assert left == []
 
     def test_output_is_reasonably_sized(self, world):
         _put(_fabric_skill(world), SKILL_BODY)
