@@ -8,11 +8,10 @@ from test_role_compaction import desk  # noqa: F401
 from test_t0_context_guard import _size
 from test_vnx_hook_shim import REPO_ROOT, _vnx_project, world  # noqa: F401
 
-SCRIPT = [sys.executable, str(REPO_ROOT / "scripts" / "vnx_guard.py")]
 PIP = [sys.executable, "-c", "import sys, vnx_cli.main as m; sys.argv[0] = 'vnx'; sys.exit(m.main())", "guard"]
 
 
-def _start(desk, *words, entry=SCRIPT):  # noqa: F811
+def _start(desk, *words, entry=(sys.executable, REPO_ROOT / "scripts" / "vnx_guard.py")):  # noqa: F811
     env, pipe = {**os.environ, "HOME": str(desk.world["home"]), "PYTHONPATH": str(REPO_ROOT)}, subprocess.PIPE
     return subprocess.Popen([*entry, "role", *map(str, words)], env=env, cwd=desk.world["tmp"], text=True, stdout=pipe, stderr=pipe)
 
@@ -59,7 +58,7 @@ def test_two_adds_at_once_land_and_list_shows_them(desk):  # noqa: F811
     assert "no list" in (shown := _run(desk, "list"))[0] and shown[2] == 0
     both = [_start(desk, "add", "a", desk.sub, "--brief", "big"), _start(desk, "add", "b", desk.sub / "x", "--brief", "new")]
     big, new = [proc.communicate(timeout=120)[0] for proc in both]
-    assert "75001 characters" in big and "first held compaction asks" in new
+    assert "characters: 75001," in big and "first held compaction asks" in new
     out, _, code = _run(desk, "list")
     a, b = sorted(line.split("\t") for line in out.splitlines())
     assert code == 0 and a[:4] + a[5:] == ["a", str(desk.sub), "big", "75001", "ok"] and b == ["b", str(desk.sub / "x"), "new", "missing", "-", "ok"]
