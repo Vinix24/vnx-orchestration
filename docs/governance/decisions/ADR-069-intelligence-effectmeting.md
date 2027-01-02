@@ -160,9 +160,9 @@ Het wijzigt geen code, geen vloot-default en geen receipt-formaat. `VNX_INJECTIO
 
 ## Amendement 2027-01-02: het venster telt bouwrondes, en één ontbrekende uitkomst blokkeert het niet voor altijd
 
-**Geschreven vóór het resultaat gelezen is.** Op het moment van schrijven heeft niemand een succespercentage van een arm of een uitvoer van `effect` op de echte store gezien. Alleen de aantallen van `cohort` en de dispatch-id's van de onbekende dispatches zijn bekeken.
+**Geschreven vóór het resultaat gelezen is.** Op 2 januari 2027 om 12:35 heeft T0 `cohort`, `effect` en `secondary` elk één keer op de echte store gedraaid, voordat deze regel geschreven was. Alle drie weigerden of noemden `unknown_states`: ze toonden aantallen per arm en de spreiding over tracks, maar geen aantal successen, geen percentage, geen schatting en geen klasse. Om de regel te kiezen zijn alleen aantallen en dispatch-id's gebruikt.
 
-**Waarom.** Op 2 januari 2027 gaf `cohort` op het venster dat sinds 30 november 2026 open staat 561 opgeloste dispatches in de controlearm en 545 in de behandelarm (200 nodig), en weigerde met `unknown_states`: 54 dispatches van het cohort hebben geen rij in `dispatches`. Daarvan beginnen er 34 met `panel-` en 19 met `review-cap-tiebreak-`. Dat zijn lezingen: ze beoordelen een tekst en krijgen nooit een uitkomst. Ze blijven dus altijd `unknown` en het venster zou nooit een verdict geven. De laatste is een echte bouwronde van 20 december 2026 waarvan de rij ontbreekt.
+**Waarom.** Op 2 januari 2027 gaf `cohort` op het venster dat sinds 30 november 2026 open staat 561 opgeloste dispatches in de controlearm en 545 in de behandelarm (200 nodig), en weigerde met `unknown_states`: 54 dispatches van het cohort hebben geen rij in `dispatches`. Daarvan beginnen er 34 met `panel-` en 19 met `review-cap-tiebreak-`. Dat zijn lezingen: ze beoordelen een tekst en krijgen nooit een uitkomst. Ze blijven dus altijd `unknown` en het venster zou nooit een verdict geven. De laatste is een echte bouwronde van 20 december 2026 waarvan de rij ontbreekt. Met de nieuwe telling laat `cohort` 29 lezingen weg in de controlearm en 24 in de behandelarm, blijft er één onbekende bouwronde in de controlearm en zijn er zoals voorheen 561 en 545 opgelost.
 
 **Wat er verandert.**
 
