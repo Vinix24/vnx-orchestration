@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import sqlite3
 import subprocess
 import sys
@@ -93,120 +92,111 @@ FALLBACK_SETTINGS = '{"autoCompactWindow":700000,"idleCompaction":false}'
 NOTICE = "This T0 does not compact by itself"
 
 
-def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO, *, tmux: str = "return 1", **env) -> tuple:
-    """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash, beside the
-    functions of that file. ``tmux`` is the body of a stub; by default no server runs."""
+def _claude_t0_cmd() -> str:
+    """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash."""
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
-    start = text.index("      local t0_settings")
-    end = text.index(";;", text.index("t0_cmd=\"claude --model", start))
-    branch = text[start:end]
-    script = ('log() { echo "LOG: $*" >&2; }\n'
-              f'. {shlex.quote(str(REPO / "scripts" / "commands" / "start.sh"))}\n'
-              f"tmux() {{ {tmux}\n}}\nsession_name=vnx-mine\n"
-              't0_model=default; t0_flags=""; t0_skip_flag=""\n'
+    start = text.index("    *)\n", text.index('  case "$t0_provider" in')) + len("    *)\n")
+    branch = text[start:text.index(";;", text.index('t0_cmd="claude --model', start))]
+    script = ('log() { :; }\nt0_model=default; t0_flags=""; t0_skip=0; t0_skip_flag=""\n'
               f"f() {{\n{branch}\n"
               'printf "%s" "$t0_cmd"\n}\nf\n')
-    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home),
-                                                "PROJECT_ROOT": str(project_root), "HOME": "/nonexistent", **env},
+    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(REPO),
+                                                "PROJECT_ROOT": str(REPO), "HOME": "/nonexistent"},
                           capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def _pane(home: Path, config_dir: str = "", zshrc: str = "", vnx_home: Path = REPO, project: Path = REPO) -> tuple:
+    """What claude gets for ``--settings``, and the stderr above it, when the shell of the pane runs the
+    typed command as the launch line does: after ``~/.zshrc`` and the export of project and engine."""
+    (home / ".zshrc").write_text(zshrc)
+    line = ('claude() { printf "%s" "$4"; }\nsource ~/.zshrc 2>/dev/null && '
+            f"export PROJECT_ROOT='{project}' VNX_HOME='{vnx_home}' && {_claude_t0_cmd()}")
+    proc = subprocess.run(["bash", "-c", line], capture_output=True, text=True, timeout=60, env={
+        "PATH": os.environ["PATH"], "HOME": str(home), "CLAUDE_CONFIG_DIR": config_dir})
     assert proc.returncode == 0, proc.stderr
     return proc.stdout, proc.stderr
 
 
-def test_the_claude_t0_launch_carries_the_auto_compact_window():
-    cmd, err = _claude_t0_cmd(REPO)
-    assert cmd.startswith(f"claude --model default --settings '{FALLBACK_SETTINGS}'")
-    assert "failed" not in err  # the helper's answer, not the fallback that reads the same
-
-
-def test_the_budget_call_of_start_sh_carries_the_project_root(tmp_path):
-    lib = tmp_path / "home" / "scripts" / "lib"
+def _engine(home: Path, helper: str | None) -> Path:
+    """An engine folder with the real t0_settings.sh beside a stand-in for t0_context_budget.py."""
+    lib = home / "scripts" / "lib"
     lib.mkdir(parents=True)
-    (lib / "t0_context_budget.py").write_text(
-        "import json, pathlib, sys\n"
-        "pathlib.Path(__file__).with_name('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
-        f"print('{FALLBACK_SETTINGS}')\n")
-    project = tmp_path / "my project"
-    _claude_t0_cmd(tmp_path / "home", project)
-    argv = json.loads((lib / "argv.json").read_text())
-    assert argv == ["--claude-settings", "--project-root", str(project)]
+    (lib / "t0_settings.sh").symlink_to(REPO / "scripts" / "lib" / "t0_settings.sh")
+    if helper is not None:
+        (lib / "t0_context_budget.py").write_text(helper)
+    return home
+
+
+def test_the_typed_settings_argument_is_not_longer_than_the_fixed_settings():
+    """`vnx start` types the launch line while the shell in the pane still starts, and macOS cuts such a
+    line at 1024 characters: a longer argument leaves an open quote and no T0 in a project with long paths."""
+    argument = _claude_t0_cmd().split(" --settings ", 1)[1].rstrip()
+    assert len(argument) <= len(f"'{FALLBACK_SETTINGS}'")
+    assert "t0_settings.sh" in argument  # short because the pane asks, not because the answer is fixed
 
 
 def test_start_sh_builds_t0_cmd_once_for_both_launch_sites():
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
-    assert text.count("&& $t0_cmd\" C-m") == 2
-    assert text.count("--settings $t0_settings_arg") == 1
+    assert text.count("&& $env_set && ") == text.count("&& $t0_cmd\" C-m") == 2
+    assert text.count("t0_settings.sh") == 1
 
-
-def _home(tmp_path: Path, *accounts: str) -> Path:
-    for name in accounts:
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "settings.json").write_text(
-            json.dumps({"hooks": {"PreCompact": [{"hooks": [guard_install.guard_hook()]}]}}))
-    return tmp_path
-
-
-def _pane_settings(cmd: str, config_dir: str) -> dict:
-    """What claude gets when the pane's shell runs the launch line with this CLAUDE_CONFIG_DIR."""
-    proc = subprocess.run(["bash", "-c", f'claude() {{ printf "%s" "$4"; }}\n{cmd}'], capture_output=True,
-                          text=True, env={"PATH": os.environ["PATH"], "CLAUDE_CONFIG_DIR": config_dir})
-    assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout)
-
-
-SERVER = 'if [ "$1" = list-sessions ]; then printf "vnx-mine\\nother\\n"; return; fi; '  # has another session
 
 @pytest.mark.parametrize("entry_in", [".claude", "acc b", None])
-@pytest.mark.parametrize("own,tmux,gets", [
-    ("", "return 1", ""),
-    ("acc b", "return 1", "acc b"),
-    ("acc b", '[ "$1" = list-sessions ] && echo vnx-mine', "acc b"),  # cleanup stops this server
-    ("acc b", SERVER + "return 1", ""),
-    ("acc b", SERVER + "echo -CLAUDE_CONFIG_DIR", ""),
-    ("", SERVER + 'echo "CLAUDE_CONFIG_DIR=$HOME/acc b"', "acc b"),
-])
-def test_the_low_window_needs_the_entry_in_the_account_of_the_pane(tmp_path, entry_in, own, tmux, gets):
-    home = _home(tmp_path, *([entry_in] if entry_in else []))
-    cmd, err = _claude_t0_cmd(REPO, tmux=tmux, HOME=str(home), CLAUDE_CONFIG_DIR=own and str(home / own))
-    low = entry_in == (gets or ".claude")
-    today = json.loads(FALLBACK_SETTINGS)
-    assert _pane_settings(cmd, gets and str(home / gets)) == ({"autoCompactWindow": 400000} if low else today)
-    assert _pane_settings(cmd, "/picked/by/zshrc") == today
-    assert err.count(NOTICE) == err.count("vnx guard install") == (0 if low else 1)
-    assert "compact-window:" not in err
+@pytest.mark.parametrize("own,zshrc,gets", [
+    ("", "", ".claude"), ("acc b", "", "acc b"),
+    ("", 'export CLAUDE_CONFIG_DIR="$HOME/acc b"', "acc b"), ("acc b", "unset CLAUDE_CONFIG_DIR", ".claude")])
+def test_the_low_window_needs_the_entry_in_the_account_of_the_pane(tmp_path, entry_in, own, zshrc, gets):
+    if entry_in:
+        (tmp_path / entry_in).mkdir()
+        (tmp_path / entry_in / "settings.json").write_text(
+            json.dumps({"hooks": {"PreCompact": [{"hooks": [guard_install.guard_hook()]}]}}))
+    settings, err = _pane(tmp_path, own and str(tmp_path / own), zshrc)
+    low = entry_in == gets
+    assert settings == ('{"autoCompactWindow":400000}' if low else FALLBACK_SETTINGS)
+    assert err == ("" if low else f"{NOTICE}: {tmp_path / gets}/settings.json has no PreCompact entry. "
+                                  "To add it: vnx guard install\n")
 
 
-def test_settings_that_cannot_be_read_go_to_the_log_without_the_notice(tmp_path):
-    (_home(tmp_path, ".claude") / ".claude" / "settings.json").write_text("{damaged")
-    cmd, err = _claude_t0_cmd(REPO, HOME=str(tmp_path))
-    assert f"--settings '{FALLBACK_SETTINGS}'" in cmd
+def test_settings_that_cannot_be_read_give_a_line_without_the_notice(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text("{damaged")
+    settings, err = _pane(tmp_path)
+    assert settings == FALLBACK_SETTINGS
     assert NOTICE not in err and err.count("compact-window: ") == 1 and "PreCompact entry unknown" in err
 
 
-@pytest.mark.parametrize("answer,passes", [
-    ('{"autoCompactWindow":250000}', True), ('{"autoCompactWindow":750000,"idleCompaction":false}', True),
-    ('{"autoCompactWindow":250000,"idleCompaction":true}', False), ('{"autoCompactWindow":"$(id)"}', False), ("", False)])
-def test_only_the_two_known_shapes_reach_the_launch(tmp_path, answer, passes):
-    lib = tmp_path / "scripts" / "lib"
-    lib.mkdir(parents=True)
-    (lib / "t0_context_budget.py").write_text(f"print({answer!r})\n")
-    cmd, err = _claude_t0_cmd(tmp_path)
-    assert _pane_settings(cmd, "") == json.loads(answer if passes else FALLBACK_SETTINGS)
-    assert err.count("compact-window:") == (0 if passes else 1) and NOTICE not in err
+LOW = '{"autoCompactWindow":250000}'
 
 
-def test_a_failing_budget_call_still_starts_with_700000_and_logs_it(tmp_path):
-    cmd, err = _claude_t0_cmd(tmp_path)  # no scripts/lib/t0_context_budget.py under this home
-    assert f"--settings '{FALLBACK_SETTINGS}'" in cmd
-    assert err.count("compact-window: t0_context_budget.py --compact-window failed") == 1
+@pytest.mark.parametrize("helper,answer", [
+    (f"print({LOW!r})", LOW),
+    ("print('{\"autoCompactWindow\":750000,\"idleCompaction\":false}')",
+     '{"autoCompactWindow":750000,"idleCompaction":false}'),
+    ("print('{\"autoCompactWindow\":250000,\"idleCompaction\":true}')", None),
+    ("print('{\"autoCompactWindow\":\"$(id)\"}')", None),
+    ("", None),
+    (f"print({LOW!r}); raise SystemExit(1)", None),  # a helper that fails has no answer
+    (None, None),  # no helper there
+])
+def test_t0_settings_always_gives_one_line_and_exit_0(tmp_path, helper, answer):
+    engine = _engine(tmp_path / "vnx home", helper)
+    proc = subprocess.run(["bash", str(engine / "scripts" / "lib" / "t0_settings.sh")], capture_output=True, text=True,
+                          timeout=60, env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PROJECT_ROOT": "/p"})
+    assert (proc.returncode, proc.stdout) == (0, f"{answer or FALLBACK_SETTINGS}\n")
+    failed = "compact-window: t0_context_budget.py --compact-window failed"
+    assert proc.stderr.count(failed) == (0 if answer else 1)
 
 
-def test_a_vnx_home_with_a_space_keeps_the_settings_one_argument(tmp_path):
-    home = tmp_path / "vnx home"
-    home.symlink_to(REPO, target_is_directory=True)
-    cmd, err = _claude_t0_cmd(home)
-    argv = shlex.split(cmd)
-    assert argv[argv.index("--settings") + 1] == FALLBACK_SETTINGS and "failed" not in err
+def test_an_engine_and_a_project_with_a_space_reach_the_helper_whole(tmp_path):
+    engine = _engine(tmp_path / "vnx home", "import json, pathlib, sys\n"
+                     "pathlib.Path(__file__).with_name('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
+                     f"print({LOW!r})\n")
+    project = tmp_path / "my project"
+    assert _pane(tmp_path, vnx_home=engine, project=project) == (LOW, "")
+    argv = json.loads((engine / "scripts" / "lib" / "argv.json").read_text())
+    assert argv == ["--claude-settings", "--project-root", str(project)]
 
 
 @pytest.mark.parametrize("provider", ["codex_cli", "codex", "gemini_cli", "gemini"])

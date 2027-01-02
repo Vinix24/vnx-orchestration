@@ -61,17 +61,6 @@ _vnx_codex_t0_gate() {
   return 1
 }
 
-# The CLAUDE_CONFIG_DIR that a new tmux session gets: that of the running server, or ours when the
-# server starts with this session (cleanup kills $1, and a server without sessions stops).
-_vnx_t0_config_dir() {
-  local line
-  if [ -z "$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -vxF -- "$1")" ]; then
-    printf '%s' "${CLAUDE_CONFIG_DIR:-}"; return 0
-  fi
-  line="$(tmux show-environment -g CLAUDE_CONFIG_DIR 2>/dev/null)" || line=""
-  case "$line" in CLAUDE_CONFIG_DIR=*) printf '%s' "${line#*=}" ;; esac
-}
-
 cmd_start() {
   local session_name="vnx-$(basename "$PROJECT_ROOT")"
   local terms_dir="$PROJECT_ROOT/.claude/terminals"
@@ -233,30 +222,9 @@ cmd_start() {
       t0_provider_label="Gemini CLI" ;;
     *)
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --dangerously-skip-permissions"
-      # The T0 auto-compacts from the WARN band when its account has our PreCompact entry, else above
-      # the HARD band (flag: this session only, not inherited by the `claude -p` workers the T0
-      # starts). A failed budget call must not block the start. stdout is the last line of t0_raw.
-      local t0_settings t0_settings_re='^\{"autoCompactWindow":[0-9]+(,"idleCompaction":false)?\}$'
-      local t0_raw t0_config_dir t0_settings_arg t0_settings_fixed='{"autoCompactWindow":700000,"idleCompaction":false}'
-      t0_config_dir="$(_vnx_t0_config_dir "$session_name")"
-      t0_raw="$(CLAUDE_CONFIG_DIR="$t0_config_dir" python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --claude-settings --project-root "$PROJECT_ROOT" 2>&1)" || t0_raw=""
-      t0_settings="${t0_raw##*$'\n'}"
-      if ! [[ $t0_settings =~ $t0_settings_re ]]; then
-        log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_settings}'); launching with 700000"
-        t0_settings="$t0_settings_fixed"
-      fi
-      case "$t0_raw" in
-        *"PreCompact entry unknown: "*) log "compact-window: ${t0_raw%$'\n'*}" ;;
-        *"no PreCompact entry in "*)
-          log "This T0 does not compact by itself: ${t0_config_dir:-$HOME/.claude}/settings.json has no PreCompact entry. To add it: vnx guard install" ;;
-      esac
-      t0_settings_arg="'$t0_settings'"
-      if [[ $t0_settings != *idleCompaction* ]]; then
-        # ~/.zshrc runs first in the pane and can pick another account: the low window only holds
-        # in the account that was read. Kept short: a tty cuts a typed line at 1024 characters.
-        t0_settings_arg="\"{\\\"autoCompactWindow\\\":\$([ \"\${CLAUDE_CONFIG_DIR:-}\" = $(printf '%q' "$t0_config_dir") ] && echo ${t0_settings//[!0-9]/} || echo '700000,\"idleCompaction\":false')}\""
-      fi
-      t0_cmd="claude --model $t0_model --settings $t0_settings_arg $t0_flags$t0_skip_flag" ;;
+      # The pane asks for its own settings (flag: this session only, not inherited by the `claude -p`
+      # workers the T0 starts). Kept short: a tty cuts a typed line at 1024 characters.
+      t0_cmd="claude --model $t0_model --settings \"\$(bash \"\$VNX_HOME/scripts/lib/t0_settings.sh\")\" $t0_flags$t0_skip_flag" ;;
   esac
   _vnx_start_cleanup  # only now, after the T0 provider gate: a refused start kills nothing
 
