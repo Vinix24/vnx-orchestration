@@ -158,7 +158,7 @@ def f2(adoption: tuple, rows: List[tuple]) -> Measure:
 
 def f3(effect: es.Effect) -> Measure:
     if effect.estimate is None:
-        return Measure("F3", NOT_EVALUABLE, "no verdict: " + ", ".join(effect.cohort.reasons or ["no estimate"]), {})
+        return Measure("F3", NOT_EVALUABLE, "no verdict: " + ", ".join(effect.reasons or ["no estimate"]), {})
     verdict = es.verdict_class(effect.flags)
     return Measure("F3", FIRED if verdict == "control_better" else CLEAR, None, {"verdict": verdict})
 
@@ -254,7 +254,7 @@ def build_secondary(qi_db: Path, rc_db: Path, project_id: str, as_of: datetime) 
     effect = es.build_effect(rc_db, project_id, as_of)
     cohort = effect.cohort
     verdict = None if effect.estimate is None else es.verdict_class(effect.flags)
-    no_verdict = "no verdict: " + ", ".join(cohort.reasons or ["no estimate"])
+    no_verdict = "no verdict: " + ", ".join(effect.reasons or ["no estimate"])
     week_of = {d.dispatch_id: es.iso_week(d.injected_at) for d in cohort.dispatches if d.arm == "treatment"}
     other = sorted({r for r in cohort.reasons if r != "below_floor"})  # below the floor still reports coverage
     refused = "cohort refused: " + ", ".join(other)

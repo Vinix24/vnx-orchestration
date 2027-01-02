@@ -15,6 +15,12 @@ verdict bij lagere n.
 Every stored arm and stamp is re-derived with ``derive_arm`` and ``window_stamp`` on the frozen window
 from ``project_config``, never through today's A/B flag: a window closed by that flag (decision 12)
 stays countable. A dispatch is mature once ``injected_at + 72 h <= as_of`` (decision 16).
+
+ADR-069 amendment of 2 January 2027. A reading (``open_outcomes.is_reading``) is no member of the cohort:
+no outcome is ever written for it. Its rows still pass every control of decision 14, and ``readings``
+counts per arm how many were left out. An unknown build is a mature build without a ``dispatches`` row:
+up to ``MAX_UNKNOWN_BUILDS`` in both arms together are named here and decided by ``effect``, more refuse
+as ``unknown_states``. A row with a state in no outcome class refuses at the first one.
 """
 from __future__ import annotations
 
@@ -32,8 +38,10 @@ from config_store_db import read_config
 from coordination_db import DISPATCH_STATES, TERMINAL_DISPATCH_STATES
 from intelligence_selector import derive_arm, load_window_config, window_stamp
 from lifecycle_count import DELIVERABLE_PREFIX
+from open_outcomes import is_reading
 
 MIN_PER_ARM = 200
+MAX_UNKNOWN_BUILDS = 5
 MATURITY = timedelta(hours=72)
 MAX_ATTRITION_GAP = Fraction(5, 100)
 WINDOW_KEY = "VNX_INTEL_AB_WINDOW"
@@ -102,6 +110,7 @@ class CohortDispatch:
     injected_at: datetime
     outcome: str
     mature: bool
+    has_row: bool = True  # False: no dispatches row, so the outcome is unknown and not a state nobody knows
 
 
 @dataclass
@@ -111,6 +120,7 @@ class Cohort:
     window: Optional[dict] = None
     dispatches: List[CohortDispatch] = field(default_factory=list)
     deduplicated: int = 0
+    readings: Dict[str, int] = field(default_factory=lambda: dict.fromkeys(ARMS, 0))
     coverage: Dict[str, int] = field(default_factory=dict)
     refusals: List[Tuple[str, str]] = field(default_factory=list)
 
@@ -124,6 +134,11 @@ class Cohort:
 
     def refuse(self, reason: str, detail: str) -> None:
         self.refusals.append((reason, detail))
+
+    @property
+    def unknown_builds(self) -> List[CohortDispatch]:
+        """The mature builds without a dispatches row; an immature one does not count yet."""
+        return [d for d in self.dispatches if d.mature and not d.has_row]
 
     def arms(self) -> Dict[str, Dict[str, int]]:
         """Decision 16 per arm: resolved (mature success + failure, this is n) and the rest."""
@@ -194,11 +209,16 @@ def _fill(cohort: Cohort, rows: List[dict], door: List[object]) -> None:
     first = _first_rows(rows)
     member_ids = {row["id"] for row in members}
     counted = [first[did] for did in sorted({row["dispatch_id"] for row in members}) if first[did]["id"] in member_ids]
+    for row in counted:  # the readings leave after the controls of decision 14 and before every count below
+        if is_reading(row["dispatch_id"]) and row["ab_arm"] in ARMS:
+            cohort.readings[row["ab_arm"]] += 1
+    members, counted = ([row for row in group if not is_reading(row["dispatch_id"])] for group in (members, counted))
     counted_ids = {row["dispatch_id"] for row in counted}
     cohort.deduplicated = sum(1 for row in members if row["dispatch_id"] in counted_ids) - len(counted)
     cohort.dispatches = [  # any other arm is refused as arm_invalid
         CohortDispatch(row["dispatch_id"], row["ab_arm"], row["task_class"], row["at"],
-                       classify_state(row["state"]), row["at"] + MATURITY <= cohort.as_of)
+                       classify_state(row["state"]), row["at"] + MATURITY <= cohort.as_of,
+                       bool(row["has_dispatch_row"]))
         for row in counted if row["ab_arm"] in ARMS]
     dropped = {row["dispatch_id"] for row in members} - counted_ids
     before_open = sum(1 for did in dropped if first[did]["at"] < opened)
@@ -244,9 +264,13 @@ def _check_rows(cohort: Cohort, members: List[dict]) -> None:
 
 def _check_outcomes(cohort: Cohort) -> None:
     """Decisions 5, 16 and 7 in that order: unknown states, differential attrition, the floor."""
-    unknown = [d.dispatch_id for d in cohort.dispatches if d.outcome == UNKNOWN]
-    if unknown:
-        cohort.refuse("unknown_states", f"{len(unknown)} cohort dispatch(es) in no outcome class, first {unknown[0]}")
+    strange = [d.dispatch_id for d in cohort.dispatches if d.outcome == UNKNOWN and d.has_row]
+    if strange:
+        cohort.refuse("unknown_states", f"{len(strange)} cohort dispatch(es) in no outcome class, first {strange[0]}")
+    missing = cohort.unknown_builds
+    if len(missing) > MAX_UNKNOWN_BUILDS:
+        cohort.refuse("unknown_states", f"{len(missing)} unknown build(s) without a dispatches row "
+                                        f"(max {MAX_UNKNOWN_BUILDS}), first {missing[0].dispatch_id}")
     arms = cohort.arms()
     gap = attrition_gap(arms)
     if gap is not None:
@@ -261,12 +285,19 @@ def as_dict(cohort: Cohort) -> dict:
     return {
         "project_id": cohort.project_id, "as_of": cohort.as_of.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window": cohort.window, "min_per_arm": MIN_PER_ARM, "cohort_dispatches": len(cohort.dispatches),
-        "deduplicated_rows": cohort.deduplicated, "arms": arms, "coverage": cohort.coverage,
+        "deduplicated_rows": cohort.deduplicated, "readings_left_out": cohort.readings,
+        "unknown_builds": len(cohort.unknown_builds), "max_unknown_builds": MAX_UNKNOWN_BUILDS,
+        "arms": arms, "coverage": cohort.coverage,
         "attrition_pct": {arm: None if (share := attrition(c)) is None else round(float(share) * 100, 2)
                           for arm, c in arms.items()},
         "refusals": [{"reason": reason, "detail": detail} for reason, detail in cohort.refusals],
         "floor_rule": floor_rule() if "below_floor" in cohort.reasons else None, "exit_code": cohort.exit_code,
     }
+
+
+def readings_line(cohort: Cohort) -> str:
+    return "# readings left out (no outcome is ever written): " + ", ".join(
+        f"{arm} {n}" for arm, n in cohort.readings.items())
 
 
 def render(cohort: Cohort) -> str:
@@ -280,7 +311,11 @@ def render(cohort: Cohort) -> str:
     pct = {arm: "n/a" if v is None else f"{v:.2f}%" for arm, v in data["attrition_pct"].items()}
     out += [f"{arm:10}" + "".join(f" {c[key]:>10}" for key in COUNT_KEYS) + f" {pct[arm]:>10}"
             for arm, c in data["arms"].items()]
-    out += ["", "# coverage: " + ", ".join(f"{key} {value}" for key, value in cohort.coverage.items())]
+    out += ["", "# coverage: " + ", ".join(f"{key} {value}" for key, value in cohort.coverage.items()),
+            readings_line(cohort)]
+    if 0 < data["unknown_builds"] <= MAX_UNKNOWN_BUILDS:
+        out.append(f"# unknown builds {data['unknown_builds']} (max {MAX_UNKNOWN_BUILDS}): `effect` decides whether "
+                   "the verdict class holds in both extremes")
     out += [f"REFUSED {r['reason']}: {r['detail']}" for r in data["refusals"]]
     return "\n".join(out + ([data["floor_rule"]] if data["floor_rule"] else []))
 

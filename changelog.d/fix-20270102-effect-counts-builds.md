@@ -1,0 +1,1 @@
+- The intelligence A/B window counts builds only: readings leave the cohort and are counted per arm, and up to five builds without a `dispatches` row no longer block `effect` when the verdict class holds in both extremes (ADR-069 amendment).

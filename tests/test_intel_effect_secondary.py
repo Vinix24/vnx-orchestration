@@ -15,7 +15,7 @@ from contextlib import closing
 
 import pytest
 
-from test_intel_effect_cohort import AS_OF, DAY1, _balanced, _exec, _seed, rc
+from test_intel_effect_cohort import AS_OF, DAY1, _balanced, _exec, _in_arm, _seed, rc
 from test_intel_effect_estimator import W46, _cell
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -365,3 +365,25 @@ def test_the_secondary_help_names_cqs_and_open_items_and_what_it_reads():
     text = " ".join(run.stdout.split())
     assert run.returncode == 0 and "CQS" in text and "open items" in text and "dispatch_metadata" in text
     assert "not read" not in text
+
+
+def test_a_reading_enters_no_secondary_measure(rc):
+    _world(rc)
+    _meta(rc)
+    before = _status(rc)
+    _seed(rc, ids := _in_arm("panel-", "treatment", 40))
+    path = rc.parent / "quality_intelligence.db"
+    _exec(path, "INSERT INTO dispatch_pattern_offered VALUES (?, 'pat', 'p1')", [(d,) for d in ids])
+    _exec(path, "INSERT INTO pattern_injection_outcome (dispatch_id, pattern_id, used, project_id) "
+                "VALUES (?, 'pat', 1, 'p1')", [(d,) for d in ids])
+    _exec(path, "INSERT INTO dispatch_metadata (dispatch_id, project_id, cqs, open_items_created, open_items_resolved) "
+                "VALUES (?, 'p1', 1.0, 90, 90)", [(d,) for d in ids])
+    assert _status(rc) == before
+
+
+def test_without_a_verdict_over_the_unknown_builds_f1_and_f3_name_the_reason(rc):
+    _world(rc)
+    _seed(rc, _in_arm("dlv-gone-", "treatment", 5), state=None)
+    status, m = _status(rc)
+    assert status["F1"] == status["F3"] == "not_evaluable"
+    assert m["F1"]["reason"] == m["F3"]["reason"] == "no verdict: unknown_states"
