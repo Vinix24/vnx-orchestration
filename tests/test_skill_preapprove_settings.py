@@ -45,6 +45,7 @@ _LIB_DIR = REPO_ROOT / "scripts" / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
+from plan_scope import FIRST_TRACK_COMMAND  # noqa: E402
 from vnx_cli.commands.init_cmd import _render_template  # noqa: E402
 
 # The worker roles the lanes use. Each MUST be pre-approved so a detached
@@ -68,6 +69,7 @@ RENDER_CTX = {
     "project_id": "test-project-id",
     "vnx_version": "0.0.0-test",
     "engine_root": "/fake/engine/root",
+    "first_track": FIRST_TRACK_COMMAND,
 }
 
 REPO_SETTINGS = REPO_ROOT / ".claude" / "settings.json"

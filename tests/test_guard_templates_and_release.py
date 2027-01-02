@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import hook_coverage as hc
 import t0_subagent_block
 import vnx_settings_merge
+from plan_scope import FIRST_TRACK_COMMAND
 from vnx_cli.commands import init_cmd
 
 GUARD = hc.GUARD_ENTRY
@@ -38,7 +39,8 @@ RAW_TEMPLATES = [
     TEMPLATES / "init" / "default" / "settings.json.j2",
     TEMPLATES / "init" / "minimal" / "settings.json.j2",
 ]
-ENGINE_CTX = {"project_name": "p", "project_id": "p", "vnx_version": "0", "engine_root": str(REPO_ROOT)}
+ENGINE_CTX = {"project_name": "p", "project_id": "p", "vnx_version": "0", "engine_root": str(REPO_ROOT),
+              "first_track": FIRST_TRACK_COMMAND}
 
 
 def _render(path: Path, tmp_path: Path) -> dict:
