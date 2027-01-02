@@ -1,0 +1,89 @@
+"""The obligation runner's wait for another seat: ``VNX_GATE_OBLIGATION_AFTER_GATE``.
+
+The key names one review gate. While that gate has no pass on the head of a pull request,
+``gate_obligation_runner`` starts no review by another review peer. This module reads the value
+and writes the texts; the runner looks up the verdict. The merge door asks for the same seats.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+_LOG = logging.getLogger(__name__)
+
+AFTER_GATE_KEY = "VNX_GATE_OBLIGATION_AFTER_GATE"
+
+
+def named_gate(read: Callable[[], Optional[str]]) -> str:
+    """The gate the key names, or ``""`` (off).
+
+    A value that is no review peer, or that ``read`` cannot give, is off with one WARNING:
+    a broken setting never holds a review back.
+    """
+    from review_seats import review_peer_gates
+
+    try:
+        value = str(read() or "").strip()
+        if value and value not in review_peer_gates():
+            raise ValueError(f"{value!r} is no review gate")
+    except (TypeError, ValueError) as exc:
+        _LOG.warning("%s unusable (%s), no review waits for another gate", AFTER_GATE_KEY, exc)
+        return ""
+    return value
+
+
+def must_wait_for(named: str, gate: str) -> bool:
+    """Whether a review by ``gate`` needs a pass of ``named`` first."""
+    from review_seats import review_peer_gates
+
+    return bool(named) and gate != named and gate in review_peer_gates()
+
+
+def wait_text(named: str, pr_number: int, head: str, lookup: Dict[str, Any]) -> str:
+    """Why the review waits, for a ``lookup`` (``_fulfilling_result``) that holds no pass of ``named``."""
+    where = f"PR #{pr_number} head {head[:8] or 'unknown'}"
+    if lookup["kind"] == "found":
+        return f"{where} was rejected by {named}: the review waits for a new head ({AFTER_GATE_KEY})"
+    if lookup["kind"] != "absent":
+        return f"{where} waits for {named} ({AFTER_GATE_KEY}), whose verdict is not settled: {lookup.get('detail')}"
+    from pr_readiness import GATE_COST
+
+    return (f"{where} has no verdict of {named} yet: the review waits for its pass ({AFTER_GATE_KEY}). "
+            f"Ask for that reading with: {GATE_COST[named].describe(pr_number, head)}")
+
+
+def _setting_of_store(state_dir: Path, project_id: Optional[str]) -> Optional[str]:
+    """The key for the store at ``state_dir``, without rebinding the process's own config store."""
+    import config_registry
+    import config_runtime
+    import config_store_db
+
+    resolver = config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True)
+    value, source = config_registry.resolve_with_source(
+        AFTER_GATE_KEY, config_runtime._resolve_project_id(state_dir, project_id), resolver,
+        use_default_resolver=False, strict_resolver=True,
+    )
+    if source in config_registry.ERROR_SOURCES:
+        raise ValueError(source)
+    return value
+
+
+def seat_hint(scope: Any, seat: str, seated: Dict[str, Any]) -> str:
+    """The sentence behind an empty ``seat`` while the runner waits for the named gate, else ``""``.
+
+    ``scope`` and ``seated`` are those of ``review_seat_evaluation``. A failure is logged and adds nothing.
+    """
+    from gate_status import has_complete_evidence, is_pass
+
+    try:
+        named = named_gate(lambda: _setting_of_store(Path(scope.results_dir).parent.parent, scope.project_id))
+        entry = seated.get(named)
+        passed = entry is not None and is_pass(entry.record)[0] and has_complete_evidence(entry.record)
+        if passed or not must_wait_for(named, seat):
+            return ""
+    except Exception as exc:
+        _LOG.warning("%s: no hint for seat %s (%s: %s)", AFTER_GATE_KEY, seat, type(exc).__name__, exc)
+        return ""
+    return f"the obligation runner starts {seat} only after a pass of {named} on this head ({AFTER_GATE_KEY})"

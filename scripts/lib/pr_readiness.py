@@ -498,7 +498,8 @@ def collect_gate_evidence(
     if evaluation.required.error:
         return [GateEvidence(gate="review_seats", verdict=VERDICT_UNMEASURABLE, message=evaluation.message())]
     evidence = [
-        _seat_evidence(fill, pr_number, results_dir, declared=fill.seat in declared_set)
+        _seat_evidence(fill, pr_number, results_dir, declared=fill.seat in declared_set,
+                       hint="" if fill.filled else evaluation.hints.get(fill.seat, ""))
         for fill in evaluation.fills
     ]
     refused_seats = {line.gate for line in evidence if line.verdict == "NO-GO"}
@@ -513,7 +514,7 @@ def collect_gate_evidence(
     return evidence
 
 
-def _seat_evidence(fill: Any, pr_number: int, results_dir: Path, *, declared: bool) -> GateEvidence:
+def _seat_evidence(fill: Any, pr_number: int, results_dir: Path, *, declared: bool, hint: str = "") -> GateEvidence:
     """The readiness line for one seat, with where its newest record sits.
 
     A filled seat reports the record the door's route accepted
@@ -533,7 +534,7 @@ def _seat_evidence(fill: Any, pr_number: int, results_dir: Path, *, declared: bo
     return GateEvidence(
         gate=fill.seat,
         verdict="GO" if fill.filled else "NO-GO",
-        message=fill.message,
+        message=f"{fill.message} — {hint}" if hint else fill.message,
         record_sha=record_sha,
         report_path=report_path,
         report_exists=report_exists,

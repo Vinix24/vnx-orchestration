@@ -1974,7 +1974,11 @@ def _unfilled_hint(scope: SeatScope, seat: str, seated: Dict[str, SeatedRecord])
         if gate not in seen:
             seen.add(gate)
             parts.append(_switch_text(seat, gate, detail))
-    return "; ".join(parts)
+    if not _spoke(seat, seated, False):
+        import obligation_after_gate
+
+        parts.append(obligation_after_gate.seat_hint(scope, seat, seated))
+    return "; ".join(part for part in parts if part)
 
 
 def head_risk(scope: SeatScope, checkout: Optional[Path] = None) -> Any:
