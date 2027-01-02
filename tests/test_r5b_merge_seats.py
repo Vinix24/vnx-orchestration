@@ -474,12 +474,15 @@ class TestBlockingAndSwitchedOff:
             return (rc, payload["refused_by"], seats["filled_by"], seats["blocking"]), payload["error"]
 
         without = door()[0]
+        switched = {"gate": "claude_gate", "reason": "provider_switched_off",
+                    "detail": "provider_switched_off: claude_gate family=claude source=project scope=vnx-dev consumer=review_gate"}
         (store["results"] / f"pr-{PR}-deepseek_gate-chain-exhausted.json").write_text(json.dumps(
-            {"takeover_path": [{"gate": "glm_gate", "reason": "credit_exhausted"}], **about}), encoding="utf-8")
+            {"takeover_path": [{"gate": "glm_gate", "reason": "credit_exhausted"}, switched], **about}), encoding="utf-8")
         decided, error = door()
 
         assert decided == without and decided[0] == pr_merge.EXIT_ERROR
         assert ("glm_gate (credit_exhausted)" in error) is (about.get("commit_sha") != "f" * 40)
+        assert ("vnx providers on claude" in error) is (about.get("commit_sha") != "f" * 40)
 
 
 # ---------------------------------------------------------------------------
