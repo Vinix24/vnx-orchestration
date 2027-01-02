@@ -4,11 +4,12 @@
 Plan t0-guard-gebruikersniveau, § "User-level registration". Read-only: it opens settings files
 and the project registry and writes nothing. The report has two layers.
 
-PER ACCOUNT (``~/.claude`` and every ``~/.claude-*`` account): the three user-level entries, the
+PER ACCOUNT (``~/.claude`` and every ``~/.claude-*`` account): the four user-level entries, the
 shim and the guard in ``~/.vnx-system/current``, and the root the user-owned registry trusts to
 run repo code (shim step 2), including whether that first ``vnx-dev`` entry exists on disk. An
 account whose ``settings.json`` cannot be read, is not a JSON object or holds a malformed
 ``hooks`` tree is ``unknown``, with the reason (for the tree: the path to the bad node).
+A PreCompact hook of somebody else is mentioned, no fault. A ``python3`` on PATH without PyYAML is a fault.
 
 PER PROJECT. The inventory is the registry ``~/.vnx/projects.json`` plus every folder holding a
 ``.vnx-project-id`` OR a ``.claude/terminals/T0/CLAUDE.md`` under each ``--scan-root`` (depth 3,
@@ -48,6 +49,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,6 +92,7 @@ class AccountReport:
     settings_state: str  # "ok" or why the file cannot be read
     entries: Dict[str, str] = field(default_factory=dict)
     bell: Dict[str, str] = field(default_factory=dict)  # event -> state of the doorbell entry
+    other_precompact: int = 0  # PreCompact hooks of somebody else
     trusted_root: str = ""
     # project path -> "Event[:Tool]" -> state text
     coverage: Dict[str, Dict[str, str]] = field(default_factory=dict)
@@ -251,6 +254,8 @@ def account_report(config_dir: Path, projects: Sequence[ProjectEntry],
         _, settings = gi.read_settings(gi.settings_path(config_dir))
         report.entries = gi.entry_states(settings)
         report.bell = gi.entry_states(settings, gi.BELL)
+        report.other_precompact = sum(not gi.is_own_hook(hook) for group in gi._groups(settings, "PreCompact")
+                                      for hook in group.get("hooks", []))
     except gi.GuardInstallError as exc:
         report.settings_state = f"unknown, {exc}"
         report.entries = {event: gi.STATE_UNKNOWN for event, _ in gi.GUARD_EVENTS}
@@ -280,7 +285,7 @@ def run_check(*, home: Path, config_dirs: Sequence[str] = (), scan_roots: Sequen
     mapping = dict(os.environ if env is None else env)
     mapping["HOME"] = str(home)
     report = CheckReport(home)
-    report.problems.extend(gi.preflight(home))
+    report.problems.extend(gi.preflight(home) or yaml_problems(home, mapping))
     try:
         accounts = gi.resolve_accounts(home, list(config_dirs))
     except gi.GuardInstallError as exc:
@@ -298,6 +303,20 @@ def run_check(*, home: Path, config_dirs: Sequence[str] = (), scan_roots: Sequen
         if require_user:
             report.problems.extend(require_user_problems(acc))
     return report
+
+
+def yaml_problems(home: Path, env: Mapping[str, str]) -> List[str]:
+    """Why the ``python3`` of the entry cannot import PyYAML, run in the folder a hook imports from first."""
+    try:
+        proc = subprocess.run(["python3", "-c", "import yaml"], cwd=gi.current_root(home) / "scripts" / "hooks",
+                              env=dict(env), capture_output=True, text=True, timeout=gi.HOOK_TIMEOUT_SECONDS)
+        if proc.returncode == 0:
+            return []
+        reason = (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        reason = f"{type(exc).__name__}: {exc}"
+    return [f"the python3 that runs the guard cannot import yaml ({reason}), so every automatic compaction goes "
+            "through without a check (unknown_model); install PyYAML for the python3 on PATH"]
 
 
 def _entry_problem(config_dir: Path, event: str, state: str) -> str:
@@ -372,6 +391,8 @@ def render_report(report: CheckReport) -> str:
             lines.append(f"  settings: {acc.settings_state}")
         for event, state in acc.entries.items():
             lines.append(f"  user entry {event}: {state}")
+        if acc.other_precompact:
+            lines.append(f"  PreCompact: {acc.other_precompact} hook(s) of somebody else also answer this event")
         lines.extend(_bell_lines(acc))
         lines.append(f"  trusted repo root: {acc.trusted_root}")
     lines.extend(_shim_lines(report.home))

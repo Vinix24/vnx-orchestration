@@ -21,7 +21,7 @@ from memory. It reaches your context one of two ways:
    already loaded — proceed.
 2. **Skill-tool invocation (fallback)** — if that heading is absent, invoke `@t0-orchestrator`
    via the Skill tool. If it returns `Unknown skill` or is not model-invocable, STOP: do not
-   orchestrate from memory. Run `bash scripts/commands/t0_role_audit.sh` to confirm the drift.
+   orchestrate from memory. Run `vnx doctor --project-dir .` and report what it names.
 
 ## Quick Commands
 ```bash
@@ -30,7 +30,8 @@ vnx track list --project-id {{ project_id }}
 vnx status --project-dir .
 ```
 
-## Feature Plan
-Use `FEATURE_PLAN.md` in the repo root.
+## Plan
+The plan is in the tracks database; `vnx horizon list` shows it.
+Add a track (with your own id and title): `{{ first_track }}`
 
 Remember: Receipt -> Review -> Decide -> Dispatch (or WAIT).

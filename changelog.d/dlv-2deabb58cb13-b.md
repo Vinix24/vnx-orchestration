@@ -1,0 +1,1 @@
+- feat(t0): `vnx guard install` registers PreCompact as the fourth guard entry, so the guard can hold an automatic compaction until the brief is fresh; `vnx guard check` names an account without it and a `python3` that cannot import yaml (C4b).

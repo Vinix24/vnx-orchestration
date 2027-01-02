@@ -28,9 +28,10 @@ sys.path.insert(0, str(REPO_ROOT))
 import guard_check as gc
 import guard_install as gi
 import hook_coverage as hc
+from test_t0_context_guard import _wrote
 
 GUARD = hc.GUARD_ENTRY
-ALL_EVENTS = ("UserPromptSubmit", "PreToolUse", "Stop")
+ALL_EVENTS = ("UserPromptSubmit", "PreToolUse", "Stop", "PreCompact")
 
 
 @pytest.fixture()
@@ -107,7 +108,7 @@ def _rows(report: gc.CheckReport, account: str, project: Path) -> dict:
 # ── per account ──────────────────────────────────────────────────────────────
 
 
-def test_an_installed_account_reports_its_three_entries_ok(home):
+def test_an_installed_account_reports_its_entries_ok(home):
     _account(home)
     report = gc.run_check(home=home)
     assert report.ok, report.problems
@@ -139,6 +140,68 @@ def test_the_shim_and_the_guard_in_current_are_part_of_the_report(home):
     report = gc.run_check(home=home)
     assert not report.ok and any(GUARD in p for p in report.problems)
     assert "MISSING" in gc.render_report(report)
+
+
+def test_a_missing_precompact_entry_is_named_and_the_install_adds_only_that(home):
+    path = _account(home) / "settings.json"
+    old = json.loads(path.read_text(encoding="utf-8"))
+    foreign = {"matcher": "manual", "hooks": [{"type": "command", "command": "echo theirs"}]}
+    old["hooks"]["PreCompact"] = [foreign]
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert gc.run_check(home=home).problems == [f"{path.parent}: PreCompact entry is missing"]
+    assert gi.write_settings(path).status == "written"
+    new = json.loads(path.read_text(encoding="utf-8"))
+    assert new["hooks"] == {**old["hooks"], "PreCompact": [foreign, {"matcher": "", "hooks": [gi.guard_hook()]}]}
+    text = gc.render_report(gc.run_check(home=home))
+    assert "NOT OK" not in text and text.count("PreCompact: 1 hook(s) of somebody else also answer this event") == 1
+
+
+@pytest.mark.parametrize("script, mode, reason", [
+    ("echo 'No module named yaml' >&2; exit 1", 0o755, "No module named yaml"), ("exit 3", 0o755, "exit 3"),
+    ("", 0o644, "PermissionError")])
+def test_a_python3_that_cannot_import_yaml_is_a_fault_with_its_reason(home, tmp_path, script, mode, reason):
+    _account(home)
+    (tmp_path / "python3").write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    (tmp_path / "python3").chmod(mode)
+    [problem] = gc.run_check(home=home, env={"HOME": str(home), "PATH": str(tmp_path)}).problems
+    assert "cannot import yaml" in problem and reason in problem
+
+
+@pytest.mark.parametrize("now, held", [(200_000, True), (110_000, False)])
+@pytest.mark.parametrize("trigger, matcher, who", [
+    ("auto", False, "user"), ("auto", None, "project"), ("auto", "", "project"), ("auto", "*", "project"),
+    ("auto", "auto", "project"), ("auto", "manual|auto", "project"), ("auto", "manual", "user"), ("manual", "auto", "user")])
+def test_a_compaction_gets_exactly_one_answer(home, tmp_path, trigger, matcher, who, now, held):
+    """The registered hooks, run as Claude Code runs them. ``matcher`` is that of the project's own entry,
+    None for an entry without one, False for no entry."""
+    held = held and trigger == "auto"  # the guard never holds back a compaction the operator asks for
+    shutil.rmtree(home / ".vnx-system" / "current" / "scripts")
+    project = _project(tmp_path, "t0")
+    for root in (home / ".vnx-system" / "current", project):
+        (root / "scripts").symlink_to(REPO_ROOT / "scripts")
+    brief, transcript, ledger = project / "daily-log" / "handoff.md", home / "t.jsonl", home / "ledger" / "r.ndjson"
+    brief.parent.mkdir()
+    brief.write_text("# Brief\n", encoding="utf-8")
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in _wrote(brief, now)), encoding="utf-8")
+    guard = '"$CLAUDE_PROJECT_DIR/scripts/hooks/t0_context_guard.py"'
+    own = {"type": "command", "command": f"bash -c '[ ! -f {guard} ] || exec python3 {guard}'", "timeout": 10}
+    group = {"hooks": [own]} if matcher is None else {"matcher": matcher, "hooks": [own]}
+    _settings(project, {} if matcher is False else {"PreCompact": [group]})
+    _account(home)
+    _register(home, project)
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(project),
+           "VNX_T0_ROTATION_STATE_DIR": str(home / "state"), "VNX_T0_ROTATION_RECEIPTS_FILE": str(ledger)}
+    payload = json.dumps({"hook_event_name": "PreCompact", "trigger": trigger, "session_id": "s", "cwd": str(project),
+                          "transcript_path": str(transcript)})
+    said = []
+    for name, folder in (("user", home), ("project", project)):
+        groups = json.loads((folder / ".claude" / "settings.json").read_text())["hooks"].get("PreCompact", [])
+        for command in [g["hooks"][0]["command"] for g in groups if hc.matcher_matches(g.get("matcher"), trigger)]:
+            proc = subprocess.run(["bash", "-c", command], input=payload, env=env, cwd=project, capture_output=True, text=True, timeout=60)
+            said += [(name, proc.stdout)] if proc.returncode or proc.stdout else []
+    [(answered, text)] = said
+    assert answered == who and ('"decision": "block"' in text) is held and ("Keep the work rules" in text) is not held
+    assert (len(ledger.read_text().splitlines()) if ledger.exists() else 0) == (0 if held else 1)
 
 
 # ── decision 2: which root the registry trusts ───────────────────────────────
@@ -191,7 +254,7 @@ def test_a_project_without_its_own_hooks_is_covered_by_the_user_level(home, tmp_
     assert report.ok
     rows = _rows(report, ".claude", project)
     assert rows == {"UserPromptSubmit": "user", "PreToolUse:Bash": "user",
-                    "PreToolUse:Skill": "user", "PreToolUse:SlashCommand": "user", "Stop": "user"}
+                    "PreToolUse:Skill": "user", "PreToolUse:SlashCommand": "user", "Stop": "user", "PreCompact": "user"}
 
 
 def test_a_project_without_the_user_entry_is_missing_on_every_event(home, tmp_path):
@@ -208,7 +271,7 @@ def test_a_direct_project_registration_is_reported_with_its_form(home, tmp_path)
     hook = _direct(project)
     _settings(project, {"UserPromptSubmit": [{"hooks": [hook]}],
                         "PreToolUse": [{"matcher": "Bash|Skill|SlashCommand", "hooks": [hook]}],
-                        "Stop": [{"hooks": [hook]}]})
+                        "Stop": [{"hooks": [hook]}], "PreCompact": [{"hooks": [hook]}]})
     _register(home, project)
     rows = _rows(gc.run_check(home=home), ".claude", project)
     assert set(rows.values()) == {"project (direct)"}
@@ -296,7 +359,7 @@ def test_require_user_fails_a_project_that_registers_the_guard_itself(home, tmp_
     hook = _direct(project)
     _settings(project, {"UserPromptSubmit": [{"hooks": [hook]}],
                         "PreToolUse": [{"matcher": "Bash|Skill|SlashCommand", "hooks": [hook]}],
-                        "Stop": [{"hooks": [hook]}]})
+                        "Stop": [{"hooks": [hook]}], "PreCompact": [{"hooks": [hook]}]})
     _register(home, project)
     assert gc.run_check(home=home).ok, "without the flag the project registration covers it"
     report = gc.run_check(home=home, require_user=True)
@@ -401,7 +464,7 @@ def _two_accounts_that_disagree_on_trust(home: Path, tmp_path: Path) -> Path:
     hook = _direct(project)
     _settings(project, {"UserPromptSubmit": [{"hooks": [hook]}],
                         "PreToolUse": [{"matcher": "Bash|Skill|SlashCommand", "hooks": [hook]}],
-                        "Stop": [{"hooks": [hook]}]})
+                        "Stop": [{"hooks": [hook]}], "PreCompact": [{"hooks": [hook]}]})
     _register(home, project, trust=False)
     _trust(home, ".claude", {project: True})
     _trust(home, ".claude-x", {project: False})
@@ -440,7 +503,7 @@ def test_coverage_reads_each_accounts_own_trust_record(home, tmp_path, monkeypat
     for env in seen:
         by_dir.setdefault(env.get("CLAUDE_CONFIG_DIR"), []).append(env)
     assert set(by_dir) == {None, str(home / ".claude-x")}, set(by_dir)
-    assert len(by_dir[None]) == len(by_dir[str(home / ".claude-x")]) == 5
+    assert len(by_dir[None]) == len(by_dir[str(home / ".claude-x")]) == 6
     assert all(env["HOME"] == str(home) for env in seen)
     assert _trusted_as_claude_code_reads_it(by_dir[None][0], project) is True
     assert _trusted_as_claude_code_reads_it(by_dir[str(home / ".claude-x")][0], project) is False

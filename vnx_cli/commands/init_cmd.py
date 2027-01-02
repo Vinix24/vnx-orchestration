@@ -1095,15 +1095,24 @@ def _prepare_daily_metrics(vnx_home: str, project_id: str, project_dir: Path, da
     _atomic_write(definition, content, data_root)
     _seed_daily_metrics_beacon(data_root, project_id)
     print(f"  prepared {definition}")
+    _print_daily_metrics_note(project_id, label)
+
+
+def _has_launchd() -> bool:
+    return sys.platform == "darwin"
+
+
+def _print_daily_metrics_note(project_id: str, label: str) -> None:
+    """Tell the person who ran init about the nightly job, which init does not install."""
+    if not _has_launchd():
+        print("\nThe nightly measurement of this project is not available on this system yet.\n")
+        return
     print(
-        "\nOperating request — Vincent's operating session (~/Business/operating):\n"
-        f"  What: Install the daily-metrics job for {project_id}.\n"
-        "  Why: Required per project (ADR-063 amendment 2026-11-25); measure daily at 04:10.\n"
-        f"  Command: vnx daily-metrics install --project-id {project_id}\n"
-        f"  Way back: launchctl bootout gui/$(id -u)/{label}\n"
-        f"  Check after: launchctl list | grep {label}\n"
-        "  Class: reversible\n"
-        "  Secrets: none\n"
+        "\nNightly measurement: a job can measure this project every night at 04:10; results go to "
+        "the project's data folder, its log to the system's temporary folder.\n"
+        f"  init does not install it. Install: vnx daily-metrics install --project-id {project_id}\n"
+        f"  Check: launchctl list | grep {label}\n"
+        f"  Remove: launchctl disable gui/$(id -u)/{label} && launchctl bootout gui/$(id -u)/{label}\n"
     )
 
 

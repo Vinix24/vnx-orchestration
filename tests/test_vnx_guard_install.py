@@ -114,7 +114,7 @@ def test_the_code_names_no_account():
 # ── the entries ──────────────────────────────────────────────────────────────
 
 
-def test_install_writes_exactly_three_inline_entries_and_changes_nothing_else(home):
+def test_install_writes_exactly_one_inline_entry_per_event_and_changes_nothing_else(home):
     account = _account(home)
     before = _settings(account)
     code, out = _install(home)
@@ -122,8 +122,8 @@ def test_install_writes_exactly_three_inline_entries_and_changes_nothing_else(ho
     after = _settings(account)
 
     found = {event: (group, hook) for event, group, hook in _guard_hooks(after)}
-    assert set(found) == {"UserPromptSubmit", "PreToolUse", "Stop"}
-    assert len(list(_guard_hooks(after))) == 3
+    assert set(found) == {"UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"}
+    assert len(list(_guard_hooks(after))) == 4
     for event, (group, hook) in found.items():
         assert hook == {"type": "command", "command": EXPECTED_COMMAND, "timeout": 10}
         assert group["matcher"] == ("Bash|Skill|SlashCommand" if event == "PreToolUse" else "")
@@ -163,7 +163,7 @@ def test_an_entry_of_ours_in_another_form_is_replaced_not_duplicated(home):
     code, _ = _install(home)
     assert code == 0
     hooks = list(_guard_hooks(_settings(account)))
-    assert len(hooks) == 3 and all(h["timeout"] == 10 for _, _, h in hooks)
+    assert len(hooks) == 4 and all(h["timeout"] == 10 for _, _, h in hooks)
     assert _settings(account)["hooks"]["Stop"][0] == OPERATOR_SETTINGS["hooks"]["Stop"][0]
 
 
@@ -203,14 +203,14 @@ def test_a_settings_file_without_hooks_gets_them(home):
     account = _account(home, settings={"model": "opus"})
     assert _install(home)[0] == 0
     assert {e for e, _, _ in _guard_hooks(_settings(account))} == \
-        {"UserPromptSubmit", "PreToolUse", "Stop"}
+        {"UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"}
 
 
 def test_an_account_with_only_a_login_file_gets_a_new_settings_file(home):
     account = _account(home, ".claude-solo", settings=None)
     (account / ".claude.json").write_text("{}", encoding="utf-8")
     assert _install(home)[0] == 0
-    assert len(list(_guard_hooks(_settings(account)))) == 3
+    assert len(list(_guard_hooks(_settings(account)))) == 4
     assert not [p for p in account.iterdir() if ".vnx-backup-" in p.name]
 
 
@@ -218,7 +218,7 @@ def test_every_account_is_written(home):
     first, second = _account(home), _account(home, ".claude-x")
     assert _install(home)[0] == 0
     for account in (first, second):
-        assert len(list(_guard_hooks(_settings(account)))) == 3
+        assert len(list(_guard_hooks(_settings(account)))) == 4
 
 
 def test_the_file_mode_survives_the_write(home):
@@ -235,7 +235,7 @@ def test_a_symlinked_settings_file_stays_a_symlink(home, tmp_path):
     (account / "settings.json").symlink_to(real)
     assert _install(home)[0] == 0
     assert (account / "settings.json").is_symlink()
-    assert len(list(_guard_hooks(json.loads(real.read_text(encoding="utf-8"))))) == 3
+    assert len(list(_guard_hooks(json.loads(real.read_text(encoding="utf-8"))))) == 4
 
 
 def test_the_indent_of_the_original_is_kept(home):
@@ -348,7 +348,7 @@ def test_one_bad_account_does_not_stop_the_others_but_fails_the_run(home):
     good = _account(home, ".claude-x")
     code, _ = _install(home)
     assert code == 1
-    assert len(list(_guard_hooks(_settings(good)))) == 3
+    assert len(list(_guard_hooks(_settings(good)))) == 4
 
 
 @pytest.mark.parametrize("missing", ["shim", "guard"])
@@ -378,7 +378,7 @@ def test_config_dir_must_exist_and_replaces_discovery(home, tmp_path):
     custom = tmp_path / "custom-config"
     custom.mkdir()
     code, _ = _install(home, config_dirs=[str(custom)])
-    assert code == 0 and len(list(_guard_hooks(_settings(custom)))) == 3
+    assert code == 0 and len(list(_guard_hooks(_settings(custom)))) == 4
     assert list(_guard_hooks(_settings(home / ".claude"))) == []
 
 
@@ -437,7 +437,7 @@ def test_a_change_before_the_last_comparison_is_re_read_once(home):
     assert len(calls) == 2, "the command starts over exactly once"
     final = _settings(account)
     assert final["extraKnownMarketplaces"] == {"a": 1}, "the re-read picked the change up"
-    assert len(list(_guard_hooks(final))) == 3
+    assert len(list(_guard_hooks(final))) == 4
     assert not [n for n in _files(account) if n.endswith(".vnx-tmp")]
 
 
@@ -479,7 +479,7 @@ def test_a_write_between_the_last_comparison_and_the_replace_is_reported(home):
     assert "Bash(new grant)" in displaced["permissions"]["allow"]
     # our entries did land, and the lost grant is not in the file
     final = _settings(account)
-    assert len(list(_guard_hooks(final))) == 3
+    assert len(list(_guard_hooks(final))) == 4
     assert "Bash(new grant)" not in final["permissions"]["allow"]
 
 
@@ -504,7 +504,7 @@ def test_a_rename_style_write_right_before_the_replace_is_kept_and_reported(home
     assert len(kept) == 1 and str(kept[0]) in result.detail
     assert json.loads(kept[0].read_text(encoding="utf-8"))["permissions"] == theirs
     assert result.backup is not None and result.backup.read_bytes() == pre_state
-    assert len(list(_guard_hooks(_settings(account)))) == 3
+    assert len(list(_guard_hooks(_settings(account)))) == 4
     assert not [n for n in _files(account) if n.endswith(".vnx-tmp")]
 
 
@@ -522,7 +522,7 @@ def test_an_in_place_write_right_before_the_replace_is_kept_and_reported(home, m
 
 def test_a_stale_write_after_the_replace_is_reported_by_the_read_back(home, monkeypatch):
     """Not covered, and said so: a writer that read the file before the exchange and writes
-    after it removes the three entries again. The read-back reports it; nothing is repaired."""
+    after it removes the four entries again. The read-back reports it; nothing is repaired."""
     account = _account(home)
     path = account / "settings.json"
     stale = path.read_bytes()
@@ -622,7 +622,7 @@ def test_a_file_that_appears_while_the_install_prepares_is_not_overwritten(home)
     result = gi.write_settings(path, before_replace=appears)
     assert result.status == "written", result.detail
     final = _settings(account)
-    assert final["theirs"] is True and len(list(_guard_hooks(final))) == 3
+    assert final["theirs"] is True and len(list(_guard_hooks(final))) == 4
 
 
 def test_the_scratch_name_is_per_writer(home):

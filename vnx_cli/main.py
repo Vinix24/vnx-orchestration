@@ -1972,6 +1972,8 @@ def _register_msg_subparser(subparsers: argparse.Action) -> None:
     `bin/vnx msg` runs. Parser lives in the command module."""
     from vnx_cli.commands.msg import register_msg_subparser
     register_msg_subparser(subparsers)
+    from vnx_cli.commands.recall import register_recall_subparser
+    register_recall_subparser(subparsers)
 
 
 def _register_agents_subparser(subparsers: argparse.Action) -> None:
