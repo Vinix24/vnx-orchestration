@@ -819,7 +819,7 @@ def test_build_t0_state_surfaces_contract_invalid_key(
 
     assert "contract_invalid" in state
     ci = state["contract_invalid"]
-    assert ci["total"] == 2
+    assert "total" not in ci  # it only grows; the ledger's own summary keeps it
     assert ci["by_provider"] == {"kimi": 1, "codex": 1}
 
 
@@ -832,7 +832,6 @@ def test_build_t0_state_contract_invalid_empty_ledger_no_error(
 
     state = bts.build_t0_state(state_dir, dispatch_dir)
 
-    assert state["contract_invalid"]["total"] == 0
     assert state["contract_invalid"]["last_24h"] == 0
 
 
@@ -865,6 +864,7 @@ def test_t0_index_carries_compact_contract_invalid_counts(
     index = bts._build_t0_index(state)
 
     assert "contract_invalid" in index
-    assert index["contract_invalid"]["total"] == 1
+    assert index["contract_invalid"] == {"last_24h": state["contract_invalid"]["last_24h"]}
+    assert bts._build_t0_index({**state, "contract_invalid": None})["contract_invalid"] == {"last_24h": None}
     assert len(index) <= 50
     assert len(json.dumps(index)) < 5 * 1024

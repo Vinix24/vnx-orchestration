@@ -224,10 +224,10 @@ class Store:
         need(ended and all(type(counts[name]) is int for name in ("nominated", "closed", "unverified")), "source_corrupt")
         return gh != "ok" or (counts["unverified"] > 0 and counts["nominated"] > counts["closed"]) or self.built_at() - ended > DAY
 
-    def contract_invalid(self, since: Optional[datetime] = None) -> int:
+    def contract_invalid(self, since: datetime) -> int:
         from contract_invalid_window import contract_invalid_effective_timestamp as at, is_contract_invalid
         stamps = [parse_ts(at(one)) for one in self.own_receipts() if is_contract_invalid(one)]
-        return sum(since is None or (one is not None and one >= since) for one in stamps)
+        return sum(one is not None and one >= since for one in stamps)
 
     def lifecycle(self, _recorded: Any) -> Dict[str, int]:
         counts = read_object(self.health / "lifecycle_count.json")["details"]["counts"]
@@ -313,7 +313,6 @@ COMPARISONS = {
     "t0_index.health.beacon_health.overall": ("../health", Store.beacons),
     "t0_index.track_freshness.tracks": (RUNTIME_DB, lambda s, r: s.count(RUNTIME_DB, "tracks")[0]),
     "t0_index.track_freshness.autoclose_degraded": ("reconcile_summary.json", Store.autoclose),
-    "t0_index.contract_invalid.total": (LEDGER, lambda s, r: s.contract_invalid()),
     "t0_index.contract_invalid.last_24h": (LEDGER, lambda s, r: s.contract_invalid(s.built_at() - DAY)),
     "t0_index.lifecycle.counts": ("../health/lifecycle_count.json", Store.lifecycle),
     "t0_index.review_silence.line": (LEDGER, Store.review_silence),

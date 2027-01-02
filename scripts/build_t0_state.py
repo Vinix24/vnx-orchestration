@@ -60,6 +60,7 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.11``: ``contract_invalid.total`` leaves the index and the state.
   - t0_index.json schema ``t0_index/1.10`` (B-20270101-4f10ea52): ``tracks`` (A, B, C) and ``uptime_seconds`` leave the
     index, the state and the brief. ``open_outcomes`` leaves readings out and counts them in ``readings_left_out``. Open
     items come from ``open_items.json``; an unreadable source gives ``queue.blocking_open_items: null`` plus an
@@ -869,7 +870,9 @@ def _build_contract_invalid_summary(state_dir: Path) -> Dict[str, Any]:
         if _central is not None
         else None
     )
-    return _build_contract_invalid_summary_counts(receipts_path, project_id=_project_id)
+    summary = _build_contract_invalid_summary_counts(receipts_path, project_id=_project_id)
+    summary.pop("total", None)  # it only grows, so it asks for nothing at a start
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -3195,7 +3198,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.10",
+        "schema": "t0_index/1.11",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
@@ -3236,14 +3239,9 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
 def _contract_invalid_index_summary(ci: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Compact contract_invalid counters for the always-loaded t0_index.json
     (OI-1638). The full per-provider breakdown stays in t0_state.json/detail;
-    the index carries only the two numbers a human needs to notice the
-    signal at all.
+    the index carries only the count of the last day; ``None`` is not measured.
     """
-    ci = ci or {}
-    return {
-        "total": ci.get("total", 0),
-        "last_24h": ci.get("last_24h", 0),
-    }
+    return {"last_24h": (ci or {}).get("last_24h")}
 
 
 def _track_freshness_summary(tf: Optional[Dict[str, Any]]) -> Dict[str, Any]:

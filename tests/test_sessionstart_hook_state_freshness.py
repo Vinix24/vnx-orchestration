@@ -133,7 +133,7 @@ class TestStateFreshnessDigestSurfacesAge:
         assert "[STALE] t0_state" in ctx, ctx
         assert "22 day" in ctx, ctx
 
-    def test_fresh_state_says_ok_explicitly_not_silently(self, tmp_path, monkeypatch):
+    def test_fresh_state_says_young_and_not_that_the_values_are_true(self, tmp_path, monkeypatch):
         """A healthy fleet must say so explicitly — silence would be
         indistinguishable from 'freshness unavailable' (same discipline as
         the beacon digest's 'all ok' branch)."""
@@ -149,8 +149,9 @@ class TestStateFreshnessDigestSurfacesAge:
 
         out = _run_hook(t0_dir, env)
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        assert "STATE FRESHNESS: ok" in ctx, ctx
-        assert "BLOCKED" not in ctx, ctx
+        assert ("STATE FRESHNESS: young - every session-start file is within its own age limit; "
+                "this says nothing about whether the values are true\n") in ctx, ctx
+        assert "STATE FRESHNESS: ok" not in ctx and "BLOCKED" not in ctx, ctx
 
     def test_missing_artifact_is_a_third_branch_not_stale_not_fresh(self, tmp_path, monkeypatch):
         """Ontbrekend is niet hetzelfde als oud, en niet hetzelfde als vers —
@@ -173,6 +174,8 @@ class TestStateFreshnessDigestSurfacesAge:
         # the BLOCKED directive — that would conflate "never populated" with
         # "went stale under our feet".
         assert "STATE FRESHNESS: BLOCKED" not in ctx, ctx
+        # Nor may the line claim that every file is within its limit.
+        assert "STATE FRESHNESS: young where measured" in ctx and "every session-start" not in ctx, ctx
 
     def test_threshold_boundary_23h_fresh_25h_stale(self, tmp_path, monkeypatch):
         """SESSION_STALE_AFTER_HOURS = 24 is exercised at its own boundary for
@@ -229,7 +232,7 @@ class TestStateFreshnessDigestSurfacesAge:
                 os.utime(path, (old, old))
 
             ctx = _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
-            assert "STATE FRESHNESS: ok" in ctx, ctx
+            assert "STATE FRESHNESS: young - every" in ctx, ctx
             assert "BLOCKED" not in ctx, ctx
             assert "] terminal_state" not in ctx, ctx
             assert "Terminals:" not in ctx and "T1: busy" not in ctx, ctx
@@ -295,8 +298,8 @@ class TestParkedArtifactIsShownNotHiddenAndNotBlocking:
         assert "[STALE] dashboard_status" not in ctx, ctx
         assert "BLOCKED" not in ctx, ctx
         header = next(line for line in ctx.splitlines() if line.startswith("STATE FRESHNESS"))
-        assert header.startswith("STATE FRESHNESS: ok"), header
-        assert "PARKED" in header, "the ok header must say parked artifacts are excluded, not claim nothing is old"
+        assert header.startswith("STATE FRESHNESS: young (PARKED"), header
+        assert "PARKED" in header, "the header must say parked artifacts are excluded, not claim nothing is old"
 
     def test_missing_parked_artifact_reads_parked_not_missing(self, tmp_path, monkeypatch):
         _clean_env(monkeypatch)

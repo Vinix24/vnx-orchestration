@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# VNX SessionStart Hook — Universal Router
+# VNX SessionStart Hook: the start text of a T0
 #
 # Deployed by 'vnx init' to .claude/hooks/sessionstart.sh
-# Routes context based on terminal directory ($PWD).
 #
 # This hook runs every time Claude Code starts a new session or
-# after /clear. It gives each terminal its identity:
-#   T0 → Master Orchestrator (brain, no execution)
-#   T1 → Worker Track A (implementation)
-#   T2 → Worker Track B (testing/integration)
-#   T3 → Worker Track C (deep analysis, Opus)
+# after /clear. Only a T0 folder ($PWD) gets a text; every other
+# folder gets '{}'.
 
 set -euo pipefail
 
@@ -20,17 +16,8 @@ case "$PWD" in
   */terminals/T0|*/T0)
     TERMINAL="T0"
     ;;
-  */terminals/T1|*/T1)
-    TERMINAL="T1"
-    ;;
-  */terminals/T2|*/T2)
-    TERMINAL="T2"
-    ;;
-  */terminals/T3|*/T3)
-    TERMINAL="T3"
-    ;;
   *)
-    # Not a VNX terminal directory — exit silently
+    # Not a T0 directory — exit silently
     echo '{}'
     exit 0
     ;;
@@ -153,36 +140,38 @@ except Exception:
     else
       T0_INBOX="operator inbox: could not be read (the session probe did not run or returned no JSON); NOT the same as no open questions"
     fi
+    # Why a state file gave no number, in at most six words. $1 = file, $2 = the reason when the file itself is sound.
+    _vnx_why_unmeasured() {
+      if [ ! -f "$1" ]; then echo "${1##*/} is absent"
+      elif ! command -v jq &>/dev/null; then echo "jq is missing"
+      elif ! jq -n 1 &>/dev/null; then echo "jq failed"
+      elif ! jq -e 'type == "object"' "$1" &>/dev/null; then echo "${1##*/} cannot be parsed"
+      else echo "$2"; fi
+    }
     if [ -n "$_VNX_STATE_DIR" ] && [ -d "$_VNX_STATE_DIR" ]; then
-      # Open items digest (compact)
+      # Open items digest (compact). Never a 0 that was not counted.
       _oi_file="$_VNX_STATE_DIR/open_items.json"
-      if [ -f "$_oi_file" ]; then
-        _open_count=$(jq '[.items[] | select(.status == "open")] | length' "$_oi_file" 2>/dev/null || echo "0")
-        _blocker_count=$(jq '[.items[] | select(.status == "open" and .severity == "blocker")] | length' "$_oi_file" 2>/dev/null || echo "0")
-        _warn_count=$(jq '[.items[] | select(.status == "open" and .severity == "warn")] | length' "$_oi_file" 2>/dev/null || echo "0")
-        T0_OPEN_ITEMS="Open items: ${_open_count} (${_blocker_count} blocker, ${_warn_count} warn)"
-        if [ "$_open_count" -gt 0 ] 2>/dev/null; then
-          _top_items=$(jq -r '[.items[] | select(.status == "open")] | sort_by(if .severity == "blocker" then 0 elif .severity == "warn" then 1 else 2 end)[:3][] | "  - [\(.severity)] \(.id): \(.title[0:100])"' "$_oi_file" 2>/dev/null || true)
-          if [ -n "$_top_items" ]; then
-            # Context diet: the count above is taken before the cut; the top 3 are blockers first.
-            T0_OPEN_ITEMS="${T0_OPEN_ITEMS}
+      _oi_counts=$(jq -er 'select((.items | type == "array") and all(.items[]; type == "object" and (.status | type == "string"))) | [.items[] | select(.status == "open") | .severity] |
+        "\(length) (\(map(select(. == "blocker")) | length) blocker, \(map(select(. == "warn")) | length) warn)"' "$_oi_file" 2>/dev/null) || _oi_counts=""
+      if [ -z "$_oi_counts" ]; then
+        T0_OPEN_ITEMS="Open items: UNMEASURED ($(_vnx_why_unmeasured "$_oi_file" "items list missing or damaged"))"
+      else
+        T0_OPEN_ITEMS="Open items: ${_oi_counts}"
+        _top_items=$(jq -r '[.items[] | select(.status == "open")] | sort_by(if .severity == "blocker" then 0 elif .severity == "warn" then 1 else 2 end)[:3][] | "  - [\(.severity)] \(.id): \(.title[0:100])"' "$_oi_file" 2>/dev/null || true)
+        if [ -n "$_top_items" ]; then
+          # Context diet: the count above is taken before the cut; the top 3 are blockers first.
+          T0_OPEN_ITEMS="${T0_OPEN_ITEMS}
 ${_top_items}"
-          fi
         fi
       fi
 
-      # Contract-invalid counters (OI-1638): a dispatch whose latest receipt
-      # never satisfied the report-body contract (§9/§14 DISPATCH_RULES.md)
-      # used to be invisible outside t0_receipts.ndjson itself. Read from the
-      # cheap always-loaded t0_index.json (build_t0_state.py's compact form),
-      # not the deprecated t0_state.json, matching this section's own budget.
-      T0_CONTRACT_INVALID=""
+      # Contract-invalid counter (OI-1638): receipts that never satisfied the
+      # report-body contract (§9/§14 DISPATCH_RULES.md). Read from t0_index.json.
+      # Only the last day: the count over the whole ledger only grows.
       _ci_file="$_VNX_STATE_DIR/t0_index.json"
-      if [ -f "$_ci_file" ]; then
-        _ci_total=$(jq -r '.contract_invalid.total // 0' "$_ci_file" 2>/dev/null || echo "0")
-        _ci_24h=$(jq -r '.contract_invalid.last_24h // 0' "$_ci_file" 2>/dev/null || echo "0")
-        T0_CONTRACT_INVALID="contract_invalid: ${_ci_total} (24u: ${_ci_24h})"
-      fi
+      _ci_24h=$(jq -er '.contract_invalid.last_24h | select(type == "number")' "$_ci_file" 2>/dev/null) ||
+        _ci_24h="UNMEASURED ($(_vnx_why_unmeasured "$_ci_file" "field missing or damaged"))"
+      T0_CONTRACT_INVALID="contract_invalid, last 24 h: ${_ci_24h}"
 
       # ADR-045 K-9: the count module's own line, built from the beacon ledger_health
       # writes — absent, not zeroed, when that beacon was never written.
@@ -197,7 +186,7 @@ ${_top_items}"
       # ADR-131 decision 5: empty without an open step or a ledger; an unreadable ledger has its own line.
       T0_SETUP=$(jq -r '.setup_steps.line // empty' "$_ci_file" 2>/dev/null || true)
 
-      T0_STATE_SECTION="${T0_OPEN_ITEMS:-No open items data}
+      T0_STATE_SECTION="${T0_OPEN_ITEMS}
 ${T0_CONTRACT_INVALID}"
       if [ -n "$T0_LIFECYCLE" ]; then
         T0_STATE_SECTION="${T0_STATE_SECTION}
@@ -373,6 +362,7 @@ $_PF_LINES"
         if [ "$_FRESHNESS_PARSE_OK" = "yes" ]; then
           _FRESHNESS_ANY_STALE=$(echo "$_FRESHNESS_JSON" | jq -r '.any_stale')
           _FRESHNESS_ANY_PARKED=$(echo "$_FRESHNESS_JSON" | jq -r '.any_parked // false')
+          _FRESHNESS_ALL_AGED=$(echo "$_FRESHNESS_JSON" | jq -r '[.artifacts[].status] | length > 0 and all(. == "fresh" or . == "parked")' 2>/dev/null || echo false)
           # "parked" = the artifact's producer is parked by operator decision
           # (beacon_register.PARKED_ARTIFACTS). It is not hidden: the age (or
           # "not found") and the reason stay on the line, so the reader sees how
@@ -402,11 +392,14 @@ $_EXCL_LINES"
           if [ "$_FRESHNESS_ANY_STALE" = "true" ]; then
             FRESHNESS_SECTION="STATE FRESHNESS: BLOCKED — one or more session-start artifacts are older than their own limit (listed per artifact below; see scripts/lib/session_state_freshness.py for the measurements the limits are based on). DO NOT dispatch, merge, or close deliverables on the strength of this state — refresh it, or independently re-verify the specific facts it claims, before acting on it.
 $_FRESHNESS_LINES"
+          elif [ "$_FRESHNESS_ALL_AGED" != "true" ]; then
+            FRESHNESS_SECTION="STATE FRESHNESS: young where measured - a [missing] or [unknown] file below has no age; this says nothing about whether the values are true
+$_FRESHNESS_LINES"
           elif [ "$_FRESHNESS_ANY_PARKED" = "true" ]; then
-            FRESHNESS_SECTION="STATE FRESHNESS: ok (PARKED ones are an operator decision)
+            FRESHNESS_SECTION="STATE FRESHNESS: young (PARKED ones are an operator decision) - this says nothing about whether the values are true
 $_FRESHNESS_LINES"
           else
-            FRESHNESS_SECTION="STATE FRESHNESS: ok — no session-start artifact older than its own limit
+            FRESHNESS_SECTION="STATE FRESHNESS: young - every session-start file is within its own age limit; this says nothing about whether the values are true
 $_FRESHNESS_LINES"
           fi
         else
@@ -534,43 +527,18 @@ $PRODUCER_FINDINGS_SECTION${T0_SKILL_BODY:+
 ---
 $T0_SKILL_BODY}"
     ;;
-
-  T1)
-    ADDITIONAL_CONTEXT="T1 Worker (Track A) Active${PROJECT_NAME:+ — $PROJECT_NAME}
-Core Instructions: Read @.claude/terminals/T1/CLAUDE.md
-Role: Implementation and development
-Ready for dispatch from T0 via popup"
-    ;;
-
-  T2)
-    ADDITIONAL_CONTEXT="T2 Worker (Track B) Active${PROJECT_NAME:+ — $PROJECT_NAME}
-Core Instructions: Read @.claude/terminals/T2/CLAUDE.md
-Role: Testing, integration, and quality
-Ready for dispatch from T0 via popup"
-    ;;
-
-  T3)
-    ADDITIONAL_CONTEXT="T3 Deep Analysis (Track C) Active${PROJECT_NAME:+ — $PROJECT_NAME}
-Core Instructions: Read @.claude/terminals/T3/CLAUDE.md
-Role: Architecture review, security, complex investigations (Opus)
-Ready for [[TARGET:C]] dispatch from T0"
-    ;;
 esac
 
 # ── Output JSON for Claude Code ──────────────────────────────────────
-if command -v jq &> /dev/null; then
-  echo "$ADDITIONAL_CONTEXT" | jq -Rs '{
+# A jq that is missing or fails must not cost the session its text: then sed and awk build the JSON.
+if ! _HOOK_JSON="$(echo "$ADDITIONAL_CONTEXT" | jq -Rs '{
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext: .
     }
-  }'
-else
-  # Manual JSON construction as fallback (no jq)
-  ESCAPED_CONTEXT=$(echo "$ADDITIONAL_CONTEXT" | \
-    sed 's/\\/\\\\/g' | \
-    sed 's/"/\\"/g' | \
-    sed ':a;N;$!ba;s/\n/\\n/g')
-
-  echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"$ESCAPED_CONTEXT\"}}"
+  }' 2>/dev/null)" || [ -z "$_HOOK_JSON" ]; then
+  ESCAPED_CONTEXT=$(echo "$ADDITIONAL_CONTEXT" | LC_ALL=C tr -d '\000-\010\013-\037' | \
+    LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e $'s/\t/\\\\t/g' | LC_ALL=C awk '{printf "%s\\n", $0}')
+  _HOOK_JSON="{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"$ESCAPED_CONTEXT\"}}"
 fi
+printf '%s\n' "$_HOOK_JSON"

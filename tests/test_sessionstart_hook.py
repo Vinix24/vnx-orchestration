@@ -226,17 +226,86 @@ class TestLongUnhealthyList:
         assert "  - (+4995 more: health_check.py --json)" in ctx
 
 
-class TestOtherTerminalsUnaffected:
-    def test_t1_terminal_has_no_skill_body_injection(self, tmp_path):
-        project = _make_project(tmp_path)
-        skill_dir = project / ".claude" / "skills" / "t0-orchestrator"
-        skill_dir.mkdir(parents=True)
-        (skill_dir / "SKILL.md").write_text(SKILL_BODY)
+class TestOnlyT0GetsAText:
+    @pytest.mark.parametrize("term", ["T1", "T2", "T3"])
+    def test_an_old_worker_terminal_gets_an_empty_answer(self, tmp_path, term):
+        assert _run_hook(_make_project(tmp_path) / ".claude" / "terminals" / term) == {}
 
-        out = _run_hook(project / ".claude" / "terminals" / "T1")
-        ctx = out["hookSpecificOutput"]["additionalContext"]
-        assert "T1 Worker (Track A) Active" in ctx
-        assert "UNIQUE-PLAYBOOK-MARKER-4f8e1c" not in ctx
+    def test_t0_still_gets_its_text(self, world):
+        assert "T0 Master Orchestrator Active" in _run_in_fabric(world["fabric"], world["cwd"], world["home"])
+
+
+def _start_lines(tmp_path: Path, files: dict, path_first: str = "", path: str = "") -> list:
+    """The start text of a T0 whose state dir holds ``files``; ``path_first`` is the body of a stub jq."""
+    state = tmp_path / "state"
+    state.mkdir()
+    for name, text in files.items():
+        (state / name).write_text(text, encoding="utf-8")
+    env = {**_env(tmp_path), "VNX_DATA_DIR": str(tmp_path), "VNX_STATE_DIR": str(state), "VNX_DATA_DIR_EXPLICIT": "1"}
+    if path_first:
+        stub = _put(tmp_path / "stub" / "jq", path_first)
+        stub.chmod(0o755)
+        env["PATH"] = f"{stub.parent}{os.pathsep}{env['PATH']}"
+    r = subprocess.run([shutil.which("bash"), str(HOOK)], capture_output=True, text=True, timeout=60,
+                       cwd=_make_project(tmp_path) / ".claude" / "terminals" / "T0", env={**env, **({"PATH": path} if path else {})})
+    assert r.returncode == 0, r.stderr
+    ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "T0 Master Orchestrator Active" in ctx and "STORE NOT FOUND" not in ctx, ctx
+    return ctx.splitlines()
+
+
+class TestNoNumberThatWasNotMeasured:
+    @pytest.mark.parametrize("text, want", [
+        (None, "UNMEASURED (open_items.json is absent)"),
+        ("{broken", "UNMEASURED (open_items.json cannot be parsed)"),
+        ("", "UNMEASURED (open_items.json cannot be parsed)"),
+        ('{"items": null}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": ["x"]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": [null]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": [{}]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": [{"status": 5}]}', "UNMEASURED (items list missing or damaged)"),
+        ('{"items": []}', "0 (0 blocker, 0 warn)"),
+    ])
+    def test_open_items(self, tmp_path, text, want):
+        lines = _start_lines(tmp_path, {} if text is None else {"open_items.json": text})
+        assert [one for one in lines if one.startswith("Open items")] == [f"Open items: {want}"]
+
+    @pytest.mark.parametrize("text, want", [
+        ('{"contract_invalid": {"total": 3424, "last_24h": 3}}', "3"),
+        ('{"contract_invalid": {"last_24h": 0}}', "0"),
+        ('{"contract_invalid": {"total": 3424}}', "UNMEASURED (field missing or damaged)"),
+        ('{"contract_invalid": {"last_24h": null}}', "UNMEASURED (field missing or damaged)"),
+        ('{"contract_invalid": "3424"}', "UNMEASURED (field missing or damaged)"),
+        ("{broken", "UNMEASURED (t0_index.json cannot be parsed)"),
+        (None, "UNMEASURED (t0_index.json is absent)"),
+    ])
+    def test_contract_invalid(self, tmp_path, text, want):
+        lines = _start_lines(tmp_path, {} if text is None else {"t0_index.json": text})
+        assert [one for one in lines if one.startswith("contract_invalid")] == [f"contract_invalid, last 24 h: {want}"]
+        assert not [one for one in lines if "3424" in one and tmp_path.name not in one]
+
+    FILES = {"open_items.json": '{"items": []}', "t0_index.json": '{"contract_invalid": {"last_24h": 3}}'}
+
+    def test_a_jq_that_fails_gives_no_zero_and_keeps_the_start_text(self, tmp_path):
+        lines = _start_lines(tmp_path, self.FILES, path_first="#!/bin/sh\nexit 1\n")
+        assert "Open items: UNMEASURED (jq failed)" in lines
+        assert "contract_invalid, last 24 h: UNMEASURED (jq failed)" in lines
+
+    def test_a_missing_jq_gives_no_zero_and_keeps_the_start_text(self, tmp_path):
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        for name in ("bash", "sh", "sed", "awk", "tr", "cat", "grep", "dirname", "basename", "git"):
+            (tools / name).symlink_to(shutil.which(name))
+        _put(tools / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n').chmod(0o755)
+        lines = _start_lines(tmp_path, self.FILES, path=str(tools))
+        assert "Open items: UNMEASURED (jq is missing)" in lines
+        assert "contract_invalid, last 24 h: UNMEASURED (jq is missing)" in lines
+
+
+def test_the_first_startup_command_of_the_role_prints_the_index():
+    role = (REPO / ".claude" / "terminals" / "T0" / "role-orchestrator.md").read_text(encoding="utf-8")
+    first = role.split("## Startup State", 1)[1].split("```bash\n", 1)[1].splitlines()[0]
+    assert "/t0_index.json" in first and "t0_state.json" not in first
 
 
 class TestHookContextContent:
