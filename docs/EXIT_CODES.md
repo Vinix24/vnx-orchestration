@@ -69,6 +69,9 @@ store is already changed or the artifact is already sealed.
 was not written, `5` the ledger is unreadable or `status` found an error, `6` `disabled` or `sweep_stale`, `69` the module
 of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAGES.md`; the contract is ADR-115.
 
+### Search (`vnx recall`, `scripts/recall_cli.py`)
+`0` every source was read, `1` unexpected, `2` wrong arguments or no project id, `3` a source was read `partly`, `5` one is `unreadable` (goes before `3`); `3` and `5` also when there are hits.
+
 ### Overview of agents (`vnx agents`, `scripts/agents_cli.py`)
 
 `0` done, `1` unexpected, `2` wrong arguments, `3` refused (agent not in the ledger, `show` without a terminal or of a
