@@ -86,6 +86,17 @@ def test_only_the_newest_fresh_answer_of_the_seat_counts(ready, lines, state):
     assert ready.run(*lines)[2] == ("plan-ready", state, () if state == "reached" else ("seat_unmeasured:anthropic/opus",))
 
 
+@pytest.mark.parametrize("damage", [f"UPDATE project_config SET config_value = '{SECRET}'", "DROP TABLE project_config"])
+def test_an_access_that_cannot_be_read_measures_no_seat_and_no_builder(ready, damage):
+    with closing(sqlite3.connect(ready.root / "state" / "runtime_coordination.db")) as conn, conn:
+        conn.execute(damage)
+    stages = ready.run()
+    assert [stage[1:] for stage in stages[2:]] == [
+        ("unknown", ("seat_unmeasured:anthropic/opus",)),
+        ("not reached", ("builder_unmeasured:anthropic/sonnet", "seat_unmeasured:openai/gpt-x"))]
+    assert SECRET not in repr(stages)
+
+
 def test_the_looks_of_readiness_itself(tmp_path, monkeypatch):
     import action_settings, content_class, login_notice  # noqa: E401
     wrong = R and R.Stage("project-ready", "not reached", ("contract_bad_value:kind",))
