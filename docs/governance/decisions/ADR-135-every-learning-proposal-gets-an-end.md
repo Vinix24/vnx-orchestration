@@ -3,7 +3,7 @@
 **Status:** Proposed 2027-01-02 (track `state-and-learning-are-true`, A4, dispatch `fix-20270102-adr-learning-life`). Accepted when it merges.
 **Date:** 2027-01-02
 **Extends:** ADR-065 (states, decision record, `pattern_activation`) to every kind of proposal. It changes three rules there: a row from before the activation no longer always passes (decision 5 and 6), the queue moves from a file to a table (decision 4), and the nightly run may finish a decision that a person made (decision 3 and 5).
-**Cross-refs:** ADR-005 (append-only ledger), ADR-007 (keys over `project_id`), ADR-063 (unknown is never zero), ADR-068 (approval bound to a change), ADR-072 (identity apart from text), ADR-076 (operator inbox), ADR-087 (configuration), ADR-134 (the learning route is measured).
+**Cross-refs:** ADR-005 (append-only ledger), ADR-007 (keys over `project_id`), ADR-063 (unknown is never zero), ADR-068 (approval bound to a change), ADR-069 (the A/B window that measures the effect of injection), ADR-072 (identity apart from text), ADR-076 (operator inbox), ADR-087 (configuration), ADR-134 (the learning route is measured).
 
 **Deterministic or model.** All of this ADR is deterministic: identity, states, order, cap, expiry, stop and counts. One model stays where it is: the nightly analysis that writes a suggestion, because reading a session asks for judgment. It proposes and decides nothing. Whether two texts are the same finding could be asked of a model too. Word overlap is used instead, because its result can be repeated and a person sees the group before anything happens.
 
@@ -62,7 +62,7 @@ Checked in the code of the same day:
 
    - Outside the condition, each with its reason in the test: `generate_suggested_edits.py` (a person accepts each edit), `dream/consolidator.py` and `vnx_tagger.py` (a model reads rows and returns a reviewed proposal or a tag), `weekly_digest.py` and the dashboard (a person reads them).
    - **The rows injected today stay where they are.** They have no activation, so they stop being offered. Nothing is deleted, and the two deletes named above go: a generator updates by identity, and a weak rule expires.
-   - The price: until the first adoption these sections of a prompt are empty. Nobody measured that they help.
+   - The price: until the first adoption these sections of a prompt are empty. Whether they help is being measured by the A/B window of ADR-069, open since 30 November 2026, and its verdict is not read yet. On 2 January 2027 it had 561 resolved dispatches in the control arm and 545 in the treatment arm, where 200 per arm are needed. It still refuses a verdict, because 54 dispatches of the cohort have no outcome row; 53 of those are readings of a panel or a tie break and no builds. A separate change amends ADR-069 for that before anybody reads the result.
 
 **3. Expiry.** The clock starts when a proposal is **presented**, not when it is made. After `VNX_LEARNING_EXPIRY_DAYS` without a decision it is `expired`, with a record.
    - Expired is not learning. Every count shows adopted, rejected and expired apart, and expired never counts as decided.
@@ -111,8 +111,8 @@ Checked in the code of the same day:
 
 | # | Name and main files | What a user sees | Test | Needs |
 |---|---|---|---|---|
-| 1 | Undecided antipatterns out: `pattern_activation.py`, `failure_prevention.py`, `gather_intelligence.py` | no undecided suggestion in a prompt | an undecided row is absent at each reader, also central; the census covers `antipatterns` | - |
-| 2 | The same for rules and patterns, and the two deletes: the other readers of decision 2, `pattern_extractor.py`, `intelligence_hygiene.py` | prompts hold decided text only | the census covers all three tables; no row disappears in a nightly run | 1 |
+| 1 | Undecided antipatterns out: `pattern_activation.py`, `failure_prevention.py`, `gather_intelligence.py` | no undecided suggestion in a prompt | an undecided row is absent at each reader, also central; the census covers `antipatterns` | the verdict of ADR-069 |
+| 2 | The same for rules and patterns, and the two deletes: the other readers of decision 2, `pattern_extractor.py`, `intelligence_hygiene.py` | prompts hold decided text only | the census covers all three tables; no row disappears in a nightly run | 1, the verdict of ADR-069 |
 | 3 | The store and the tables: `prevention_rule_store.py`, `quality_db_init.py`, `intelligence_bridge.py` | `vnx learning status` counts each state | the finding of the next night is the same proposal; two projects stay apart | 1 |
 | 4 | Decide and activate: `vnx_cli/commands/learning.py`, `learning_loop.py` | one command adopts, rejects or switches off | a crash after each write; `little_value` refused on day 29 | 3 |
 | 5 | The weekly point: `operator_queue.py`, `config_registry.py` | one inbox point per week, and how many wait | the cap, the order, the last place; a crash gives one point | 4 |
@@ -123,6 +123,11 @@ Checked in the code of the same day:
 | 10 | Effect: a reader over the records, `config_registry.py` | effect, no effect or not measured | a missing count is `not_measured` | 5, 9 |
 
    Piece 1 needs no migration: as long as `pattern_activation` has no `source_table`, no antipattern can be decided and the condition gives none.
+
+   **Pieces 1 and 2 wait until the verdict of the window of ADR-069 is booked.** The operator closes the window then. They change what the treatment arm gets, so earlier they would spoil the measurement. A refusal is no verdict, and they keep waiting. What each verdict means here:
+   - `treatment_better`: the operator decides first whether the undecided texts go out at once, or only after a first round of adoptions. In the second case pieces 3 and 4 go before piece 1, because without them nothing can be adopted.
+   - `control_better`, `equivalent_within_5pp` or `inconclusive`: pieces 1 and 2 go on as written.
+   - The life of a proposal (decisions 1 and 3 to 8) does not depend on the verdict.
 
 ## Settings
 
@@ -147,7 +152,7 @@ The 30 days of `little_value` and of the stop are fixed: the first is an operato
 | A cap hides a proposal | the longest waiting one is in each week; the sum of all states equals all proposals |
 | A lost record reads as zero | a missing, empty and broken record give `not_measured` |
 | Text of a private session leaves the machine | the inbox point holds ids and counts only; restricted origins give no proposal |
-| The treatment changes inside an open A/B window | none: the operator closes the window of `VNX_INTEL_AB_WINDOW` before pieces 1 and 2 go live |
+| The treatment changes inside an open A/B window | none: pieces 1 and 2 wait until the verdict of ADR-069 is booked, and the operator closes the window of `VNX_INTEL_AB_WINDOW` then, before they go live (decision 9) |
 
 ## Consequences
 
