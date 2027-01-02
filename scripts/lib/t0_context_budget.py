@@ -53,6 +53,10 @@ the default with one stderr line; the guard never raises on it. A value that doe
 positive integer falls back to that key's registry default, loudly on stderr, rather than disabling
 the band. Values that break warn < force < hard give the defaults for all three, on stderr.
 ``--compact-window`` and ``--claude-settings`` follow the same values (project of the current directory).
+
+THE WINDOW OF A T0 is the WARN band when its account has our PreCompact entry (``compaction_is_guarded``): the
+guard then holds a compaction without a fresh brief, also in a waiting T0. Without the entry nothing holds one:
+the window stays above the HARD band and ``idleCompaction`` is off.
 """
 from __future__ import annotations
 
@@ -320,14 +324,42 @@ def thresholds(project_root: Optional[Path] = None) -> Thresholds:
     return th
 
 
+def compaction_is_guarded() -> bool:
+    """True only when the account of this environment (``CLAUDE_CONFIG_DIR``, else ``~/.claude``) was
+    read and our guard sits on PreCompact in a group that also matches an automatic compaction. Every
+    other case is False with one stderr line: ``no PreCompact entry in <file>``, or ``PreCompact entry
+    unknown: <why>``. ``start.sh`` tells the two apart by these words."""
+    import guard_install  # here, not at the top: the guard loads this module on every hook call
+
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    path = guard_install.settings_path(Path(configured) if configured else guard_install.home_dir() / ".claude")
+    try:
+        if not path.is_absolute():  # the session starts in another folder, where it names another file
+            raise guard_install.GuardInstallError(f"CLAUDE_CONFIG_DIR={configured!r} is not an absolute path")
+        _, settings = guard_install.read_settings(path)
+        if settings.get("disableAllHooks") not in (None, False):
+            raise guard_install.GuardInstallError(f"{path} sets disableAllHooks")
+    except guard_install.GuardInstallError as exc:
+        sys.stderr.write(f"t0_context_budget: PreCompact entry unknown: {exc}\n")
+        return False
+    for group in guard_install._groups(settings, "PreCompact"):
+        if group.get("matcher") in (None, "", "*") and any(map(guard_install.is_own_hook, group.get("hooks", []))):
+            return True
+    sys.stderr.write(f"t0_context_budget: no PreCompact entry in {path}\n")
+    return False
+
+
 def compact_window(th: Thresholds) -> int:
-    """Claude Code ``autoCompactWindow`` for a T0: above the HARD band, so a rotation fires first."""
-    return th.hard + COMPACT_MARGIN_TOKENS
+    """Claude Code ``autoCompactWindow`` for a T0: the WARN band when the guard holds a compaction
+    without a fresh brief, else above the HARD band, so a rotation fires first."""
+    return th.warn if compaction_is_guarded() else th.hard + COMPACT_MARGIN_TOKENS
 
 
 def claude_settings(th: Thresholds) -> str:
-    """One-line ``--settings`` JSON for a Claude T0: the window, and no compaction of a waiting session."""
-    settings = {"autoCompactWindow": compact_window(th), "idleCompaction": False}
+    """One-line ``--settings`` JSON for a Claude T0: the window, and no compaction of a waiting session
+    unless the guard answers for it."""
+    window = compact_window(th)  # the WARN band is always below the other window
+    settings = {"autoCompactWindow": window, **({} if window == th.warn else {"idleCompaction": False})}
     return json.dumps(settings, separators=(",", ":"))
 
 

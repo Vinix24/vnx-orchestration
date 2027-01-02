@@ -475,10 +475,11 @@ takeover_err="$("$PYTHON" "$STATE_PY" takeover --run-dir "$RUN_DIR" --role-dir "
     --project-root "$PROJECT_ROOT" 2>&1)" \
   || log "no takeover.json, the successor cannot take over the message role by itself (${takeover_err##*$'\n'})"
 
-# The T0 auto-compacts above the HARD band, so a rotation always fires first. A flag, not an env var:
-# it applies to this session only and is not inherited by the `claude -p` workers the T0 starts.
+# The window depends on the account: the helper reads this shell's CLAUDE_CONFIG_DIR, the one the launch
+# line carries. A flag, not an env var: it applies to this session only and is not inherited
+# by the `claude -p` workers the T0 starts.
 claude_settings="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --claude-settings --project-root "$PROJECT_ROOT" 2>/dev/null)" || claude_settings=""
-settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
+settings_re='^\{"autoCompactWindow":[0-9]+(,"idleCompaction":false)?\}$'
 if ! [[ $claude_settings =~ $settings_re ]]; then
   log "compact-window: t0_context_budget.py --compact-window failed (got '${claude_settings}'); launching with 700000"
   claude_settings='{"autoCompactWindow":700000,"idleCompaction":false}'

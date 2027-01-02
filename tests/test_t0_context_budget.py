@@ -16,6 +16,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
+import guard_install
 import t0_context_budget as budget
 
 
@@ -212,6 +213,73 @@ def test_level_bands(tokens, expected):
 
 
 # ── auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def account_home(tmp_path, monkeypatch):
+    home = tmp_path / "account-home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    return home
+
+
+LOW = '{"autoCompactWindow":400000}'
+TODAY = '{"autoCompactWindow":700000,"idleCompaction":false}'
+BANDS = budget.Thresholds(400_000, 500_000, 600_000)
+
+
+def _account(folder: Path, **group) -> None:
+    folder.mkdir(parents=True)
+    group = {"hooks": [guard_install.guard_hook()], **group}
+    (folder / "settings.json").write_text(json.dumps({"hooks": {"PreCompact": [group]}}))
+
+
+@pytest.mark.parametrize("config_dir", [None, "", "b"])
+@pytest.mark.parametrize("entry_in", [".claude", "b", None])
+def test_the_low_window_needs_the_entry_in_the_account_of_the_session(
+        account_home, monkeypatch, capsys, entry_in, config_dir):
+    if entry_in:
+        _account(account_home / entry_in)
+    if config_dir is not None:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", config_dir and str(account_home / config_dir))
+    account = config_dir or ".claude"
+    low = entry_in == account
+    assert budget.claude_settings(BANDS) == (LOW if low else TODAY)
+    missing = f"t0_context_budget: no PreCompact entry in {account_home / account / 'settings.json'}\n"
+    assert capsys.readouterr().err == ("" if low else missing)
+    assert budget.compact_window(BANDS) == (400_000 if low else 700_000)
+
+
+@pytest.mark.parametrize("group,low", [
+    ({"matcher": ""}, True), ({"matcher": "*"}, True), ({"matcher": None}, True),
+    ({"matcher": "manual"}, False), ({"matcher": "auto"}, False),
+    ({"hooks": [{"type": "command", "command": "somebody-else.sh"}]}, False),
+])
+def test_only_our_entry_for_every_compaction_counts(account_home, group, low):
+    _account(account_home / ".claude", **group)
+    assert budget.claude_settings(BANDS) == (LOW if low else TODAY)
+
+
+@pytest.mark.parametrize("content", [
+    "", "{damaged", "[]", '{"hooks": []}', '{"hooks": {"PreCompact": null}}', None, "disabled"])
+def test_settings_that_do_not_answer_the_question_give_the_answer_of_today(account_home, capsys, content):
+    path = account_home / ".claude" / "settings.json"
+    if content is None:
+        path.mkdir(parents=True)
+    else:
+        _account(path.parent)
+        disabled = json.dumps({**json.loads(path.read_text()), "disableAllHooks": True})
+        path.write_text(disabled if content == "disabled" else content)
+    assert budget.claude_settings(BANDS) == TODAY
+    err = capsys.readouterr().err
+    assert "PreCompact entry unknown: " in err and "no PreCompact entry in" not in err
+
+
+def test_a_relative_config_dir_is_not_guessed(account_home, monkeypatch, capsys):
+    _account(account_home / "acc")
+    monkeypatch.chdir(account_home)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "acc")  # the session starts in another folder
+    assert budget.claude_settings(BANDS) == TODAY and "not an absolute path" in capsys.readouterr().err
 
 
 def test_compact_window_is_hard_plus_the_margin():

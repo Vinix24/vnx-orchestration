@@ -1,0 +1,1 @@
+- A T0 started by `vnx start` or by a rotation compacts from the warn band on, also while it waits, when its Claude account has the PreCompact entry of the guard; without that entry nothing changes and `vnx start` names `vnx guard install`.

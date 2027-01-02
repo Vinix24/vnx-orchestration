@@ -14,6 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 
 import config_store_db  # noqa: E402
+import guard_install  # noqa: E402
 import t0_context_budget as budget  # noqa: E402
 
 GUARD = REPO / "scripts" / "hooks" / "t0_context_guard.py"
@@ -55,6 +56,7 @@ def _transcript(tmp_path: Path, tokens: int) -> Path:
 
 def _env(extra: dict) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("VNX_", "CLAUDE_"))}
+    env["HOME"] = "/nonexistent"  # the window depends on the account's Claude settings
     env.update(extra)
     return env
 
@@ -268,6 +270,18 @@ def test_project_root_option_names_the_only_project(tmp_path, option, of_a, of_b
                            ([option, "--project-root", ""], of_none)):
         proc = _cli(a, *args)
         assert (proc.returncode, proc.stdout.strip()) == (0, expected), (args, proc.stderr)
+
+
+@pytest.mark.parametrize("values,window", [({WARN: "250000"}, 250_000), ({}, 400_000), ({HARD: "650000"}, 400_000)])
+def test_with_the_precompact_entry_the_window_is_the_warn_value_of_the_project(tmp_path, values, window):
+    root = _project(tmp_path, "proj-a", values)
+    (tmp_path / "settings.json").write_text(
+        json.dumps({"hooks": {"PreCompact": [{"hooks": [guard_install.guard_hook()]}]}}))
+    for option, expected in (("--compact-window", str(window)),
+                             ("--claude-settings", f'{{"autoCompactWindow":{window}}}')):
+        proc = subprocess.run([sys.executable, str(BUDGET), option, "--project-root", str(root)], text=True,
+                              capture_output=True, env=_env({"CLAUDE_CONFIG_DIR": str(tmp_path)}))
+        assert (proc.returncode, proc.stdout, proc.stderr) == (0, expected + "\n", "")
 
 
 @pytest.mark.parametrize("args", [
