@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|revisions|resolve|decide|withdraw|sweep|proof-check|proof|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|revisions|resolve|decide|withdraw|sweep|proof-check|proof-accept|proof|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -206,6 +206,23 @@ def _proof_check(args: argparse.Namespace) -> Mapping[str, Any]:
     return {"day": line[0]["day"], "box": line[0]["box"], "repeated": repeated}
 
 
+def _proof_accept(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The order of ``decide``: the arguments, the project, the gate, and only then the first read. No switch is read."""
+    action_proof.asked(args.day, args.reason)
+    _project_root(args.project)
+    action_operator.need_operator()
+    state_dir, shown = state_dir_for(args.project), ()
+    found = action_proof.plan(args.project, state_dir=state_dir, day=args.day, now=datetime.now(timezone.utc))
+    if found["accepted"] is None:  # else no question, and ``shown`` stays empty, so that nothing can be written
+        shown = found["reasons"]
+        action_operator.need_typed("\n".join((
+            f"Day {args.day} of {args.project} is broken:", *(f"  {one}" for one in shown),
+            "An accepted day stays broken. It no longer ends the run, and it does not count.",
+            "Type the project id to accept this day: ")), args.project)
+    return {"day": args.day, "repeated": action_proof.accept(args.project, state_dir=state_dir, day=args.day,
+                                                             reason=args.reason, shown=shown, now=datetime.now(timezone.utc))}
+
+
 def _proof(args: argparse.Namespace) -> Mapping[str, Any]:
     _project_root(args.project)
     return action_proof.report(args.project, state_dir=state_dir_for(args.project), first=getattr(args, "from"),
@@ -261,6 +278,8 @@ _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class a
              "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
              "proof-check": (_proof_check, True, "the daily check of yesterday on stdin: did the process run, and its items",
                              ("--project",)),
+             "proof-accept": (_proof_accept, True, "accept one broken day, so that the run goes on; only the operator, at a terminal",
+                              ("--project", "--day", "--reason")),
              "proof": (_proof, False, "per chain who decided and whether a person had to help; both dates count", ("--project", "--from", "--to")),
              "repair": (_repair, True, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",)),
