@@ -246,7 +246,7 @@ class TestMergePreflightCliReadsMainNotTheCheckout:
         rc, out = self._run(_checkout(tmp_path, None), capsys)
 
         assert rc == 1
-        assert "CI-workflow van het project kon niet worden bepaald" in out.err
+        assert "The project's CI workflow could not be determined" in out.err
         assert stub.calls_with("run list") == []
 
     def test_a_main_that_cannot_be_read_stops_the_cli(self, tmp_path, monkeypatch, capsys):
@@ -256,7 +256,7 @@ class TestMergePreflightCliReadsMainNotTheCheckout:
         rc, out = self._run(_checkout(tmp_path, consumer_yaml(ci_workflow="CI")), capsys)
 
         assert rc == 1
-        assert "CI-workflow van het project kon niet worden bepaald" in out.err
+        assert "The project's CI workflow could not be determined" in out.err
         assert "HTTP 500" in out.err
         assert stub.calls_with("run list") == []
 

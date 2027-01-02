@@ -99,7 +99,7 @@ class TestCheckCIRunForHead:
         assert result["ci_conclusion"] == "success"
         assert result["ran_on_sha"] is True
         assert result["head_sha"] == sha
-        assert "geslaagd" in result["message"]
+        assert "succeeded" in result["message"]
 
     def test_zero_runs_is_no_go(self, tmp_path):
         """(b) zero runs -> NO-GO with a message that names the consequence."""
@@ -124,7 +124,7 @@ class TestCheckCIRunForHead:
         assert result["ci_conclusion"] == "failure"
         assert result["ran_on_sha"] is True
         assert "conclusion is 'failure'" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_run_with_mismatched_sha_is_no_go(self, tmp_path):
         """(d) defensive filter: a returned run whose headSha does not match
@@ -161,8 +161,8 @@ class TestCheckCIRunForHead:
         with patch("merge_preflight_ci_check.shutil.which", return_value=None):
             result = check_ci_run_for_head(tmp_path)
         assert result["verdict"] == "NO-GO"
-        assert "gh CLI niet beschikbaar" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "gh CLI not available" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_gh_not_authenticated_is_no_go(self, tmp_path):
         """gh present but auth status fails -> NO-GO with a distinct message."""
@@ -175,8 +175,8 @@ class TestCheckCIRunForHead:
              patch("merge_preflight_ci_check.shutil.which", return_value=GH_PRESENT):
             result = check_ci_run_for_head(tmp_path)
         assert result["verdict"] == "NO-GO"
-        assert "niet geauthenticeerd" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "not authenticated" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_gh_run_list_failure_is_no_go(self, tmp_path):
         """gh run list non-zero exit -> NO-GO, never GO."""
@@ -199,8 +199,8 @@ class TestCheckCIRunForHead:
              patch("merge_preflight_ci_check.shutil.which", return_value=GH_PRESENT):
             result = check_ci_run_for_head(tmp_path)
         assert result["verdict"] == "NO-GO"
-        assert "niet te parsen" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "could not be parsed" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_git_head_unresolvable_is_no_go(self, tmp_path):
         """git rev-parse HEAD fails -> NO-GO, never a silent pass."""
@@ -209,8 +209,8 @@ class TestCheckCIRunForHead:
              patch("merge_preflight_ci_check.shutil.which", return_value=GH_PRESENT):
             result = check_ci_run_for_head(tmp_path)
         assert result["verdict"] == "NO-GO"
-        assert "HEAD-SHA kon niet worden bepaald" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "HEAD SHA could not be determined" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_abbreviated_head_sha_is_no_go(self, tmp_path):
         """A short head_sha is refused before querying: `gh run list --commit`
@@ -220,8 +220,8 @@ class TestCheckCIRunForHead:
              patch("merge_preflight_ci_check.shutil.which", return_value=GH_PRESENT):
             result = check_ci_run_for_head(tmp_path, head_sha="abc1234")
         assert result["verdict"] == "NO-GO"
-        assert "afgekort" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "abbreviated" in result["message"]
+        assert "cannot be verified" in result["message"]
         mock_run.assert_not_called()
 
     def test_uses_default_workflow_name(self, tmp_path):
@@ -354,7 +354,7 @@ class TestLatestRunWins:
         assert result["verdict"] == "GO"
         assert result["ci_conclusion"] == "success"
         assert result["ci_run_id"] == 222
-        assert "geslaagd" in result["message"]
+        assert "succeeded" in result["message"]
 
     def test_older_success_newer_failure_is_no_go(self, tmp_path):
         """Mirror case: an older success must NOT paper over a newer failure
@@ -372,7 +372,7 @@ class TestLatestRunWins:
         assert result["ci_conclusion"] == "failure"
         assert result["ci_run_id"] == 222
         assert "conclusion is 'failure'" in result["message"]
-        assert "niet toetsbaar" in result["message"]
+        assert "cannot be verified" in result["message"]
 
     def test_still_running_blocks_even_beside_a_newer_success(self, tmp_path):
         """Point (a), reaffirmed under OI-1613: a still-running run on the
@@ -492,15 +492,15 @@ class TestOverrideEscapeHatch:
              patch("merge_preflight_ci_check.shutil.which", return_value=GH_PRESENT):
             result = check_ci_run_for_head(tmp_path, override_reason="")
         assert result["verdict"] == "NO-GO"
-        assert "reden" in result["message"]
-        assert "niet toetsbaar" not in result["message"]
+        assert "reason" in result["message"]
+        assert "cannot be verified" not in result["message"]
         mock_run.assert_not_called()
 
     def test_override_whitespace_reason_is_refused(self, tmp_path):
         """Whitespace-only reason is treated as no reason -> NO-GO."""
         result = check_ci_run_for_head(tmp_path, override_reason="   ")
         assert result["verdict"] == "NO-GO"
-        assert "reden" in result["message"]
+        assert "reason" in result["message"]
 
     @pytest.mark.parametrize("value", ["operator-approved: manual verify", ""])
     def test_override_env_var_is_not_read(self, tmp_path, monkeypatch, value):
@@ -551,7 +551,7 @@ class TestCLI:
         assert rc == 1
         out = json.loads(capsys.readouterr().out)
         assert out["verdict"] == "NO-GO"
-        assert "reden" in out["message"]
+        assert "reason" in out["message"]
         mock_run.assert_not_called()
 
     def test_cli_json_go_exits_zero(self, tmp_path, capsys):
@@ -573,7 +573,7 @@ class TestCLI:
         assert rc == 1
         out = json.loads(capsys.readouterr().out)
         assert out["verdict"] == "NO-GO"
-        assert "niet toetsbaar" in out["message"]
+        assert "cannot be verified" in out["message"]
 
     def test_cli_branch_flag_accepted_but_unused_in_query(self, tmp_path, capsys):
         """--branch is still a valid CLI flag (backward compat for callers that
@@ -667,7 +667,7 @@ class TestReasonCodes:
              patch("merge_preflight_ci_check.shutil.which", return_value=GH_PRESENT):
             go = check_ci_run_for_head(tmp_path, head_sha=sha)
         assert go["verdict"] == "GO"
-        assert go["message"] == f"VNX CI geslaagd op {sha[:12]} (run 12345)"
+        assert go["message"] == f"VNX CI succeeded on {sha[:12]} (run 12345)"
 
     def test_auth_status_runs_in_the_project_root(self, tmp_path):
         sha = _P3_SHA

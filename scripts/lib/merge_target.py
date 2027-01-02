@@ -88,19 +88,19 @@ def resolve_target_repo(project_root: Path, *, gh_bin: str = "gh") -> str:
         proc = forge.repository_name(run=lambda args: subprocess.run(
             [gh_bin, *args], cwd=str(project_root), capture_output=True, text=True, timeout=GH_REPO_VIEW_TIMEOUT))
     except FileNotFoundError as exc:
-        raise MergeTargetError(f"gh CLI niet beschikbaar: {exc}") from exc
+        raise MergeTargetError(f"gh CLI not available: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
         raise MergeTargetError(
-            f"gh repo view liep vast na {GH_REPO_VIEW_TIMEOUT}s in {project_root}"
+            f"gh repo view hung after {GH_REPO_VIEW_TIMEOUT}s in {project_root}"
         ) from exc
     if proc.returncode != 0:
         raise MergeTargetError(
-            f"gh repo view faalde in {project_root} (rc={proc.returncode}): "
+            f"gh repo view failed in {project_root} (rc={proc.returncode}): "
             f"{(proc.stderr or '').strip()[:200]}"
         )
     slug = (proc.stdout or "").strip()
     if not _REPO_SLUG_RE.match(slug):
-        raise MergeTargetError(f"gh repo view gaf geen owner/name in {project_root}: {slug!r}")
+        raise MergeTargetError(f"gh repo view gave no owner/name in {project_root}: {slug!r}")
     return slug
 
 
@@ -116,8 +116,8 @@ def ensure_project_is_not_the_install(engine_root: Path, project_root: Path) -> 
     """
     if is_central_install(engine_root) and Path(project_root).resolve() == Path(engine_root).resolve():
         raise MergeTargetError(
-            f"het doel is de installatie zelf ({Path(project_root).resolve()}), geen project: start dit "
-            "vanuit de map van het project, of zet VNX_PROJECT_ROOT"
+            f"the target is the install itself ({Path(project_root).resolve()}), not a project: run this "
+            "from the project's directory, or set VNX_PROJECT_ROOT"
         )
 
 
@@ -149,9 +149,9 @@ def resolve_project_root(engine_root: Path) -> Path:
     vnx_home = Path(paths["VNX_HOME"]).resolve()
     if vnx_home != Path(engine_root).resolve() and _explicit_project_root() != project_root:
         raise MergeTargetError(
-            f"VNX_HOME wijst naar {vnx_home}, maar de draaiende code staat in "
-            f"{Path(engine_root).resolve()}: het project zou dan uit een andere checkout komen "
-            f"({project_root}). Zet VNX_PROJECT_ROOT op het project, of haal VNX_HOME weg"
+            f"VNX_HOME points to {vnx_home}, but the running code is in "
+            f"{Path(engine_root).resolve()}: the project would then come from another checkout "
+            f"({project_root}). Set VNX_PROJECT_ROOT to the project, or unset VNX_HOME"
         )
     ensure_project_is_not_the_install(engine_root, project_root)
     return project_root
@@ -175,9 +175,9 @@ def read_install_version(engine_root: Path) -> str:
     try:
         version = version_file.read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise MergeTargetError(f"VERSION van de installatie onleesbaar ({version_file}): {exc}") from exc
+        raise MergeTargetError(f"VERSION of the install is unreadable ({version_file}): {exc}") from exc
     if not version:
-        raise MergeTargetError(f"VERSION van de installatie is leeg ({version_file})")
+        raise MergeTargetError(f"VERSION of the install is empty ({version_file})")
     return version
 
 
