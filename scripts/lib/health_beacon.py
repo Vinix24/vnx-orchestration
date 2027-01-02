@@ -241,6 +241,7 @@ def all_beacons(
     state_dir: Path,
     expected: Optional[Sequence[str]] = None,
     parked: Optional[Sequence[str]] = None,
+    now: Optional[float] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Read all beacons under ``state_dir/health`` and classify each.
 
@@ -295,7 +296,7 @@ def all_beacons(
     health_dir = state_dir / "health"
 
     out: Dict[str, Dict[str, Any]] = {}
-    now = time.time()
+    now = time.time() if now is None else now
 
     daily_paths = (health_dir / "daily_metrics.json", state_dir / "state" / "health" / "daily_metrics.json")
     paths = sorted(set(health_dir.glob("*.json")) - set(daily_paths)) + list(daily_paths)
@@ -445,10 +446,11 @@ def beacon_summary(
     state_dir: Path,
     expected: Optional[Sequence[str]] = None,
     parked: Optional[Sequence[str]] = None,
+    now: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Return a compact summary suitable for dashboard / CI consumption.
 
-    ``expected``/``parked`` are forwarded to ``all_beacons`` verbatim — see
+    ``expected``/``parked``/``now`` (a time to judge at, default the present) are forwarded to ``all_beacons`` verbatim — see
     its docstring for the None/empty/populated distinction.
 
     Both new D3a health values feed ``overall`` (the exact trap this
@@ -465,7 +467,7 @@ def beacon_summary(
     it is an operator decision to stop expecting freshness, not evidence of
     a problem, so it never floors ``overall`` away from ``"ok"``.
     """
-    beacons = all_beacons(state_dir, expected=expected, parked=parked)
+    beacons = all_beacons(state_dir, expected=expected, parked=parked, now=now)
     counts: Dict[str, int] = {
         "ok": 0, "stale": 0, "fail": 0, "corrupt": 0, "absent": 0, "unknown": 0, "parked": 0,
     }

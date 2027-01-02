@@ -2,11 +2,11 @@
 """Compare the fields a T0 reads at its start with their source; read-only.
 
 The fields, their writers and their readers are in docs/operations/STATE_FIELDS.md. Each comparison answers ``true``,
-``untrue`` or ``not_measured`` with a code. A source that is absent, empty, unreadable or corrupt is ``not_measured``,
-never ``true``. Every read takes the project and the state dir together (ADR-007). The output holds field names, counts,
+``untrue``, ``moved`` (the source changed after the build read it, so the difference proves nothing) or ``not_measured``
+with a code. A source that is absent, empty, unreadable or corrupt is ``not_measured``, never ``true``. Every read takes the project and the state dir together (ADR-007). The output holds field names, counts,
 times and codes: no content of a store, no path, no exception text.
 
-Exit codes: 0 every field is true, 1 at least one is untrue, 3 nothing untrue and at least one not measured (a learning
+Exit codes: 0 no field is untrue or not measured, 1 at least one is untrue, 3 nothing untrue and at least one not measured (a learning
 step counts too), 2 the arguments are refused.
 """
 from __future__ import annotations
@@ -25,10 +25,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from state_truth import RESULTS  # noqa: E402
 from vnx_ids import PROJECT_ID_RE  # noqa: E402
 from vnx_paths import project_id_from_state_dir  # noqa: E402
 
-TRUE, UNTRUE, NOT_MEASURED = "true", "untrue", "not_measured"
+TRUE, UNTRUE, MOVED, NOT_MEASURED = RESULTS
 RUNTIME_DB, QUALITY_DB, LEDGER = "runtime_coordination.db", "quality_intelligence.db", "t0_receipts.ndjson"
 DAY, STALE_STAGED = timedelta(hours=24), timedelta(minutes=30)  # the limits of build_t0_state.py
 WORDS = frozenset({"ok", "stale", "fail"})  # the only text of a store that may be shown
@@ -103,6 +104,20 @@ class Store:
     def __init__(self, state_dir: Path, project_id: str):
         self.dir, self.project_id, self._records, self._checked = state_dir, project_id, {}, {}
         self.health, self.pending = state_dir.parent / "health", state_dir.parent / "dispatches" / "pending"
+
+    def changed_after_read(self, field: str) -> bool:
+        """Whether a source of ``field`` changed after the build read it. The build stamps its time at the end, so its
+        seconds count too; not for the database, which every build writes itself."""
+        name, source = field.split(".")[0], COMPARISONS[field][0]
+        since = self.built_at(name).timestamp()
+        if source != RUNTIME_DB:
+            took = self.record(name).get("last_rebuild_seconds" if name == "t0_index" else "_build_seconds")
+            since -= took if type(took) in (int, float) and 0 <= took < 3600 else 0
+        times = [(self.dir / source).stat().st_mtime]
+        for more in (*ALSO_READ.get(field, ()), f"{source}-wal"):
+            with contextlib.suppress(FileNotFoundError):
+                times.append((self.dir / more).stat().st_mtime)
+        return max(times) > since
 
     def record(self, name: str) -> Dict[str, Any]:
         if name not in self._records:
@@ -210,13 +225,17 @@ class Store:
             raise Untrue("counts_plan_readings", recorded, found["total"])
         return found["total"]
 
-    def beacons(self, _recorded: Any) -> str:
+    def beacons(self, recorded: Any) -> str:
         from beacon_register import expected_component_names, parked_component_names
         from health_beacon import beacon_summary
         rows_of([*self.health.iterdir()])
-        found = beacon_summary(self.health.parent, expected=expected_component_names(), parked=parked_component_names())
+        known = {"expected": expected_component_names(), "parked": parked_component_names()}
+        found = beacon_summary(self.health.parent, **known)
         need(not found["counts"].get("corrupt"), "source_corrupt")
-        return found["overall"]
+        if found["overall"] != recorded:  # a beacon also gets old without a write: ask the time of the build too
+            then = beacon_summary(self.health.parent, **known, now=self.built_at().timestamp())
+            return recorded if then["overall"] == recorded and not then["counts"].get("corrupt") else found["overall"]
+        return recorded
 
     def autoclose(self, _recorded: Any) -> bool:
         summary = read_object(self.dir / "reconcile_summary.json")
@@ -329,6 +348,10 @@ COMPARISONS = {
     "t0_state.memory_ledger.notes": ("memory_ledger.ndjson", Store.memory),
 }
 
+#: field -> what its comparison reads beside its source
+ALSO_READ = {"t0_index.open_outcomes.total": ("t0_decision_log.jsonl",), "t0_index.stale_staged.count": (LEDGER,),
+             "t0_index.review_silence.line": ("review_gates/rounds.ndjson",)}
+
 #: (route, step, table or file, filter, time column), in the order of the route.
 LEARNING = (
     ("suggestions", "captured", "improvement_suggestions", "1", "created_at"),
@@ -367,7 +390,7 @@ def _shown(value: Any) -> Any:
 
 
 def compare(store: Store, field: str) -> Dict[str, Any]:
-    source, truth_of = COMPARISONS[field]
+    truth_of = COMPARISONS[field][1]
     try:
         recorded = _value(store, field)
         truth = truth_of(store, recorded)
@@ -378,10 +401,11 @@ def compare(store: Store, field: str) -> Dict[str, Any]:
         code, recorded, truth = exc.args
     except Exception as exc:  # vnx-silent-except: returned as not_measured with its code
         return {"field": field, "result": NOT_MEASURED, "code": code_of(exc)}
+    result = UNTRUE
     with contextlib.suppress(OSError, NotMeasured):
-        if code == "mismatch" and (store.dir / source).stat().st_mtime > store.built_at(field.split(".")[0]).timestamp():
-            code = "source_changed_after_build"
-    return {"field": field, "result": UNTRUE, "code": code, "recorded": _shown(recorded), "source": _shown(truth)}
+        if store.changed_after_read(field):
+            result, code = MOVED, "source_changed_after_build"
+    return {"field": field, "result": result, "code": code, "recorded": _shown(recorded), "source": _shown(truth)}
 
 
 def learning_step(store: Store, route: str, step: str, source: str, where: str, time: str) -> Dict[str, Any]:
@@ -400,15 +424,34 @@ def learning_step(store: Store, route: str, step: str, source: str, where: str, 
         return {"route": route, "step": step, "count": None, "newest": None, "code": code_of(exc)}
 
 
-def audit(state_dir: Path, project_id: str) -> Dict[str, Any]:
-    store, before = Store(state_dir, project_id), logging.root.manager.disable
-    logging.disable(logging.CRITICAL)  # a reader of the fabric logs what it cannot read, with paths and content
+@contextlib.contextmanager
+def quiet() -> Iterator[None]:
+    """A reader of the fabric prints and logs what it cannot read, with paths and content: none of that leaves here."""
+    before = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            fields = [compare(store, field) for field in COMPARISONS]
-            learning = [learning_step(store, *step) for step in LEARNING]
+            yield
     finally:
         logging.disable(before)
+
+
+def exit_code(results: List[str]) -> int:
+    return 1 if UNTRUE in results else 3 if NOT_MEASURED in results else 0
+
+
+def refusal(state_dir: Path, project_id: str) -> Optional[str]:
+    """The code why this pair is refused, or None: an id that is none, or the state dir of another project (ADR-007)."""
+    if not PROJECT_ID_RE.fullmatch(project_id):
+        return "project_id_invalid"
+    return None if project_id_from_state_dir(state_dir) in ("", project_id) else "state_dir_of_another_project"
+
+
+def audit(state_dir: Path, project_id: str) -> Dict[str, Any]:
+    store = Store(state_dir, project_id)
+    with quiet():
+        fields = [compare(store, field) for field in COMPARISONS]
+        learning = [learning_step(store, *step) for step in LEARNING]
     results = [one["result"] for one in fields] + [NOT_MEASURED for one in learning if one["count"] is None]
     built = parse_ts(store._records.get("t0_index", {}).get("timestamp"))
     stops: Dict[str, Optional[str]] = dict.fromkeys(step[0] for step in LEARNING)  # the first step without a row, or unknown before it
@@ -416,7 +459,7 @@ def audit(state_dir: Path, project_id: str) -> Dict[str, Any]:
         if not one["count"]:
             stops[one["route"]] = one["step"] if one["count"] == 0 else "unknown"
     return {"schema": "state_truth_audit/1", "project_id": project_id, "index_built_at": built and built.isoformat(),
-            "exit": 1 if UNTRUE in results else 3 if NOT_MEASURED in results else 0, "fields": fields, "learning": learning,
+            "exit": exit_code(results), "fields": fields, "learning": learning,
             "learning_stops_at": stops}
 
 
@@ -426,9 +469,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    valid = PROJECT_ID_RE.fullmatch(args.project_id)
-    if not valid or project_id_from_state_dir(args.state_dir) not in ("", args.project_id):
-        print(f"refused: {'state_dir_of_another_project' if valid else 'project_id_invalid'}", file=sys.stderr)
+    if why := refusal(args.state_dir, args.project_id):
+        print(f"refused: {why}", file=sys.stderr)
         return 2
     found = audit(args.state_dir, args.project_id)
     if args.json:
@@ -436,7 +478,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return found["exit"]
     print(f"project {found['project_id']}, index built at {found['index_built_at'] or 'unknown'}")
     for row in found["fields"]:
-        values = f" recorded={row['recorded']} source={row['source']}" if row["result"] == UNTRUE else ""
+        values = f" recorded={row['recorded']} source={row['source']}" if "recorded" in row else ""
         print(f"{row['result']:<12} {row['field']} {row['code']}{values}")
     for row in found["learning"]:
         print(f"learning     {row['route']}.{row['step']} {row['code']} count={row['count']} newest={row['newest']}")

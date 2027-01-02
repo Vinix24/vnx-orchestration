@@ -144,7 +144,7 @@ def test_a_planted_wrong_value_names_its_field(state, capsys, field):
                   "2026-10-05T12:00:01+00:00" if last == "timestamp" else re.sub(r"\d+", "9", old, count=1))
     put(state / f"{name}.json", record)
     code, fields, _ = rows(state, capsys)
-    assert code == 1 and field in [one for one, row in fields.items() if row["result"] == "untrue"]
+    assert code == 1 and [field] == [one for one, row in fields.items() if row["result"] != "true"]
 
 
 def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
@@ -160,7 +160,7 @@ def test_what_is_wrong_for_another_reason_than_a_number(state, capsys):
     assert [(one["count"], one["code"]) for one in map(learning.get, ("suggestions.captured", "rules.captured", "rules.used"))] == [(3, "counted_without_project"), (1, "counted"), (None, "source_empty")]
     assert fields["t0_index.live_work.counts"]["source"] == 2 and fields["t0_index.stale_staged.count"]["code"] == "worktrees_not_visible"
     assert [*fields["t0_index.open_outcomes.total"].values()][1:] == ["untrue", "counts_plan_readings", 5, 1]
-    assert fields["t0_index.queue.blocking_open_items"]["code"] == "source_changed_after_build"
+    assert [*fields["t0_index.queue.blocking_open_items"].values()][1:] == ["moved", "source_changed_after_build", 5, 1]
     put(state / "t0_index.json", INDEX)  # a total that already leaves the readings out is right
     assert rows(state, capsys)[1]["t0_index.open_outcomes.total"]["result"] == "true"
 
@@ -169,7 +169,7 @@ SOURCES = sorted({one[0] for one in sta.COMPARISONS.values()} - {"t0_state.json"
     one[2] if "." in one[2] else DBS[1] for one in sta.LEARNING} | {"t0_decision_log.jsonl", "review_gates/rounds.ndjson"}) if sta else ["none"]
 
 
-@pytest.mark.parametrize("how", ["absent", "empty", "corrupt", "halfway"])
+@pytest.mark.parametrize("how", ["absent", "empty", "corrupt", "halfway", "unreadable"])
 @pytest.mark.parametrize("source", SOURCES)
 def test_a_source_that_gives_no_answer_is_never_true(state, capsys, source, how):
     path = (state / source).resolve()
@@ -178,6 +178,8 @@ def test_a_source_that_gives_no_answer_is_never_true(state, capsys, source, how)
     shutil.rmtree(path) if folder else path.unlink()
     if how != "absent" and folder:
         path.mkdir() if how == "empty" else path.write_text(SECRET)
+    elif how == "unreadable":
+        path.mkdir()  # no read of a folder succeeds, for root neither
     elif how != "absent":
         broken = f'{{"{SECRET}": {CLIENT}\n'.encode()
         path.write_bytes({"empty": b"", "corrupt": broken}.get(how, good[:4096] + b"\xff" * 4096 + good[8192:] if path.suffix == ".db" else good + broken))
@@ -186,7 +188,7 @@ def test_a_source_that_gives_no_answer_is_never_true(state, capsys, source, how)
     hit += [learning[f"{one[0]}.{one[1]}"] for one in sta.LEARNING if source in (one[2], DBS[1] if "." not in one[2] else "")]
     hit += {"t0_decision_log.jsonl": [fields["t0_index.open_outcomes.total"]],
             "review_gates/rounds.ndjson": [fields["t0_index.review_silence.line"]]}.get(source, [])
-    want = {"absent": "source_absent", "empty": "source_empty"}.get(how, "source_unreadable" if folder else "source_corrupt")
+    want = {"absent": "source_absent", "empty": "source_empty"}.get(how, "source_unreadable" if folder or how == "unreadable" else "source_corrupt")
     assert {one["code"] for one in hit} == {want} and code == 3
     assert all(one.get("result", "not_measured") == "not_measured" and one.get("count") is None for one in hit)
 

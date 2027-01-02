@@ -1,13 +1,14 @@
 # The fields an agent reads at its start
 
 **Status**: Active
-**Last Updated**: 2027-01-01
+**Last Updated**: 2027-01-02
 
-Per field: who writes it, where the truth is, who reads it, how to compare it, and a proposal. An existing check measures the age of a file, not whether it is true. `scripts/analysis/state_truth_audit.py --project-id <id> --state-dir <dir> [--json]` does every comparison below; it writes nothing and leaves no lock. This page changes nothing: each repair or removal is its own PR.
+Per field: who writes it, where the truth is, who reads it, how to compare it, and a proposal. An existing check measures the age of a file, not whether it is true. `vnx state check [--json] [--field <name>]` does every comparison below; it writes nothing and leaves no lock. Every build does it too and keeps the result in `state_truth` of the index (ADR-134); `vnx doctor` has it as one check. `scripts/analysis/state_truth_audit.py --project-id <id> --state-dir <dir> [--json]` adds the learning route. This page changes nothing: each repair or removal is its own PR.
 
-- Result `true`, `untrue` or `not_measured`, with a code. Exit 0: all true. 1: one or more untrue. 3: nothing untrue, one or more not measured (a learning step counts). 2: arguments refused.
+- Result `true`, `untrue`, `moved` or `not_measured`, with a code. Exit 0: nothing untrue or not measured. 1: one or more untrue. 3: nothing untrue, one or more not measured (a learning step counts). 2: arguments refused.
 - A source that is absent, empty, unreadable or corrupt is never `true`, so an empty `dispatches/pending` reads `source_empty`, also when the field says 0.
-- `source_changed_after_build`: the source is newer than the build, so the field was possibly right when it was built. `mismatch`: no later change explains it.
+- `moved`, with `source_changed_after_build`: the source changed after the build read it, so the difference proves nothing. `mismatch`: no later change explains it.
+- The kept result names its index in `index_built_at`; for another index it counts as `not_measured` (`state_truth.py::kept`).
 - `not measured` in the column "How to compare" means that the script has no comparison; the reason is in the last column. It is no reason to remove a field.
 - `I` is `scripts/build_t0_state.py`. "T0" as reader is the session that opens the file (`role-orchestrator.md`); no function reads the field then. `P` is `scripts/build_project_status.py::build_project_status`, `H` is `hooks/sessionstart.sh`.
 
@@ -43,6 +44,7 @@ The state holds the full form of most index fields; such a field has one compari
 | `t0_index.logins.status`, `t0_index.logins.line`, `t0_index.review_silence.status` | `login_notice.py::refresh`, `review_silence.py::refresh` | the Claude CLI; a setting | `H` | not measured | keep |
 | `t0_index.besluiten`, `t0_state.besluiten` | `besluiten_adapter.py::state_block` | `daily-log/besluiten.ndjson` in the checkout | T0 | not measured | keep; not in the state dir |
 | `t0_index.schema`, `t0_index.last_rebuild_seconds`, `t0_state.schema_version`, `t0_state._build_seconds`, `t0_state.lifecycle_sweep` | `I::build_t0_state` | the build itself | none found | not measured | keep |
+| `t0_index.state_truth` | `I::_add_state_truth` | the comparisons of this page | `state_truth.py::kept` | not measured | keep; the result itself |
 | `t0_state.open_items.open_count` | `I::_collect_open_items_per_project` | `open_items.json` | T0 | count the open items | keep |
 | `t0_state.queues.conflict_count` | `I::_build_queues` | `dispatches/conflicts` | `vnx_status.py` | count the files | keep |
 | `t0_state.queues.completed_last_hour` | `I::_build_queues` | `t0_receipts.ndjson` | `vnx_status.py` | recount over the hour before the build; the writer reads 500 lines | keep |

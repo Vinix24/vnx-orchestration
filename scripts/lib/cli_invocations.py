@@ -37,7 +37,7 @@ patch-agent-files pause plan-gate pool pr-carry pr-ready pre-push-check prefligh
 quiesce-check reblock recall receipt reconcile reconcile-review reconcile-streak recover regen-settings regen-worker-permissions
 register release remove-dependency reopen replay report resolve-finding restart restore resume retarget review revoke
 rework-attribution roadmap role rollback run seed send set set-autonomous-promotion set-goal set-horizon set-lane-hint
-set-plan-scope setup show sign skill-refine skill-review skills slot smoke snapshot staging-list start status steering
+set-plan-scope setup show sign skill-refine skill-review skills slot smoke snapshot staging-list start state status steering
 stop subsystems suggest sweep sync tagger-ab track uninstall-git-hooks uninstall-scheduler undepend unlink-pr unmark-delivery unpark
 unregister update update-main verify verify-pr version wait withdraw worktree-refresh worktree-release worktree-start worktree-status
 worktree-stop write""".split())

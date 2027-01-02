@@ -60,6 +60,7 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.12`` (ADR-134) adds ``state_truth``: the fields against their source, after the write.
   - t0_index.json schema ``t0_index/1.11``: ``contract_invalid.total`` leaves the index and the state.
   - t0_index.json schema ``t0_index/1.10`` (B-20270101-4f10ea52): ``tracks`` (A, B, C) and ``uptime_seconds`` leave the
     index, the state and the brief. ``open_outcomes`` leaves readings out and counts them in ``readings_left_out``. Open
@@ -150,6 +151,7 @@ def _prefer_lib_path() -> None:
 _prefer_lib_path()
 
 from config_runtime import central_db_flag as _central_db_flag  # noqa: E402
+import state_truth  # noqa: E402
 from health_status import worst_status  # noqa: E402
 from ndjson_io import iter_text_lines, tail_text_lines  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
@@ -3198,7 +3200,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.11",
+        "schema": "t0_index/1.12",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
@@ -3226,6 +3228,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
         "besluiten": _besluiten_index(state.get("besluiten")), "setup_steps": {"line": (state.get("setup_steps") or {}).get("line", "setup: not measured; see: vnx setup status")},
         "permission_proposals": state.get("permission_proposals")
         or {"available": False, "reason": "permission_proposals missing from the state"},
+        "state_truth": state_truth.not_measured("not_compared_yet"),
     }
     if pr_unavailable:
         index["pr_queue_unavailable"] = pr_queue.get("reason") or "unknown"
@@ -3392,7 +3395,8 @@ def _write_all_state_outputs(
     """
     write_failed = False
     try:
-        _write_atomic(state_dir / "t0_index.json", _build_t0_index(state))
+        with state_truth.index_lock(state_dir):
+            _write_atomic(state_dir / "t0_index.json", _build_t0_index(state))
     except Exception as exc:
         log.warning("Failed to write t0_index.json: %s", exc)
         write_failed = True
@@ -3433,6 +3437,28 @@ def _write_all_state_outputs(
     except Exception as exc:
         log.debug("build_project_status unavailable or failed (non-critical): %s", exc)
     return write_failed
+
+
+def _add_state_truth(state_dir: Path, built_at: Optional[str]) -> None:
+    """ADR-134: compare the fields on disk with their source and add the result to that same index.
+
+    The index is complete before this starts, and says ``not_compared_yet`` until the result is there. Never raises."""
+    try:
+        from state_rebuild_trigger import setting
+        path = state_dir / "t0_index.json"
+        if not path.is_file():
+            return  # its write failed, and that is logged and counted already
+        found = state_truth.measure(state_dir, _project_id_for(state_dir), setting(state_truth.LIMIT_KEY, state_dir))
+        with state_truth.index_lock(state_dir):
+            index = json.loads(path.read_text(encoding="utf-8"))
+            if index["timestamp"] != built_at:
+                return  # a newer build wrote its own index, and compares that one itself
+            index["state_truth"] = found
+            if found["status"] == "measured":
+                index["state_truth"] = state_truth.kept(index)
+            _write_atomic(path, index)
+    except Exception as exc:  # the index on disk keeps saying that it was not compared
+        log.warning("state_truth not added to t0_index.json: %s", type(exc).__name__)
 
 
 def _emit_build_signal(output_path: Path, elapsed: float) -> None:
@@ -3547,6 +3573,7 @@ def main() -> int:
         log.warning("build_t0_state failed (SessionStart continues): %s", exc)
 
     if _build_succeeded:
+        _add_state_truth(_STATE_DIR, state.get("generated_at"))
         _emit_build_signal(output_path, elapsed)
 
     # Error 1: beacon status reflects both build success AND write health

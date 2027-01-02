@@ -1066,6 +1066,14 @@ def check_t0_state_freshness(paths: Dict[str, str]) -> List[CheckResult]:
     )]
 
 
+def check_state_truth(paths: Dict[str, str]) -> List[CheckResult]:
+    """ADR-134: the fields a T0 reads at its start against their source, the result of ``vnx state check``."""
+    from state_truth import doctor_row
+
+    row = doctor_row(Path(paths["VNX_STATE_DIR"]), Path(paths["PROJECT_ROOT"]))
+    return [CheckResult("state:truth", *row)] if row else []
+
+
 # ---------------------------------------------------------------------------
 # Branch-protection drift (Golf B, B1)
 # ---------------------------------------------------------------------------
@@ -1241,7 +1249,7 @@ def run_doctor(paths: Dict[str, str], *,
         check_worktree, check_version, check_path_hygiene, check_contamination,
         check_state_root_location, check_dream_cycle, check_steering_report,
         check_learning_loop_beacon, check_cost_ledger_files,
-        check_project_id_refusals, check_unusable_claims, check_t0_state_freshness,
+        check_project_id_refusals, check_unusable_claims, check_t0_state_freshness, check_state_truth,
         check_branch_protection_drift, check_store_split,
     ):
         results.extend(_run_check(check, paths))

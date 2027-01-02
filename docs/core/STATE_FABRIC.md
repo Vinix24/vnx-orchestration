@@ -46,12 +46,13 @@ its actor `operator` is a fixed text, not proof of a person).
 
 ### Current: how `build_t0_state.py` is started in the background
 
-`scripts/lib/state_rebuild_trigger.py` rebuilds `t0_state.json` after dispatch events. Two settings steer those builds. A build you start by hand ignores them.
+`scripts/lib/state_rebuild_trigger.py` rebuilds `t0_state.json` after dispatch events. The first two settings steer those builds. A build you start by hand ignores them.
 
 | setting | default | what it does |
 |---|---|---|
 | `VNX_STATE_REBUILD_NICE` | `15` | How far the build lowers its priority, so other work goes first. `0` keeps normal priority. The session-end reconcile uses the same value. |
 | `VNX_STATE_REBUILD_TIMEOUT_S` | `900` | Seconds one build may take. Then it is killed, `t0_state.json` is not refreshed, and `logs/build_t0_state.err` says `time limit`. |
+| `VNX_STATE_TRUTH_LIMIT_S` | `8` | Seconds the comparison of the start fields with their source may take at the end of a build, also one you start by hand (ADR-134, `docs/operations/STATE_FIELDS.md`). Past it, or with `0`, the index says `not_measured`. |
 
 A value that cannot be used (not a number, a negative priority, a limit below 1) counts as the default, and the same log says so.
 
@@ -100,7 +101,7 @@ CI is measured for at most 8 rows (`PR_ROW_MEASURE_CAP`): PRs on a `dispatch/<id
 
 The section itself carries `available` and `reason`. When `gh pr list` for the open PRs fails, `available` is `false`, `reason` holds the return code and the first 120 characters of stderr, and `open_prs` stays an empty list so every reader keeps its type. A failed read of the merged PRs adds `merged_today_error` and leaves `available` alone. A builder that is missing or raises gives `available: false` with `reason: builder_failed: <exception type>`. One unmeasured row does not make the section unavailable. The section also carries `register_error`: null when the dispatch register was read (or the caller passed the events in), else `<ExceptionType>: <message>`, meaning `gates_passed` and `blocked_on` on the rows are unmeasured and not empty.
 
-`t0_index.json` (schema `t0_index/1.11`) shows `queue.open_prs` as `null`, not `0`, when the section is unavailable, plus a top-level `pr_queue_unavailable` holding the reason. The key is absent when the read succeeded. `PROJECT_STATUS.md` prints `Open PRs: unknown (<reason>)` for the `null`. The section `pr_chains` shows each `vnx pr-carry` chain that no longer runs; it leaves out a PR that is not open only when this list is available and holds fewer than 50 rows.
+`t0_index.json` (schema `t0_index/1.12`) shows `queue.open_prs` as `null`, not `0`, when the section is unavailable, plus a top-level `pr_queue_unavailable` holding the reason. The key is absent when the read succeeded. `PROJECT_STATUS.md` prints `Open PRs: unknown (<reason>)` for the `null`. The section `pr_chains` shows each `vnx pr-carry` chain that no longer runs; it leaves out a PR that is not open only when this list is available and holds fewer than 50 rows.
 
 ### Future — authored intent
 The roadmap is the tracks database: `vnx horizon` (alias `vnx objective`) adds,
