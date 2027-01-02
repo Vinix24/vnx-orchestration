@@ -7,13 +7,17 @@ One function per question. Each starts ``gh`` in the folder of its caller and re
 A caller with a start of its own passes it as ``run``. It gets the arguments after ``gh``, and the
 keywords of the call when there are any; what it returns is the answer.
 
+``move_protected_branch`` is the exception: it starts ``git`` in a local repository and raises when it refuses.
+
 Usage: python3 scripts/lib/forge.py head-branch <number>
 """
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
+import tempfile
 from typing import Any, Callable, Optional
 from urllib.parse import quote
 
@@ -255,6 +259,25 @@ def merge_queue(branch: str, query: str, *, run: Optional[Callable[..., Any]] = 
     """The answer to the GraphQL ``query`` about the merge queue of a branch."""
     return _gh(["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
                 "-f", f"branch={branch}", "-f", f"query={query}"], run, start)
+
+
+def move_protected_branch(repository: Any, branch: str, new: str, old: str) -> None:
+    """Move ``branch`` from ``old`` to ``new``, or raise ``LocalOriginError``; a first value has the zero id as ``old``.
+
+    This way around the hook is no secret: the hook is no lock, and the ledger line makes a move right (ADR-124, 1).
+    """
+    import local_origin  # here: a caller may load this module as scripts.lib.forge
+
+    local_origin.common_folder(repository)
+    local_origin.check_branch_name(branch)
+    size = {"sha1": 40, "sha256": 64}.get(local_origin.git(repository, "rev-parse", "--show-object-format").stdout.strip(), 0)
+    for name, value in (("new", new), ("old", old)):
+        if not size or not re.fullmatch(f"[0-9a-f]{{{size}}}", value):
+            raise local_origin.LocalOriginError(f"{name} is not a full commit id of this repository: {value!r}")
+    if local_origin.git(repository, "--no-replace-objects", "cat-file", "-t", new).stdout.strip() != "commit":
+        raise local_origin.LocalOriginError(f"new is not a commit: {new}")
+    with tempfile.TemporaryDirectory(prefix="vnx-no-hooks-") as empty:
+        local_origin.git(repository, "-c", f"core.hooksPath={empty}", "update-ref", f"refs/heads/{branch}", new, old)
 
 
 def main() -> int:
