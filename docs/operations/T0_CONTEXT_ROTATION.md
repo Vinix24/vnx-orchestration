@@ -731,8 +731,8 @@ on the `settings.json` of its account (`CLAUDE_CONFIG_DIR` when set, else `~/.cl
 
 With the default bands that is 400000 or 700000. `t0_context_budget.py --compact-window` prints the
 window and `--claude-settings` the whole JSON that both launch paths pass. No config key:
-the window follows the bands. `vnx start` types a call to
-`scripts/lib/t0_settings.sh`, so the new session reads its own account. When the entry is missing, that
+the window follows the bands. The launch file of `vnx start` (see "Tmux Environment Isolation" in
+`docs/core/00_VNX_ARCHITECTURE.md`) calls `scripts/lib/t0_settings.sh` in the pane, so the new session reads its own account. When the entry is missing, that
 script says so in the pane, above the T0, and names `vnx guard install`; a file it cannot read gives a
 `compact-window:` line there instead. The spawner reads the account that it puts on the launch line. Both launch paths pass `--project-root`, so the window (and the
 spawner's effort) come from the launched project, not from the shell's folder. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and

@@ -1,0 +1,1 @@
+- `vnx start` writes the launch of the T0 to a file in the runtime folder and types one short line, so a project with a long path, or with a quote in its path, gets its T0; a file that cannot be written refuses the start before anything is stopped.

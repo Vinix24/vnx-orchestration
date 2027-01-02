@@ -61,6 +61,68 @@ _vnx_codex_t0_gate() {
   return 1
 }
 
+# One value as one single-quoted word, for bash and zsh: a quote, `$` or backtick in it stays text.
+_vnx_sh_quote() {
+  local quoted
+  quoted="$(printf '%s' "$1" | LC_ALL=C sed "s/'/'\\\\''/g")" || return 1
+  printf "'%s'" "$quoted"
+}
+
+# Write the launch of the T0 to a file (0600, one per tmux session) and print the short line to type.
+# The line is typed while the shell of the pane still starts, and macOS cuts a typed line at 1024
+# bytes until that shell reads by itself: the whole launch ended in an open quote there, without a T0
+# and without an error. The file name is a checksum, so a long project name does not make it longer.
+# The pane reads the file in zsh or bash. No `exec` or `exit` in it: the shell outlives the T0.
+# $1: session name  $2: T0 folder  $3: T0 command. Fails with one sentence, and then stops nothing.
+_vnx_write_t0_launch() {
+  local LC_ALL=C  # ${#line} counts bytes, as the terminal does
+  local node_path root home data skills prefix t0_dir id file quoted_file line tmp=""
+  node_path="$(_resolve_node_path 2>/dev/null)" || node_path=""
+  if ! { root="$(_vnx_sh_quote "$PROJECT_ROOT")" && home="$(_vnx_sh_quote "$VNX_HOME")" \
+      && data="$(_vnx_sh_quote "$VNX_DATA_DIR")" && skills="$(_vnx_sh_quote "${VNX_SKILLS_DIR:-}")" \
+      && prefix="$(_vnx_sh_quote "$VNX_HOME/bin${node_path:+:$node_path}")" \
+      && t0_dir="$(_vnx_sh_quote "$2")" && id="$(printf '%s' "$1" | cksum)" \
+      && file="$VNX_DATA_DIR/t0-launch-${id%% *}.sh" && quoted_file="$(_vnx_sh_quote "$file")"; }; then
+    err "vnx start refused: the launch of the T0 could not be put together; nothing was stopped"
+    return 1
+  fi
+  line="source ~/.zshrc 2>/dev/null && source $quoted_file"
+  case "$line" in *[[:cntrl:]]*)
+    err "vnx start refused: the runtime folder has a control character in its path; nothing was stopped"
+    return 1 ;;
+  esac
+  if [ "${#line}" -gt 1000 ]; then
+    err "vnx start refused: the path of the runtime folder is too long to type (${#line} bytes); nothing was stopped"
+    return 1
+  fi
+  # mktemp gives 0600. A folder at $file would take the mv as a move into it.
+  if ! { [ ! -d "$file" ] && mkdir -p "$VNX_DATA_DIR" && tmp="$(mktemp "$VNX_DATA_DIR/.t0-launch.XXXXXX")" \
+      && printf '%s &&\n' \
+        "unset PROJECT_ROOT VNX_HOME VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_LOGS_DIR VNX_SKILLS_DIR VNX_PIDS_DIR VNX_LOCKS_DIR VNX_REPORTS_DIR VNX_DB_DIR" \
+        "export PROJECT_ROOT=$root VNX_HOME=$home VNX_DATA_DIR=$data VNX_SKILLS_DIR=$skills" \
+        "export PATH=$prefix:\"\$PATH\"" "export CLAUDE_ROLE=orchestrator" "export CLAUDE_PROJECT_DIR=$root" \
+        "cd $t0_dir" > "$tmp" \
+      && printf '%s\n' "$3" >> "$tmp" && mv -f "$tmp" "$file"; } 2>/dev/null; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    err "vnx start refused: cannot write the launch file of the T0 ($file); nothing was stopped"
+    return 1
+  fi
+  printf '%s\n' "$line"
+}
+
+# Type the line literally, then Enter as its own keystroke (a combined send-keys misses).
+_vnx_type_t0_line() {
+  if ! tmux send-keys -t "$1" -l -- "$2"; then
+    err "the start line could not be typed in pane $1; no Enter sent and no T0 started"
+    return 1
+  fi
+  sleep 1
+  if ! tmux send-keys -t "$1" Enter; then
+    err "Enter could not be sent to pane $1; the start line stands there and no T0 started"
+    return 1
+  fi
+}
+
 cmd_start() {
   local session_name="vnx-$(basename "$PROJECT_ROOT")"
   local terms_dir="$PROJECT_ROOT/.claude/terminals"
@@ -133,7 +195,10 @@ cmd_start() {
   done
 
   local presets_dir="$runtime_dir/startup_presets"
-  mkdir -p "$presets_dir"
+  if ! mkdir -p "$presets_dir" 2>/dev/null; then
+    err "vnx start refused: cannot write in the runtime folder $runtime_dir; nothing was stopped"
+    exit 1
+  fi
 
   # Load configuration: --preset > --last > --profile > interactive menu > config.env
   if [ -n "$preset_name" ]; then
@@ -213,20 +278,22 @@ cmd_start() {
     codex_cli|codex)
       _vnx_codex_t0_gate "$state_dir" || exit 1
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --full-auto"
-      t0_cmd="codex -m $codex_model$t0_skip_flag"
+      t0_cmd="codex -m $(_vnx_sh_quote "$codex_model")$t0_skip_flag"
       t0_provider_for_state="codex"
       t0_provider_label="Codex CLI" ;;
     gemini_cli|gemini)
-      t0_cmd="gemini --yolo -m $gemini_model --include-directories '$PROJECT_ROOT'"
+      t0_cmd="gemini --yolo -m $gemini_model --include-directories \"\$PROJECT_ROOT\""
       t0_provider_for_state="gemini"
       t0_provider_label="Gemini CLI" ;;
     *)
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --dangerously-skip-permissions"
       # The pane asks for its own settings (flag: this session only, not inherited by the `claude -p`
-      # workers the T0 starts). Kept short: a tty cuts a typed line at 1024 characters.
+      # workers the T0 starts).
       t0_cmd="claude --model $t0_model --settings \"\$(bash \"\$VNX_HOME/scripts/lib/t0_settings.sh\")\" $t0_flags$t0_skip_flag" ;;
   esac
-  _vnx_start_cleanup  # only now, after the T0 provider gate: a refused start kills nothing
+  local t0_line
+  t0_line="$(_vnx_write_t0_launch "$session_name" "$terms_dir/T0" "$t0_cmd")" || exit 1
+  _vnx_start_cleanup  # only now, after the provider gate and the launch file: a refused start kills nothing
 
   if ! command -v tmux >/dev/null 2>&1; then
     err "tmux is required for 'vnx start'. Install: brew install tmux"
@@ -278,16 +345,8 @@ cmd_start() {
       T0="$(tmux list-panes -t "$session_name" -F '#{window_name} #{pane_id}' 2>/dev/null \
         | awk '$1!="VNX-Queue" {print $2; exit}' || true)"
 
-      local node_path=""
-      node_path="$(_resolve_node_path 2>/dev/null)" || node_path=""
-      local env_clean="unset PROJECT_ROOT VNX_HOME VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_LOGS_DIR VNX_SKILLS_DIR VNX_PIDS_DIR VNX_LOCKS_DIR VNX_REPORTS_DIR VNX_DB_DIR"
-      local env_set="export PROJECT_ROOT='$PROJECT_ROOT' VNX_HOME='$VNX_HOME' VNX_DATA_DIR='$VNX_DATA_DIR' VNX_SKILLS_DIR='${VNX_SKILLS_DIR:-}'"
-      local path_prefix="$VNX_HOME/bin"
-      [ -n "$node_path" ] && path_prefix="$path_prefix:$node_path"
-
-      [ -n "$T0" ] && tmux send-keys -t "$T0" "source ~/.zshrc 2>/dev/null && $env_clean && $env_set && export PATH=$path_prefix:\$PATH && export CLAUDE_ROLE=orchestrator && export CLAUDE_PROJECT_DIR='$PROJECT_ROOT' && cd '$terms_dir/T0' && $t0_cmd" C-m
-
       if [ -n "$T0" ]; then
+        _vnx_type_t0_line "$T0" "$t0_line" || exit 1
         cat > "$state_dir/panes.json" <<PJSON
 {
   "session": "$session_name",
@@ -432,14 +491,7 @@ TSJSON
   # ENV FIX: Unset stale VNX vars from tmux global env, then re-export
   # correct values for current project. This prevents cross-project
   # contamination (e.g. project-a paths leaking into project-b).
-  local node_path=""
-  node_path="$(_resolve_node_path 2>/dev/null)" || node_path=""
-  local env_clean="unset PROJECT_ROOT VNX_HOME VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_LOGS_DIR VNX_SKILLS_DIR VNX_PIDS_DIR VNX_LOCKS_DIR VNX_REPORTS_DIR VNX_DB_DIR"
-  local env_set="export PROJECT_ROOT='$PROJECT_ROOT' VNX_HOME='$VNX_HOME' VNX_DATA_DIR='$VNX_DATA_DIR' VNX_SKILLS_DIR='${VNX_SKILLS_DIR:-}'"
-  local path_prefix="$VNX_HOME/bin"
-  [ -n "$node_path" ] && path_prefix="$path_prefix:$node_path"
-
-  tmux send-keys -t "$T0" "source ~/.zshrc 2>/dev/null && $env_clean && $env_set && export PATH=$path_prefix:\$PATH && export CLAUDE_ROLE=orchestrator && export CLAUDE_PROJECT_DIR='$PROJECT_ROOT' && cd '$terms_dir/T0' && $t0_cmd" C-m
+  _vnx_type_t0_line "$T0" "$t0_line" || exit 1
 
   # Focus T0.
   tmux select-pane -t "$T0"

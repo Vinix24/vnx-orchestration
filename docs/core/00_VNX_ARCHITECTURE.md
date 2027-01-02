@@ -986,6 +986,8 @@ Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discov
 1. **Session-level tmux env**: `set-environment -t` overrides the global env
 2. **Per-pane shell cleanup**: unset every variable in `VNX_VARS` (`scripts/lib/vnx_start_runtime.py`, the one canonical list) and re-export the correct values before launching the CLI
 
+**Launch file**: layer 2 and the start of the harness stand in `$VNX_DATA_DIR/t0-launch-<checksum of the session name>.sh` (mode 0600, one per tmux session, replaced at each start). `vnx start` types only `source ~/.zshrc 2>/dev/null && source '<file>'`, and Enter as a separate keystroke. macOS cuts a typed line at 1024 characters while the shell in the pane still starts, so the whole launch on one line gave no T0 in a project with a long path. When the file cannot be written, or its path is too long to type, the start is refused before any session or process is stopped.
+
 **Cross-project contamination guard** (`vnx_paths.sh`):
 - Detects when `PROJECT_ROOT` doesn't match the script's location
 - Unsets `VNX_DATA_DIR`, `VNX_STATE_DIR`, `VNX_DISPATCH_DIR` to prevent data writes to wrong project
