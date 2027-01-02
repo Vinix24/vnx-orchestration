@@ -714,12 +714,20 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
 
 Claude Code compacts a session on its own at 400k tokens by default (`autoCompactWindow`). That is
 below the FORCE and HARD bands, and after a compaction the guard measures the small post-compact
-count, so no band would ever fire. A T0 therefore starts with
-`--settings '{"autoCompactWindow":<n>,"idleCompaction":false}'`,
-where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the HARD band plus 100000
-(700000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
-`--claude-settings` prints the whole JSON that both launch paths pass). No config key:
-the window follows the bands. Both launch paths pass `--project-root`, so the window (and the
+count, so no band would ever fire. A T0 therefore starts with its own `--settings`. Which ones depends
+on the `settings.json` of its account (`CLAUDE_CONFIG_DIR` when set, else `~/.claude`):
+
+| Our PreCompact entry in that file | `--settings` | Effect |
+|---|---|---|
+| present, for every compaction (matcher absent, empty or `*`) | `{"autoCompactWindow":<WARN band>}` | compacts from the WARN band on, also while it waits; the guard holds it until the brief is fresh |
+| absent, or the file is missing, unreadable, damaged or sets `disableAllHooks` | `{"autoCompactWindow":<HARD band + 100000>,"idleCompaction":false}` | no compaction before a rotation fires |
+
+With the default bands that is 400000 or 700000. `t0_context_budget.py --compact-window` prints the
+window and `--claude-settings` the whole JSON that both launch paths pass. No config key:
+the window follows the bands. When the entry is missing, `vnx start` says so once and names
+`vnx guard install`; a file it cannot read gives a `compact-window:` log line instead. `vnx start` reads the
+account that the tmux server gives the new session. When `~/.zshrc` picks another one in the pane, the T0 gets
+the fixed 700000 settings. The spawner reads the account that it puts on the launch line. Both launch paths pass `--project-root`, so the window (and the
 spawner's effort) come from the launched project, not from the shell's folder. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
 `scripts/commands/start.sh` (claude branch only). A flag is used, not an exported env var, because a
 flag applies to that session only; an env var would reach every `claude -p` the T0 starts. A failed
@@ -727,7 +735,7 @@ budget call launches with 700000 and logs one line; it never blocks a rotation o
 
 `idleCompaction` is a second Claude Code setting, on by default: a session that stands still for
 about an hour and holds more than `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is summarised, whatever
-`autoCompactWindow` says. A T0 waits for builds, so it is off for a T0. A T0 started by hand with
+`autoCompactWindow` says. A T0 waits for builds, so it is off for a T0 without the entry. A T0 started by hand with
 plain `claude` does not have this setting, nor the window.
 
 A T0 that reaches `autoCompactWindow` compacts itself and goes on, and that asks for no rotation

@@ -40,6 +40,7 @@ SPAWN = REPO_ROOT / "scripts" / "t0_rotate_spawn.sh"
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
 import config_store_db
+import guard_install
 import t0_rotation_state as rotation_state
 
 OLD_WIN = "@1"
@@ -2281,6 +2282,40 @@ def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
     assert proc.returncode == 0, proc.stderr
     assert proc.stderr.count("compact-window: t0_context_budget.py --compact-window failed") == 1
     assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000, "idleCompaction": False}
+
+
+@pytest.mark.parametrize("config_dir", [None, "account-b"])
+@pytest.mark.parametrize("entry_in", ["home/.claude", "account-b", None])
+def test_the_low_window_needs_the_entry_in_the_account_of_the_launch_line(rig, entry_in, config_dir):
+    if entry_in:
+        (rig["tmp"] / entry_in).mkdir(parents=True)
+        (rig["tmp"] / entry_in / "settings.json").write_text(
+            json.dumps({"hooks": {"PreCompact": [{"hooks": [guard_install.guard_hook()]}]}}))
+    _handoff(rig, HANDOFF_BASE)
+    extra = {"CLAUDE_CONFIG_DIR": str(rig["tmp"] / config_dir)} if config_dir else {}
+    proc = _spawn(rig, env_extra=extra)
+    assert proc.returncode == 0, proc.stderr
+    low = entry_in == (config_dir or "home/.claude")
+    assert json.loads(_settings_arg(rig)) == (
+        {"autoCompactWindow": 400000} if low else {"autoCompactWindow": 700000, "idleCompaction": False})
+    assert [f"CLAUDE_CONFIG_DIR={v}" for v in extra.values()] == [
+        word for word in shlex.split(_launch_line(rig)) if word.startswith("CLAUDE_CONFIG_DIR=")]
+    assert "compact-window:" not in proc.stderr
+
+
+@pytest.mark.parametrize("answer,passes", [
+    ('{"autoCompactWindow":250000}', True), ('{"autoCompactWindow":750000,"idleCompaction":false}', True),
+    ('{"autoCompactWindow":250000,"idleCompaction":true}', False), ('{"autoCompactWindow":"$(id)"}', False), ("", False)])
+def test_only_the_two_known_shapes_reach_the_launch_line(rig, answer, passes):
+    _handoff(rig, HANDOFF_BASE)
+    fake = rig["tmp"] / "budget_answering_python"
+    fake.write_text("#!/bin/sh\ncase \"$*\" in *--claude-settings*) printf '%s\\n' "
+                    f"{shlex.quote(answer)}; exit 0;; esac\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+    fake.chmod(0o755)
+    proc = _spawn(rig, env_extra={"VNX_PYTHON": str(fake)})
+    assert proc.returncode == 0, proc.stderr
+    assert _settings_arg(rig) == (answer if passes else '{"autoCompactWindow":700000,"idleCompaction":false}')
+    assert proc.stderr.count("compact-window:") == (0 if passes else 1)
 
 
 def _banded_project(root: Path, name: str, hard: str, level: str) -> None:
