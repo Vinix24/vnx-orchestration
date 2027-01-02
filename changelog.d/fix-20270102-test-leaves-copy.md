@@ -1,0 +1,1 @@
+- A test that asks the resolver of a copied fabric now does so in a process of its own, so later tests no longer import from that copy.
