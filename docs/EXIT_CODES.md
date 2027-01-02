@@ -72,6 +72,9 @@ of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAG
 ### Search (`vnx recall`, `scripts/recall_cli.py`)
 `0` every source was read, `1` unexpected, `2` wrong arguments or no project id, `3` a source was read `partly`, `5` one is `unreadable` (goes before `3`); `3` and `5` also when there are hits.
 
+### Start fields (`vnx state`, `scripts/state_cli.py`, ADR-134)
+`vnx state check`: `0` no field is `untrue` or `not_measured` (`moved` is no failure), `1` at least one is `untrue`, `2` refused (the code is on stderr), `3` nothing `untrue` and at least one `not_measured`.
+
 ### Overview of agents (`vnx agents`, `scripts/agents_cli.py`)
 
 `0` done, `1` unexpected, `2` wrong arguments, `3` refused (agent not in the ledger, `show` without a terminal or of a

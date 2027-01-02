@@ -1690,6 +1690,17 @@ def _check_t0_state_freshness(project_dir: Path, data_root: Path) -> list[Check]
     ]
 
 
+def _check_state_truth(project_dir: Path, data_root: Path) -> list[Check]:
+    """ADR-134: the fields a T0 reads at its start against their source, the result of ``vnx state check``."""
+    try:
+        _engine.ensure_engine_on_path()
+        from state_truth import doctor_row
+        row = doctor_row(data_root / "state", project_dir)
+    except Exception as exc:  # fail-closed: no measurement is a WARN, never a PASS and never a crash
+        return [Check("state:truth", WARN, f"state truth: not measured ({type(exc).__name__})")]
+    return [Check("state:truth", row[0].upper(), row[1])] if row else []
+
+
 _DREAM_JOB_IDS = frozenset({
     "plist_missing", "plist_unreadable", "job_not_loaded", "arm_switch_off", "template_drift",
     "log_missing", "log_unreadable"})
@@ -1918,6 +1929,7 @@ def vnx_doctor(args) -> int:
     checks.extend(_check_installed_plist_placeholders())
     checks.append(_check_embedded_path_assumptions())
     checks.extend(_check_t0_state_freshness(project_dir, data_root))
+    checks.extend(_check_state_truth(project_dir, data_root))
     checks.extend(_check_dream(project_dir))
     checks.extend([_check_steering(data_root), _check_review_silence(project_dir, data_root), _check_claude_login()])
     checks.append(_check_setup_steps(project_dir, data_root))

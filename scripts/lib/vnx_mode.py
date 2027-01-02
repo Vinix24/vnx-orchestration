@@ -80,6 +80,7 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     # project it happens to stand in may not change its outcome.
     "msg", "agents",
     "recall",  # only reads, and refuses by itself without a project
+    "state",  # ADR-134: `vnx state check` only reads
     "align",  # ADR-125: `vnx align check` compares a project with its pinned release and writes nothing
     "action",  # ADR-118: a service calls it from any folder, and `--project` names the project
 })
