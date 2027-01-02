@@ -20,6 +20,7 @@ def vnx_guard(args) -> int:
         argv += ["--bell", args.bell]
     if getattr(args, "require_user", False):
         argv.append("--require-user")
+    argv += getattr(args, "role_args", None) or []
     for flag, values in (("--config-dir", getattr(args, "config_dir", None)),
                          ("--scan-root", getattr(args, "scan_root", None))):
         for value in values or []:

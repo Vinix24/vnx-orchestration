@@ -3,8 +3,9 @@
 
   vnx guard install [--dry-run] [--config-dir DIR]... [--bell on|off]
   vnx guard check   [--config-dir DIR]... [--scan-root DIR]... [--require-user]
+  vnx guard role    add NAME FOLDER [--brief PATH] | remove NAME | list
 
-The logic lives in scripts/lib/guard_install.py and scripts/lib/guard_check.py. This file is the
+The logic lives in scripts/lib/guard_install.py, guard_check.py and role_list.py. This file is the
 one argument parser both entrances share: ``bin/vnx guard`` runs it directly and the pip CLI
 (``vnx_cli/commands/guard.py``) hands it the same argv.
 """
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import guard_check
 import guard_install
+import role_list
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,6 +49,14 @@ def build_parser() -> argparse.ArgumentParser:
     for sub in (install, check):
         sub.add_argument("--config-dir", action="append", default=[], metavar="DIR",
                          help="a Claude config directory instead of discovery; repeatable")
+    role = subs.add_parser("role", help="the folders without a T0 whose sessions compact on a fresh brief")
+    roles = role.add_subparsers(dest="role_command", metavar="COMMAND", required=True)
+    add = roles.add_parser("add", help="list a folder")
+    add.add_argument("name", help="at most 64 of a-z 0-9 / _ -, the first a letter or a digit")
+    add.add_argument("folder")
+    add.add_argument("--brief", help="relative to the folder (default: daily-log/handoff.md, else handoff.md)")
+    roles.add_parser("remove", help="take the line with this name out").add_argument("name")
+    roles.add_parser("list", help="show the lines; exit 1 when one does not count")
     return parser
 
 
@@ -61,6 +71,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return guard_check.run_check_command(home=home, config_dirs=args.config_dir,
                                              scan_roots=args.scan_root, out=sys.stdout,
                                              require_user=args.require_user)
+    if args.guard_command == "role":
+        return role_list.run(args, home)
     parser.print_usage(sys.stderr)
     return 1
 
