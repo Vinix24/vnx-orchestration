@@ -1393,11 +1393,20 @@ EOF
   fi
 }
 
+# Add u+w to what was copied from the release: $1 shipped tree or file, then the copies.
+_writable_copies() {
+  "$VNX_PYTHON" "$VNX_HOME/scripts/lib/writable_copies.py" "$@"
+}
+
 cmd_bootstrap_skills() {
   _guard_not_vnx_home "$PROJECT_ROOT" || return 1
   local project_claude_dir="$PROJECT_ROOT/.claude"
   local project_skills_dir="$project_claude_dir/skills"
   local shipped_skills_dir="$VNX_HOME/skills"
+  local skill_copies=("$project_skills_dir" "$PROJECT_ROOT/.agents/skills" "$PROJECT_ROOT/.gemini/skills")
+
+  # Before any copy and before the early return: repairs an earlier read-only copy.
+  _writable_copies "$shipped_skills_dir" "${skill_copies[@]}" || return 1
 
   # If skills dir exists as a real directory, keep it (canonical location).
   # If it's a stale symlink, remove it and copy fresh.
@@ -1426,6 +1435,7 @@ cmd_bootstrap_skills() {
     mkdir -p "$project_skills_dir"
     cp -R "$shipped_skills_dir/." "$project_skills_dir/"
   fi
+  _writable_copies "$shipped_skills_dir" "$project_skills_dir" || return 1
   log "[bootstrap-skills] Copied skills to: $project_skills_dir"
 
   if [ -f "$project_skills_dir/skills.yaml" ]; then
@@ -1453,6 +1463,7 @@ cmd_bootstrap_skills() {
     else
       cp -R "$shipped_skills_dir/." "$codex_skills_dir/"
     fi
+    _writable_copies "$shipped_skills_dir" "$codex_skills_dir" || return 1
     log "[bootstrap-skills] Synced skills to $provider: $codex_skills_dir"
   done
 }
@@ -1496,6 +1507,11 @@ cmd_skills_sync() {
   local shipped_skills_dir="$VNX_HOME/skills"
   local project_skills_dir="$PROJECT_ROOT/.claude/skills"
   _skills_sync_excludes "$shipped_skills_dir"
+  # --apply repairs the modes before any write, with or without a change in content.
+  local mode_args=()
+  [ "$apply" -eq 1 ] || mode_args=(--count)
+  _writable_copies ${mode_args[@]+"${mode_args[@]}"} "$shipped_skills_dir" \
+    "$PROJECT_ROOT"/{.claude,.agents,.gemini}/skills || return 1
 
   # Itemized dry-run: lines NOT starting with '.' are real changes (transfers/creates).
   local changes refreshed=0
@@ -1554,6 +1570,7 @@ _skills_sync_refresh() {
   fi
   log "[skills-sync] backed up current skills -> $backup"
   rsync -a "${SKILLS_SYNC_EXCLUDES[@]}" "$1/" "$2/"
+  _writable_copies "$1" "$2" || return 1
   log "[skills-sync] refreshed .claude/skills/ from $VNX_HOME (project-only skills preserved)"
 }
 
@@ -1584,6 +1601,7 @@ _skills_sync_mirror_one() {
   fi
   mkdir -p "$dest"
   rsync -a "${SKILLS_SYNC_EXCLUDES[@]}" "$shipped/" "$dest/"
+  _writable_copies "$shipped" "$dest" || return 1
   log "[skills-sync] mirrored to $label (${dest#"$PROJECT_ROOT"/}/)"
 }
 
@@ -2081,12 +2099,14 @@ EOF
       return 1
     fi
 
+    _writable_copies "$template_file" "$target_file" || return 1
     if [ -f "$target_file" ] && [ "$force" -eq 0 ]; then
       log "[bootstrap-terminals] Keeping existing: $target_file"
       continue
     fi
 
     cp "$template_file" "$target_file"
+    _writable_copies "$template_file" "$target_file" || return 1
     log "[bootstrap-terminals] Wrote: $target_file"
   done
 
@@ -2177,8 +2197,9 @@ cmd_bootstrap_hooks() {
   mkdir -p "$project_hooks_dir"
 
   # Always update hook scripts (they're generic, not user-customized)
+  _writable_copies "$shipped_hook" "$project_hooks_dir/sessionstart.sh" || return 1
   cp "$shipped_hook" "$project_hooks_dir/sessionstart.sh"
-  chmod +x "$project_hooks_dir/sessionstart.sh"
+  chmod u+w,+x "$project_hooks_dir/sessionstart.sh"
   log "[bootstrap-hooks] Deployed: $project_hooks_dir/sessionstart.sh"
 
   # ── Step 2: Ensure settings.json has hooks + VNX keys ──────────────

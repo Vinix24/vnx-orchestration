@@ -25,6 +25,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import release_tree_support as rt
 from coordination_db import init_schema
 from dispatch_start import ATTEMPT_UNREADABLE, read_attempt_state
 from vnx_init import (
@@ -34,6 +35,7 @@ from vnx_init import (
     ensure_runtime_layout,
     write_profiles,
     write_config,
+    bootstrap_hooks,
     bootstrap_skills,
     bootstrap_terminals,
     init_db,
@@ -334,7 +336,42 @@ class TestWriteConfig:
 # Skills tests
 # ---------------------------------------------------------------------------
 
+class TestBootstrapHooks:
+    def test_a_read_only_hook_of_an_earlier_release_is_replaced(self, vnx_env):
+        hook = Path(vnx_env["PROJECT_ROOT"]) / ".claude" / "hooks" / "sessionstart.sh"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("old\n")
+        hook.chmod(0o555)  # what `vnx bootstrap-hooks` up to 1.16.0 left behind
+        bootstrap_hooks(vnx_env)
+        assert hook.read_text() == "#!/bin/bash\necho ok\n"
+        assert os.access(hook, os.W_OK | os.X_OK)
+
+
 class TestBootstrapSkills:
+    @pytest.mark.parametrize("rsync", [True, False])
+    def test_copies_of_a_read_only_release_are_writable_and_repaired(self, vnx_env, monkeypatch, rsync):
+        if not rsync:
+            monkeypatch.setattr(shutil, "which", lambda _: None)
+        home, project = Path(vnx_env["VNX_HOME"]), Path(vnx_env["PROJECT_ROOT"])
+        rt.lock(home)
+        before = rt.modes(home)
+        skills, terminals = project / ".claude" / "skills", project / ".claude" / "terminals"
+        try:
+            for _ in range(2):
+                assert bootstrap_skills(vnx_env).status == PASS
+                bootstrap_terminals(vnx_env, force=True)
+                assert rt.read_only(skills) == rt.read_only(terminals) == []
+                rt.lock(skills)  # what an earlier version left behind
+                (terminals / "T0" / "CLAUDE.md").chmod(0o444)
+            assert bootstrap_skills(vnx_env).status == PASS
+            bootstrap_terminals(vnx_env)
+            assert rt.read_only(skills) == rt.read_only(terminals) == []
+            assert rt.modes(home) == before
+            rt.checkout_gives_the_other_text(project, skills / "test-skill" / "SKILL.md")
+        finally:
+            rt.unlock(home)
+            rt.unlock(project)
+
     def test_copies_skills(self, vnx_env):
         result = bootstrap_skills(vnx_env)
         assert result.status == PASS
