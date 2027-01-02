@@ -573,7 +573,7 @@ class TestCLI:
         assert rc == 1
         out = json.loads(capsys.readouterr().out)
         assert out["verdict"] == "NO-GO"
-        assert "cannot be verified" in out["message"]
+        assert "niet toetsbaar" in out["message"]
 
     def test_cli_branch_flag_accepted_but_unused_in_query(self, tmp_path, capsys):
         """--branch is still a valid CLI flag (backward compat for callers that

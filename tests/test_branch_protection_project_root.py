@@ -151,14 +151,14 @@ class TestApplyRefusesTheInstallAsTarget:
         rc = abp.main(argv)
 
         assert rc == 1
-        assert "installatie zelf" in capsys.readouterr().err
+        assert "install itself" in capsys.readouterr().err
         assert applied == []
 
     def test_naming_the_install_as_the_project_root_is_refused_too(self, inside_the_install, applied, capsys):
         rc = abp.main(["--dry-run", "--project-root", str(inside_the_install)])
 
         assert rc == 1
-        assert "installatie zelf" in capsys.readouterr().err
+        assert "install itself" in capsys.readouterr().err
         assert applied == []
 
     def test_a_project_root_outside_the_install_is_still_allowed(self, inside_the_install, applied, tmp_path):
