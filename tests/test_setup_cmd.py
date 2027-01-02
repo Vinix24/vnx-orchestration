@@ -1,4 +1,5 @@
 """``vnx setup`` through both entrances (ADR-131, O8 part b): the real command, on a project in ``tmp_path``."""
+import contextlib
 import json
 import os
 import pty
@@ -17,10 +18,10 @@ both = pytest.mark.parametrize("entrance", ENTRANCES)
 ANSWERS = [word for name, text in GOOD.items() for line in text.split("\n\n") for word in ("--" + name.replace("_", "-"), line)]
 
 
-def setup(tmp_path, entrance, *args, **streams):
+def setup(tmp_path, entrance, *args):
     project, _, clean = place(tmp_path)
-    streams = streams or {"stdin": subprocess.DEVNULL, "capture_output": True}
-    return subprocess.run([*ENTRANCES[entrance], "setup", *args], cwd=project, env=clean, text=True, timeout=120, **streams)
+    return subprocess.run([*ENTRANCES[entrance], "setup", *args], cwd=project, env=clean, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=120)
 
 
 def files(tmp_path):
@@ -81,11 +82,16 @@ def test_a_wrong_argument_and_a_run_that_holds_the_lock(tmp_path, entrance):
 def test_a_terminal_answers_each_question(tmp_path, entrance, typed, code):
     ours, theirs = pty.openpty()
     os.write(ours, typed.encode())  # the terminal shows it once, as it does for anything that is typed
-    done = setup(tmp_path, entrance, stdin=theirs, stdout=theirs, stderr=subprocess.DEVNULL)
+    project, _, clean = place(tmp_path)
+    run = subprocess.Popen([*ENTRANCES[entrance], "setup"], cwd=project, env=clean, stdin=theirs, stdout=theirs, stderr=theirs)
     os.close(theirs)
-    shown = os.read(ours, 65536).decode()
+    shown = b""
+    with contextlib.suppress(OSError):  # Linux says so at the end, macOS gives nothing more
+        while more := os.read(ours, 65536):
+            shown += more
     os.close(ours)
-    assert done.returncode == code and shown.count(GOOD["goal"]) == 1, shown
+    shown = shown.decode()
+    assert run.wait(120) == code and shown.count(GOOD["goal"]) == 1, shown
     assert (tmp_path / "project/.vnx/project.yml").exists() == (code == 0)
     if code == 0:
         assert E.project_contract.read(tmp_path / "project").done_when == ["one", "two"]
