@@ -144,8 +144,8 @@ def world(tmp_path, monkeypatch):
     return w
 
 
-def stopped(code, call, *args, **more):
-    with pytest.raises(cr.Stop, match=code):
+def stopped(says, call, *args, **more):
+    with pytest.raises(cr.Stop, match=says):
         call(*args, **more)
 
 
@@ -240,7 +240,7 @@ def test_decide_gives_one_answer_and_writes_nothing(world, case):
     if case.startswith("would"):
         assert (found["tests"], found["slot"]) == ([TEST], 1)
     else:
-        assert found["next"] and "test_" not in json.dumps(found), found  # a stop names no test
+        assert found["next"] and TEST not in json.dumps(found), found  # a stop names no test
         assert found["why"] == WHY.get(case, found["why"])
     assert {one.name: one.read_bytes() for one in world.state.iterdir()} == before
 
