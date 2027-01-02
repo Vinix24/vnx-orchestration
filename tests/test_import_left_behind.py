@@ -1,5 +1,4 @@
-"""Tests for tests/import_left_behind.py, each with an inner pytest in a process of its own.
-The module is not imported here, so every test fails on an assertion where it does not exist."""
+"""Each test runs an inner pytest. The module is not imported here: on the base code every test fails on an assertion."""
 from __future__ import annotations
 
 import os
@@ -42,12 +41,7 @@ def _module(file: str, name: str, path: Path) -> str:
     return f"{file}: module {name} from {path} left behind"
 
 
-_ADDS = """import sys
-def test_adds(tmp_path):
-    open("where", "w").write(str(tmp_path))
-    sys.path.insert(0, str(tmp_path))
-def test_last(): pass
-"""
+_ADDS = "import sys\ndef test_adds(tmp_path):\n    open('where', 'w').write(str(tmp_path))\n    sys.path.insert(0, str(tmp_path))\ndef test_last(): pass\n"
 _LOOKS = "import sys\ndef test_the_entry_is_gone(): assert open('where').read() not in sys.path\n"
 
 
@@ -161,7 +155,7 @@ def wide(tmp_path_factory):
     {teardown}
 """
 _CLOSES = "sys.path.remove(str(folder)); sys.modules.pop('ilb_wide'); sys.modules.pop('ilb_later')"
-_READS = "def test_reads(wide):\n    import ilb_wide, ilb_later\n"
+_READS = "def test_reads(wide): import ilb_wide, ilb_later\n"
 
 
 @pytest.mark.parametrize("scope, args", [("session", ()), ("package", ()), ("session", ("-n", "2"))])

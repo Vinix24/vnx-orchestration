@@ -46,6 +46,11 @@ from vnx_init import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _own_sys_path(monkeypatch):
+    monkeypatch.setattr(sys, "path", sys.path[:])  # init adds the folders of the engine it runs
+
+
 @pytest.fixture
 def daily_metrics_init(tmp_path, monkeypatch):
     from vnx_cli.commands import init_cmd

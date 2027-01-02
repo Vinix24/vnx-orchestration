@@ -17,9 +17,8 @@ from env_left_behind import WIDE, EnvLeftBehind
 from env_left_behind import _file as file_of
 
 SECTION = "imports left behind"
-ADVICE = ("Ask the copy in a process of its own, or use monkeypatch.syspath_prepend and "
-          "monkeypatch.delitem(sys.modules, ...). delitem records nothing for a name that is "
-          "not there yet; monkeypatch.setitem does.")
+ADVICE = ("Ask the copy in a process of its own, or use monkeypatch.syspath_prepend and monkeypatch.delitem(sys.modules, "
+          "...). delitem records nothing for a name that is not there yet; monkeypatch.setitem does.")
 CHECKOUT = os.path.realpath(Path(__file__).resolve().parents[1])
 
 
@@ -39,7 +38,7 @@ def _entries() -> Counter:
 
 
 def _module_file(module) -> str | None:
-    file = getattr(module, "__file__", None)  # None for a built-in: it lies in no folder
+    file = getattr(module, "__file__", None)
     return file if isinstance(file, str) else None
 
 
@@ -62,7 +61,6 @@ def _remove_module(name: str, module, before) -> None:
 
 class ImportLeftBehind:
     SECTION, KEY = SECTION, "import_left_behind"
-    # The sister's: a plugin error as a line, the section, and the lines of xdist workers.
     _broke = EnvLeftBehind._broke
     pytest_fixture_post_finalizer = EnvLeftBehind.pytest_fixture_post_finalizer
     pytest_sessionfinish = EnvLeftBehind.pytest_sessionfinish
@@ -75,8 +73,7 @@ class ImportLeftBehind:
         self.factory = None  # tmp_path_factory, once a fixture asked for it
         self.before: tuple[Counter, dict] | None = None
         self.test = ""
-        # Open wide fixture: (opening test, entries it added, modules it added).
-        self.held: dict[object, tuple[str, Counter, dict]] = {}
+        self.held: dict[object, tuple[str, Counter, dict]] = {}  # open fixture: opening test and what it added
         self.left: dict[str, str] = {}  # entry or module name a closed fixture added: opening test
 
     def _temporary(self, path: str) -> bool:
@@ -106,7 +103,7 @@ class ImportLeftBehind:
             _under(os.path.realpath(file), os.path.realpath(entry)) for entry in self._held_paths())
 
     def _snapshot(self) -> tuple[Counter, dict]:
-        """What is there now, without what an open fixture holds: that is judged when it closes."""
+        """What is there now, without what an open fixture holds."""
         modules = dict(sys.modules)
         if self.held:
             modules = {n: m for n, m in modules.items() if not self._covered(n, m)}
