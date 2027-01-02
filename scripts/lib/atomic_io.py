@@ -29,6 +29,7 @@ import re
 import stat
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -90,8 +91,23 @@ def _slot_lock_entry(key: str) -> _SlotLockEntry:
         return entry
 
 
+def _flock_within(fd: int, deadline: Optional[float]) -> None:
+    """Exclusive ``flock``; ``TimeoutError`` when it is still taken at ``deadline`` (monotonic)."""
+    if deadline is None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("the lock stayed taken") from None
+            time.sleep(0.05)
+
+
 @contextmanager
-def slot_lock(path: Path) -> Iterator[None]:
+def slot_lock(path: Path, timeout: Optional[float] = None) -> Iterator[None]:
     """Hold one path's exclusive lock across a read-check-write sequence.
 
     :func:`atomic_write_text` makes a write indivisible: a reader never sees
@@ -113,16 +129,20 @@ def slot_lock(path: Path) -> Iterator[None]:
     reentrant (see :data:`_SLOT_LOCK_ENTRIES`): a nested ``slot_lock`` on the
     same path by the thread that already holds it is granted, and every other
     thread waits for the outermost block to close.
+
+    ``timeout`` bounds the wait, in seconds, and raises ``TimeoutError``; None waits without limit.
     """
+    deadline = None if timeout is None else time.monotonic() + timeout
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.parent / f".{path.name}.lock"
     entry = _slot_lock_entry(str(lock_path))
-    entry.reentry.acquire()
+    if not entry.reentry.acquire(timeout=-1 if timeout is None else max(0.0, timeout)):
+        raise TimeoutError(f"{lock_path} stayed taken")
     try:
         if entry.depth == 0:
             handle = lock_path.open("a+", encoding="utf-8")
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                _flock_within(handle.fileno(), deadline)
             except BaseException:
                 handle.close()
                 raise

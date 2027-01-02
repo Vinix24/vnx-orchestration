@@ -176,7 +176,8 @@ def pending_path(sdir: Path, pane: str) -> Path:
 
 def write_pending(sdir: Path, *, pane: str, session_id: str, tokens: int,
                   level: str, transcript_path: str,
-                  record_transition: Optional[Callable[[], bool]] = None) -> bool:
+                  record_transition: Optional[Callable[[], bool]] = None,
+                  lock_timeout: Optional[float] = None) -> bool:
     """Record that ``session_id`` in ``pane`` is rotation-pending. True when this call is a
     transition and the marker was written: the first crossing for that session, or a change
     of band (force -> hard). False when the marker already said the same, or when the ledger
@@ -190,9 +191,11 @@ def write_pending(sdir: Path, *, pane: str, session_id: str, tokens: int,
     processes cannot both read "new" and both record it. It returns True when the ledger holds
     the event. On False the marker stays as it was, and the next hook call decides again and
     retries the ledger: a transition the ledger did not take is not recorded as done.
+
+    ``lock_timeout`` bounds the wait on the marker's lock; ``TimeoutError`` when it stays taken.
     """
     path = pending_path(sdir, pane or "no-pane")
-    with slot_lock(path):
+    with slot_lock(path, timeout=lock_timeout):
         existing = _read_json(path) or {}
         is_new = not existing or existing.get("session_id") != session_id
         if not is_new and existing.get("level") == level:

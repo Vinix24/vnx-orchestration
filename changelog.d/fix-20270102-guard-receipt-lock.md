@@ -1,0 +1,1 @@
+- The T0 context guard gives up on a taken append lock or marker lock after 2 seconds, so the hook still answers.

@@ -10,6 +10,7 @@ import json
 import multiprocessing
 import os
 import stat
+import subprocess
 import sys
 import threading
 import unittest.mock as mock
@@ -229,3 +230,29 @@ def test_slot_lock_reentrancy_leaves_nothing_held_after_an_exception(tmp_path: P
     worker.join(timeout=10)
     assert taken == [True], "the outermost block released the lock"
     assert not worker.is_alive()
+
+
+_HOLDER = """
+import fcntl, sys, time
+with open(sys.argv[1], "a+") as handle:
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    print("held", flush=True)
+    time.sleep(1.0)
+    print("letting go", file=open(sys.argv[2], "a"), flush=True)
+"""
+
+
+def test_slot_lock_without_timeout_waits_for_another_process(tmp_path: Path) -> None:
+    """No ``timeout`` means no deadline: a lock held elsewhere is waited for, not refused."""
+    target = tmp_path / "record.json"
+    order = tmp_path / "order.log"
+    command = [sys.executable, "-c", _HOLDER, str(tmp_path / ".record.json.lock"), str(order)]
+
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as holder:
+        assert holder.stdout.readline() == "held\n"
+        with slot_lock(target):
+            with order.open("a") as log:
+                log.write("got the lock\n")
+
+    assert holder.returncode == 0
+    assert order.read_text().splitlines() == ["letting go", "got the lock"]
