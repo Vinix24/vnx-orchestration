@@ -1,0 +1,1 @@
+- A test file that leaves a temporary folder in `sys.path` or a module from one in `sys.modules` now fails the run, is named, and the leftover is removed before the next file (OI-3900).
