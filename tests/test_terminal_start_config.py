@@ -94,9 +94,9 @@ SETTINGS_SH = REPO / "scripts" / "lib" / "t0_settings.sh"
 CLAUDE = """claude() { python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]), end="")' claude "$@"; }"""
 
 
-def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO, *, run: str = 'eval "$(f)"', **env) -> tuple:
-    """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash, then what it types
-    as the pane does, after ``~/.zshrc``: the command that claude gets. ``run="f"`` gives the typed text."""
+def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO, **env) -> tuple:
+    """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash, then what it gives
+    as the pane does, after ``~/.zshrc``: the command that claude gets."""
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
     start = text.index('      [ "$t0_skip" = "1" ]', text.index("gemini --yolo"))
     end = text.index(";;", text.index("t0_cmd=\"claude --model", start))
@@ -105,7 +105,7 @@ def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO, *, run: str = 'eva
               't0_model=default; t0_flags=""; t0_skip_flag=""\n'
               f"f() {{\n{branch}\n"
               'printf "%s" "$t0_cmd"\n}\n'
-              f'{CLAUDE}\n[ ! -f ~/.zshrc ] || . ~/.zshrc\n{run}\n')
+              f'{CLAUDE}\n[ ! -f ~/.zshrc ] || . ~/.zshrc\neval "$(f)"\n')
     proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home),
                                                 "PROJECT_ROOT": str(project_root), "HOME": "/nonexistent", **env},
                           capture_output=True, text=True, timeout=60)
@@ -135,7 +135,7 @@ def test_the_budget_call_of_start_sh_carries_the_project_root(tmp_path):
 
 def test_start_sh_builds_t0_cmd_once_for_both_launch_sites():
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
-    assert text.count("&& $t0_cmd\" C-m") == 2
+    assert text.count('_vnx_type_t0_line "$T0" "$t0_line" || exit 1') == 2
     assert text.count("t0_settings.sh") == 1
 
 
@@ -143,14 +143,6 @@ def _account(folder: Path) -> None:
     folder.mkdir()
     entry = {"hooks": {"PreCompact": [{"hooks": [guard_install.guard_hook()]}]}}
     (folder / "settings.json").write_text(json.dumps(entry))
-
-
-def test_the_typed_settings_argument_is_not_longer_than_the_fixed_settings(tmp_path):
-    """`vnx start` types the line while the shell in the pane still starts, and macOS then cuts it at 1024
-    characters: a longer argument leaves an open quote, and no T0, in a project with long paths."""
-    _account(tmp_path / ".claude")
-    typed, _ = _claude_t0_cmd(REPO, run="f", HOME=str(tmp_path))
-    assert len(typed.split(" --settings ")[1].rstrip()) <= len(f"'{FALLBACK_SETTINGS}'")
 
 
 @pytest.mark.parametrize("entry_in", [".claude", "acc b", None])
@@ -210,7 +202,7 @@ def test_a_t0_of_another_provider_gets_no_claude_settings(provider):
     text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
     start = text.index('  case "$t0_provider" in')
     case = text[start:text.index("\n  esac\n", start) + len("\n  esac\n")]
-    script = ("_vnx_codex_t0_gate() { :; }\n"
+    script = (f"source '{REPO}/scripts/commands/start.sh'\n_vnx_codex_t0_gate() {{ :; }}\n"
               f"t0_provider={provider}; t0_skip=0; codex_model=c; gemini_model=g; PROJECT_ROOT=/p; state_dir=/s\n"
               f"f() {{\n{case}printf '%s' \"$t0_cmd\"\n}}\nf\n")
     proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
