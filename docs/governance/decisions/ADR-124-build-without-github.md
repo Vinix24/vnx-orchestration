@@ -28,6 +28,13 @@ Its protected branches are guarded by a `reference-transaction` hook, in the bar
 - This is the same way around the hook that anybody has, on purpose. The hook is no lock, so a secret or a marker in the environment would only look like one. What makes a move right is the `merged` line of decision 9 or the `returned` line of decision 12, and decision 12 finds a move without one.
 - A test fails on a second place in `scripts/` that turns the hook off for a protected branch. `lane_publication.py`, `export_toolkit_plugin.sh` and `harness_sandbox_probe.py` turn hooks off today for something else and stay.
 
+**Amendment 2027-01-02 (LF-7, part a, dispatch `dlv-289b717e862f-a`): what the hook lets through.** Measured on git 2.50.1 and 2.54.0.
+
+- `git pack-refs --all --prune` and `git gc` delete the loose file of a ref through the same hook, after they wrote the ref to `packed-refs`. A hook that refuses every line about a protected branch makes `gc` end with 128, and the automatic one starts again after each push. So the hook lets a line through that changes nothing (the new value is the tip), and a delete when the old value is the tip, the loose file is there, `packed-refs` holds the same tip and `packed-refs.lock` does not exist.
+- That is no way around the hook. After such a prune the branch has the same tip, from `packed-refs`. A real delete has to take the line out of `packed-refs` too, so git holds `packed-refs.lock` while it asks the hook, and the hook refuses.
+- Names are compared without case: on a disk that ignores case `refs/heads/MAIN` is the file of `refs/heads/main`. A hook without a readable list refuses every branch.
+- `git branch -C <other> <protected>`, a forced copy, starts no hook at all and moves the branch. No hook can refuse it; decision 12 finds it, like `core.hooksPath`. A refused `git branch -M <other> <protected>` leaves the protected branch, but git has then deleted `<other>`; its commits stay.
+
 **2. The change number.** A change is the local form of a pull request. Its number comes from the same row of integers as a PR, starts at 900000001 and is shown as `L-1`, so `L-12` is 900000012. Requests, results, rounds, obligations and takeover keep their keys, and a verdict stays bound to the exact head. One function learns to read `L-1`: `pr_number_from_pr_id` in `scripts/lib/gate_obligations.py`. See "Readers of the number".
 
 **3. One home per change.** Only the home of a change can answer about it. Nobody asks the other side when the first says nothing, because the lighter answer would then win by accident.
