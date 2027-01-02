@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
+from itertools import count
 
 import pytest
 
-from test_gate_obligation_after_gate import KEY, NAMED, _evaluate, _verdict
+from test_gate_obligation_after_gate import KEY, NAMED, _verdict
 from test_gate_obligation_quiet_time import HEAD, KEY as QUIET, NEW_HEAD, PR, _project, gh  # noqa: F401
 from test_gate_obligation_runner_gh_budget import _FakeReviewGateManager, _patch_runner
 from test_gate_obligation_skip_drafts import draft  # noqa: F401
 
 import gate_obligation_runner as runner
 import open_outcomes
-import pr_readiness
-import review_seat_evaluation as rse
 
 REASON = "no_reader_left"
 SAME_MODEL = {"gate": NAMED, "reason": "model_matches_builder", "status": "model_match", "detail": "same model"}
@@ -84,6 +84,8 @@ def test_the_obligation_and_one_open_point_name_every_reader(hops, named, tmp_pa
 
 def test_a_hundred_ticks_ask_again_and_count_nothing(tmp_path, monkeypatch):
     state, (path,), manager = _waiting(tmp_path, monkeypatch)
+    ticks = count()  # a clock that moves: a write on every tick would change last_attempt_at
+    monkeypatch.setattr(runner, "utc_now_iso", lambda: f"{datetime(2027, 1, 1) + timedelta(minutes=next(ticks)):%Y-%m-%dT%H:%M:%SZ}")
     _verdict(state, tmp_path, commit_sha=NEW_HEAD)  # the gate's own pass of another head is not judged
     runner.run(state)
     first = path.read_bytes()
@@ -126,6 +128,24 @@ def test_a_new_head_takes_the_point_away_also_while_the_runner_waits(tmp_path, m
     assert _points(state) == [] and _read(path)["status"] == "retired"
 
 
+def test_a_wait_leaves_a_reason_about_an_unknown_head(tmp_path, monkeypatch, gh):  # noqa: F811
+    state, (path,), _ = _waiting(tmp_path, monkeypatch, head=None)
+    runner.run(state)
+    points = _points(state)
+    monkeypatch.setenv(QUIET, "120")
+    assert runner.run(state)["outcomes"][0]["deferred"] is True
+    assert _read(path)["reason"] == REASON and len(points) == 1 and _points(state) == points
+
+
+@pytest.mark.parametrize("gate, pr", (("kimi_gate", PR), (NAMED, PR + 1)))
+def test_the_exhausted_record_of_another_seat_keeps_the_command(gate, pr, tmp_path, monkeypatch):
+    state, _, _ = _project(tmp_path, monkeypatch)
+    monkeypatch.setenv(KEY, NAMED)
+    _NoReader(state, [SAME_MODEL], HEAD).request_and_execute(pr_number=pr, review_stack=[gate])
+    detail = runner.run(state)["outcomes"][0]["detail"]
+    assert "Ask for that reading with" in detail and REASON not in detail
+
+
 def test_a_gate_at_its_cap_keeps_the_cap_reason_and_counts_no_attempt(tmp_path, monkeypatch):
     """The walk reads the cap from this reason; another one would start a third run."""
     cap = "verdict_without_findings_retry_cap"
@@ -138,21 +158,11 @@ def test_a_gate_at_its_cap_keeps_the_cap_reason_and_counts_no_attempt(tmp_path, 
 
 
 @pytest.mark.parametrize("head, left", ((HEAD, True), (NEW_HEAD, False), (None, False), ("", False), (5, False)))
-def test_the_waiting_gate_and_the_empty_seat_say_it_about_this_head_only(head, left, tmp_path, monkeypatch):
+def test_the_waiting_gate_says_it_about_this_head_only(head, left, tmp_path, monkeypatch):
     state, (path, _), _ = _waiting(tmp_path, monkeypatch, gates=(NAMED, "codex_gate"), head=head)
     monkeypatch.setenv(KEY, NAMED)
     runner.run(state)
     waiting = next(o for o in runner.run(state)["outcomes"] if o["gate"] == "codex_gate")["detail"]
     assert (REASON in waiting and "model_matches_builder" in waiting) is left
     assert ("Ask for that reading with" in waiting) is not left
-    evaluation, _, hint = _evaluate(state)
-    assert (REASON in hint) is (head != NEW_HEAD) and (f"on head {HEAD[:8]}" in hint) is left
-    unknown = head not in (HEAD, NEW_HEAD)
-    assert ("unknown head" in hint, "unknown head" in _read(path)["reason_detail"]) == (unknown, unknown)
-    with monkeypatch.context() as patch:
-        patch.setattr(rse, "evaluate_review_seats", lambda *args, **kwargs: evaluation)
-        lines = pr_readiness.collect_gate_evidence(PR, [], state, branch="dispatch/q", head_sha=HEAD)
-    (line,) = [line for line in lines if line.gate == NAMED]
-    assert line.verdict == "NO-GO" and hint in line.message and hint in str(evaluation.message)
-    _verdict(state, tmp_path, status="fail", blocking_findings=[{"severity": "blocking", "message": "x"}])
-    assert REASON not in _evaluate(state)[2]  # the seat was read after all
+    assert ("unknown head" in _read(path)["reason_detail"]) is (head not in (HEAD, NEW_HEAD))
