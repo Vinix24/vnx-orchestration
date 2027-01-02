@@ -176,6 +176,64 @@ def test_the_files_of_an_existing_project_stay_as_they_are(shop):
     assert shop.states() == dict.fromkeys(STEPS, "done") and before.items() <= shop.files(shop.project).items()
 
 
+@pytest.mark.parametrize("rsync", [True, False])
+@pytest.mark.parametrize("place, harness", [(".claude", ""), (".agents", ",codex"), (".gemini", ",gemini")])
+def test_an_own_file_in_a_shipped_skill_folder_stays_and_is_named(shop, monkeypatch, place, harness, rsync):
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *more, **other: which(name, *more, **other) if rsync or name != "rsync" else None)
+    monkeypatch.setenv("VNX_PROJECT_HARNESSES", "claude" + harness)
+    (own := shop.project / place / "skills/debugger/notes/mine.md").parent.mkdir(parents=True)
+    own.write_bytes(b"mine\r\n\xff")  # and no skills.yaml
+    shop.run()
+    assert shop.states() == {"bootstraps": "done"}
+    assert shop.files(shop.project / ".claude/skills", shop.project / place / "skills") == {str(own): b"mine\r\n\xff"}
+    assert (f"skills: this project has files of its own here ({place}/skills/debugger/notes/mine.md). "
+            "They stay as they are, and nothing is added.") in shop.said
+
+
+def test_a_skill_of_the_project_itself_does_not_stop_the_shipped_ones(shop, monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_HARNESSES", "claude,codex")
+    own = [shop.project / name for name in (".claude/skills/my-skill/SKILL.md", ".agents/skills/my-skill/SKILL.md",
+                                            ".gemini/skills/debugger/SKILL.md")]  # gemini is not declared: no refresh there
+    for path in own:
+        path.parent.mkdir(parents=True)
+        path.write_text("mine")
+    shop.run()
+    whole = shop.files(shop.project)
+    for gone in ".claude/skills/skills.yaml", ".claude/skills/debugger/SKILL.md", ".agents/skills/debugger/SKILL.md":
+        (shop.project / gone).unlink()
+        shop.run()
+        assert shop.files(shop.project) == whole and {path.read_text() for path in own} == {"mine"}
+
+
+@pytest.mark.parametrize("fault, named", [("harness", "HarnessesUnreadable"), ("folder", "PermissionError")])
+def test_skills_that_cannot_be_judged_are_not_refreshed(shop, monkeypatch, fault, named):
+    (folder := shop.project / ".claude/skills/debugger/own").mkdir(parents=True)
+    (folder / "mine.md").write_text("mine")
+    monkeypatch.setenv("VNX_PROJECT_HARNESSES", "codex" if fault == "harness" else "claude")
+    folder.chmod(0o755 if fault == "harness" else 0)
+    end = shop.run()
+    folder.chmod(0o755)
+    assert end.open_steps[0][:2] == ("bootstraps", "unknown") and named in "".join(shop.said)
+    assert shop.files(shop.project / ".claude/skills") == {str(folder / "mine.md"): b"mine"}
+
+
+def test_the_other_work_replaces_no_file_of_the_project_either(shop):
+    import vnx_init
+    shop.run()
+    block = f"{vnx_init._BOOTSTRAP_START}\nrules\n"
+    own = {"CLAUDE.md": block + vnx_init._BOOTSTRAP_END, "AGENTS.md": block + "mine",  # a copy without the end mark
+           ".claude/terminals/T0/.mcp.json": '{"mcpServers": {}, "mine": 1}', ".vnx/worker_permissions.yaml": "# mine\nprofiles: {}\n"}
+    for name, text in own.items():
+        (shop.project / name).write_text(text)
+    for gone in "GEMINI.md", ".claude/terminals/T0/CLAUDE.md", ".claude/settings.json":
+        (shop.project / gone).unlink()
+    shop.run(retry="bootstraps")
+    assert {name: (shop.project / name).read_text() for name in own} == own
+    for name in "terminals", "hooks", "tri_files":
+        assert f"{name}: this project has files of its own here. They stay as they are, and nothing is added." in shop.said
+
+
 @pytest.mark.parametrize("change", ["one character", "unreadable"])
 def test_only_the_untouched_empty_contract_is_filled(shop, change):
     path = shop.project / E.project_contract.FILE

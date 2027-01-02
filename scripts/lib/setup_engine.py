@@ -7,6 +7,7 @@ import contextlib
 import filecmp
 import fcntl
 import io
+import json
 import os
 import re
 import shlex
@@ -134,36 +135,71 @@ def _init(project: Path, voice: _Voice) -> None:
         raise SetupRefused("init_failed")
 
 
-def _state_of(pairs: List[Tuple[Path, Path]]) -> str:
-    """For (shipped, own) files: ``keep`` when one is the project's own, ``make`` when one is absent, else ``there``."""
-    absent = [own for _, own in pairs if not os.path.lexists(own)]
-    if any(own not in absent and not filecmp.cmp(shipped, own, shallow=False) for shipped, own in pairs):
-        return "keep"
-    return "make" if absent else "there"
+def _unshipped(path: Path, shipped: Path) -> Iterator[Path]:
+    """Each file or link at ``path`` that is not the shipped one. A folder that cannot be read raises: its files are unknown."""
+    if path.is_dir() and not path.is_symlink():
+        for one in sorted(path.iterdir()):
+            if one.name != "__pycache__":
+                yield from _unshipped(one, shipped / one.name)
+    elif os.path.lexists(path) and (
+            path.is_symlink() or not shipped.is_file() or not filecmp.cmp(shipped, path, shallow=False)):
+        yield path
 
 
-def _skills(project: Path, home: Path) -> str:
+def _skill_files(project: Path, home: Path, state_dir: Path) -> Tuple[List[Path], bool]:
+    """What the refresh would overwrite or delete, in each place it writes to, and whether something shipped is absent.
+    It replaces a shipped skill folder as a whole; a folder with another name it never touches."""
+    import project_harnesses
     import vnx_init
-    shipped, target = home / "skills", project / ".claude" / "skills"
-    pairs = [(path, target / path.relative_to(shipped)) for folder in vnx_init.iter_skill_dirs(shipped)
-             if not vnx_init.is_opted_out(target / folder.name)
-             for path in folder.rglob("*") if path.is_file() and "__pycache__" not in path.parts]
-    registry = all((target / name).is_file() for name in vnx_init.SKILLS_REGISTRY_FILES)
-    found = "keep" if target.is_symlink() else _state_of(pairs)  # over a link the function would put a folder
-    return "make" if found != "keep" and not (pairs and registry) else found
+    names, folders = project_harnesses.declared_in(project, str(state_dir)), list(vnx_init.iter_skill_dirs(home / "skills"))
+    own: List[Path] = []
+    absent = not folders
+    for harness, place in ("claude", ".claude"), ("codex", ".agents"), ("gemini", ".gemini"):
+        target = project / place / "skills"
+        if harness in names and target.is_symlink():  # over a link the refresh would put a folder
+            own.append(target)
+        elif harness in names:
+            absent |= not all((target / name).is_file() for name in vnx_init.SKILLS_REGISTRY_FILES)
+            for folder in folders:
+                if not vnx_init.is_opted_out(target / folder.name):
+                    own += _unshipped(target / folder.name, folder)
+                    absent |= any(path.is_file() and "__pycache__" not in path.parts and
+                                  not (target / path.relative_to(home / "skills")).is_file() for path in folder.rglob("*"))
+    return own, absent
+
+
+def _skills(project: Path, home: Path, state_dir: Path) -> str:
+    own, absent = _skill_files(project, home, state_dir)
+    return "keep" if own else "make" if absent else "there"
+
+
+def _terminals(project: Path) -> str:
+    """Without a role file the function also rewrites ``.mcp.json``, and keeps only the servers of a file it can read."""
+    role, mcp = (project / _T0 / name for name in ("CLAUDE.md", ".mcp.json"))
+    if role.is_file() and mcp.is_file():
+        return "there"
+    if not os.path.lexists(mcp):
+        return "make"
+    found = None
+    with contextlib.suppress(ValueError):  # vnx-silent-except: not JSON, so not ours: ``keep``, which the user reads
+        found = None if mcp.is_symlink() else json.loads(mcp.read_bytes())
+    return "make" if isinstance(found, dict) and [*found] == ["mcpServers"] and isinstance(found["mcpServers"], dict) else "keep"
 
 
 def _hooks(project: Path, home: Path) -> str:
-    """``make`` only while ``settings.json`` is absent or what ``init`` wrote: the merge rewrites the whole file.
+    """``make`` only while ``settings.json`` is absent or what ``init`` wrote: the merge rewrites the whole file,
+    and ``worker_permissions.yaml`` too, which only the project itself makes.
     ``copy``: the settings start our script already and it is gone, so only the script comes back."""
     from vnx_cli.commands import init_cmd
     settings = project / ".claude" / "settings.json"
-    hook = _state_of([(home / "hooks" / "sessionstart.sh", project / ".claude" / "hooks" / "sessionstart.sh")])
+    script, permissions = project / ".claude" / "hooks" / "sessionstart.sh", project / ".vnx" / "worker_permissions.yaml"
+    hook = "keep" if [*_unshipped(script, home / "hooks" / script.name)] else "there" if script.is_file() else "make"
     fresh = [init_cmd._render_template(init_cmd._templates_root(name) / "settings.json.j2", {"engine_root": str(home)})
              for name in sorted(init_cmd._VALID_TEMPLATES)]
-    if hook != "keep" and (not os.path.lexists(settings) or settings.read_bytes() in [text.encode() for text in fresh]):
+    if hook != "keep" and not os.path.lexists(permissions) and (
+            not os.path.lexists(settings) or settings.read_bytes() in [text.encode() for text in fresh]):
         return "make"
-    if hook == "make" and b"/.claude/hooks/sessionstart.sh" in settings.read_bytes():
+    if hook == "make" and os.path.lexists(settings) and b"/.claude/hooks/sessionstart.sh" in settings.read_bytes():
         return "copy"
     return "there" if hook == "there" else "keep"
 
@@ -176,26 +212,29 @@ def _tri_files(project: Path, home: Path) -> str:
     start, end = ((text or b"").find(mark.encode()) for mark in (vnx_init._BOOTSTRAP_START, vnx_init._BOOTSTRAP_END))
     if -1 in (start, end) or None not in copies:
         return "there"
-    return "make" if all(copy is None or text[start:end] in copy for copy in copies) else "keep"
+    return "make" if all(copy is None or text[start:end + len(vnx_init._BOOTSTRAP_END)] in copy for copy in copies) else "keep"
 
 
 def _bootstrap_work(ctx: StepContext) -> Dict[str, str]:
     project, home = Path(ctx.project_dir), _engine.ensure_engine_on_path()
-    return {"skills": _skills(project, home), "hooks": _hooks(project, home), "tri_files": _tri_files(project, home),
-            "terminals": "there" if all((project / _T0 / name).is_file() for name in ("CLAUDE.md", ".mcp.json")) else "make"}
+    return {"skills": _skills(project, home, Path(ctx.state_dir)), "hooks": _hooks(project, home),
+            "tri_files": _tri_files(project, home), "terminals": _terminals(project)}
 
 
 def _bootstrap(ctx: StepContext) -> StepResult:
     import vnx_init
-    paths = {"PROJECT_ROOT": str(ctx.project_dir), "VNX_HOME": str(_engine.engine_root()), "VNX_STATE_DIR": str(ctx.state_dir)}
+    project = Path(ctx.project_dir)
+    paths = {"PROJECT_ROOT": str(project), "VNX_HOME": str(_engine.engine_root()), "VNX_STATE_DIR": str(ctx.state_dir)}
     calls = {"skills": vnx_init.bootstrap_skills, "hooks": vnx_init.bootstrap_hooks, "tri_files": vnx_init.generate_tri_files,
              "terminals": lambda paths: vnx_init.bootstrap_terminals(paths, terminal_ids=["T0"])}
     work = _bootstrap_work(ctx)
     for name in ("skills", "terminals", "hooks", "tri_files"):
         if work[name] == "keep":
-            print(f"{name}: this project has files of its own here. They stay as they are, and nothing is added.")
+            own = _skill_files(project, _engine.engine_root(), Path(ctx.state_dir))[0] if name == "skills" else []
+            first = f" ({own[0].relative_to(project)})" if own else ""
+            print(f"{name}: this project has files of its own here{first}. They stay as they are, and nothing is added.")
         elif work[name] == "copy":
-            own = Path(ctx.project_dir, ".claude", "hooks", "sessionstart.sh")
+            own = Path(project, ".claude", "hooks", "sessionstart.sh")
             atomic_write_text(own, (_engine.engine_root() / "hooks" / own.name).read_text(encoding="utf-8"))
             own.chmod(0o755)
         elif work[name] == "make":
