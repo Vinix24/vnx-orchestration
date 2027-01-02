@@ -170,6 +170,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_STATE_REBUILD_TIMEOUT_S": _e(
         "VNX_STATE_REBUILD_TIMEOUT_S", "integer", "900", "dispatch",
         "Seconds one state rebuild may take before its process group is ended.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_STATE_TRUTH_LIMIT_S": _e(
+        "VNX_STATE_TRUTH_LIMIT_S", "integer", "30", "dispatch",
+        "Seconds a state build may compare the start fields with their source (at most 600); 0 switches the comparison off.",
+        minimum=0, subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_CLOSEOUT_COMMAND_TIMEOUT": _e(
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
