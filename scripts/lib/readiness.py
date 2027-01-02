@@ -3,22 +3,19 @@ What could not be measured is ``unknown``, and that is not reached. ``missing`` 
 codes of ADR-131, with the place behind a colon, never a value."""
 from __future__ import annotations
 
-import json
 import platform
 import re
 import subprocess
 import sys
 from collections import namedtuple
-from datetime import datetime, timedelta
+from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import project_contract
 
 REACHED = "reached"
-PROBES = "provider_probes.ndjson"
-PROBE_MAX_AGE = timedelta(hours=168)  # ADR-131 decision 9: an older probe counts as not measured
 BUILDER = ("anthropic", "sonnet")  # the T1 pin of dispatch_cli: the model that builds when a brief names none
 STAGE_CHECKS = {  # the checks of `vnx doctor` per stage; every other check is for a maintainer
     "installed": ("tool:python3", "tool:git", "install:mode", "install:dual"),
@@ -126,7 +123,7 @@ def _seats(project_dir: Path, project_id: str, state_dir: Path, now: datetime, w
         return [_Item(f"not_built:{only}")]
     items = []
     for vendor, model in [(only, None)] if only else _needed(project_dir, project_id, state_dir, work):
-        result = _answer(state_dir / PROBES, project_id, vendor, model, now)
+        result = _answer(state_dir, project_id, vendor, model, now)
         if result != "answered":
             code = "builder_unmeasured" if work == "build" else "seat_unmeasured"
             items.append(_Item(f"{code}:{vendor or 'unnamed'}" + (f"/{model}" if model else ""), result == "refused"))
@@ -151,26 +148,16 @@ def _needed(project_dir: Path, project_id: str, state_dir: Path, work: str) -> L
     return [(gate_vendor(gate), gate_model(gate)) for gate in gates if gate_vendor(gate)]  # ci_gate calls no model
 
 
-def _answer(path: Path, project_id: str, vendor: Optional[str], model: Optional[str], now: datetime) -> str:
-    """``answered``, ``refused`` or ``unmeasured`` for a model, or for any model of the vendor without one. The newest
-    line of a model decides. An unreadable line could be newer than every line in front of it: it takes them away."""
-    from providers.model_normalizer import comparable_model_name
-    newest: Dict[str, dict] = {}
-    for line in path.read_bytes().splitlines() if path.exists() else ():
-        try:
-            row = json.loads(line)
-            if datetime.fromisoformat(row["ts"]).tzinfo is None or row["schema"] != "provider_probe/1" or not all(
-                    isinstance(row[key], str) for key in ("project_id", "vendor", "model", "result")):
-                raise ValueError("no probe line")
-        except (ValueError, TypeError, KeyError, RecursionError):
-            newest.clear()
-            continue
-        name = comparable_model_name(row["model"]) or row["model"]
-        if (row["project_id"], row["vendor"]) == (project_id, vendor) and (
-                model is None or name == (comparable_model_name(model) or model)):
-            newest[name] = row
-    results = {row["result"] for row in newest.values()
-               if timedelta(0) <= now - datetime.fromisoformat(row["ts"]) <= PROBE_MAX_AGE}
+def _answer(state_dir: Path, project_id: str, vendor: Optional[str], model: Optional[str], now: datetime) -> str:
+    """``answered``, ``refused`` or ``unmeasured`` for a model, or for any model of the vendor without one, by the rules
+    of ``provider_access.probes``. An access that cannot be read is ``unmeasured``."""
+    import provider_access
+    try:
+        found, _, _ = provider_access.probes(vendor, project_id=project_id, state_dir=state_dir, now=now)
+    except provider_access.ProviderRefused:
+        return "unmeasured"
+    wanted = None if model is None else provider_access.model_key(model)
+    results = {probe.result for name, (_, probe) in found.items() if wanted in (None, name)}
     return next((result for result in ("answered", "refused") if result in results), "unmeasured")
 
 

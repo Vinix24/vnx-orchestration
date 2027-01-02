@@ -92,7 +92,7 @@ def test_an_unknown_error_is_shown_masked_and_cut_and_never_stored(ask, tmp_path
     shown = str(found) + "".join(capfd.readouterr()) + (tmp_path / "provider_probes.ndjson").read_text()
     assert found.reason == BAD and len(found.detail) == 200 and SECRET not in shown and TOKEN not in shown
 
-@pytest.mark.parametrize("hours,want", [(167, ("answered", None)), (169, ("unreadable", "probe_stale")), (-1, ("unreadable", "probe_stale"))])
+@pytest.mark.parametrize("hours,want", [(167, ("answered", None)), (169, ("unreadable", "probe_stale")), (-1, ("unreadable", "answer_unreadable"))])
 def test_a_reader_gets_a_probe_of_one_week_at_most(ask, tmp_path, hours, want):
     assert ask(A, call="last_probe") is None and ask(A).result == "answered" and ask(A, call="last_probe", access=OWN) is None
     assert ask(A, access=OWN).result == "answered" and ask(A, call="last_probe", access=OWN.replace("INVENTED", "OTHER")) is None  # another secret
@@ -100,3 +100,65 @@ def test_a_reader_gets_a_probe_of_one_week_at_most(ask, tmp_path, hours, want):
     ledger = tmp_path / "provider_probes.ndjson"
     for line, reason in ((ledger.read_text().replace('"p1"', '"p2"').replace("2030", "2029"), None), ("{torn\n", BAD)):
         assert ledger.write_text(ledger.read_text() + line) and ask(A, call="last_probe").reason == reason
+
+def _line(model="opus", hours=1, result="answered", **over):
+    return json.dumps({"schema": "provider_probe/1", "ts": (NOW - timedelta(hours=hours)).isoformat(), "project_id": "p1", "vendor": A,
+        "access": "subscription", "lane": "claude", "model": model, "result": result, "reason": None if result == "answered" else "credit_empty", **over})
+
+# (ledger: lines, None for no file, "folder"; what the probe of "opus" gives). The age limit of the project is 5 hours, not the default.
+YES, NO, TORN, OLD = ("answered", None), ("refused", "credit_empty"), ("unreadable", "answer_unreadable"), ("unreadable", "probe_stale")
+NAMED = {"secret_name": "FIRST_NAME"}  # the name of a variable, no value
+TABLE = {
+    "good": ([_line()], YES), "another access": ([_line(access="own_key", **NAMED)], None),
+    "another name of the secret": ([_line(**NAMED)], None),
+    "torn in front": (["{torn", _line()], YES), "torn after": ([_line(), "{torn"], TORN),
+    "blank line after": ([_line(), ""], TORN), "bytes that are no text after": ([_line(), b"\xff".decode("latin-1")], TORN),
+    "another schema after": ([_line(), _line(schema="provider_probe/2")], TORN),
+    "time in the future": ([_line(), _line(hours=-1)], TORN), "future, then repaired": ([_line(hours=-1), _line()], YES),
+    "just below the limit": ([_line(hours=4.99)], YES), "just above the limit": ([_line(hours=5.01)], OLD),
+    "newer refusal": ([_line(), _line(result="refused")], NO),
+    "the file decides, not the time": ([_line(hours=1), _line(hours=2, result="refused")], NO),
+    "answered with a reason": ([_line(reason="credit_empty")], TORN),
+    "two names of one model": ([_line(result="refused"), _line("claude-opus-4-8")], YES),
+    "another project": ([_line(project_id="p10")], None), "another vendor": ([_line(vendor=O)], None),
+    "no file": (None, None), "a folder": ("folder", TORN),
+}
+
+@pytest.mark.parametrize("ledger,want", TABLE.values(), ids=TABLE)
+def test_the_three_readers_give_one_outcome(tmp_path, monkeypatch, ledger, want):
+    import provider_access, readiness, vendor_policy  # noqa: E401
+    monkeypatch.delenv("VNX_PROVIDER_PROBE_MAX_AGE_HOURS", raising=False)
+    with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn:
+        cs.set_config(conn, "p1", KEY, '{"anthropic": {"access": "subscription"}}', actor="t", approval_id="A-1")
+        cs.set_config(conn, "p1", "VNX_PROVIDER_PROBE_MAX_AGE_HOURS", "5", actor="t", approval_id="A-1")
+    path = tmp_path / "provider_probes.ndjson"
+    if ledger == "folder":
+        path.mkdir()
+    elif ledger is not None:
+        path.write_bytes("".join(line + "\n" for line in ledger).encode("latin-1"))
+    asked = dict(project_id="p1", state_dir=tmp_path, now=NOW)
+    found = provider_access.last_probe(A, "opus", **asked)
+    assert (found and found[:2]) == want
+    state = want[0] if want in (YES, NO) else "unmeasured"
+    assert readiness._answer(tmp_path, "p1", A, "opus", NOW) == readiness._answer(tmp_path, "p1", A, None, NOW) == state
+    if want == YES:
+        assert [provider_access.model_key(m) for m in vendor_policy.models_reached(A, **asked)] == [provider_access.model_key("opus")]
+    else:
+        with pytest.raises(vendor_policy.VendorRefused) as caught:
+            vendor_policy.models_reached(A, **asked)
+        assert caught.value.code == "models_unmeasured"
+
+def test_the_models_stay_in_the_order_first_probed_and_an_unreadable_limit_answers_nothing(tmp_path, monkeypatch):
+    import provider_access, readiness, vendor_policy  # noqa: E401
+    with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn:
+        cs.set_config(conn, "p1", KEY, '{"anthropic": {"access": "subscription"}}', actor="t", approval_id="A-1")
+    (tmp_path / "provider_probes.ndjson").write_text("\n".join([_line(), _line("sonnet"), "{torn", _line("sonnet"), _line()]))
+    asked = dict(project_id="p1", state_dir=tmp_path, now=NOW)
+    assert vendor_policy.models_reached(A, **asked) == ("opus", "sonnet")
+    real = provider_access.config_registry.get_for_project
+    monkeypatch.setattr(provider_access.config_registry, "get_for_project",
+        lambda key, *of: "soon" if key == provider_access.AGE_KEY else real(key, *of))
+    assert provider_access.last_probe(A, "opus", **asked)[:2] == OLD and readiness._answer(tmp_path, "p1", A, None, NOW) == "unmeasured"
+    with pytest.raises(vendor_policy.VendorRefused) as caught:
+        vendor_policy.models_reached(A, **asked)
+    assert caught.value.field == provider_access.AGE_KEY

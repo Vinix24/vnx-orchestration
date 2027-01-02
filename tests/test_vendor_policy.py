@@ -10,6 +10,7 @@ import pytest
 
 import review_stack_support  # noqa: F401  (puts scripts/ and scripts/lib on sys.path)
 import config_store_db as store
+import provider_access
 import vendor_policy as vp
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
@@ -28,7 +29,7 @@ def probe(state, model, vendor="anthropic", *, age_h=1, project="p1", **over):
            "vendor": vendor, "access": "subscription", "lane": "cli", "model": model, "result": "answered",
            "reason": None, **over}
     state.mkdir(parents=True, exist_ok=True)
-    with (state / vp.PROBES_FILE).open("a", encoding="utf-8") as ledger:
+    with (state / provider_access.LEDGER).open("a", encoding="utf-8") as ledger:
         ledger.write(json.dumps(row) + "\n")
 
 
@@ -95,16 +96,16 @@ def test_require_vendor(tmp_path, identifier, code):
         vp.require_vendor(identifier, project_id="p1", state_dir=tmp_path)
 
 
-def test_models_reached_takes_the_newest_answer_per_model(tmp_path):
+def test_models_reached_takes_the_last_answer_per_model(tmp_path):
     assert refused(reached, tmp_path) == "models_unmeasured"
     probe(tmp_path, "opus", age_h=168)
     probe(tmp_path, "haiku", age_h=169)
     probe(tmp_path, "sonnet", age_h=3)
-    probe(tmp_path, "sonnet", age_h=1, result="refused")  # the newest one, between two that answered
+    probe(tmp_path, "sonnet", age_h=1, result="refused")  # an older line of the file, between two that answered
     probe(tmp_path, "sonnet", age_h=2)
     probe(tmp_path, "fable-5", project="p10")
     probe(tmp_path, "gpt-6-astra", vendor="openai")
-    assert reached(tmp_path) == ("opus",)
+    assert reached(tmp_path) == ("opus", "sonnet")  # the order in the file decides, not the time
     probe(tmp_path, "opus", schema="provider_probe/2")  # one bad line: the whole ledger is unmeasured
     assert refused(reached, tmp_path) == "models_unmeasured"
 
@@ -139,7 +140,7 @@ def test_only_a_probe_over_the_access_of_today_counts(tmp_path):
 def test_a_probe_that_proves_nothing_is_never_an_empty_list(tmp_path, over):
     probe(tmp_path, **{"model": "opus", **over})
     assert refused(reached, tmp_path) == "models_unmeasured"
-    (tmp_path / vp.PROBES_FILE).write_bytes(b'{"schema": "prov')  # a torn line
+    (tmp_path / provider_access.LEDGER).write_bytes(b'{"schema": "prov')  # a torn line
     assert refused(reached, tmp_path) == "models_unmeasured"
 
 

@@ -29,6 +29,7 @@ from state_writer import append_locked
 from subprocess_adapter import _child_env, _headless_head
 
 KEY, LEDGER, WORD = "VNX_PROVIDER_ACCESS", "provider_probes.ndjson", "PINEAPPLE"
+AGE_KEY = "VNX_PROVIDER_PROBE_MAX_AGE_HOURS"
 PROMPT = f"Use no tool. Answer with exactly this one word and nothing else: {WORD}"
 # vendor: (lane, route as in provider_constraints.yaml, the variable its CLI reads a key from)
 _LANES = {"anthropic": ("claude", "headless", "ANTHROPIC_API_KEY"), "openai": ("codex", "cli", "CODEX_API_KEY")}
@@ -165,20 +166,65 @@ def probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: dat
         return Probe("unreadable", "answer_unreadable", "the probe could not be written")
     return found
 
-def last_probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: datetime) -> Optional[Probe]:
-    """The last probe over the access of today; None without one. Too old or from the future: ``probe_stale``.
-    A new value behind the same name of a secret shows only in the next probe: no value and no hash of it is stored."""
-    access, found = configured(project_id, state_dir).get(vendor, Access("not_used")), None
-    path, hours = Path(state_dir) / LEDGER, config_registry.get_for_project("VNX_PROVIDER_PROBE_MAX_AGE_HOURS", project_id, state_dir)
-    for text in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else ():
-        line = _dict(_json(text))  # one that cannot be read may be the last; a later probe repairs it
-        if not line or [line.get(k) for k in ("project_id", "vendor", "model", *Access._fields)] == [project_id, vendor, model, *access]:
-            found = line
-    kind = found and (found.get("result"), found.get("reason") is None)
-    if kind not in (("answered", True), ("refused", False), ("unreadable", False)):
-        return None if found is None else Probe("unreadable", "answer_unreadable")
+def model_key(model: str) -> str:
+    """Two names of one model are one model; a name the registry cannot place stands for itself."""
+    return comparable_model_name(model) or model
+
+def _row(line: bytes) -> tuple[dict, datetime]:
+    """One line and its time; ValueError for a line that is not a whole ``provider_probe/1``."""
+    row = _dict(_json(line.decode()))
+    texts = ("ts", "project_id", "vendor", "access", "lane", "model")
+    if row.get("schema") != "provider_probe/1" or row.get("result") not in ("answered", "refused", "unreadable") or not all(
+            isinstance(row.get(name), str) and row[name].strip() for name in texts):
+        raise ValueError("not a provider_probe/1 line")
+    ts = datetime.fromisoformat(row["ts"].replace("Z", "+00:00"))
+    if ts.tzinfo is None:
+        raise ValueError("ts has no time zone")
+    return row, ts
+
+def _proven(row: dict, age: timedelta, limit: Optional[timedelta]) -> Probe:
+    if (row["result"] == "answered") != (row.get("reason") is None):
+        return Probe("unreadable", "answer_unreadable")
+    if limit is None or age > limit:  # no limit that can be read: nothing is fresh
+        return Probe("unreadable", "probe_stale")
+    return Probe(row["result"], row.get("reason"))
+
+def probes(vendor: Optional[str], *, project_id: str, state_dir: Path, now: datetime) -> tuple[dict[str, tuple[str, Probe]], bool, bool]:
+    """The one reader of the ledger: ``({model_key: (model, last probe)}, ledger unreadable, limit read)``.
+
+    Only a probe over the access of today counts, with the same name of the secret; ``ProviderRefused`` when that access
+    cannot be read. The order in the file decides, the models stay in the order first probed. A line that is not whole,
+    or from after ``now``, takes away every answer in front of it (``answer_unreadable``); a later probe repairs that.
+    A new value behind the same name of a secret shows only in the next probe: no value and no hash of it is stored.
+    """
+    today = configured(project_id, state_dir).get(vendor, Access("not_used"))
+    limit, torn = None, False
     try:
-        fresh = timedelta(0) <= now - datetime.fromisoformat(found["ts"]) <= timedelta(hours=int(hours))
-    except (KeyError, TypeError, ValueError):
-        fresh = False
-    return Probe(found["result"], found["reason"]) if fresh else Probe("unreadable", "probe_stale")
+        limit = timedelta(hours=int(config_registry.get_for_project(AGE_KEY, project_id, state_dir)))
+    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError):
+        pass  # ``limit`` stays None, so no probe is fresh
+    try:
+        lines = (Path(state_dir) / LEDGER).read_bytes().splitlines()
+    except FileNotFoundError:
+        lines = []
+    except OSError:
+        return {}, True, limit is not None
+    found: dict[str, tuple[str, Probe]] = {}
+    for line in lines:
+        try:
+            row, ts = _row(line)
+            if ts > now:
+                raise ValueError("a probe from the future")
+        except ValueError:
+            found = {name: (model, Probe("unreadable", "answer_unreadable")) for name, (model, _) in found.items()}
+            torn = True
+            continue
+        if (row["project_id"], row["vendor"], row["access"], row.get("secret_name")) == (project_id, vendor, *today):
+            found[model_key(row["model"])] = (row["model"], _proven(row, now - ts, limit))
+    return found, torn, limit is not None
+
+def last_probe(vendor: str, model: str, *, project_id: str, state_dir: Path, now: datetime) -> Optional[Probe]:
+    """The last probe of one model by the rules of ``probes``; None without one. Too old: ``probe_stale``."""
+    found, torn, _ = probes(vendor, project_id=project_id, state_dir=state_dir, now=now)
+    missing = Probe("unreadable", "answer_unreadable") if torn else None
+    return found.get(model_key(model), (model, missing))[1]

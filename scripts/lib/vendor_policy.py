@@ -5,14 +5,12 @@ changes a vendor. A refusal is :class:`VendorRefused` with a code of the O3 row 
 """
 from __future__ import annotations
 
-import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
-import config_registry
 import config_runtime
 import config_store_db
 import provider_switch
@@ -25,8 +23,6 @@ VENDORS_KEY, VENDOR_KEY, VENDORS = "VNX_VENDORS", "VNX_SINGLE_VENDOR", ("anthrop
 MULTI, SINGLE, OTHER_MODEL, SAME_MODEL = "multi", "single", "other_model", "same_model"
 # The review gate of a vendor, from the gate registry. VNX_REVIEW_SAME_MODEL_GATES names it to allow one model in both seats.
 FIRST_GATE = {v: g for g in ("codex_gate", *MODEL_DEFAULTS) for v in (review_vendor.gate_vendor(g),) if v in VENDORS}
-PROBES_FILE, PROBE_SCHEMA, PROBE_AGE_KEY = "provider_probes.ndjson", "provider_probe/1", "VNX_PROVIDER_PROBE_MAX_AGE_HOURS"
-PROBE_RESULTS, PROBE_TEXTS = ("answered", "refused", "unreadable"), ("ts", "project_id", "vendor", "access", "lane", "model")
 
 
 class VendorRefused(Exception):
@@ -117,50 +113,21 @@ def start_refusal(identifier: str, *, project_id: Optional[str] = None,
         return "vendors_unreadable", f"vendors_unreadable: the state dir was not found ({type(exc).__name__})"
 
 
-def _probe(line: str) -> Tuple[Dict[str, Any], datetime]:
-    """One ledger line and its time; ValueError for a line that is not a whole ``provider_probe/1``."""
-    row = json.loads(line)
-    if not isinstance(row, dict) or row.get("schema") != PROBE_SCHEMA or row.get("result") not in PROBE_RESULTS:
-        raise ValueError("not a provider_probe/1 line")
-    if not all(isinstance(row.get(name), str) and row[name].strip() for name in PROBE_TEXTS):
-        raise ValueError("a field is missing")
-    ts = datetime.fromisoformat(row["ts"].replace("Z", "+00:00"))
-    if ts.tzinfo is None:
-        raise ValueError("ts has no time zone")
-    return row, ts
-
-
 def models_reached(vendor: str, *, project_id: str, state_dir: Path, now: datetime) -> Tuple[str, ...]:
-    """The models of ``vendor`` whose newest probe answered within PROBE_AGE_KEY hours, in the order first probed.
+    """The models of ``vendor`` whose last probe answered, by the rules of ``provider_access.probes``.
 
-    Only a probe over the access of today counts, with the same secret name. Never empty: an access or a limit that
-    cannot be read, no file, an unreadable line, a time after ``now`` or no such model is ``models_unmeasured``.
+    In the order first probed, and never empty: an access or a limit that cannot be read, no file or a folder, a line
+    that is not whole with no answer after it, or no such model is ``models_unmeasured``.
     """
     import provider_access  # deferred: it imports this module
-    newest: Dict[str, Tuple[Dict[str, Any], datetime]] = {}
     try:
-        today = provider_access.configured(project_id, state_dir).get(vendor, provider_access.Access("not_used"))
+        found, torn, limit_read = provider_access.probes(vendor, project_id=project_id, state_dir=state_dir, now=now)
     except provider_access.ProviderRefused as exc:
         raise VendorRefused("models_unmeasured", exc.field) from exc
-    try:
-        limit = timedelta(hours=int(config_registry.get_for_project(PROBE_AGE_KEY, project_id, state_dir)))
-    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
-        raise VendorRefused("models_unmeasured", PROBE_AGE_KEY) from exc
-    try:
-        lines = (Path(state_dir) / PROBES_FILE).read_text(encoding="utf-8").rstrip("\n").split("\n")
-        for row, ts in map(_probe, lines):
-            if (row["project_id"], row["vendor"], row["access"], row.get("secret_name")) != (project_id, vendor, *today):
-                continue
-            if ts > now:
-                raise ValueError("a probe from the future")
-            if row["model"] not in newest or ts >= newest[row["model"]][1]:
-                newest[row["model"]] = (row, ts)
-    except (OSError, ValueError) as exc:
-        raise VendorRefused("models_unmeasured", PROBES_FILE) from exc
-    reached = tuple(model for model, (row, ts) in newest.items()
-                    if row["result"] == "answered" and now - ts <= limit)
+    reached = tuple(model for model, probe in found.values() if probe.result == "answered")
     if not reached:
-        raise VendorRefused("models_unmeasured", vendor)
+        field = provider_access.LEDGER if torn else vendor
+        raise VendorRefused("models_unmeasured", field if limit_read else provider_access.AGE_KEY)
     return reached
 
 

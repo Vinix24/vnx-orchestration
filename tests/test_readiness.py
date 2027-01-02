@@ -1,5 +1,6 @@
 """The four stages of ADR-131 decision 3 and the first step after `vnx init`. No real store, provider, gh or launchctl."""
-import importlib.util, json, logging, re, shlex, subprocess, sys  # noqa: E401
+import importlib.util, json, logging, re, shlex, sqlite3, subprocess, sys  # noqa: E401
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatch
 from pathlib import Path
@@ -9,6 +10,8 @@ from unittest.mock import Mock
 import pytest
 
 from vnx_cli.commands import doctor, init_cmd
+import config_store_db
+import provider_access
 
 R = importlib.import_module("readiness") if importlib.util.find_spec("readiness") else None
 ROOT, NOW, SECRET = Path(__file__).resolve().parent.parent, datetime(2026, 1, 9, tzinfo=timezone.utc), "sk-" + "invented" * 3
@@ -18,7 +21,7 @@ CHECKS = {name.replace("*", "x.db"): stage for stage, names in (R.STAGE_CHECKS i
 
 def probe(model="opus", vendor="anthropic", age=1, **other):
     return json.dumps({"schema": "provider_probe/1", "ts": (NOW - timedelta(hours=age)).isoformat(), "project_id": "demo",
-                       "vendor": vendor, "model": model, "result": "answered", "reason": None, **other})
+                       "vendor": vendor, "access": "subscription", "lane": "cli", "model": model, "result": "answered", "reason": None, **other})
 
 
 @pytest.fixture
@@ -31,7 +34,10 @@ def ready(tmp_path, monkeypatch):
     (tmp_path / ".vnx-project-id").write_text("demo\n")
     [(tmp_path / name).mkdir(parents=True) for name in ("state", ".claude/terminals/T0")]
     (tmp_path / ".claude/terminals/T0/CLAUDE.md").write_text("T0")
-    ledger = tmp_path / "state" / R.PROBES
+    with closing(sqlite3.connect(tmp_path / "state" / "runtime_coordination.db")) as conn:
+        config_store_db.set_config(conn, "demo", "VNX_PROVIDER_ACCESS", json.dumps(
+            {vendor: {"access": "subscription"} for vendor in ("anthropic", "openai")}), actor="test", approval_id="B-1")
+    ledger = tmp_path / "state" / provider_access.LEDGER
 
     def run(*lines, **changed):
         ledger.write_text("\n".join(lines or (probe(), probe("sonnet"), probe("gpt-x", "openai"))))
@@ -80,6 +86,17 @@ def test_only_the_newest_fresh_answer_of_the_seat_counts(ready, lines, state):
     assert ready.run(*lines)[2] == ("plan-ready", state, () if state == "reached" else ("seat_unmeasured:anthropic/opus",))
 
 
+@pytest.mark.parametrize("damage", [f"UPDATE project_config SET config_value = '{SECRET}'", "DROP TABLE project_config"])
+def test_an_access_that_cannot_be_read_measures_no_seat_and_no_builder(ready, damage):
+    with closing(sqlite3.connect(ready.root / "state" / "runtime_coordination.db")) as conn, conn:
+        conn.execute(damage)
+    stages = ready.run()
+    assert [stage[1:] for stage in stages[2:]] == [
+        ("unknown", ("seat_unmeasured:anthropic/opus",)),
+        ("not reached", ("builder_unmeasured:anthropic/sonnet", "seat_unmeasured:openai/gpt-x"))]
+    assert SECRET not in repr(stages)
+
+
 def test_the_looks_of_readiness_itself(tmp_path, monkeypatch):
     import action_settings, content_class, login_notice  # noqa: E401
     wrong = R and R.Stage("project-ready", "not reached", ("contract_bad_value:kind",))
@@ -103,8 +120,8 @@ def test_the_looks_of_readiness_itself(tmp_path, monkeypatch):
     (("single", "openai"), (), ("not_built:openai",)), (("single", "anthropic"), (), ()),
     (("single", None), ("vendors_unreadable",), ("vendors_unreadable",)), (("odd", None), ("vendors_unreadable",), ("vendors_unreadable",))])
 def test_one_vendor(ready, monkeypatch, rows, plan, build):
-    import config_store_db
-    monkeypatch.setattr(config_store_db, "read_approved", lambda _dir, _id, key: rows[key == "VNX_SINGLE_VENDOR"])
+    access = config_store_db.read_approved(ready.root / "state", "demo", "VNX_PROVIDER_ACCESS")
+    monkeypatch.setattr(config_store_db, "read_approved", lambda _dir, _id, key: access if key == "VNX_PROVIDER_ACCESS" else rows[key == "VNX_SINGLE_VENDOR"])
     shown = {"vendors": "single", "single_vendor": "openai"}
     monkeypatch.setattr(R.project_contract, "read", lambda _: SimpleNamespace(shown=shown))
     assert R.shown_differences(ready.root, ready.root) == {"openai": (), "anthropic": ("single_vendor",)}.get(rows[1], ("vendors", "single_vendor"))
