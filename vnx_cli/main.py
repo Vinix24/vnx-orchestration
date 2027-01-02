@@ -359,6 +359,9 @@ def _register_guard_subparser(subparsers: argparse.Action) -> None:
             "--config-dir", action="append", default=[], metavar="DIR",
             help="a Claude config directory instead of discovery; repeatable",
         )
+    # No prefix character: every word after ``role`` goes on as it is to the parser of scripts/vnx_guard.py.
+    role_parser = guard_subs.add_parser("role", add_help=False, prefix_chars="\0", help="keep the list of folders without a T0")
+    role_parser.add_argument("role_args", nargs="*")
 
 
 def _register_update_subparser(subparsers: argparse.Action) -> None:

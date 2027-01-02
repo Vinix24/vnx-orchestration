@@ -26,13 +26,13 @@ class Desk:
     def shim(self, cwd, entry=GUARD, **env):
         return _shim(self.world, self.shell, "--scope", "user", entry, cwd=cwd, shim=_released_shim(self.world), **env)
 
-    def ask(self, event, lines, cwd=None, trigger="auto", **env):
+    def ask(self, event, lines, cwd=None, trigger="auto", active=False, **env):
         """(text of the answer, stderr) of the real guard. The text of a block starts with BLOCK."""
         _real_world(self.world)
         cwd, transcript = cwd or self.folder, self.world["tmp"] / "t.jsonl"
         transcript.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
         payload = {"hook_event_name": event, "trigger": trigger, "session_id": "sess-1", "cwd": str(cwd),
-                   "prompt": "SECRET-IN-PROMPT", "transcript_path": str(transcript)}
+                   "prompt": "SECRET-IN-PROMPT", "stop_hook_active": active, "transcript_path": str(transcript)}
         proc = self.shim(cwd, stdin=json.dumps(payload), **{**MEASURED_T0_ENV, **env})
         assert proc.returncode == 0
         out = json.loads(proc.stdout) if proc.stdout.startswith("{") else {"hookSpecificOutput": {"additionalContext": proc.stdout}}
@@ -103,6 +103,25 @@ def test_a_faulty_line_does_not_count_and_the_others_do(desk):
         desk.list(f"good\t{desk.folder}\tbrief.md", *lines)
         text, err = desk.ask("PreCompact", [_size(1, 200_000)], sub)
         assert f" {desk.brief} " in text and err.splitlines() == [f"role_compaction: line {at} of the list does not count: {code}" for at in (4, 5)[:len(lines)]]
+    desk.list(f"good\t{desk.folder}/\tbrief.md", f"bad\t{desk.folder}\t../out.md")  # the slash goes off, and a broken line spoils no good one
+    text, err = desk.ask("PreCompact", [_size(1, 200_000)])
+    assert f" {desk.brief} " in text and err == "role_compaction: line 4 of the list does not count: brief_outside\n"
+
+
+def test_a_held_compaction_asks_at_stop_once_per_mark(desk):
+    grown, fresh, ledger = _wrote(desk.brief, 200_000), _wrote(desk.brief, 110_000, "Edit"), desk.state / "receipts.ndjson"
+    assert desk.ask("Stop", grown) == ("", "")
+    for _ in range(2):  # the second time after a compaction that was let through
+        assert desk.ask("PreCompact", grown)[0].startswith("BLOCK ")
+        for lines, active in ((grown, True), (fresh, False), (_wrote(desk.brief, 650_000), False)):  # the last one is past the ceiling
+            assert desk.ask("Stop", lines, active=active) == ("", "")
+        ledger.rename(aside := desk.state / "aside"), ledger.mkdir()  # no line, so no changed mark and no block
+        assert desk.ask("Stop", grown) == ("", "role_compaction: compaction not recorded: OSError\n")
+        ledger.rmdir(), aside.rename(ledger)
+        assert desk.ask("Stop", grown) == ("BLOCK " + desk.ask("UserPromptSubmit", grown)[0], "")
+        assert desk.ask("PreCompact", grown)[0].startswith("BLOCK ") and desk.ask("Stop", grown) == ("", "")
+        assert desk.ask("PreCompact", fresh)[0] and desk.marks() == 0
+    assert ledger.read_text().count("brief_asked") == 2
 
 
 def test_a_tool_call_and_a_session_without_a_person_see_nothing(desk):

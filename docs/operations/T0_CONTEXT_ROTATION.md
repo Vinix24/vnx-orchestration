@@ -782,13 +782,14 @@ that account's `settings.json`; `check` then names it as missing, and every comp
 
 ## A listed folder without a T0
 
-`~/.vnx/compaction-roles.tsv` lists folders outside a T0 project whose long sessions also compact on a fresh brief. The operator writes it by hand; no command does yet. Per line, with tabs between: `name<TAB>folder<TAB>brief`. Empty lines and lines that start with `#` do not count. The name fits `[a-z0-9][a-z0-9/_-]{0,63}`, the folder is an absolute path without symlinks, the brief a path inside it, relative to it. A faulty line does not count and gives one stderr line with its number and a code.
+`~/.vnx/compaction-roles.tsv` lists folders outside a T0 project whose long sessions also compact on a fresh brief. `vnx guard role add <name> <folder> [--brief PATH]` adds a line and refuses one that would not count, `vnx guard role list` shows per line the name, folder, brief, characters, last change and `ok` or the code of the fault (exit 1 when a line does not count), and `vnx guard role remove <name>` takes it out. Without `--brief` it is `daily-log/handoff.md`, else `handoff.md`, when that exists. The command refuses a list that is a symlink. Per line, with tabs between: `name<TAB>folder<TAB>brief`. Empty lines and lines that start with `#` do not count. The name fits `[a-z0-9][a-z0-9/_-]{0,63}`, the folder is an absolute path without symlinks, the brief a path inside it, relative to it. A faulty line does not count and gives one stderr line with its number and a code.
 
 In a listed folder or under it (the deepest one wins; else `CLAUDE_PROJECT_DIR`) an attended session gets, from `scripts/lib/role_compaction.py`:
 - PreCompact: the decision, ceiling and summary instruction of a T0, on the brief of the line. A compaction that a person typed always goes through.
-- UserPromptSubmit: after a held compaction the request to update the brief while it is not fresh, and after a compaction the request to read it. No tool call is refused and no Stop is blocked.
+- UserPromptSubmit: after a held compaction the request to update the brief while it is not fresh, and after a compaction the request to read it. No tool call is refused.
+- Stop: the same request as a block, once per held compaction, while the brief is not fresh and the session is under the ceiling.
 
-Marks and `receipts.ndjson` (one line per first hold and per compaction let through: numbers and codes, no text or path) are in `~/.vnx/role-compaction/`. The way back: take the line out. Other folders see nothing, and a project with a T0 keeps the answer of a T0.
+Marks and `receipts.ndjson` (one line per first hold, request at Stop, compaction let through and change of the list: names, numbers and codes, no text or path) are in `~/.vnx/role-compaction/`. The way back: `vnx guard role remove <name>`. Other folders see nothing, and a project with a T0 keeps the answer of a T0.
 
 ## The retired worker monitor
 

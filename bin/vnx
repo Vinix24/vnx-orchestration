@@ -309,6 +309,7 @@ Commands:
   doctor             Validate layout, dependencies, and path hygiene
   fabric-audit       Audit the governance fabric: no shared-store fork, per-project ledgers, hash-chain integrity
   guard install|check  Register the T0 context guard in every Claude account (user level) / report where it runs
+  guard role add|remove|list  Keep the list of folders without a T0 whose sessions compact on a fresh brief
   smoke              Run one-shot local receipt pipeline smoke test
   cost-report        Aggregate model usage + estimated cost from receipts
   costs report [--by model|role|day|provider] [--since YYYY-MM-DD] [--json] [--ledger PATH]
