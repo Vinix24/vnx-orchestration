@@ -13,7 +13,14 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, 
 
 import action_ledger_write as ledger_io
 import ci_snapshot as cs
-import config_registry, config_store_db, forge, machine_limits, main_window, open_outcomes, pr_size_policy, publication_names  # noqa: E401
+import config_registry
+import config_store_db
+import forge
+import machine_limits
+import main_window
+import open_outcomes
+import pr_size_policy
+import publication_names
 from dispatch_start import LEDGER_FILENAME
 from lane_inputs import failed_test
 from ndjson_io import TORN_TAIL_CLOSED, read_ndjson_strict_bytes, read_ndjson_strict_naming
@@ -22,11 +29,13 @@ from secret_patterns import mask
 
 RECORD, SCHEMA, SWITCH = "ci_repair.ndjson", "ci_repair/1", "VNX_CI_REPAIR"
 FRESH_S, GRACE, TS = 3600.0, timedelta(minutes=30), "%Y-%m-%dT%H:%M:%SZ"
-RUNNING, _SHA, _WORD = ("queued", "in_progress", "waiting", "requested", "pending"), re.compile(r"[0-9a-f]{40}"), re.compile(r"[a-z_]{1,40}")
+RUNNING = ("queued", "in_progress", "waiting", "requested", "pending")
+_SHA, _WORD = re.compile(r"[0-9a-f]{40}"), re.compile(r"[a-z_]{1,40}")
 #: state -> the lines that may follow it (ADR-133 decisions 4 and 5)
 AFTER = {"claimed": {"staged", "refused"}, "staged": {"started", "refused", "unknown"}, "started": {"ended", "unknown"},
          "unknown": {"started", "refused", "ended"}, "refused": {"staged", "given_back"}, "ended": set(), "given_back": set()}
-_CLAIM, _STEP = ({"schema", "project_id", "seq", "ts", "event", "round", *more} for more in (("pr", "head", "delivery", "slot", "tests"), ("code", "new_head")))
+_CLAIM = {"schema", "project_id", "seq", "ts", "event", "round", "pr", "head", "delivery", "slot", "tests"}
+_STEP = {"schema", "project_id", "seq", "ts", "event", "round", "code", "new_head"}
 #: stop -> what a T0 needs next; a stop on a file or a run names that one itself
 NEXT = {"green": "vnx ci status", "head_moved": "gh pr view {pr} --json headRefOid", "claimed_elsewhere": "vnx ci-repair list",
         "rounds_used": "vnx ci-repair list", "red_on_main": "gh run list --branch main", "unmeasured": "vnx ci status --refresh",
@@ -54,10 +63,13 @@ def root_of(dispatch_id: Any) -> Optional[str]:
 
 def _slot(claims: Mapping[str, Claim], delivery: Optional[str], head: str) -> int:
     """The slot a claim on this head gets, or a Stop. Only ``given_back`` frees a slot, and it does not free the head."""
-    if delivery is None: raise Stop("no_root_id")
-    if any(one.head == head for one in claims.values()): raise Stop("claimed_elsewhere")
+    if delivery is None:
+        raise Stop("no_root_id")
+    if any(one.head == head for one in claims.values()):
+        raise Stop("claimed_elsewhere")
     taken = {one.slot for one in claims.values() if one.delivery == delivery and one.state != "given_back"}
-    if {1, 2} <= taken: raise Stop("rounds_used")
+    if {1, 2} <= taken:
+        raise Stop("rounds_used")
     return 2 if 1 in taken else 1
 
 
@@ -65,13 +77,15 @@ def _after(claims: Mapping[str, Claim], line: Mapping[str, Any]) -> Claim:
     """The claim as this line leaves it; a line that is not allowed here is a ValueError or a Stop."""
     own, event, old = line["round"], line["event"], claims.get(line["round"])
     if event == "claimed" and old is None and line.keys() == _CLAIM:
-        pr, head, slot, tests = (line[k] for k in ("pr", "head", "slot", "tests"))
+        pr, head, slot, tests = (line[key] for key in ("pr", "head", "slot", "tests"))
         if (type(pr) is type(slot) is int and pr > 0 and _SHA.fullmatch(head) and line["delivery"] == root_of(own)
-                and slot == _slot(claims, root_of(own), head) and type(tests) is list and tests and all(type(one) is str for one in tests)):
+                and slot == _slot(claims, root_of(own), head)
+                and type(tests) is list and tests and all(type(one) is str for one in tests)):
             return Claim(own, pr, head, root_of(own), slot, tuple(tests), event, line["ts"])
     elif old and line.keys() == _STEP and event in AFTER[old.state]:
         code, new_head = line["code"], line["new_head"]
-        if (new_head is None or _SHA.fullmatch(new_head)) and (_WORD.fullmatch(code) if code is not None else event != "ended"):
+        code_fits = _WORD.fullmatch(code) if code is not None else event != "ended"
+        if code_fits and (new_head is None or _SHA.fullmatch(new_head)):
             return old._replace(state=event, since=line["ts"], code=code, new_head=new_head)
     raise ValueError("not allowed")
 
@@ -100,15 +114,19 @@ def _write(state_dir: Path, project_id: str, build: Callable[[Dict[str, Claim]],
     path = state_dir / RECORD
     try:
         with ledger_io._lock(path, fcntl.LOCK_EX):
-            data = before = ledger_io._load(path)
-            line, tail = build(fold(data, project_id)), data.rpartition(b"\n")[2]
+            before = ledger_io._load(path)
+            line = build(fold(before, project_id))
+            data = before
+            tail = data.rpartition(b"\n")[2]
             if tail:  # a whole last line only misses its newline; a torn one is sealed, and every reader then skips it
                 data += b"\n" if read_ndjson_strict_bytes(tail) else TORN_TAIL_CLOSED + b"\n"
-            line.update(schema=SCHEMA, project_id=project_id, seq=len(read_ndjson_strict_bytes(data)) + 1, ts=now.astimezone(timezone.utc).strftime(TS))
+            seq = len(read_ndjson_strict_bytes(data)) + 1
+            line.update(schema=SCHEMA, project_id=project_id, seq=seq, ts=now.astimezone(timezone.utc).strftime(TS))
             data += json.dumps(line, allow_nan=False).encode() + b"\n"
             made = fold(data, project_id, "transition_refused")
             ledger_io._append(path, data[len(before):])
-            if ledger_io._load(path) != data: raise OSError("not read back")
+            if ledger_io._load(path) != data:
+                raise OSError("not read back")
             return made[line["round"]]
     except (OSError, ledger_io.ActionRefused) as exc:
         raise Stop("unmeasured", "record_not_written", path) from exc
@@ -116,13 +134,15 @@ def _write(state_dir: Path, project_id: str, build: Callable[[Dict[str, Claim]],
 
 def claim(state_dir: Path, project_id: str, *, pr: int, head: str, round_id: str, tests: Iterable[str], now: datetime) -> Claim:
     """Takes the red head and one slot of the root delivery in one line, or raises a Stop."""
-    own = {"event": "claimed", "round": round_id, "pr": pr, "head": head, "delivery": root_of(round_id), "tests": shown_ids(tests)}
-    return _write(state_dir, project_id, lambda claims: {**own, "slot": _slot(claims, own["delivery"], head)}, now)
+    delivery = root_of(round_id)
+    own = {"event": "claimed", "round": round_id, "pr": pr, "head": head, "delivery": delivery, "tests": shown_ids(tests)}
+    return _write(state_dir, project_id, lambda claims: {**own, "slot": _slot(claims, delivery, head)}, now)
 
 
 def record(state_dir: Path, project_id: str, round_id: str, event: str, *, now: datetime, code: Any = None, new_head: Any = None) -> Claim:
     """One later line of a claimed round; ``ended`` needs a code."""
-    return _write(state_dir, project_id, lambda _: {"event": event, "round": round_id, "code": code, "new_head": new_head}, now)
+    line = {"event": event, "round": round_id, "code": code, "new_head": new_head}
+    return _write(state_dir, project_id, lambda _: line, now)
 
 
 def shown_ids(tests: Iterable[str]) -> List[str]:
@@ -141,7 +161,8 @@ def _published(state_dir: Path, project_id: str) -> Dict[str, List[Tuple[Any, st
     """head -> (dispatch, time) of each end line of this project that says the lane pushed it."""
     found: Dict[str, List[Tuple[Any, str]]] = {}
     for line in read_ndjson_strict_naming((state_dir / LEDGER_FILENAME).read_bytes(), '"dispatch_finished"'):
-        if (line.get("event_type"), line.get("project_id")) == ("dispatch_finished", project_id) and line.get("pushed") is True:
+        ours = (line.get("event_type"), line.get("project_id")) == ("dispatch_finished", project_id)
+        if ours and line.get("pushed") is True:
             found.setdefault(str(line.get("head_sha")), []).append((line.get("dispatch_id"), str(line.get("timestamp"))))
     return found
 
@@ -162,6 +183,14 @@ def _ended_run(row: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     return run if run["status"] == "completed" else None
 
 
+def _end_of(run: Mapping[str, Any]) -> datetime:
+    """When an ended run ended. A snapshot from before ``ended_at`` has no such time, and that is a Stop."""
+    try:
+        return _at(run["ended_at"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Stop("unmeasured", "run_without_end") from exc
+
+
 def _ask(root: Path, question: Callable[..., Any], *args: Any, **more: Any) -> str:
     """What GitHub answered; no answer is a Stop, and what ``gh`` said goes nowhere."""
     done = question(*args, cwd=str(root), timeout=120, errors="replace", **more)
@@ -170,14 +199,29 @@ def _ask(root: Path, question: Callable[..., Any], *args: Any, **more: Any) -> s
     return done.stdout
 
 
+def _named_in(text: str) -> Tuple[str, str]:
+    """The test id and the error of one log line, both without a secret; the id is "" when the line names no test.
+    Each part is masked on its own: ``mask`` takes the whole word around a secret, and a test id is one word."""
+    line = failed_test(text)
+    named, _, error = line.partition(" - ")
+    name, bracket, _ = named.partition("[")
+    test = mask(name.strip())
+    if not re.match(r"[\w./-]+\.py(?:::|$)", test):
+        return "", ""
+    if bracket:  # the parameters can hold " - " themselves, so they end at their bracket
+        parameters, _, error = line.partition("[")[2].partition("] - ")
+        test += f"[{mask(parameters.strip().removesuffix(']'))}]"
+    return test, mask(error.strip())
+
+
 def _red_tests(root: Path, run_id: int) -> Dict[str, Set[str]]:
     """test id -> its error lines, from the log of the failed steps; only for a comparison, never stored or shown."""
     found: Dict[str, Set[str]] = {}
-    for raw in mask(_ask(root, forge.failed_log, str(run_id))).splitlines():
+    for raw in _ask(root, forge.failed_log, str(run_id)).splitlines():
         text = re.sub(r"^\ufeff?[\d-]{10}T[\d:.]+Z ?", "", raw.split("\t", 2)[-1])  # without job, step and time
-        test, _, error = failed_test(text).partition(" - ")
-        if re.match(r"[\w./-]+\.py(?:::|$)", test.strip()):
-            found.setdefault(test.strip(), set()).add(error.strip())
+        test, error = _named_in(text)
+        if test:
+            found.setdefault(test, set()).add(error)
     return found
 
 
@@ -198,23 +242,32 @@ def _red_on_main(root: Path) -> Dict[str, Set[str]]:
 
 def _examined(root: Path, state_dir: Path, project_id: str, pr: int, head: str, now: datetime) -> Dict[str, Any]:
     row = _snapshot(root)["prs"].get(str(pr), {"head": head, "state": "absent"})
-    if row["head"] != head: raise Stop("head_moved")
-    if not (run := _ended_run(row)) or run["conclusion"] != "failure":
-        raise Stop("green") if run and run["conclusion"] == "success" else Stop("unmeasured", "no_red_conclusion")
+    if row["head"] != head:
+        raise Stop("head_moved")
+    run = _ended_run(row)
+    if run and run["conclusion"] == "success":
+        raise Stop("green")
+    if not run or run["conclusion"] != "failure":
+        raise Stop("unmeasured", "no_red_conclusion")
     change = json.loads(_ask(root, forge.change, pr, "headRefName,headRefOid,baseRefName,state"))
-    if (change["headRefOid"], change["state"]) != (head, "OPEN"): raise Stop("head_moved")
-    branch, claims, log = change["headRefName"], read(state_dir, project_id), state_dir / open_outcomes.DECISION_LOG_NAME
+    if (change["headRefOid"], change["state"]) != (head, "OPEN"):
+        raise Stop("head_moved")
+    branch = change["headRefName"]
+    claims = read(state_dir, project_id)
     delivery = root_of(branch[9:]) if branch.startswith("dispatch/") else None
     slot = _slot(claims, delivery, head)
     if all(root_of(own) != delivery for own, _ in _published(state_dir, project_id).get(head, [])):
         raise Stop("not_published", go_on=state_dir / LEDGER_FILENAME)
+    log = state_dir / open_outcomes.DECISION_LOG_NAME
     decided = open_outcomes.read_outcome_decisions_strict(log, project_id)
     if any(root_of(own) == delivery and one["decision"] == "accept" for own, one in decided.items()):
         raise Stop("accepted", go_on=log)
     room = machine_limits.read(project_id, now)
     refused = room if isinstance(room, machine_limits.Refusal) else machine_limits.measure(room)
-    if refused or room.quiet_until or room.max_builders < 1:
-        raise Stop("machine_limits", refused.reason if refused else "quiet_hours" if room.quiet_until else "no_builders")
+    if refused:
+        raise Stop("machine_limits", refused.reason)
+    if room.quiet_until or room.max_builders < 1:
+        raise Stop("machine_limits", "quiet_hours" if room.quiet_until else "no_builders")
     stored = config_store_db.make_db_resolver(lambda _: state_dir, raise_on_error=True)
     try:
         prefixes = pr_size_policy.read_policy(project_id, stored)[0]["security_prefixes"]
@@ -222,9 +275,12 @@ def _examined(root: Path, state_dir: Path, project_id: str, pr: int, head: str, 
         raise Stop("policy_unreadable", type(exc).__name__) from exc
     if any(pr_size_policy.is_security_path(path, prefixes) for path in pr_size_policy.measure(pr, head, change["baseRefName"], root).paths):
         raise Stop("security_path")
-    if not (red := _red_tests(root, run["id"])): raise Stop("no_named_test", go_on=f"gh run view {run['id']} --log-failed")
+    red = _red_tests(root, run["id"])
+    if not red:
+        raise Stop("no_named_test", go_on=f"gh run view {run['id']} --log-failed")
     tests = shown_ids(red)
-    if any(one.delivery == delivery and one.state == "ended" and set(one.tests) & set(tests) for one in claims.values()):
+    ended = [one for one in claims.values() if one.delivery == delivery and one.state == "ended"]
+    if any(set(one.tests) & set(tests) for one in ended):
         raise Stop("same_red", go_on=state_dir / RECORD)
     main = _red_on_main(root)  # the same test for the same reason; a line without a reason cannot prove another one
     if any(test in main and (errors & main[test] or "" in errors | main[test]) for test, errors in red.items()):
@@ -245,20 +301,28 @@ def decide(root: Path, state_dir: Path, project_id: str, pr: int, head: str, now
 def view(root: Path, state_dir: Path, project_id: str, now: datetime) -> Dict[str, Any]:
     """What a T0 has to look at, oldest first; ``count`` is None when it is not measured, never zero.
     The switch is an approved row with ``1``; a setting that the registry does not know is off."""
-    status, why, heads, items, claims = "switch_off", "", None, [], {}
+    status, why, heads = "switch_off", "", None
+    items: List[Dict[str, Any]] = []
+    claims: Dict[str, Claim] = {}
     try:
         claims = read(state_dir, project_id)
         if SWITCH in config_registry.CONFIG_REGISTRY and config_store_db.read_approved(state_dir, project_id, SWITCH) == "1":
-            data, ends = _snapshot(root), _published(state_dir, project_id)
+            data = _snapshot(root)
+            ends = _published(state_dir, project_id)
             today = any(at[:10] == now.strftime("%Y-%m-%d") for one in ends.values() for _, at in one)
             if not ends or not data["complete"] or (today and not data["prs"]):
                 raise Stop("unmeasured", "snapshot_incomplete" if ends else "no_published_head")
-            for number, row in ((n, row) for n, row in data["prs"].items() if row["head"] in ends):
-                run, head = _ended_run(row), row["head"]
-                if run and run["conclusion"] == "failure" and all(one.head != head for one in claims.values()) and now - _at(run["ended_at"]) >= GRACE:
-                    items.append({"state": "never_started", "pr": int(number), "head": head, "since": run["ended_at"], "next": f"vnx ci-repair decide {number} --head {head}"})
-            status, heads = "measured", {int(number): row["head"] for number, row in data["prs"].items()}
-    except Exception as exc:  # shown as unmeasured; a run without an end time is one too
+            for number, row in data["prs"].items():
+                head = row["head"]
+                run = _ended_run(row) if head in ends else None
+                if not run or run["conclusion"] != "failure" or any(one.head == head for one in claims.values()):
+                    continue
+                if now - _end_of(run) >= GRACE:
+                    go_on = f"vnx ci-repair decide {number} --head {head}"
+                    items.append({"state": "never_started", "pr": int(number), "head": head, "since": run["ended_at"], "next": go_on})
+            heads = {int(number): row["head"] for number, row in data["prs"].items()}
+            status = "measured"
+    except Exception as exc:  # shown as unmeasured
         status, why = "unmeasured", getattr(exc, "why", "") or type(exc).__name__
     for one in claims.values():
         # an ended round asks for a T0 unless it is green, until its pull request is known to be closed or further on
