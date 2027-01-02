@@ -1977,6 +1977,8 @@ def _register_msg_subparser(subparsers: argparse.Action) -> None:
     register_msg_subparser(subparsers)
     from vnx_cli.commands.recall import register_recall_subparser
     register_recall_subparser(subparsers)
+    from vnx_cli.commands.align import register_align_subparser
+    register_align_subparser(subparsers)
     from vnx_cli.commands.state import register_state_subparser
     register_state_subparser(subparsers)
 

@@ -294,7 +294,7 @@ Commands:
                      (exit 0 green, 1 red, 2 usage)
   skills sync        Refresh ./\.claude/skills from the installed VNX (canonical),
                      with a timestamped backup. Default --dry-run; --apply to update.
-  align check [--json] [--project-dir DIR]  Compare the skills with the release the project pins
+  align check [--json] [--project-dir DIR]  Compare the skills, rules and hooks with the release the project pins
                      (read-only; exit 0 aligned, 1 a deviation, 2 something unmeasured)
   bootstrap-terminals  Create ./\.claude/terminals (default: T0..T3)
   bootstrap-hooks    Deploy SessionStart hooks to .claude/hooks/ + settings.json

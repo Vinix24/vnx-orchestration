@@ -10,6 +10,11 @@ SHIPPED = {"one": ["SKILL.md", "scripts/run.sh"], "two": ["SKILL.md"]}  # no opt
 DROP = ("rm", "-q", "-r", "skills/two", "skills/one/scripts")
 RULES = {"allow": ["Read(**)", "Bash(ls)"], "deny": ["Bash(sudo *)"]}
 NONE = {"allow": [], "deny": []}
+HOOK = {"matcher": "*", "hooks": [{"type": "command", "command": "bash {{VNX_HOME}}/scripts/b.sh; {{VNX_HOME}}/scripts/a.py"}]}
+COPY = {"matcher": "", "hooks": [{"type": "command", "command": "bash {{PROJECT_ROOT}}/.claude/hooks/c.sh"}]}
+LISTED = {"Stop": [{"matcher": "*", "scripts": ["scripts/a.py", "scripts/b.sh"]}]}
+LISTED_COPY = {"SessionStart": [{"matcher": "", "scripts": [".claude/hooks/c.sh"]}]}
+NO_HOOKS = {"events": {}, "copied": []}
 GONE = {"skills": ["two"], "files": {"one": ["scripts/run.sh"], "two": ["SKILL.md"]}}
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/release"))
@@ -28,10 +33,14 @@ class Repo:  # the skills one and two with their list, on a branch from main
     def git(self, *args):
         subprocess.run(["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@t.invalid", *args], check=True)
 
-    def template(self, allow, deny):
+    def template(self, allow=RULES["allow"], deny=RULES["deny"], **hooks):
         path = self.root / rs.TEMPLATE
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({"permissions": {"allow": allow, "deny": deny}}))
+        path.write_text(json.dumps({"permissions": {"allow": allow, "deny": deny},
+                                    "hooks": hooks or {"Stop": [HOOK], "SessionStart": [COPY]}}))
+
+    def hooks(self):
+        return json.loads(self.list.read_text())["hooks"]
 
     def permissions(self):
         return json.loads(self.list.read_text())["permissions"]
@@ -62,14 +71,14 @@ def test_the_list_of_this_tree_is_current():
 def test_a_dropped_name_is_retired_until_it_ships_again(repo):
     before = json.loads(repo.list.read_text())
     assert before["skills"] == {"shipped": SHIPPED, "retired": {"skills": [], "files": {}}}
-    repo.list.write_text(json.dumps({**before, "hooks": ["a key of FC-2"]}))
+    repo.list.write_text(json.dumps({**before, "later": ["a key of a later part"]}))
     repo.git(*DROP)
     assert rs.check(repo.root, "main")[0] == [
         f"{name}: stale, not on retired" for name in ("one/scripts/run.sh", "two", "two/SKILL.md")]
     repo.commit()
     text = repo.list.read_text()
     assert json.loads(text) == {**before, "skills": {"shipped": {"one": ["SKILL.md"]}, "retired": GONE},
-                                "hooks": ["a key of FC-2"]}
+                                "later": ["a key of a later part"]}
     assert repo.run("write") == 0 and repo.list.read_text() == text  # a second write changes nothing
     assert rs.check(repo.root, "main") == ([], "compared")
     repo.git("add", "-f", "skills/one/untracked.pyc")
@@ -139,4 +148,49 @@ def test_the_retired_rules_come_from_the_tags(repo):
 def test_a_template_that_cannot_be_listed_leaves_the_list_alone(repo, allow, deny):
     before = repo.list.read_text()
     repo.template(allow, deny)
+    assert (repo.run("write"), repo.run("check"), repo.list.read_text()) == (2, 2, before)
+
+
+def test_a_removed_hook_is_retired_until_it_ships_again(repo):
+    both = {"events": {**LISTED_COPY, **LISTED}, "copied": [".claude/hooks/c.sh"]}
+    assert repo.hooks() == {"shipped": both, "retired": NO_HOOKS}
+    repo.template(Stop=[{**HOOK, "matcher": "x"}])  # another matcher is another entry
+    assert rs.check(repo.root, "main")[0] == [
+        "hooks.Stop 'x' scripts/a.py, scripts/b.sh: stale, not on shipped",
+        "hooks.SessionStart '' .claude/hooks/c.sh: stale, not on retired",
+        "hooks.Stop '*' scripts/a.py, scripts/b.sh: stale, not on retired",
+        "hooks.copied '' .claude/hooks/c.sh: stale, not on retired"]
+    repo.commit()
+    assert repo.hooks()["retired"] == both and rs.check(repo.root, "main") == ([], "compared")
+    repo.template()
+    repo.commit()
+    assert repo.hooks() == {"shipped": both, "retired": {"events": {"Stop": [{**LISTED["Stop"][0], "matcher": "x"}]}, "copied": []}}
+
+
+def test_check_refuses_a_hook_that_vanished_or_a_list_without_hooks(repo):
+    repo.template(Stop=[HOOK])
+    repo.list.unlink()
+    assert repo.run("write") == 0
+    assert rs.check(repo.root, "main")[0] == [
+        f"hooks.{event} '' .claude/hooks/c.sh: vanished from both lists; put it on retired" for event in ("SessionStart", "copied")]
+    data = json.loads(repo.list.read_text())
+    del data["hooks"]
+    repo.list.write_text(json.dumps(data))
+    problems = rs.check(repo.root, "main")[0]
+    assert problems[0] == "hooks: stale, not on the list" and len(problems) == 4 and repo.run("check") == 1
+
+
+def test_the_retired_hooks_come_from_the_tags(repo):
+    repo.git("tag", "v1.0.0")
+    repo.template(Stop=[HOOK])
+    repo.list.unlink()
+    assert repo.run("seed-retired") == 0
+    assert repo.hooks()["retired"] == {"events": LISTED_COPY, "copied": [".claude/hooks/c.sh"]}
+
+
+@pytest.mark.parametrize("groups", [[], ["x"], [HOOK, HOOK], [{"hooks": [{"type": "command", "command": "echo"}]}],
+                                    [{"hooks": [{"type": "command", "command": "{{VNX_HOME}}/../x.sh"}]}]])
+def test_a_hook_that_cannot_be_listed_leaves_the_list_alone(repo, groups):
+    before = repo.list.read_text()
+    repo.template(Stop=groups)
     assert (repo.run("write"), repo.run("check"), repo.list.read_text()) == (2, 2, before)

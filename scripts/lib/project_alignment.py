@@ -1,26 +1,30 @@
-"""Compare the skills and permission rules of a project with the release its pin names (ADR-125, decisions 3 to 6). Read only.
+"""Compare the skills, permission rules and hooks of a project with the release its pin names (ADR-125, decisions 3 to 6). Read only.
 
 The list in the pinned release says which names are canon (``shipped``) or a leftover (``retired``). A name on neither
 list belongs to the project and is never opened, so a link behind it does not matter. What cannot be read is
 ``unmeasured``, never ``equal``. An item holds names only: no content, absolute path or exception text. A permission
-rule is named by its list and position (from 0), never by its text.
+rule is named by its list and position (from 0), never by its text; a hook by its event and the names of its scripts.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
+import re
 import stat
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterable, Iterator, Optional
+from typing import BinaryIO, Iterable, Iterator, NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # behind scripts/lib, which wins on a shared name
 
 import pinned_engine
 import project_harnesses
 import vnx_paths
+import vnx_settings_merge as settings_merge
 
 SURFACE_PATH = "templates/release_surface.json"
 SCHEMA = "release_surface/1"
@@ -32,6 +36,9 @@ DEVIATIONS = (MISSING, DIFFERS, RETIRED)
 STATES = (EQUAL, *DEVIATIONS, PROJECT_OWNED, UNDECLARED, UNMEASURED)
 SETTINGS, TEMPLATE = ".claude/settings.json", "templates/settings_vnx_keys.json.tmpl"
 RULE_LISTS = ("allow", "deny")
+COPIES, COPIED = ".claude/hooks", "copied"  # the folder of the copied scripts, and the word that is the event of one
+# A script in a command of the template. The braces are escaped, so install.sh does not see its own placeholder here.
+_TEMPLATE_SCRIPT = re.compile(r"(?:\{\{(?:VNX_HOME|PROJECT_ROOT)\}\}|\$\{VNX_HOME\})/([\w./-]+)")
 _CHUNK = 1 << 16
 Rules = dict[str, tuple[str, ...]]  # per name in RULE_LISTS
 
@@ -50,11 +57,24 @@ class Permissions:
     retired: Rules
 
 
+class Hook(NamedTuple):
+    event: str  # COPIED for a script that is copied into the project
+    matcher: str
+    scripts: tuple[str, ...]  # sorted, relative to the engine; a copied script is relative to the checkout
+
+
+@dataclass(frozen=True)
+class Hooks:
+    shipped: frozenset[Hook]
+    retired: frozenset[Hook]
+
+
 @dataclass(frozen=True)
 class Surface:
     shipped: frozenset[str]  # each list holds the names of its skills, and each file as ``skill/path``
     retired: frozenset[str]
     permissions: Optional[Permissions] = None  # None: the list of this release has no rules
+    hooks: Optional[Hooks] = None  # None: it has no hooks
 
 
 class Unreadable(Exception):
@@ -69,12 +89,16 @@ def _error_as_kind() -> Iterator[None]:
         raise Unreadable(type(exc).__name__) from exc
 
 
+def _leaves_its_folder(path: str) -> bool:
+    return bool({"", ".", ".."} & set(path.split("/"))) or "\\" in path or "\0" in path
+
+
 def _labels(skills: list[str], files: dict[str, list[str]]) -> frozenset[str]:
     """The names of ``skills`` and ``files`` as one list; ValueError on another shape or a path that leaves its folder."""
     if not all(isinstance(names, list) for names in (skills, *files.values())) or any("/" in n for n in (*skills, *files)):
         raise ValueError("not a list of names")
     labels = frozenset([*skills, *(name + "/" + path for name, paths in files.items() for path in paths)])
-    if any({"", ".", ".."} & set(label.split("/")) or "\\" in label or "\0" in label for label in labels):
+    if any(_leaves_its_folder(label) for label in labels):
         raise ValueError("not a relative path")
     return labels
 
@@ -97,15 +121,62 @@ def _permissions(data: dict) -> Permissions:
     return permissions
 
 
+def handlers(hooks: object) -> list[tuple[str, str, dict]]:
+    """The event, matcher and handler of each hook in a settings file. :class:`Unreadable` on another shape."""
+    if settings_merge._hooks_shape_error(hooks) or not all(
+            isinstance(group, dict) and isinstance(group.get("matcher", ""), str)
+            for groups in hooks.values() for group in groups):
+        raise Unreadable("UnexpectedShape")
+    return [(event, group.get("matcher", ""), handler)
+            for event, groups in hooks.items() for group in groups for handler in group.get("hooks") or []]
+
+
+def _command(handler: dict) -> str:
+    """The command as it is compared; empty for a handler that runs none."""
+    command = handler.get("command") if handler.get("type", "command") == "command" else None
+    return settings_merge._normalise_command(command) if isinstance(command, str) else ""
+
+
+def template_hooks(template: object) -> list[Hook]:
+    """The hooks of the settings template before it is rendered, in its order. ValueError when one cannot be listed."""
+    found = handlers(template.get("hooks") if isinstance(template, dict) else None)
+    hooks = [Hook(event, matcher, tuple(sorted(set(_TEMPLATE_SCRIPT.findall(_command(handler))))))
+             for event, matcher, handler in found]
+    if not hooks or len(set(hooks)) != len(hooks) or not all(
+            hook.scripts and not any(map(_leaves_its_folder, hook.scripts)) for hook in hooks):
+        raise ValueError("hooks: none, one that names no script of the engine, or the same one twice")
+    return hooks
+
+
+def _listed_hooks(data: dict) -> frozenset[Hook]:
+    rows = [(event, row["matcher"], row["scripts"]) for event, listed in data["events"].items() for row in listed]
+    if not isinstance(data["copied"], list) or any(event in ("", COPIED) for event, _, _ in rows):
+        raise ValueError("hooks: not a list of copied scripts, or an event without a name")
+    rows += [(COPIED, "", [path]) for path in data["copied"]]
+    for event, matcher, scripts in rows:
+        if not isinstance(matcher, str) or not isinstance(scripts, list) or not scripts or any(
+                _leaves_its_folder(path) or (event == COPIED and os.path.dirname(path) != COPIES) for path in scripts):
+            raise ValueError("hooks: an entry of another shape, or a path that leaves its folder")
+    return frozenset(Hook(event, matcher, tuple(sorted(scripts))) for event, matcher, scripts in rows)
+
+
+def _hook_lists(data: dict) -> Hooks:
+    hooks = Hooks(_listed_hooks(data["shipped"]), _listed_hooks(data["retired"]))
+    if not hooks.shipped or hooks.shipped & hooks.retired:
+        raise ValueError("no hook to compare with, or a hook on both lists")
+    return hooks
+
+
 def parse_surface(text: str) -> Surface:
-    """The skills and rules in the text of a release list. Raises :class:`Unreadable`; a key it does not know is ignored."""
+    """The skills, rules and hooks in the text of a release list. Raises :class:`Unreadable`; a key it does not know is ignored."""
     try:
         data = json.loads(text)
         if data.get("schema") != SCHEMA:
             raise Unreadable("UnknownSchema")
         shipped, retired = data["skills"]["shipped"], data["skills"]["retired"]
         rules = _permissions(data["permissions"]) if "permissions" in data else None
-        surface = Surface(_labels(list(shipped), shipped), _labels(retired["skills"], retired["files"]), rules)
+        hooks = _hook_lists(data["hooks"]) if "hooks" in data else None
+        surface = Surface(_labels(list(shipped), shipped), _labels(retired["skills"], retired["files"]), rules, hooks)
         if not shipped or not all(shipped.values()) or surface.shipped & surface.retired:
             raise ValueError("nothing to compare with, or a name on both lists")
         return surface
@@ -184,16 +255,22 @@ def _folder(checkout: Path, engine: Path, harness: str, declared: bool, surface:
                     for path in sorted(found - shipped - {REGISTRY, README})]
 
 
-def _project_rules(checkout: Path) -> Rules:
-    """The rules in the settings of the checkout; none when there is no such file. Raises :class:`Unreadable`."""
+def _settings(checkout: Path) -> dict:
+    """The settings of the checkout; empty when there is no such file. Raises :class:`Unreadable`."""
     with _error_as_kind():
         try:
             (checkout / SETTINGS).lstat()
         except FileNotFoundError:
-            return {name: () for name in RULE_LISTS}
+            return {}
         with _open(checkout / SETTINGS, checkout) as handle:
             data = json.loads(handle.read().decode("utf-8"))
-    permissions = data.get("permissions", {}) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise Unreadable("UnexpectedShape")
+    return data
+
+
+def _project_rules(checkout: Path) -> Rules:
+    permissions = _settings(checkout).get("permissions", {})
     if not isinstance(permissions, dict):
         raise Unreadable("UnexpectedShape")
     rules = {name: permissions.get(name, []) for name in RULE_LISTS}
@@ -223,7 +300,84 @@ def _rules(checkout: Path, release: Optional[Permissions]) -> list[Item]:
     return items
 
 
-def _release(checkout: Path, declared_home: Path | str) -> tuple[Path, Surface]:
+def _rendered(engine: Path, home: str, checkout: Path, listed: Hooks) -> dict[Hook, str]:
+    """The command of each shipped hook, as ``regen-settings`` of the pinned release writes it in this checkout."""
+    with _error_as_kind():
+        hooks = template_hooks(json.loads((engine / TEMPLATE).read_text(encoding="utf-8")))
+        try:
+            with redirect_stderr(io.StringIO()):  # its refusals name paths
+                template = settings_merge.load_template(home, str(checkout))
+        except SystemExit as exc:
+            raise Unreadable("TemplateNotRendered") from exc
+    if set(hooks) != {hook for hook in listed.shipped if hook.event != COPIED}:
+        raise Unreadable("StaleReleaseList")
+    return {hook: _command(handler) for hook, (_, _, handler) in zip(hooks, handlers(template["hooks"]))}
+
+
+def _names(event: str, handler: dict, hooks: Iterable[Hook]) -> Optional[Hook]:
+    """The first of ``hooks`` on this event whose scripts are all in the command of ``handler``."""
+    command = _command(handler)
+    return next((hook for hook in hooks if hook.event == event and all(
+        re.search(rf"(?<![\w.-]){re.escape(script)}(?![\w.-])", command) for script in hook.scripts)), None)
+
+
+def _judged(mine: list[tuple[str, str, dict]], rendered: dict[Hook, str], listed: Hooks, roots: tuple[str, str]) -> list[Item]:
+    """Each shipped hook, then each handler that settled none of them. An old handler beside an equal one is an item of
+    its own: it still runs. Only what the merge of ``regen-settings`` would replace can be ``differs`` or ``retired`` there."""
+    def item(hook: Hook, state: str) -> Item:
+        return Item(SETTINGS, f"{hook.event} {', '.join(map(os.path.basename, hook.scripts))}", state)
+
+    exact = {(hook.event, hook.matcher, command): hook for hook, command in rendered.items()}
+    equal = {exact.get((event, matcher, _command(handler))) for event, matcher, handler in mine}
+    rest = [row for row in mine if (row[0], row[1], _command(row[2])) not in exact]
+    items, settled = [], []
+    for hook in rendered:
+        close = [] if hook in equal else [row for row in rest if _names(row[0], row[2], [hook])]
+        items.append(item(hook, EQUAL if hook in equal else DIFFERS if close else MISSING))
+        settled += close
+    for event, _, handler in (row for row in rest if row not in settled):
+        commands = {command for hook, command in rendered.items() if hook.event == event}
+        owned = settings_merge.is_vnx_owned_hook(handler, commands, roots)
+        now, old = _names(event, handler, rendered), _names(event, handler, sorted(listed.retired))
+        items.append(item(now, DIFFERS) if owned and now else item(old, RETIRED) if owned and old
+                     else Item(SETTINGS, "hook", PROJECT_OWNED))
+    return items
+
+
+def _copies(checkout: Path, engine: Path, listed: Hooks) -> list[Item]:
+    """The scripts that a release copies into the project, against the file each is a copy of."""
+    items = []
+    for hook in sorted(hook for hook in listed.shipped | listed.retired if hook.event == COPIED):
+        path, name, kind = hook.scripts[0], os.path.basename(hook.scripts[0]), None
+        try:
+            with _error_as_kind():
+                (checkout / path).lstat()
+            state = RETIRED
+            if hook in listed.shipped:
+                same = _same_bytes(checkout / path, checkout, engine / path.removeprefix(".claude/"), engine)
+                state = EQUAL if same else DIFFERS
+        except Unreadable as exc:
+            absent = not os.path.lexists(checkout / path) and str(exc) == "FileNotFoundError"
+            state, kind = (MISSING, None) if absent else (UNMEASURED, str(exc))
+        if state != MISSING or hook in listed.shipped:
+            items.append(Item(COPIES, name, state, kind))
+    return items
+
+
+def _hooks(checkout: Path, engine: Path, home: str, listed: Optional[Hooks]) -> list[Item]:
+    """The items of the hooks. A release without the list, or settings that cannot be read, is one ``unmeasured`` item."""
+    if listed is None:
+        return [Item(SETTINGS, "hooks", UNMEASURED, "NoHookList")]
+    copies = _copies(checkout, engine, listed)
+    try:
+        mine, rendered = handlers(_settings(checkout).get("hooks", {})), _rendered(engine, home, checkout, listed)
+    except Unreadable as exc:
+        return [Item(SETTINGS, "hooks", UNMEASURED, str(exc)), *copies]
+    return _judged(mine, rendered, listed, (str(engine), str(checkout))) + copies
+
+
+def _release(checkout: Path, declared_home: Path | str) -> tuple[Path, str, Surface]:
+    """The real path of the pinned release, its path as ``regen-settings`` writes it, and its lists."""
     with _error_as_kind():
         choice = pinned_engine.resolve_engine_for_checkout(checkout, declared_home)
         if choice.source != pinned_engine.SOURCE_PIN:
@@ -234,7 +388,7 @@ def _release(checkout: Path, declared_home: Path | str) -> tuple[Path, Surface]:
         surface = parse_surface((engine / SURFACE_PATH).read_text(encoding="utf-8"))
         if not all((engine / "skills" / label).exists() for label in surface.shipped):
             raise Unreadable("IncompleteRelease")
-        return engine, surface
+        return engine, str(choice.engine_root), surface
 
 
 def _harnesses(checkout: Path, state_dir: Optional[Path | str]) -> tuple[str, ...]:
@@ -257,13 +411,13 @@ def check(checkout: Path | str, declared_home: Path | str, state_dir: Optional[P
     try:
         _inside(root, root)
         subject = "release"
-        engine, surface = _release(root, declared_home)
+        engine, home, surface = _release(root, declared_home)
         subject = project_harnesses.KEY
         declared = _harnesses(root, state_dir)
     except Unreadable as exc:
         return [Item(".", subject, UNMEASURED, str(exc))]
     skills = [item for harness in FOLDERS for item in _folder(root, engine, harness, harness in declared, surface)]
-    return skills + _rules(root, surface.permissions)
+    return skills + _rules(root, surface.permissions) + _hooks(root, engine, home, surface.hooks)
 
 
 def exit_code(items: list[Item]) -> int:

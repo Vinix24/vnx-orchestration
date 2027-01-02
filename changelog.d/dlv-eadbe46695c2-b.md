@@ -1,0 +1,1 @@
+- `vnx align check` now compares the hooks of a project with its pinned release, works in the installed `vnx` too, and `vnx doctor` shows its outcome in one line (ADR-125, FC-2 part B).
