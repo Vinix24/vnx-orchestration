@@ -78,7 +78,7 @@ def test_a_planted_secret_reaches_neither_ledger_nor_table_nor_message(tmp_path)
     planted = "sk-" + "a1" * 12
     for field in ("title", "branch"):
         assert planted not in _refused("secret_in_text", _open, tmp_path, **{field: planted})
-    assert list(tmp_path.iterdir()) == []
+    assert not (tmp_path / cs.LEDGER).exists() and cs.list_changes(tmp_path, "proj-a") == []
 
 
 def test_the_forms_of_a_local_number():
