@@ -1,5 +1,6 @@
 """``vnx guard role``: the real command and the real hook, with a home of their own."""
 import fcntl
+import json
 import os
 import subprocess
 import sys
@@ -81,3 +82,29 @@ def test_both_entrances_give_the_same_answer(desk):  # noqa: F811
     said = [[_run(desk, *words, entry=entry) for words in (add, add, ("list",), remove, remove, ("add", "--help"), ())]
             for entry in (["bash", str(REPO_ROOT / "bin" / "vnx"), "guard"], PIP)]
     assert said[0] == said[1] and [code for _, _, code in said[0]] == [0, 1, 0, 0, 1, 0, 2]
+
+
+def test_a_hand_written_slash_at_the_end_counts_as_the_same_folder(desk):  # noqa: F811
+    desk.roles.write_bytes(before := f"mine\t{desk.sub}/\tb.md\n".encode())
+    out, err, code = _run(desk, "add", "other", desk.sub, "--brief", "b.md")
+    assert (out, code) == ("", 1) and "already listed, on line 1" in err
+    assert desk.roles.read_bytes() == before
+
+
+def test_a_ledger_that_cannot_be_written_leaves_the_list_as_it_is(desk):  # noqa: F811
+    desk.state.mkdir(parents=True, exist_ok=True)
+    (ledger := desk.state / "receipts.ndjson").write_bytes(b"")
+    ledger.chmod(0o400)  # it can still be read, so only the write of the line fails
+    before = desk.roles.read_bytes()
+    for words in (("add", "a", desk.sub, "--brief", "b.md"), ("remove", "desk/one")):
+        out, err, code = _run(desk, *words)
+        assert (out, code, err.count("\n")) == ("", 1, 1) and "PermissionError" in err, (words, err)
+        assert desk.roles.read_bytes() == before
+
+
+def test_a_ledger_line_without_an_end_does_not_take_the_next_one_with_it(desk):  # noqa: F811
+    desk.state.mkdir(parents=True, exist_ok=True)
+    (ledger := desk.state / "receipts.ndjson").write_bytes(torn := b'{"time": "half')
+    assert _run(desk, "add", "a", desk.sub, "--brief", "b.md")[2] == 0
+    first, last, end = ledger.read_bytes().split(b"\n")
+    assert (first, end) == (torn, b"") and json.loads(last)["event"] == "role_added"
