@@ -10,6 +10,7 @@ import json
 import argparse
 import os
 import plistlib
+import re
 import sqlite3
 import shutil
 import subprocess
@@ -104,15 +105,38 @@ def test_init_seeds_daily_metrics_never_measured(daily_metrics_init):
     assert row["project_id"] == "new-project"
 
 
-def test_init_prints_daily_metrics_operating_request(daily_metrics_init, capsys):
+@pytest.mark.parametrize("launchd", [True, False])
+def test_init_tells_the_user_about_the_nightly_job(daily_metrics_init, capsys, monkeypatch, launchd):
+    init_cmd, args, _, _, _ = daily_metrics_init
+    monkeypatch.setattr(init_cmd, "_has_launchd", lambda: launchd, raising=False)
+    assert init_cmd.vnx_init(args) == 0
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    for private in ("Vincent", "~/Business", "operating session", "Operating request"):
+        assert private not in output
+    note = output[output.lower().index("nightly measurement"):output.index("Installing launchd agents")]
+    assert len(note.strip().splitlines()) <= 5
+    label = "com.vnx.daily-metrics.new-project"
+    commands = (
+        "vnx daily-metrics install --project-id new-project",
+        f"launchctl list | grep {label}",
+        f"launchctl bootout gui/$(id -u)/{label}",
+    )
+    assert all((command in note) is launchd for command in commands)
+    assert ("not available on this system yet" in note) is not launchd
+    assert ("launchctl" in note) is launchd
+
+
+def test_init_t0_file_names_the_tracks_plan_and_known_commands(daily_metrics_init):
+    from cli_invocations import KNOWN_SUBCOMMANDS
+
     init_cmd, args, _, _, _ = daily_metrics_init
     assert init_cmd.vnx_init(args) == 0
-    out = capsys.readouterr().out
-    assert out.count("Operating request") == 1
-    assert "vnx daily-metrics install --project-id new-project" in out
-    assert "launchctl bootout gui/$(id -u)/com.vnx.daily-metrics.new-project" in out
-    assert "launchctl list | grep com.vnx.daily-metrics.new-project" in out
-    assert "Why:" in out and "What:" in out and "Class: reversible" in out
+    text = (Path(args.project_dir) / ".claude/terminals/T0/CLAUDE.md").read_text()
+    assert "FEATURE_PLAN" not in text and "t0_role_audit" not in text
+    assert "vnx horizon list" in text and "vnx horizon add " in text
+    used = re.findall(r"(?:`|^)vnx ([a-z][a-z-]*)", text, re.MULTILINE)
+    assert used and set(used) <= set(KNOWN_SUBCOMMANDS)
 
 
 @pytest.mark.parametrize("existing", ["measured", "corrupt"])
@@ -169,7 +193,7 @@ def test_daily_metrics_preparation_failure_aborts_init(daily_metrics_init, monke
     assert init_cmd.vnx_init(args) == 1
     captured = capsys.readouterr()
     assert "scaffold write refused" in captured.err
-    assert "Operating request" not in captured.out
+    assert "Nightly measurement" not in captured.out
 
 
 @pytest.mark.parametrize("relative", ["launchd", "state/health/daily_metrics.json", "state/health/daily_metrics.json.lock"])
