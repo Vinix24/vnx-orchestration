@@ -115,6 +115,9 @@ With `--wait-only` the chain asks no seat for a review and waits for the verdict
 
 `status` gives `0`, or `7` when the chain is `no_chain` or `state_unreadable`.
 
+### A repair after a red CI (`vnx ci-repair`, `scripts/ci_repair_cli.py`, ADR-133)
+`decide <pr> --head <sha>` (40 characters) starts nothing: `0` `would_repair`; `3` a stop: `green`, `head_moved`, `claimed_elsewhere`, `security_path`, `no_named_test`, `red_on_main`, `same_red`, `rounds_used`, `policy_unreadable`, `accepted`, `not_published`, `no_root_id`, `machine_limits`; `7` `unmeasured`, with the reason in `why`. `next` is the command or file to go on with. `list`: `0` `measured`, or `switch_off` (`VNX_CI_REPAIR` is not on, so no head is shown as `never_started`); `7` `unmeasured`, also for a record that cannot be read.
+
 ### Standing grants (`vnx grant`, `scripts/grant_cli.py`)
 
 Decision 4 of ADR-116 has the exit codes and the reason codes (first word on stderr). After a `propose` without a point, run `vnx grant sync`, or repeat it with the `--expires-at` of the message.

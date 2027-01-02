@@ -198,6 +198,8 @@ def test_memory_on_other_platforms(tmp_path, monkeypatch, platform, meminfo, rea
 
 
 def test_nothing_calls_the_module_yet():
-    """Only the brief check (part C) imports it, for ``Refusal``. Part B (the loop) changes this test."""
+    """Two callers: the brief check (part C), for ``Refusal``, and the decision on a repair round after a red CI
+    (ADR-133), which asks for the limits and the room and starts nothing. Part B (the loop) changes this test."""
     command = ["git", "grep", "-l", "machine_limits", "--", ".", ":!tests", ":!docs", ":!.vnx"]
-    assert subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.split() == ["scripts/lib/brief_freshness.py", MODULE]
+    found = subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.split()
+    assert found == ["scripts/lib/brief_freshness.py", "scripts/lib/ci_repairs.py", MODULE]

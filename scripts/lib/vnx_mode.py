@@ -69,6 +69,7 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     "ci",
     # `vnx pr-carry` (ADR-127): waits for CI and reviews after an accept; merges only with VNX_PR_CARRY_MERGE=1.
     "pr-carry",
+    "ci-repair",  # ADR-133: decide and list only read
     # `vnx impact` (ADR-074 besluit 8): collect keeps the CI shadow artifacts in a local ledger,
     # report only reads it. In no tier the mode gate refuses it as an unknown name (OI-2456).
     "impact",
