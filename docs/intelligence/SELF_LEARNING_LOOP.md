@@ -398,6 +398,8 @@ Whether injected intelligence changes outcomes is measured by an A/B window ([AD
 - `python3 scripts/intel_injection_join.py cohort|effect|secondary` read the stores. `cohort` counts and never gives a verdict. `effect` gives a stratified risk difference with a 95% interval. `secondary` reports the falsifications F1-F3, each `fired`, `clear` or `not_evaluable`.
 - All injection-report commands default to `~/.vnx-data/<project-id>/state`: `--project-id` wins, otherwise AG-1a resolves the current project's marker/environment identity or the canonical store layout when run from its state directory. Identity lookup starts at the current directory's project marker; a repo-local runtime database, including a symlink to another project's store, never selects the tenant. Missing identity refuses with a `vnx init` / `VNX_PROJECT_ID` hint. Use `--qi` / `--rc` for explicit paths; ambient `VNX_STATE_DIR` / `VNX_DATA_DIR` no longer select these stores. The router baseline, scope measurement and lane benchmarks use the same project-based central-store resolution.
 - A dispatch counts once it is resolved and 72 hours past its injection.
+- A reading (`open_outcomes.is_reading`: a plan gate, a panel or a tie break) is no member of the cohort, since no outcome is ever written for it. Its rows still pass the checks on window and arm, and the output counts per arm how many were left out.
+- A build without a `dispatches` row is unknown and never guessed. With at most `MAX_UNKNOWN_BUILDS = 5` of them, `effect` computes the class twice more: the unknown builds of one arm all a success and those of the other all a failure, and the reverse. It gives a verdict only when all three classes are equal. Otherwise, or with more than five, it refuses with `unknown_states`. A state the code does not know refuses at the first one.
 - A verdict exists only at `MIN_PER_ARM = 200` resolved dispatches per arm (`scripts/lib/intel_effect_cohort.py`). No flag, variable or config row lowers it. Below it `effect` exits 3 with `below_floor` and no verdict. At or above it the verdict is `treatment_better`, `control_better`, `equivalent_within_5pp` or `inconclusive`.
 - No window has produced a verdict, so no effect of injection on outcomes has been measured. A verdict would be input for an operator decision and changes no rule by itself.
 
@@ -438,6 +440,7 @@ Value grows as governed builds resume. The proposal tier is not a no-op even aga
 | decide-rule bundle with effect criterion and stop condition | `vnx_cli/commands/learning.py` `_cmd_decide_rule`, `_decide_rule_usage_error` |
 | Persist approval record | `scripts/lib/qi_learning_approval.py` |
 | Effect floor `MIN_PER_ARM = 200` | `scripts/lib/intel_effect_cohort.py` |
+| Unknown builds `MAX_UNKNOWN_BUILDS = 5` | `scripts/lib/intel_effect_cohort.py`, `intel_effect_estimator.py` `_decide` |
 | Beta-Laplace authority | `scripts/lib/confidence_reconcile.py:76–83, 127–180` |
 | maybe_reconcile safety-net (TTL=300s) | `scripts/lib/confidence_reconcile.py:183–220` |
 | pattern_usage.confidence cap 2.0 | `scripts/learning_loop.py` `update_confidence_scores` |

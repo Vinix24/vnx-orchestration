@@ -47,6 +47,8 @@ De gemeten aanwas is 140, 192 en 226 deur-dispatches per week. Bij 50/50 is dat 
 
 ### 4. De uitkomstklassen volgen ADR-049 en zijn fail-closed (besluit 5)
 
+*Aangevuld op 2 januari 2027: zie het amendement onderaan.*
+
 De klassen zijn vast en volledig:
 
 - `success`: `completed`.
@@ -59,12 +61,16 @@ De bouwer importeert `TERMINAL_DISPATCH_STATES` en `DISPATCH_STATES` uit `coordi
 
 ### 5. De rijping, de noemers en de differentiële uitval (besluit 16)
 
+*Aangevuld op 2 januari 2027: zie het amendement onderaan.*
+
 - **Rijping.** Een dispatch telt mee zodra `injected_at + 72 uur <= as_of`. De horizon van 72 uur volgt uit de gemeten laten: `completed` maximaal 15,6 uur, `expired` maximaal 11,6 uur. `dead_letter` loopt tot 159 uur; zo'n late mislukking wordt meegenomen als ze op `as_of` al in de store staat. De overige late dead-letters blijven zichtbaar als `unresolved` en vallen onder de uitvalcontrole hieronder.
 - **Noemer per arm (`n`).** Gerijpte dispatches in de klassen `success` en `failure`. `excluded`, `unresolved` en `unknown` vallen buiten `n` en worden per arm gerapporteerd, evenals `immature` (nog niet gerijpt).
 - **Differentiële uitval.** Het aandeel `unresolved` plus `unknown` onder de gerijpte dispatches per arm. Verschilt dat tussen de armen meer dan 5 procentpunt, dan is de uitkomst `geen verdict` (reden `differential_attrition`, `exit 3`): een arm waarin dispatches vaker blijven hangen, scheeft de opgeloste groep.
 - **Schaduwtelling.** Een deur-dispatch zonder `dispatches`-rij of zonder injectierij staat in de dekkingsregel en wordt nooit weggelaten.
 
 ### 6. Eén rij per dispatch (besluit 6)
+
+*Aangevuld op 2 januari 2027: zie het amendement onderaan.*
 
 De ontdubbeling is één rij per `(project_id, dispatch_id)`: de eerste injectierij, `min(injected_at)` met tiebreak `min(id)`. Gemeten sinds 2026-10-01 hebben 14 van de 940 dispatch-id's meer dan één injectierij. Het aantal ontdubbelde rijen staat naast het verdict.
 
@@ -151,3 +157,21 @@ De arm (`intelligence_injections`) en de uitkomst (`dispatches`) staan samen in 
 ## Wat dit ADR niet doet
 
 Het wijzigt geen code, geen vloot-default en geen receipt-formaat. `VNX_INJECTION_WHY_ENABLED`, `VNX_INTEL_AB_TEST` en `VNX_INTEL_AB_WINDOW` blijven standaard uit of leeg; het openen en sluiten van het venster is een operatorstap met een audit-regel. Het opent het venster niet en draait de meting niet: de uitvoering staat in PR-1 tot en met PR-12 en in `## Operator steps` van het plan. Het vervangt de code-rijen die het protocol dragen niet, en het voegt geen vijfde verdictklasse, geen tweede drempel en geen model toe.
+
+## Amendement 2027-01-02: het venster telt bouwrondes, en één ontbrekende uitkomst blokkeert het niet voor altijd
+
+**Geschreven vóór het resultaat gelezen is.** Op 2 januari 2027 om 12:35 heeft T0 `cohort`, `effect` en `secondary` elk één keer op de echte store gedraaid, voordat deze regel geschreven was. Alle drie weigerden of noemden `unknown_states`: ze toonden aantallen per arm en de spreiding over tracks, maar geen aantal successen, geen percentage, geen schatting en geen klasse. Om de regel te kiezen zijn alleen aantallen en dispatch-id's gebruikt.
+
+**Waarom.** Op 2 januari 2027 gaf `cohort` op het venster dat sinds 30 november 2026 open staat 561 opgeloste dispatches in de controlearm en 545 in de behandelarm (200 nodig), en weigerde met `unknown_states`: 54 dispatches van het cohort hebben geen rij in `dispatches`. Daarvan beginnen er 34 met `panel-` en 19 met `review-cap-tiebreak-`. Dat zijn lezingen: ze beoordelen een tekst en krijgen nooit een uitkomst. Ze blijven dus altijd `unknown` en het venster zou nooit een verdict geven. De laatste is een echte bouwronde van 20 december 2026 waarvan de rij ontbreekt. Met de nieuwe telling laat `cohort` 29 lezingen weg in de controlearm en 24 in de behandelarm, blijft er één onbekende bouwronde in de controlearm en zijn er zoals voorheen 561 en 545 opgelost.
+
+**Wat er verandert.**
+
+1. **Een lezing is geen lid van het cohort** (vult besluit 5 en 6 aan, secties 4 en 6). De regel is `open_outcomes.is_reading(dispatch_id)`; er is geen tweede lijst. De functie kijkt alleen naar het id en kan dus niet van een arm of een uitkomst afhangen. De regel geldt voor elke lezing, ook voor een lezing met een rij in `dispatches`. De controles van besluit 14 blijven over elke gestempelde rij gaan, ook over die van lezingen. De uitvoer toont per arm hoeveel lezingen zijn weggelaten.
+2. **Een bouwronde zonder uitkomst blijft onbekend en wordt nooit geraden** (vult besluit 5 en 16 aan, secties 4 en 5). Bij ten hoogste `MAX_UNKNOWN_BUILDS = 5` onbekende bouwrondes in beide armen samen rekent `effect` de verdictklasse nog twee keer uit: één keer met elke onbekende bouwronde van de behandelarm als succes en elke van de controlearm als mislukking, en één keer andersom. Elke onbekende bouwronde telt daarbij in haar eigen stratum (`task_class` en ISO-week), zoals ze met een bekende uitkomst zou doen. Zijn de drie klassen gelijk, dan is die klasse het verdict, en de uitvoer noemt het aantal onbekende bouwrondes en dat de klasse in beide uitersten geldt. Verschillen ze, zou een uiterste op `strata_coverage` weigeren, of zijn het er meer dan vijf, dan weigert `unknown_states` zoals voorheen, zonder een klasse te noemen.
+   - Het getal is een constante in de code, zoals `MIN_PER_ARM`: geen vlag en geen instelling.
+   - Een onbekende bouwronde die nog niet gerijpt is, telt hier niet mee.
+   - De getoonde schatting en het interval blijven die van de opgeloste dispatches. Onbekende bouwrondes tellen niet in `n` en blijven in de controle op differentiële uitval.
+   - `cohort` geeft geen verdict en rekent de uitersten dus niet uit. Het noemt het aantal en dat `effect` beslist, en weigert pas boven de vijf.
+   - Een rij met een staat buiten `DISPATCH_STATES` of zonder staat is geen ontbrekende rij: die weigert nog steeds bij de eerste, want dan kent de code een staat niet.
+
+**Wat niet verandert.** De grens van 200 opgeloste dispatches per arm, de vier verdictklassen en hun marge, de schatter, de strata, de rijping van 72 uur en de sluitregel.

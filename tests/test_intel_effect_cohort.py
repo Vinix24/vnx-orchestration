@@ -5,6 +5,7 @@ writer's ``arm_for_dispatch`` stamps the arms; QI is empty (decision 4). Temp st
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -87,6 +88,12 @@ def _balanced(n, pid="p1"):
     return ids
 
 
+def _in_arm(prefix, arm, n):
+    """The first ``n`` ids with ``prefix`` that the writer's hash puts in ``arm``."""
+    ids = (f"{prefix}{i:05d}" for i in itertools.count())
+    return list(itertools.islice((d for d in ids if sel.derive_arm(WINDOW, "p1", d) == arm), n))
+
+
 def _cli(rc, *extra):
     return subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "intel_injection_join.py"), "cohort", "--rc", str(rc), "--qi",
@@ -124,7 +131,7 @@ def test_the_cli_counts_per_arm_and_refuses_below_the_floor_with_the_rule(rc, n,
     ("arm_invalid", f"UPDATE intelligence_injections SET ab_arm = 'placebo' {_ROW1}", ()),
     ("arm_invalid", f"UPDATE intelligence_injections SET ab_arm = NULL {_ROW1}", ()),
     ("unknown_states", "UPDATE dispatches SET state = 'paused' WHERE dispatch_id = 'dlv-00000'", ()),
-    ("unknown_states", "DELETE FROM dispatches WHERE dispatch_id = 'dlv-00000'", ()),
+    ("unknown_states", "DELETE FROM dispatches WHERE dispatch_id IN (SELECT dispatch_id FROM dispatches LIMIT 6)", ()),
     ("malformed_timestamp", f"UPDATE intelligence_injections SET injected_at = 'yesterday' {_ROW1}", ()),
     *[("window_invalid", _CFG, (bad,)) for bad in ("{not json", json.dumps({**WINDOW, "extra": 1}),
       json.dumps({k: v for k, v in WINDOW.items() if k != "salt"}), json.dumps({**WINDOW, "control_fraction": 1.0}))],
@@ -188,7 +195,8 @@ def test_dedup_keeps_the_first_row_and_a_missing_dispatches_row_is_unknown(rc):
     cohort = co.build_cohort(rc, "p1", AS_OF)
     assert {d.dispatch_id: d.task_class for d in cohort.dispatches} == {
         "dlv-a": "coding_interactive", "dlv-b": "coding_interactive", "dlv-d": "coding_sql"}
-    assert cohort.deduplicated == 2 and "unknown_states" in cohort.reasons
+    assert cohort.deduplicated == 2 and [d.dispatch_id for d in cohort.unknown_builds] == ["dlv-b"]
+    assert sum(c["unknown"] for c in cohort.arms().values()) == 1 and "unknown_states" not in cohort.reasons
 
 
 @pytest.mark.parametrize("flag", ["0", None])
@@ -244,3 +252,56 @@ def test_the_coverage_line_counts_every_group(rc):
                                "other_window_rows": 2, "first_injection_before_open": 1,
                                "first_injection_off_window": 1}
     assert "# coverage: door_without_injection_row 1, injection_without_dispatches_row 1" in co.render(cohort)
+
+
+def test_a_reading_with_or_without_a_row_is_no_member_and_is_counted_per_arm(rc):
+    _seed(rc, _balanced(200))
+    before = co.as_dict(co.build_cohort(rc, "p1", AS_OF))
+    _seed(rc, _in_arm("panel-", "control", 9), state=None)
+    _seed(rc, _in_arm("review-cap-tiebreak-", "treatment", 7), state=None)
+    _seed(rc, twice := _in_arm("plan-gate-", "treatment", 2), state="dead_letter")
+    _seed(rc, twice, at=DAY2, state=None)  # a second injection of a reading is no deduplicated row of the cohort
+    after = json.loads(_cli(rc, "--json").stdout)
+    assert after.pop("readings_left_out") == {"control": 9, "treatment": 9}
+    assert before.pop("readings_left_out") == {"control": 0, "treatment": 0}
+    assert after == before and after["exit_code"] == 0  # every other count is that of the builds alone
+    assert "# readings left out (no outcome is ever written): control 9, treatment 9" in _cli(rc).stdout
+
+
+@pytest.mark.parametrize("arm, reason", [("treatment", "assignment_not_reproducible"), ("placebo", "arm_invalid")])
+def test_a_reading_with_a_wrong_arm_still_refuses(rc, arm, reason):
+    _seed(rc, _balanced(200))
+    _seed(rc, _in_arm("panel-", "control", 1))
+    _exec(rc, "UPDATE intelligence_injections SET ab_arm = ? WHERE dispatch_id LIKE 'panel-%'", [(arm,)])
+    assert co.build_cohort(rc, "p1", AS_OF).reasons[0] == reason
+
+
+@pytest.mark.parametrize("missing, code", [(5, 0), (6, 3)])
+def test_cohort_names_up_to_five_unknown_builds_and_refuses_at_six(rc, missing, code):
+    """Five is the limit ADR-069 was amended to before the result was read; both arms count together."""
+    _seed(rc, _balanced(200))
+    _seed(rc, _in_arm("dlv-gone-", "control", 3) + _in_arm("dlv-gone-", "treatment", missing - 3), state=None)
+    run, data = _cli(rc), json.loads(_cli(rc, "--json").stdout)
+    assert run.returncode == data["exit_code"] == code, run.stdout + run.stderr
+    assert (data["unknown_builds"], data["max_unknown_builds"]) == (missing, 5)
+    assert {arm: c["unknown"] for arm, c in data["arms"].items()} == {"control": 3, "treatment": missing - 3}
+    assert [r["reason"] for r in data["refusals"]] == (["unknown_states"] if code else [])
+    assert ("# unknown builds 5 (max 5): `effect` decides" in run.stdout) == (code == 0)
+
+
+def test_an_immature_missing_row_does_not_count_and_an_immature_unknown_state_refuses(rc):
+    _seed(rc, _balanced(200))
+    _seed(rc, _in_arm("dlv-gone-", "control", 6), state=None, at=_at(71))
+    cohort = co.build_cohort(rc, "p1", AS_OF)
+    assert cohort.refusals == [] and cohort.unknown_builds == [] and cohort.arms()["control"]["immature"] == 6
+    _seed(rc, ["dlv-odd"], state="paused", at=_at(71))
+    assert co.build_cohort(rc, "p1", AS_OF).reasons == ["unknown_states"]
+
+
+def test_a_row_or_a_reading_of_another_project_changes_no_unknown_build(rc):
+    _seed(rc, _balanced(200))
+    _seed(rc, gone := _in_arm("dlv-gone-", "control", 1), state=None)
+    before = co.as_dict(co.build_cohort(rc, "p1", AS_OF))
+    _seed(rc, gone, pid="p2")  # p2 has the row that p1 lacks
+    _seed(rc, _in_arm("panel-", "control", 2), pid="p2", state=None)
+    assert co.as_dict(co.build_cohort(rc, "p1", AS_OF)) == before and before["unknown_builds"] == 1

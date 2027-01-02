@@ -21,6 +21,11 @@ Decision 21, margin 5 pp, in this order: ``treatment_better`` (lower bound > 0),
 (upper bound < 0), ``equivalent_within_5pp`` (inside (-5, +5) pp and containing 0), else
 ``inconclusive``.
 
+Unknown builds (ADR-069 amendment of 2 January 2027, ``Cohort.unknown_builds``): the class is computed
+twice more, with every unknown build of one arm a success and every one of the other arm a failure, and
+the other way round. Only when all three classes are equal is there a verdict; else ``unknown_states``
+refuses and names no class. What is shown stays that of the resolved dispatches.
+
 The balance check (plan open question 7, T0 decision 10-11) counts ``terminal_id`` and ``track`` of
 the resolved dispatches per arm. An unreadable value counts under ``unknown``, never as a value and
 never dropped. It reports only: it never refuses and never moves the verdict.
@@ -32,7 +37,7 @@ import math
 import sqlite3
 import sys
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
@@ -138,6 +143,16 @@ def strata_refusal(dropped: int, total: int) -> Optional[str]:
     return None
 
 
+def class_at_extreme(units: List[CohortDispatch], unknown: List[CohortDispatch], winner: str) -> Optional[str]:
+    """The verdict class if every unknown build of arm ``winner`` had succeeded and every other one had failed.
+    Each joins the stratum it belongs to. None when those outcomes would refuse as ``strata_coverage``."""
+    filled = units + [replace(d, outcome=SUCCESS if d.arm == winner else FAILURE) for d in unknown]
+    kept, dropped = partition(stratify(filled))
+    if strata_refusal(dropped, len(filled)) is not None:
+        return None
+    return verdict_class(verdict_flags(*estimate(kept).interval))
+
+
 def balance(rc_db: Path, project_id: str, dispatches: List[CohortDispatch]) -> Dict[str, Dict[str, dict]]:
     """Report only: per arm and field the value counts and ``unknown`` (NULL, empty, not text, no row)."""
     with closing(co.open_read_only(rc_db)) as conn:
@@ -166,6 +181,11 @@ class Effect:
     refusals: List[Tuple[str, str]] = field(default_factory=list)
     estimate: Optional[Estimate] = None
     raw_d: Optional[float] = None
+    holds: Optional[bool] = None  # None: no unknown build, or refused before the extremes were computed
+
+    @property
+    def reasons(self) -> List[str]:
+        return [reason for reason, _ in self.refusals]
 
     @property
     def exit_code(self) -> int:
@@ -174,6 +194,19 @@ class Effect:
     @property
     def flags(self) -> Optional[Dict[str, bool]]:
         return None if self.estimate is None else verdict_flags(*self.estimate.interval)
+
+
+def _decide(effect: Effect) -> None:
+    """The estimate of the resolved dispatches, unless the unknown builds could give another class."""
+    est, unknown = estimate(effect.kept), effect.cohort.unknown_builds
+    if unknown:
+        shown = verdict_class(verdict_flags(*est.interval))
+        effect.holds = all(class_at_extreme(effect.units, unknown, arm) == shown for arm in ARMS)
+        if not effect.holds:
+            effect.refusals.append(("unknown_states", f"{len(unknown)} unknown build(s) without a dispatches row and the "
+                                    f"verdict class does not hold in both extremes, first {unknown[0].dispatch_id}"))
+            return
+    effect.estimate, effect.raw_d = est, raw_difference(effect.units)
 
 
 def build_effect(rc_db: Path, project_id: str, as_of: datetime) -> Effect:
@@ -187,7 +220,7 @@ def build_effect(rc_db: Path, project_id: str, as_of: datetime) -> Effect:
     if detail is not None:
         effect.refusals.append(("strata_coverage", detail))
     if not effect.refusals:  # no refusal: the cohort holds >= MIN_PER_ARM per arm and kept is not empty
-        effect.estimate, effect.raw_d = estimate(kept), raw_difference(units)
+        _decide(effect)
     return effect
 
 
@@ -206,7 +239,9 @@ def as_dict(effect: Effect) -> dict:
     return {
         "project_id": cohort.project_id, "as_of": cohort.as_of.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_id": (cohort.window or {}).get("window_id"), "min_per_arm": MIN_PER_ARM,
-        "margin_pp": _pp(MARGIN), "arms": arms,
+        "margin_pp": _pp(MARGIN), "arms": arms, "readings_left_out": cohort.readings,
+        "unknown_builds": len(cohort.unknown_builds), "max_unknown_builds": co.MAX_UNKNOWN_BUILDS,
+        "holds_in_both_extremes": effect.holds,
         "estimate": None if est is None else {"d_pp": _pp(est.d), "lower_pp": _pp(lower), "upper_pp": _pp(upper),
                                               "half_width_pp": _pp(est.half_width), "raw_d_pp": _pp(effect.raw_d)},
         "verdict": None if est is None else verdict_class(effect.flags), "verdict_flags": effect.flags,
@@ -237,10 +272,14 @@ def render(effect: Effect) -> str:
                 f"(stratified); raw {est['raw_d_pp']:+.2f} pp (control number, never the verdict)",
                 f"VERDICT {data['verdict']} (true flags: "
                 f"{', '.join(k for k, v in data['verdict_flags'].items() if v)})"]
+        if data["unknown_builds"]:
+            out.append(f"# unknown builds {data['unknown_builds']} (max {co.MAX_UNKNOWN_BUILDS}), in no rate and no interval: "
+                       "the class holds in both extremes")
     out += ["", f"# strata {strata['total']}, dropped {strata['dropped']} ({strata['dropped_dispatches']} dispatches, "
             f"{'-' if strata['dropped_pct'] is None else strata['dropped_pct']}%), "
             f"task_class unknown {strata['task_class_unknown']}",
-            "# coverage: " + ", ".join(f"{key} {value}" for key, value in data["coverage"].items())]
+            "# coverage: " + ", ".join(f"{key} {value}" for key, value in data["coverage"].items()),
+            co.readings_line(effect.cohort)]
     for arm, fields in data["balance"].items():
         out += [f"# balance {arm} {name}: " + ", ".join(
             [f"{value} {n}" for value, n in sorted(slot["counts"].items())] + [f"unknown {slot['unknown']}"])

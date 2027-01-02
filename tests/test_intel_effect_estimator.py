@@ -18,7 +18,7 @@ import pytest
 
 import intelligence_selector as sel
 from intel_effect_cohort import CohortDispatch
-from test_intel_effect_cohort import AS_OF, DAY1, DECISION_7, WINDOW, _ROOT, _balanced, _exec, _seed, rc
+from test_intel_effect_cohort import AS_OF, DAY1, DECISION_7, WINDOW, _ROOT, _at, _balanced, _exec, _in_arm, _seed, rc
 
 W46 = "2026-11-09T00:00:00.000Z"
 _ROW1 = "WHERE id = (SELECT min(id) FROM intelligence_injections)"
@@ -145,3 +145,68 @@ def test_every_cohort_refusal_is_a_refusal_here_without_an_estimate(rc, es, reas
     effect = es.build_effect(rc, "p1", AS_OF)
     assert effect.exit_code == 3 and effect.refusals[0][0] == reason and effect.estimate is None
     assert es.as_dict(effect)["verdict"] is None
+
+
+EVEN = {"control": (200, 195), "treatment": (200, 196)}  # equivalent, interval [-2.94, +3.94] pp
+APART = {"control": (200, 100), "treatment": (200, 190)}  # treatment_better by 45 pp
+
+
+@pytest.mark.parametrize("arm", ["control", "treatment"])
+def test_one_missing_build_gives_a_verdict_and_moves_no_shown_number(rc, arm):
+    _cell(rc, "a", "coding_interactive", DAY1, **EVEN)
+    before = json.loads(_effect(rc, "--json").stdout)
+    assert (before["unknown_builds"], before["holds_in_both_extremes"]) == (0, None)
+    _seed(rc, _in_arm("dlv-gone-", arm, 1), state=None)
+    run, after = _effect(rc), json.loads(_effect(rc, "--json").stdout)
+    assert run.returncode == after["exit_code"] == 0 and after["verdict"] == "equivalent_within_5pp", run.stdout
+    assert (after["unknown_builds"], after["max_unknown_builds"], after["holds_in_both_extremes"]) == (1, 5, True)
+    assert after["arms"][arm]["unknown"] == 1
+    for key in ("estimate", "verdict_flags", "strata", "balance"):
+        assert after[key] == before[key]
+    for name, counts in after["arms"].items():
+        assert {**counts, "unknown": 0} == before["arms"][name]
+    assert "# unknown builds 1 (max 5), in no rate and no interval: the class holds in both extremes" in run.stdout
+
+
+@pytest.mark.parametrize("arm", ["control", "treatment"])
+def test_an_extreme_with_another_class_refuses_and_names_no_class(rc, arm):
+    """Five failures in one arm move the interval past 5 pp, so that extreme is inconclusive and the other is not."""
+    _cell(rc, "a", "coding_interactive", DAY1, **EVEN)
+    _seed(rc, _in_arm("dlv-gone-", arm, 5), state=None)
+    run, data = _effect(rc), json.loads(_effect(rc, "--json").stdout)
+    assert run.returncode == data["exit_code"] == 3 and [r["reason"] for r in data["refusals"]] == ["unknown_states"]
+    assert data["estimate"] is data["verdict"] is data["verdict_flags"] is None
+    assert data["holds_in_both_extremes"] is False and data["arms"]["control"]["success_rate"] is None
+    assert "VERDICT" not in run.stdout and "equivalent" not in run.stdout and "inconclusive" not in run.stdout
+
+
+@pytest.mark.parametrize("missing, verdict", [(5, "treatment_better"), (6, None)])
+def test_five_unknown_builds_can_hold_and_six_never_do(rc, es, missing, verdict):
+    """At 45 pp apart no extreme changes the class: only the limit of the amendment refuses the sixth."""
+    _cell(rc, "a", "coding_interactive", DAY1, **APART)
+    _seed(rc, _in_arm("dlv-gone-", "control", 3) + _in_arm("dlv-gone-", "treatment", missing - 3), state=None)
+    effect = es.build_effect(rc, "p1", AS_OF)
+    assert es.as_dict(effect)["verdict"] == verdict
+    assert effect.reasons == ([] if verdict else ["unknown_states"]) and effect.holds is (True if verdict else None)
+
+
+def test_an_immature_missing_build_is_in_no_extreme_and_a_reading_moves_nothing(rc, es):
+    _cell(rc, "a", "coding_interactive", DAY1, **EVEN)
+    _seed(rc, _in_arm("dlv-gone-", "treatment", 6), state=None, at=_at(71))
+    before = es.as_dict(es.build_effect(rc, "p1", AS_OF))
+    assert (before["verdict"], before["unknown_builds"], before["holds_in_both_extremes"]) == (
+        "equivalent_within_5pp", 0, None)
+    _seed(rc, _in_arm("panel-", "treatment", 30), state=None)
+    _seed(rc, _in_arm("review-cap-tiebreak-", "treatment", 30), state="expired")
+    after = es.as_dict(es.build_effect(rc, "p1", AS_OF))
+    assert after.pop("readings_left_out") == {"control": 0, "treatment": 60} and before.pop("readings_left_out")
+    assert after == before
+
+
+def test_an_unknown_build_that_breaks_the_strata_coverage_refuses(rc, es):
+    """50 of 500 in a one-armed stratum is exactly 10 %; with any outcome the missing build makes it 51 of 501."""
+    _cell(rc, "a", "coding_interactive", DAY1, control=(225, 225), treatment=(225, 225))
+    _cell(rc, "x", "research_structured", DAY1, treatment=(50, 50))
+    _seed(rc, _in_arm("dlv-gone-", "treatment", 1), state=None, task="research_structured")
+    effect = es.build_effect(rc, "p1", AS_OF)
+    assert effect.reasons == ["unknown_states"] and effect.estimate is None
