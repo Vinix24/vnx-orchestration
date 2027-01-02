@@ -37,7 +37,7 @@ Examples:
   bash install.sh --layout claude ./proj   # Hidden layout install
 
 Post-install:
-  .vnx/bin/vnx setup              # One-command setup (recommended)
+  .vnx/bin/vnx init               # Set up the project, then: .vnx/bin/vnx doctor
 HELP
       exit 0
       ;;
@@ -393,10 +393,6 @@ log "[install] Layout: $LAYOUT (saved to $TARGET_VNX_DIR/.layout)"
 log "[install] Completed without root."
 log "[install] Next steps:"
 log ""
-log "  Quick start (recommended):"
-log "    $TARGET_VNX_DIR/bin/vnx setup              # One-command setup"
-log ""
-log "  Manual steps (if you prefer):"
 log "    $TARGET_VNX_DIR/bin/vnx init"
 log "    $TARGET_VNX_DIR/bin/vnx doctor"
 log "    $TARGET_VNX_DIR/bin/vnx register"

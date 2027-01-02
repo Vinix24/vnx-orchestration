@@ -471,20 +471,12 @@ class TestInstallHelpConsistency:
     """install.sh help text must match actual post-install commands."""
 
     def test_install_help_mentions_setup(self):
-        install_sh = REPO_ROOT / "install.sh"
-        if not install_sh.exists():
-            pytest.skip("install.sh not found")
-        text = install_sh.read_text()
-        assert "vnx setup" in text or "setup" in text, \
-            "install.sh help should mention vnx setup"
-
-    def test_install_help_mentions_starter(self):
-        install_sh = REPO_ROOT / "install.sh"
-        if not install_sh.exists():
-            pytest.skip("install.sh not found")
-        text = install_sh.read_text()
-        assert "starter" in text.lower(), \
-            "install.sh help should mention starter mode"
+        """Both texts name commands that work in the layout that install.sh makes, where `setup` is refused."""
+        text = (REPO_ROOT / "install.sh").read_text()
+        usage, after = text.split("\nHELP\n")[0], text.split("Next steps:")[1]
+        named = [re.findall(r"bin/vnx ([a-z][a-z-]*)", part) for part in (usage, after)]
+        assert all("init" in part and "setup" not in part for part in named), named
+        assert {*named[0], *named[1]} <= _extract_bin_vnx_commands(REPO_ROOT / "bin" / "vnx")
 
 
 # ---------------------------------------------------------------------------

@@ -418,6 +418,32 @@ CLEAN_VER="$(pip2_env "$VENV/bin/vnx" --version)"
     || fail "clean-HOME vnx --version ('$CLEAN_VER') != 'vnx $META_VER'"
 ok "vnx --version correct in clean HOME: $CLEAN_VER"
 
+# --- vnx setup from the package (ADR-131), past the hooks step, in a home of its own ---
+CLEAN_HOME="$TMPROOT/setup-home" LOG="$TMPROOT/setup.log"  # pip2_env reads the first
+NEW="$TMPROOT/setup-new" OWN="$TMPROOT/setup-own" BROKEN="$TMPROOT/setup-broken"
+mkdir -p "$CLEAN_HOME" "$OWN/.claude/skills/tea"
+for dir in "$NEW" "$OWN" "$BROKEN"; do git init -q "$dir"; done
+setup_run() {  # <project> <its step lines>; without answers, so it ends with 3, the code for a missing answer
+    local rc=0
+    ( cd "$1" && pip2_env "$VENV/bin/vnx" setup </dev/null ) >"$LOG" 2>&1 || rc=$?
+    [ "$rc" -eq 3 ] && grep -q '^  --goal ' "$LOG" && [ "$(grep -E '^(init|bootstraps): ' "$LOG" | paste -sd, -)" = "$2" ] \
+        || { cat "$LOG" >&2; fail "vnx setup in $1 ended with $rc (expected 3, a question, and the steps '$2')"; }
+}
+setup_run "$NEW" "init: done,bootstraps: done"
+"$PYTHON" -c 'import json, sys; sys.exit(sys.argv[2] not in json.dumps(json.load(open(sys.argv[1]))["hooks"]["SessionStart"]))' \
+    "$NEW/.claude/settings.json" "/setup-new/.claude/hooks/sessionstart.sh" || fail "vnx setup: no SessionStart entry of the project"
+ok "vnx setup, new project: init and bootstraps done, its SessionStart entry is there, exit 3 at the first question"
+echo '# Our rules' | tee "$OWN/CLAUDE.md" >"$OWN/.claude/skills/tea/SKILL.md"
+echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo ours"}]}]}}' >"$OWN/.claude/settings.json"
+git -C "$OWN" add -f CLAUDE.md .claude
+setup_run "$OWN" "init: done,bootstraps: done"
+git -C "$OWN" diff --exit-code >&2 || fail "vnx setup changed a file of an existing project"
+ok "vnx setup, existing project: $(git -C "$OWN" ls-files | paste -sd' ' -) are unchanged"
+( cd "$BROKEN" && pip2_env "$VENV/bin/vnx" init </dev/null ) >"$LOG" 2>&1 || { cat "$LOG" >&2; fail "vnx init failed"; }
+setup_run "$BROKEN" "bootstraps: done"
+setup_run "$BROKEN" ""
+ok "vnx setup, broken off after init: it went on with bootstraps, and the next run repeated nothing"
+
 # Assertion 6 (darwin): nothing new in the operator's real LaunchAgents.
 if [ "$(uname -s)" = "Darwin" ]; then
     LAUNCHD_AFTER="$TMPROOT/launchd_after.txt"

@@ -14,7 +14,7 @@ _ANSWERS = {  # one option for each answer of ``setup_engine.questions``
     "ends_in": "pull_request or local_merge (code), document or approval_box (business)"}
 _GONE = {
     "--starter": "There are no modes here any more: `vnx setup` is the whole setup.",
-    "--operator": "There are no modes here any more: use `vnx setup`, and `vnx init --operator` for the tmux grid.",
+    "--operator": "There are no modes here any more: use `vnx setup`, and in a checkout `bin/vnx init --operator` for the tmux grid.",
     "--skip-doctor": "The stages are always measured: use `vnx setup`, and `vnx doctor` for every check.",
     "--skip-register": "Setup does not register the project, so there is nothing to skip: use `vnx setup`."}
 _EXITS = {"answer_invalid": 2, "step_unknown": 2, "answer_missing": 3, "needs_person": 3, "run_active": 4}  # else 1

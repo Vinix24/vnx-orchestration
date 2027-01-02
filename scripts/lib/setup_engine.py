@@ -258,7 +258,7 @@ def _bootstrap(ctx: StepContext) -> StepResult:
              "terminals": lambda paths: vnx_init.bootstrap_terminals(paths, terminal_ids=["T0"])}
     work = _bootstrap_work(ctx)
     _tell_kept(ctx, work)
-    for name in ("skills", "terminals", "hooks", "tri_files"):
+    for name in ("hooks", "skills", "terminals", "tri_files"):  # hooks first: it refuses another pin before a file is made
         if work[name] == "copy":
             own = Path(project, ".claude", "hooks", "sessionstart.sh")
             atomic_write_text(own, (_engine.engine_root() / "hooks" / own.name).read_text(encoding="utf-8"))

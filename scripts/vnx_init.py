@@ -504,6 +504,25 @@ MIGRATE_TIMEOUT_SECONDS = 120
 # A dead pin names two paths and the repair at the end; 200 characters cut the repair off.
 STDERR_LINE_LIMIT = 1000
 
+def _is_package(vnx_home: Path) -> bool:
+    """An engine from the wheel: it holds the scripts, and no `bin/vnx` to start them with."""
+    return not os.path.lexists(vnx_home / "bin" / "vnx") and (vnx_home / "scripts" / "vnx_settings_merge.py").is_file()
+
+
+def _package_pin_refusal(paths: Dict[str, str]) -> Optional[str]:
+    """Why the package may not render for this project, or None. It is one version, so it answers only that pin."""
+    import pinned_engine
+    root, reexec = Path(paths["PROJECT_ROOT"]).resolve(), pinned_engine._reexec
+    with pinned_engine._quiet_pin_reader():  # its warning says that the run goes on, and here it does not
+        pin_dir, (pin, _) = reexec._find_pin_dir(root), reexec._read_pin(root)
+    running, wanted = reexec._running_version(Path(paths["VNX_HOME"])), reexec._normalize_version(pin or "")
+    if pin_dir is None or (pin and running and reexec._normalize_version(running) == wanted):
+        return None
+    what = f"this project pins VNX {pin}" if pin else "no version can be read"
+    way = f"run `pip install vnx-orchestration=={wanted}`, or use an installed version {wanted}" if pin else "write a version in it"
+    return f"{what} ({pin_dir / reexec.PIN_FILE_NAME}) and the installed package is {running or 'unknown'}; {way}"
+
+
 def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     """Deploy SessionStart hook and trigger settings merge."""
     project_root = Path(paths["PROJECT_ROOT"])
@@ -512,6 +531,9 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
 
     if not shipped_hook.exists():
         return StepResult("hooks", FAIL, f"Missing shipped hook: {shipped_hook}")
+    package = _is_package(vnx_home)
+    if package and (refusal := _package_pin_refusal(paths)):  # before the first write
+        return StepResult("hooks", FAIL, _with_repair(refusal, "vnx setup"))
 
     hooks_dir = project_root / ".claude" / "hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
@@ -521,9 +543,9 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     os.chmod(str(target_hook), 0o755)
 
     merge_failure = _merge_settings(paths)  # writes what it can without the packages
-    failure = _missing_required(vnx_home) or merge_failure
+    failure = merge_failure if package else _missing_required(vnx_home) or merge_failure  # the package runs its own Python
     if failure:
-        return StepResult("hooks", FAIL, _with_repair(failure, "vnx regen-settings --merge"))
+        return StepResult("hooks", FAIL, _with_repair(failure, "vnx setup" if package else "vnx regen-settings --merge"))
     return StepResult("hooks", PASS, f"Deployed: {target_hook}")
 
 
@@ -543,12 +565,12 @@ def _with_repair(failure: str, command: str) -> str:
 
 
 def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float,
-             extra_env: Optional[Dict[str, str]] = None) -> Tuple[Optional[str], str]:
+             extra_env: Optional[Dict[str, str]] = None, program: str = "") -> Tuple[Optional[str], str]:
     """Run `vnx <argv>`; return (why it failed or None, last line of stderr)."""
-    name = argv[0]
+    name = Path(argv[0]).name
     try:
         proc = subprocess.run(
-            [str(Path(paths["VNX_HOME"]) / "bin" / "vnx"), *argv],
+            [program or str(Path(paths["VNX_HOME"]) / "bin" / "vnx"), *argv],
             capture_output=True, text=True, errors="replace", timeout=timeout,
             env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
                  "VNX_HOME": paths["VNX_HOME"], **(extra_env or {})},
@@ -566,10 +588,15 @@ def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float,
 
 def _merge_settings(paths: Dict[str, str]) -> Optional[str]:
     """Run the settings merge (bash libs); return why it failed, or None."""
-    failure, last = _run_vnx(paths, ["regen-settings", "--merge", "--no-backup"],
-                             REGEN_TIMEOUT_SECONDS)
-    if failure:
-        return failure
+    runs, program = [["regen-settings", "--merge", "--no-backup"]], ""
+    if _is_package(Path(paths["VNX_HOME"])):  # the two scripts that scripts/commands/regen_settings.sh runs, with its arguments
+        args = ["--merge", "--project-root", paths["PROJECT_ROOT"], "--vnx-home", paths["VNX_HOME"], "--no-backup"]
+        runs, program = [[f"{paths['VNX_HOME']}/scripts/vnx_{name}_merge.py", *args]
+                         for name in ("settings", "worker_permissions")], sys.executable
+    for argv in runs:  # with `program` in the place of `bin/vnx`
+        failure, last = _run_vnx(paths, argv, REGEN_TIMEOUT_SECONDS, program=program)
+        if failure:
+            return failure
     if not (Path(paths["PROJECT_ROOT"]) / ".claude" / "settings.json").is_file():
         return f"regen-settings wrote no .claude/settings.json: {last}"
     return None
