@@ -356,7 +356,7 @@ def test_a_caller_of_the_package_name_moves_and_is_refused(world):
     """A fresh process: this one has scripts/lib on its path and would hide a failing import."""
     done = subprocess.run([sys.executable, "-I", "-c", AS_PACKAGE, str(REPO), str(world.bare), world.one, world.two],
                           capture_output=True, text=True, timeout=60)
-    assert (done.returncode, done.stdout) == (0, "refused\n"), done.stderr
+    assert (done.returncode, done.stdout) == (0, "inside\nrefused\n"), done.stderr
     assert tip(world.bare) == world.two
 
 
