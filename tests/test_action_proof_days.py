@@ -251,6 +251,7 @@ def test_the_line_of_the_run_in_the_report_and_in_the_list(box, call, monkeypatc
 @pytest.mark.parametrize("fault, why", [(RuntimeError(f"{TOKEN} /srv/x"), "RuntimeError"), (w.ActionRefused("lock_timeout"), "lock_timeout"), (None, "")])
 def test_a_proof_line_that_cannot_be_made_is_named_on_stderr(box, home, monkeypatch, capfdbinary, fault, why):  # noqa: F811
     put(box, at(3), ("offer", 1, {"expires_at": None}))
+    monkeypatch.setattr(action_cli, "datetime", SimpleNamespace(now=lambda _zone: at(7)))
     fault and monkeypatch.setattr(ap, "line", Mock(side_effect=fault))
     code, (out, err) = action_cli.main(["list", "--project", P]), capfdbinary.readouterr()
     answer = answered(home, code, out, err)[1]  # stdout is one JSON object, and the secret is nowhere
