@@ -1,0 +1,1 @@
+- The gate obligation runner can be told which required CI checks block a head (`scripts/lib/obligation_after_ci.py`); nothing uses it yet.
