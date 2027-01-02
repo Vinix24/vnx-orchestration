@@ -149,8 +149,9 @@ def test_the_waiting_gate_and_the_empty_seat_say_it_about_this_head_only(head, l
     assert (REASON in hint) is (head != NEW_HEAD) and (f"on head {HEAD[:8]}" in hint) is left
     unknown = head not in (HEAD, NEW_HEAD)
     assert ("unknown head" in hint, "unknown head" in _read(path)["reason_detail"]) == (unknown, unknown)
-    monkeypatch.setattr(rse, "evaluate_review_seats", lambda *args, **kwargs: evaluation)
-    lines = pr_readiness.collect_gate_evidence(PR, [], state, branch="dispatch/q", head_sha=HEAD)
+    with monkeypatch.context() as patch:
+        patch.setattr(rse, "evaluate_review_seats", lambda *args, **kwargs: evaluation)
+        lines = pr_readiness.collect_gate_evidence(PR, [], state, branch="dispatch/q", head_sha=HEAD)
     (line,) = [line for line in lines if line.gate == NAMED]
     assert line.verdict == "NO-GO" and hint in line.message and hint in str(evaluation.message)
     _verdict(state, tmp_path, status="fail", blocking_findings=[{"severity": "blocking", "message": "x"}])
