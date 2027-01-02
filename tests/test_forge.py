@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import importlib
+import importlib.util
 import os
 import re
 import subprocess
@@ -286,9 +287,19 @@ RUNNER_CALLERS = [  # (module, timeout, question, argument lists)
     ("gate_request_handler", None, _configured_comment, [*COMMENT, "look"]),
     ("report_to_receipt_converter", 15, lambda m, t: m._verify_pr_exists(7), _view("state,headRefName"))]
 # (module, question, what gh says with exit 0 or None for a failure, argument lists, timeout, folder of the caller)
+
+
+def _red_runs(_forge, folder):
+    """``lane_inputs`` from its file: conftest.py puts a stand-in under that name."""
+    spec = importlib.util.spec_from_file_location("lane_inputs_itself", SCRIPTS / "lib" / "lane_inputs.py")
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    loaded._ci_failure(folder, "a/b")
+
+
 RED_RUN = '[{"databaseId": 9, "headSha": "abc", "workflowName": "CI"}]'
 DOOR_CALLERS = [
-    ("lane_inputs", lambda m, t: m._ci_failure(t, "a/b"), RED_RUN, [[*FAILED, "databaseId,headSha,workflowName"], LOG], 120, "there"),
+    ("forge", _red_runs, RED_RUN, [[*FAILED, "databaseId,headSha,workflowName"], LOG], 120, "there"),
     *((module, ask, "{}", argvs, timeout, "there") for module, timeout, ask, *argvs in CHECKS),
     *((module, ask, None, argvs, timeout, "") for module, timeout, ask, *argvs in RUNNER_CALLERS),
     ("phantom_guard", lambda m, t: m.resolve_pr_head_branch("7", repo=t), None, [_view("headRefName")], 10, "there"),
