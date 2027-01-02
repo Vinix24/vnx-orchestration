@@ -14,6 +14,10 @@ def register_state_subparser(subparsers) -> None:
 def vnx_state(args) -> int:
     script = _engine.engine_root() / "scripts" / "state_cli.py"
     if script.is_file():
-        return subprocess.run([sys.executable, str(script), *args.state_args]).returncode
+        try:
+            return subprocess.run([sys.executable, str(script), *args.state_args]).returncode
+        except (OSError, subprocess.SubprocessError) as exc:  # the type only: the text can repeat an argument
+            print(f"vnx state: could not start state_cli.py: {type(exc).__name__}", file=sys.stderr)
+            return 1
     print("vnx state: state_cli.py is not installed", file=sys.stderr)
     return 69

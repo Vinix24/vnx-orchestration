@@ -143,6 +143,7 @@ def test_a_wait_leaves_a_reason_about_an_unknown_head(tmp_path, monkeypatch, gh)
 def test_the_exhausted_record_of_another_seat_keeps_the_command(gate, pr, tmp_path, monkeypatch):
     state, _, _ = _project(tmp_path, monkeypatch)
     monkeypatch.setenv(KEY, NAMED)
+    monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", f"codex_gate,{NAMED}")
     _NoReader(state, [SAME_MODEL], HEAD).request_and_execute(pr_number=pr, review_stack=[gate])
     detail = runner.run(state)["outcomes"][0]["detail"]
     assert "Ask for that reading with" in detail and REASON not in detail
@@ -163,6 +164,7 @@ def test_a_gate_at_its_cap_keeps_the_cap_reason_and_counts_no_attempt(tmp_path, 
 def test_the_waiting_gate_says_it_about_this_head_only(head, left, tmp_path, monkeypatch):
     state, (path, _), _ = _waiting(tmp_path, monkeypatch, gates=(NAMED, "codex_gate"), head=head)
     monkeypatch.setenv(KEY, NAMED)
+    monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", f"codex_gate,{NAMED}")
     runner.run(state)
     waiting = next(o for o in runner.run(state)["outcomes"] if o["gate"] == "codex_gate")["detail"]
     assert (REASON in waiting and "model_matches_builder" in waiting) is left

@@ -1285,7 +1285,7 @@ def _tick_github_context(
         snapshot.quiet_minutes = _read_quiet_minutes(state_dir)
         snapshot.skip_drafts = _read_skip_drafts(state_dir)
         snapshot.after_gate = obligation_after_gate.named_gate(
-            lambda: _read_project_setting(state_dir, obligation_after_gate.AFTER_GATE_KEY))
+            lambda: _read_project_setting(state_dir, obligation_after_gate.AFTER_GATE_KEY), state_dir)
     return owner_repo, snapshot
 
 
