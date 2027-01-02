@@ -1,0 +1,1 @@
+- refactor(forge): the lane, the blast-radius check, the reconcilers, the question inbox and the cleaners of branches and worktrees ask `scripts/lib/forge.py` about a change and open it through the same module, with the start of `gh` they had (ADR-124, LF-4 part B).

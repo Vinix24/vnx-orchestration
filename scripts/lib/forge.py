@@ -81,6 +81,44 @@ def newest_of_branch(branch: str, fields: str, limit: str, *, run: Optional[Call
     return _gh(["pr", "list", "--state", "all", "--head", branch, "--json", fields, "--limit", limit], run, start)
 
 
+def all_of_branch(branch: str, fields: str, *, repo: Optional[str] = None, run: Optional[Callable[..., Any]] = None,
+                  **start: Any) -> Any:
+    """As ``of_branch``, in ``repo``; an empty name goes to ``gh`` too, as in ``change``."""
+    named = [] if repo is None else ["--repo", repo]
+    return _gh(["pr", "list", *named, "--state", "all", "--head", branch, "--json", fields], run, start)
+
+
+def first_in_state(state: str, limit: str, fields: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """As ``in_state``, for the callers that name the limit before the fields."""
+    return _gh(["pr", "list", "--state", state, "--limit", limit, "--json", fields], run, start)
+
+
+def state_of(number: Any, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The state of the change, as plain text."""
+    return _gh(["pr", "view", str(number), "--json", "state", "--jq", ".state"], run, start)
+
+
+def open_of_branch(branch: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The open changes of ``branch`` in this repository, after the status line and the headers of the answer.
+
+    The colon is encoded too: ``gh`` itself fills in ``:branch`` in a path.
+    """
+    path = f"repos/{{owner}}/{{repo}}/pulls?state=open&head={{owner}}%3A{quote(branch, safe='')}"
+    return _gh(["api", "-i", path], run, start)
+
+
+def changes_with_commit(sha: str, *, repo: str, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The changes in ``repo`` that contain a commit, at most 100."""
+    return _gh(["api", f"repos/{repo}/commits/{sha}/pulls?per_page=100"], run, start)
+
+
+def open_change(branch: str, *, title: str, body: str, draft: bool, run: Optional[Callable[..., Any]] = None,
+                **start: Any) -> Any:
+    """Open a change for ``branch``. The caller checks the texts with ``publication_guard.text_refusal`` first."""
+    args = ["pr", "create", "--title", title, "--body", body, "--head", branch]
+    return _gh([*args, "--draft"] if draft else args, run, start)
+
+
 def comment_on_change(number: Any, text: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
     """Put ``text`` on the change. The caller checks it with ``publication_guard.text_refusal`` first."""
     return _gh(["pr", "comment", str(number), "--body", text], run, start)
@@ -139,6 +177,17 @@ def runs_on_branch(branch: str, workflow: str, limit: str, fields: str, *, event
     """At most ``limit`` runs of one workflow on a branch; ``event`` names what started them."""
     return _gh(["run", "list", "--branch", branch, "--workflow", workflow, *([] if event is None else ["--event", event]),
                 "--limit", limit, "--json", fields], run, start)
+
+
+def failed_runs(branch: str, limit: str, fields: str, *, run: Optional[Callable[..., Any]] = None,
+                **start: Any) -> Any:
+    """At most ``limit`` failed runs of every workflow on a branch."""
+    return _gh(["run", "list", "--branch", branch, "--status", "failure", "--limit", limit, "--json", fields], run, start)
+
+
+def failed_log(run_id: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The log of the failed steps of one run, as plain text."""
+    return _gh(["run", "view", run_id, "--log-failed"], run, start)
 
 
 def commits(branch: str, limit: int, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:

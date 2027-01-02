@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
+import forge
 import tracks as tracks_lib  # same package; importable when scripts/lib/ is in sys.path
 import track_reconciler
 from track_reconciler import _parse_pr_numbers, EvidenceSnapshot
@@ -434,8 +435,8 @@ def _gh_pr_view(
     fields: str = "state,mergedAt",
 ) -> Optional[Dict[str, Any]]:
     """Call ``gh pr view <n> --json <fields>``. Returns dict or None on error."""
-    data = _gh_json(
-        ["pr", "view", str(pr_number), "--json", fields], repo_root, timeout, gh_binary,
+    data = forge.change(
+        pr_number, fields, run=lambda args: _gh_json(args, repo_root, timeout, gh_binary),
     )
     return data if isinstance(data, dict) else None
 

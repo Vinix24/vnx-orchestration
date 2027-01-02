@@ -331,3 +331,17 @@ def test_a_failing_toplevel_probe_exits_2_with_one_stderr_line(tmp_path, monkeyp
     assert len(lines) == 1, err
     assert lines[0].startswith("branch_gc: ")
     assert "--show-toplevel" in lines[0]
+
+
+@pytest.mark.parametrize("code, says, rule", [
+    (1, "[]", bgc.RULE_GH_UNAVAILABLE), (0, "", bgc.RULE_GH_UNAVAILABLE), (0, "[]", bgc.RULE_NOT_MERGED)])
+def test_no_answer_of_the_real_client_keeps_the_branch(repo, tmp_path, monkeypatch, code, says, rule):
+    """The client of ``main`` itself, against a ``gh`` that fails, gives no text, or knows no pull request."""
+    stub = tmp_path / "gh"
+    stub.write_text(f"#!/bin/sh\necho x >> '{stub}.asked'\nprintf '%s' '{says}'\nexit {code}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    branch(repo, "dispatch/x")
+    (decision,) = bgc.apply(bgc.plan(repo))
+    assert (decision.delete, decision.rule, exists(repo, "dispatch/x")) == (False, rule, True)
+    assert Path(f"{stub}.asked").read_text() == "x\n"

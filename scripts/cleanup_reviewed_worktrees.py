@@ -143,6 +143,8 @@ from typing import Any, Callable, NotRequired, TypedDict
 _LIB_DIR = Path(__file__).resolve().parent / "lib"
 sys.path.insert(0, str(_LIB_DIR))
 
+import forge  # noqa: E402
+
 _DISPATCH_DIR_RE = re.compile(r"^dispatch-(?P<id>[A-Za-z0-9][A-Za-z0-9_-]*)$")
 
 # Reasons this sweep's own evidence gives for keeping an UNLOCKED tree. The
@@ -169,6 +171,10 @@ def run_git(args: list[str], cwd: Path | str | None = None) -> subprocess.Comple
     return _run(["git", *args], cwd=cwd)
 
 
+def _run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
+    return _run(["gh", *args], timeout=30)
+
+
 def run_gh_pr_list(repo_slug: str, branch: str) -> str:
     """stdout of ``gh pr list --state all --head <branch> --json ...``.
 
@@ -177,16 +183,7 @@ def run_gh_pr_list(repo_slug: str, branch: str) -> str:
     an exception) when ``gh`` itself is missing — callers treat that as
     "cannot verify via PR", not as "no PR exists"."""
     try:
-        proc = _run(
-            [
-                "gh", "pr", "list",
-                "--repo", repo_slug,
-                "--state", "all",
-                "--head", branch,
-                "--json", "number,state,mergedAt,headRefOid",
-            ],
-            timeout=30,
-        )
+        proc = forge.all_of_branch(branch, "number,state,mergedAt,headRefOid", repo=repo_slug, run=_run_gh)
     except FileNotFoundError:
         return ""
     if proc.returncode != 0:
@@ -199,7 +196,7 @@ def run_gh_commit_pulls(repo_slug: str, sha: str) -> str:
 
     A commit GitHub has never seen can be in no pull request: that one error is ``[]``."""
     try:
-        proc = _run(["gh", "api", f"repos/{repo_slug}/commits/{sha}/pulls?per_page=100"], timeout=30)
+        proc = forge.changes_with_commit(sha, repo=repo_slug, run=_run_gh)
     except FileNotFoundError:
         return ""
     if proc.returncode == 0:

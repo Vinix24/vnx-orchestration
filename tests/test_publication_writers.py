@@ -327,7 +327,7 @@ def test_a_repository_that_became_public_is_read_again(box):
 WRITES = re.compile(r"""["']git["'], [^_]*["']push["']|rescue_argv\([^,]+, ["']push["']|["']push["'], ["'](?:-u["'], ["']origin|--no-verify|origin)|["'](?:--method|-X)["']"""
                     r"""|["'](?:pr|issue|release|run|workflow)["'], ["'](?:create|comment|close|merge|edit|ready|review|reopen|rerun|run)["']"""
                     r"""|def _api_request|\bpush_read\(|^\s*(?:git (?:-C \S+ )?push|gh (?:pr|issue) (?:create|comment|close|merge|edit))\b|gh api -X"""
-                    r"""|\b(?:comment_on_change|close_change)\b""", re.M)  # free text that goes out through forge.py
+                    r"""|\b(?:comment_on_change|close_change|open_change)\b""", re.M)  # free text that goes out through forge.py
 GUARDED = {f"scripts/lib/{name}.py" for name in ("chain_origin_anchor", "forge_check_run", "gate_recorder", "gate_request_handler",
                                                  "gh_pr_ensure", "lane_publication", "pr_enforcement", "publication_guard", "worktree_release")}
 NO_FREE_TEXT = {"scripts/commands/protect_branch.sh", "scripts/forge/apply_branch_protection.py", "scripts/lib/daily_metrics/github_fetch.py",
@@ -353,7 +353,7 @@ def test_the_files_that_write_to_github_are_known():
     assert _without_a_check(texts) == {"scripts/lib/lane_publication.py"}  # it holds the check itself
 
 @pytest.mark.parametrize("line", ["forge.comment_on_change(7, text)", "    done = forge.close_change(7, text, repo=repo)",
-                                  "from forge import close_change as shut"])
+                                  "from forge import close_change as shut", "forge.open_change(branch, title=title)"])
 def test_a_new_file_that_sends_text_through_forge_is_found(line):
     new = "scripts/lib/invented.py"
     assert _writers({new: line}) == _without_a_check({new: line}) == {new}

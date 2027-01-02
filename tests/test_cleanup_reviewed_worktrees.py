@@ -22,6 +22,8 @@ sys.path.insert(0, str(REPO / "scripts" / "lib"))
 import cleanup_reviewed_worktrees as crw  # noqa: E402
 import dispatch_worktree_isolation as dwi  # noqa: E402
 
+REAL_COMMIT_PULLS = crw.run_gh_commit_pulls  # before the fx fixture stubs it
+
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
@@ -771,3 +773,22 @@ class TestArchiveCompressionSweep:
         _, err = self._released(fx, monkeypatch, tmp_path, capsys)
         assert f"divergent paar blijft staan: {plain} {gz}" in err
         assert plain.read_bytes() == b"one\n" and gzip.decompress(gz.read_bytes()) == b"other\n"
+
+
+@pytest.mark.parametrize("code, says, rejected", [(1, "[]", True), (0, "", True), (0, "[]", False)])
+def test_no_answer_of_gh_keeps_the_worktree_and_the_branch(fx, monkeypatch, tmp_path, code, says, rejected):
+    """A ``gh`` that fails or gives no text keeps a rejected tree too, which goes when GitHub knows no pull request."""
+    stub = tmp_path / "gh"
+    stub.write_text(f"#!/bin/sh\necho \"$1\" >> '{stub}.asked'\nprintf '%s' '{says}'\nexit {code}\n", encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setenv("VNX_PROJECT_ID", "alpha")
+    monkeypatch.setattr(crw, "run_gh_commit_pulls", REAL_COMMIT_PULLS)
+    monkeypatch.setattr(crw, "get_repo_slug", lambda root: "o/r")
+    wt = fx.worktree("x")
+    if rejected:
+        write_decision(tmp_path / "home", "alpha", "x", "reject", "alpha")
+    (entry,) = run_main(fx)["candidates"]
+    assert (entry["released"], wt.path.exists(), fx.branch_exists("dispatch/x")) == (False, True, True)
+    assert entry["reason"].startswith(crw.REASON_NO_GH) is rejected, entry["reason"]
+    assert set(Path(f"{stub}.asked").read_text(encoding="utf-8").split()) == ({"pr"} if rejected else {"pr", "api"})

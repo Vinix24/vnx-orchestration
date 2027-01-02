@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple, TypedDict
 
+import forge
 import tracks as tracks_lib  # same package; importable whenever scripts/lib/ is in sys.path
 from coordination_db import TERMINAL_DISPATCH_STATES  # the one canonical set (ADR-049)
 from ndjson_io import iter_text_lines
@@ -249,10 +250,7 @@ def _load_merged_prs_from_gh(
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass  # stale/missing/corrupt cache → fall through to a fresh fetch
     try:
-        result = subprocess.run(
-            ["gh", "pr", "list", "--state", "merged", "--limit", "500", "--json", "number"],
-            capture_output=True, text=True, timeout=30, check=False, cwd=cwd,
-        )
+        result = forge.first_in_state("merged", "500", "number", timeout=30, check=False, cwd=cwd)
         if result.returncode != 0:
             return frozenset()
         nums = {int(p["number"]) for p in json.loads(result.stdout or "[]") if "number" in p}
