@@ -222,13 +222,13 @@ cmd_start() {
       t0_provider_label="Gemini CLI" ;;
     *)
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --dangerously-skip-permissions"
-      # The T0 auto-compacts from the WARN band on (flag: this session only, not inherited
+      # The T0 auto-compacts above the HARD rotation band (flag: this session only, not inherited
       # by the `claude -p` workers the T0 starts). A failed budget call must not block the start.
-      local t0_settings t0_settings_re='^\{"autoCompactWindow":[0-9]+\}$'
+      local t0_settings t0_settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
       t0_settings="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --claude-settings --project-root "$PROJECT_ROOT" 2>/dev/null)" || t0_settings=""
       if ! [[ $t0_settings =~ $t0_settings_re ]]; then
-        log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_settings}'); launching with 400000"
-        t0_settings='{"autoCompactWindow":400000}'
+        log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_settings}'); launching with 700000"
+        t0_settings='{"autoCompactWindow":700000,"idleCompaction":false}'
       fi
       t0_cmd="claude --model $t0_model --settings '$t0_settings' $t0_flags$t0_skip_flag" ;;
   esac

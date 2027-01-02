@@ -563,7 +563,7 @@ def _launch_line(rig) -> str:
     return next(t for t in _typed(rig) if "--session-id" in t)
 
 
-SETTINGS_FLAG_RE = re.compile(r""" --settings '\{"autoCompactWindow":\d+\}'""")
+SETTINGS_FLAG_RE = re.compile(r""" --settings '\{"autoCompactWindow":\d+,"idleCompaction":false\}'""")
 
 
 def _launch(rig) -> str:
@@ -2258,19 +2258,19 @@ def _settings_arg(rig) -> str:
     return argv[argv.index("--settings") + 1]
 
 
-def test_the_launch_line_carries_the_auto_compact_window_of_the_warn_band(rig):
+def test_the_launch_line_carries_the_auto_compact_window_above_the_hard_band(rig):
     _handoff(rig, HANDOFF_BASE)
     assert _spawn(rig).returncode == 0
-    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 400000}
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000, "idleCompaction": False}
 
 
-def test_the_window_follows_a_changed_warn_band(rig):
+def test_the_window_follows_a_changed_hard_band(rig):
     _handoff(rig, HANDOFF_BASE)
-    assert _spawn(rig, env_extra={"VNX_T0_ROTATE_WARN_TOKENS": "350000"}).returncode == 0
-    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 350000}
+    assert _spawn(rig, env_extra={"VNX_T0_ROTATE_HARD_TOKENS": "650000"}).returncode == 0
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 750000, "idleCompaction": False}
 
 
-def test_a_failing_budget_call_launches_with_400000_and_logs_it(rig):
+def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
     _handoff(rig, HANDOFF_BASE)
     broken = rig["tmp"] / "budget_failing_python"
     # fails only for the budget script; the rotation's own state helpers keep working
@@ -2280,11 +2280,11 @@ def test_a_failing_budget_call_launches_with_400000_and_logs_it(rig):
     proc = _spawn(rig, env_extra={"VNX_PYTHON": str(broken)})
     assert proc.returncode == 0, proc.stderr
     assert proc.stderr.count("compact-window: t0_context_budget.py --compact-window failed") == 1
-    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 400000}
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000, "idleCompaction": False}
 
 
-def _banded_project(root: Path, name: str, warn: str, level: str) -> None:
-    """Give ``root`` a T0 project with its own WARN band and effort in its own store."""
+def _banded_project(root: Path, name: str, hard: str, level: str) -> None:
+    """Give ``root`` a T0 project with its own HARD band and effort in its own store."""
     (root / ".git").mkdir(parents=True)
     (root / ".claude" / "terminals" / "T0").mkdir(parents=True)
     (root / ".claude" / "terminals" / "T0" / "CLAUDE.md").write_text("T0\n")
@@ -2293,7 +2293,7 @@ def _banded_project(root: Path, name: str, warn: str, level: str) -> None:
     state.mkdir(parents=True)
     conn = sqlite3.connect(state / "runtime_coordination.db")
     try:
-        for key, value in (("VNX_T0_ROTATE_WARN_TOKENS", warn), (EFFORT_KEY, level)):
+        for key, value in (("VNX_T0_ROTATE_HARD_TOKENS", hard), (EFFORT_KEY, level)):
             config_store_db.set_config(conn, name, key, value, actor="test", approval_id="appr-test")
     finally:
         conn.close()
@@ -2302,13 +2302,13 @@ def _banded_project(root: Path, name: str, warn: str, level: str) -> None:
 def test_the_launch_line_uses_the_project_of_project_root_not_of_the_cwd(rig):
     """OI-3745: the spawner is started from another project that has its own bands."""
     other = rig["tmp"] / "other"
-    _banded_project(rig["project"], "proj-target", "350000", "high")
-    _banded_project(other, "proj-other", "450000", "low")
+    _banded_project(rig["project"], "proj-target", "650000", "high")
+    _banded_project(other, "proj-other", "800000", "low")
     _handoff(rig, HANDOFF_BASE)
     proc = _spawn(rig, cwd=other)
     assert proc.returncode == 0, proc.stderr
     argv = shlex.split(_launch_line(rig))
-    assert json.loads(_settings_arg(rig))["autoCompactWindow"] == 350000
+    assert json.loads(_settings_arg(rig))["autoCompactWindow"] == 750000
     assert argv[argv.index("--effort") + 1] == "high"
 
 

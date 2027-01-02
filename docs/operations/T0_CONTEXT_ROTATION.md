@@ -715,26 +715,23 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
 
 ## Auto-compact window
 
-A T0 compacts itself from the WARN band on, on a brief that is fresh (PreCompact, below). It starts with
-`--settings '{"autoCompactWindow":<n>}'`,
-where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the WARN band
-(400000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
+Claude Code compacts a session on its own at 400k tokens by default (`autoCompactWindow`). That is
+below the FORCE and HARD bands, and after a compaction the guard measures the small post-compact
+count, so no band would ever fire. A T0 therefore starts with
+`--settings '{"autoCompactWindow":<n>,"idleCompaction":false}'`,
+where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the HARD band plus 100000
+(700000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
 `--claude-settings` prints the whole JSON that both launch paths pass). No config key:
 the window follows the bands. Both launch paths pass `--project-root`, so the window (and the
 spawner's effort) come from the launched project, not from the shell's folder. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
 `scripts/commands/start.sh` (claude branch only). A flag is used, not an exported env var, because a
 flag applies to that session only; an env var would reach every `claude -p` the T0 starts. A failed
-budget call launches with 400000 and logs one line; it never blocks a rotation or a start.
+budget call launches with 700000 and logs one line; it never blocks a rotation or a start.
 
 `idleCompaction` is a second Claude Code setting, on by default: a session that stands still for
 about an hour and holds more than `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is summarised, whatever
-`autoCompactWindow` says. Neither launch path sets it, so a T0 that waits with a fresh brief compacts too.
-A T0 started by hand with plain `claude` does not get the window of its project.
-
-**On and off per account.** On: `vnx guard install --config-dir <account folder>` (every account without
-`--config-dir`), then `vnx guard check`. Off: take the PreCompact group that names `vnx_hook_shim.sh` out of
-that account's `settings.json`; `check` then names it as missing. A T0 still compacts from the WARN band on
-without the entry, but nothing holds it for a fresh brief.
+`autoCompactWindow` says. A T0 waits for builds, so it is off for a T0. A T0 started by hand with
+plain `claude` does not have this setting, nor the window.
 
 A T0 that reaches `autoCompactWindow` compacts itself and goes on, and that asks for no rotation
 ([ADR-132](../governance/decisions/ADR-132-compaction-with-a-read-brief.md)). The bands follow the measured
@@ -766,6 +763,10 @@ every compaction goes through unasked. `scripts/lib/compaction_gate.py` decides:
 
 An allowed compaction gets a `t0_compaction_allowed` receipt and then the instruction for the summary on
 stdout. A receipt that cannot be written, or waits over 2 s on the ledger's lock, does not stop it.
+
+**On and off per account.** On: `vnx guard install --config-dir <account folder>` (every account without
+`--config-dir`), then `vnx guard check`. Off: take the PreCompact group that names `vnx_hook_shim.sh` out of
+that account's `settings.json`; `check` then names it as missing, and every compaction goes through unasked.
 
 ## The retired worker monitor
 

@@ -1,1 +1,1 @@
-- feat(t0): a T0 that `vnx start` or a rotation starts compacts itself from the warn band on (`autoCompactWindow` 400000 by default, also while it waits), and `vnx guard install` and `vnx guard check` know PreCompact as the fourth entry, so the guard can hold an automatic compaction until the brief is fresh (C4b).
+- feat(t0): `vnx guard install` registers PreCompact as the fourth guard entry, so the guard can hold an automatic compaction until the brief is fresh; `vnx guard check` names an account without it and a `python3` that cannot import yaml (C4b).
