@@ -460,7 +460,7 @@ class TestBlockingAndSwitchedOff:
         message = verdict["message"]
         assert "seat deepseek_gate" in message and "provider-schakelaar" in message
         assert "`vnx providers on deepseek`" in message and "VNX_DEFAULT_REVIEW_STACK" in message
-        assert "geprobeerd: deepseek_gate, claude_gate, glm_gate" in message
+        assert "no_reader_left" in message and "claude_gate (credit_exhausted), glm_gate (credit_exhausted) on an unknown head" in message
 
 
 # ---------------------------------------------------------------------------

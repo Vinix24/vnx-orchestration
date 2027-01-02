@@ -77,6 +77,9 @@ Each item carries ``kind``, counted in ``by_kind``:
   It leaves the list when the obligation leaves the cap: a new head reviewed,
   or an operator ``--force-rerun --reason``.
 
+* ``gate_without_reader`` — a pending review-gate obligation under ``no_reader_left``, one
+  per pull request and gate, until a verdict, a new head, a closed pull request or a reader.
+
 A dispatch of a plan gate, a panel or a tie break is a reading and no outcome
 (``is_reading``): it is not listed, and ``readings_left_out`` counts it. A
 decision on a reading is still recorded.
@@ -104,7 +107,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 from gate_obligations import (
-    OBLIGATIONS_SUBDIR, REASON_DEGENERATE_RETRY_CAP, REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP, STATUS_PENDING,
+    OBLIGATIONS_SUBDIR, REASON_DEGENERATE_RETRY_CAP, REASON_NO_READER_LEFT,
+    REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP, STATUS_PENDING,
 )
 from ledger_attempt_state import (AttemptVerdict, KIND_ENDED, KIND_LEGACY, KIND_LIVE,  # noqa: E501
                                   KIND_UNKNOWN, LEDGER_FILENAME, attempt_verdict,
@@ -133,6 +137,7 @@ KIND_RECEIPT_OUTCOME = "receipt_outcome"
 KIND_ACTIVE_DISPATCH = "active_dispatch"
 KIND_ABANDONED_DISPATCH = "abandoned_dispatch"
 KIND_GATE_RETRY_CAP = "gate_retry_cap"
+KIND_GATE_WITHOUT_READER = "gate_without_reader"
 
 # What an active dispatch without an outcome reads as in the list.
 OUTCOME_NO_RECEIPT = "no_receipt"
@@ -860,10 +865,11 @@ _RETRY_CAP_REASONS = frozenset({REASON_DEGENERATE_RETRY_CAP, REASON_VERDICT_WITH
 
 
 def gate_retry_cap_items(obligations_dir: Path, project_id: str) -> List[Dict[str, Any]]:
-    """The review-gate obligations of ``project_id`` parked at the retry cap (R10).
+    """The review-gate obligations of ``project_id`` parked at the retry cap (R10) or without a reader.
 
     Read from ``<state_dir>/review_gates/obligations``: pending, reason
-    ``degenerate_retry_cap`` or ``verdict_without_findings_retry_cap``. An obligation stamped with another project is not
+    ``degenerate_retry_cap`` or ``verdict_without_findings_retry_cap``, or ``no_reader_left``
+    (one item per pull request and gate). An obligation stamped with another project is not
     this project's (ADR-007); one without a project id is the store's own. An
     obligation file that cannot be read is skipped here with a warning: the
     producer-freshness monitor already reports it as ``source_unreadable``
@@ -883,22 +889,26 @@ def gate_retry_cap_items(obligations_dir: Path, project_id: str) -> List[Dict[st
         if not isinstance(record, dict) or record.get("status") != STATUS_PENDING:
             continue
         cap_reason = record.get("reason")
-        if cap_reason not in _RETRY_CAP_REASONS:
+        no_reader = cap_reason == REASON_NO_READER_LEFT
+        if not no_reader and cap_reason not in _RETRY_CAP_REASONS:
             continue
         if str(record.get("project_id") or project_id) != project_id:
+            continue
+        seat = (KIND_GATE_WITHOUT_READER, record.get("pr_number"), record.get("gate"))
+        if no_reader and seat in [(item["kind"], item["pr_number"], item["gate"]) for item in items]:
             continue
         seen = _parse_ts(record.get("last_attempt_at"))
         head_runs = record.get("head_runs") if isinstance(record.get("head_runs"), dict) else {}
         items.append({
-            "kind": KIND_GATE_RETRY_CAP,
+            "kind": KIND_GATE_WITHOUT_READER if no_reader else KIND_GATE_RETRY_CAP,
             "dispatch_id": str(record.get("dispatch_id") or path.stem),
-            "outcome": OUTCOME_RETRY_CAP,
+            "outcome": REASON_NO_READER_LEFT if no_reader else OUTCOME_RETRY_CAP,
             "status": STATUS_PENDING,
             "reason": str(record.get("reason_detail") or cap_reason),
             "last_seen": seen.astimezone(timezone.utc).isoformat() if seen else None,
             "gate": record.get("gate"),
             "pr_number": record.get("pr_number"),
-            "head_sha": head_runs.get("head_sha"),
+            "head_sha": (record.get("no_reader_head") or None) if no_reader else head_runs.get("head_sha"),
         })
     return items
 
@@ -1027,7 +1037,7 @@ def build_open_outcomes(
     once, as ``receipt_outcome``; one with files in several buckets is one
     item too. ``obligations_dir`` (default
     ``state_dir/review_gates/obligations``) holds the review-gate obligations
-    for the ``gate_retry_cap`` kind (R10), listed beside the dispatch items.
+    for the ``gate_retry_cap`` (R10) and ``gate_without_reader`` kinds, listed beside the dispatch items.
 
     Stateless: two readers at the same moment get the same answer, and
     reading consumes nothing. Without a project id, or when a file cannot be

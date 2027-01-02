@@ -261,8 +261,12 @@ def test_glm_deepseek_off_codex_plus_chain_exhausted_books_the_marker_and_no_rea
         assert f"{gate} unavailable ({SWITCHED_OFF})" in exhausted["failure_reason"]
     marker = store["results_dir"] / f"pr-{PR}-glm_gate-chain-exhausted.json"
     assert json.loads(marker.read_text(encoding="utf-8"))["failure_reason"] == exhausted["failure_reason"]
+    assert json.loads(marker.read_text(encoding="utf-8"))["commit_sha"] == HEAD
     for provider in ("glm-harness", "deepseek-harness"):
         assert not reachability_record(store, provider).exists()
+    set_switches(glm=True)
+    request(["codex_gate", "glm_gate"])
+    assert launches[-1] == "glm_gate" and not marker.exists()  # a reader again: the record is no longer true
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])

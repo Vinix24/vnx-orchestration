@@ -172,6 +172,10 @@ REASON_DEGENERATE_RETRY_CAP = "degenerate_retry_cap"
 # scripts/lib/gate_request_handler.py, which passes the gate over for this head.
 REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP = "verdict_without_findings_retry_cap"
 
+# Every reader of the gate's seat was passed over on this head: pending, no attempt, no end.
+# Writer: scripts/gate_obligation_runner.py; text: no_reader_left.py; reader: open_outcomes.py.
+REASON_NO_READER_LEFT = "no_reader_left"
+
 # Distinct sentinel gate key for explicit no-gate records (dispatch
 # 20260816-gate-never-skippable). Deliberately NOT a member of the Gate enum: a
 # no-gate dispatch is not declaring any gate, but the freshness scanner needs a
@@ -683,6 +687,7 @@ __all__ = [
     "REASON_GATE_PARKED_TIMEOUT",
     "REASON_DEGENERATE_RETRY_CAP",
     "REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP",
+    "REASON_NO_READER_LEFT",
     "TERMINAL_STATUSES",
     "NO_GATE_KEY",
     "obligations_dir",

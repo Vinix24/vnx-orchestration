@@ -1307,7 +1307,7 @@ class GateRequestHandlerMixin:
         branch: str,
         dispatch_id: str,
         path: List[Dict[str, Any]],
-        seat_fields: Optional[Dict[str, Any]] = None,
+        seat_fields: Optional[Dict[str, Any]] = None, head_sha: str = "",
     ) -> Dict[str, Any]:
         """Named terminal end-state (BETA3-E1): the takeover chain starting
         from ``gate`` walked every configured hop and every one of them was
@@ -1325,7 +1325,8 @@ class GateRequestHandlerMixin:
         seat (OI-2058, R5a), the seat is not out of live readers but out of
         DISTINCT ones: the record says so by name (``reason=no_distinct_reviewer``)
         and lists ``reviewers_tried``. Two seats read by one reviewer is one seat,
-        so such a seat is booked unfillable, never shared.
+        so such a seat is booked unfillable, never shared. ``commit_sha`` is the head
+        the walk was about; empty when nobody could resolve it.
         """
         from review_gate_manager import _utc_now
 
@@ -1344,6 +1345,7 @@ class GateRequestHandlerMixin:
             "gate": gate,
             "pr_number": pr_number,
             "branch": branch,
+            "commit_sha": head_sha,
             "status": "chain_exhausted",
             "reason": "no_distinct_reviewer" if unfillable else "takeover_chain_exhausted",
             "reason_detail": failure_reason,
@@ -1361,6 +1363,14 @@ class GateRequestHandlerMixin:
         payload.update(seat_fields or {})
         atomic_write_json(self._chain_exhausted_path(gate, pr_number), payload)
         return payload
+
+    def _drop_chain_exhausted(self, seat: str, pr_number: int) -> None:
+        """``seat`` has a reader again: its chain-exhausted record is no longer true, on any head."""
+        try:
+            self._chain_exhausted_path(seat, pr_number).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("gate_request_handler: stale chain-exhausted record of seat %s for pr=%s stays: %s",
+                           seat, pr_number, exc)
 
     def _unreachable_seat_hop(self, gate: str) -> Optional[Dict[str, Any]]:
         """A takeover-path hop for ``gate`` when the provider behind it is
@@ -1737,7 +1747,7 @@ class GateRequestHandlerMixin:
         if reader is None:
             return self._chain_exhausted_result(
                 gate=gate, pr_number=pr_number, branch=branch, dispatch_id=dispatch_id, path=path,
-                seat_fields=seat_fields,
+                seat_fields=seat_fields, head_sha=head.sha(),
             )
         return self._request_seat_reader(
             reader, refusal, path, pr_number=pr_number, branch=branch, risk_class=risk_class,
@@ -1787,6 +1797,8 @@ class GateRequestHandlerMixin:
         path), the same "write the payload back" ``_stamp_takeover_annotations``
         has always done for a takeover.
         """
+        if seat_fields.get("seat"):
+            self._drop_chain_exhausted(seat_fields["seat"], pr_number)
         if refusal is not None:
             return self._refuse_switched_off_seat(
                 reader, refusal, pr_number=pr_number, branch=branch, risk_class=risk_class,
