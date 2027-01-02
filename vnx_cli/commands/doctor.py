@@ -1140,7 +1140,7 @@ def _check_hook_paths(project_dir: Path) -> Check:
 
 
 def _check_user_guard() -> Check:
-    """The T0 context guard at user level: every account has the three entries, ``current``
+    """The T0 context guard at user level: every account has the four entries, ``current``
     carries the shim and the guard, and every registry project with a T0 folder is covered.
 
     Delegates to ``guard_check.run_check`` (the same report ``vnx guard check`` prints) so the
@@ -1160,7 +1160,7 @@ def _check_user_guard() -> Check:
     if not guard_install.discover_accounts(home):
         return _result(PASS, "no Claude Code account directory; user-level guard not applicable")
     if not guard_install.guard_installed_anywhere(home):
-        return _result(WARN, "no account has the user-level T0 guard and project settings no "
+        return _result(WARN, "no account has the complete user-level T0 guard and project settings no "
                              "longer register it; run `vnx guard install`")
     report = guard_check.run_check(home=home)
     if report.ok:

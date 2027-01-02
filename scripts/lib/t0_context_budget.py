@@ -86,8 +86,6 @@ LEVEL_HARD = "hard"
 SOURCE_USAGE = "usage"
 SOURCE_COMPACT_BOUNDARY = "compact_boundary"
 
-COMPACT_MARGIN_TOKENS = 100_000
-
 _BLOCK_SIZE = 64 * 1024
 _USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 _LOWER_BOUND_NOTE = (
@@ -321,13 +319,13 @@ def thresholds(project_root: Optional[Path] = None) -> Thresholds:
 
 
 def compact_window(th: Thresholds) -> int:
-    """Claude Code ``autoCompactWindow`` for a T0: above the HARD band, so a rotation fires first."""
-    return th.hard + COMPACT_MARGIN_TOKENS
+    """Claude Code ``autoCompactWindow`` for a T0: the WARN band, from which the guard asks for a fresh brief."""
+    return th.warn
 
 
 def claude_settings(th: Thresholds) -> str:
-    """One-line ``--settings`` JSON for a Claude T0: the window, and no compaction of a waiting session."""
-    settings = {"autoCompactWindow": compact_window(th), "idleCompaction": False}
+    """One-line ``--settings`` JSON for a Claude T0: the window. A waiting session compacts too (``idleCompaction`` is on)."""
+    settings = {"autoCompactWindow": compact_window(th)}
     return json.dumps(settings, separators=(",", ":"))
 
 

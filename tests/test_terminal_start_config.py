@@ -88,7 +88,7 @@ def test_worker_model_env_is_restored_by_registry(monkeypatch):
 
 # ── T0 auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────
 
-FALLBACK_SETTINGS = '{"autoCompactWindow":700000,"idleCompaction":false}'
+FALLBACK_SETTINGS = '{"autoCompactWindow":400000}'
 
 
 def _claude_t0_cmd(vnx_home: Path, project_root: Path = REPO) -> tuple:
@@ -120,9 +120,10 @@ def test_the_budget_call_of_start_sh_carries_the_project_root(tmp_path):
     (lib / "t0_context_budget.py").write_text(
         "import json, pathlib, sys\n"
         "pathlib.Path(__file__).with_name('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
-        f"print('{FALLBACK_SETTINGS}')\n")
+        "print('{\"autoCompactWindow\":350000}')\n")
     project = tmp_path / "my project"
-    _claude_t0_cmd(tmp_path / "home", project)
+    cmd, _ = _claude_t0_cmd(tmp_path / "home", project)
+    assert """--settings '{"autoCompactWindow":350000}'""" in cmd  # a warn band of the project, not the fallback
     argv = json.loads((lib / "argv.json").read_text())
     assert argv == ["--claude-settings", "--project-root", str(project)]
 
@@ -133,7 +134,7 @@ def test_start_sh_builds_t0_cmd_once_for_both_launch_sites():
     assert text.count("--settings '$t0_settings'") == 1
 
 
-def test_a_failing_budget_call_still_starts_with_700000_and_logs_it(tmp_path):
+def test_a_failing_budget_call_still_starts_with_400000_and_logs_it(tmp_path):
     cmd, err = _claude_t0_cmd(tmp_path)  # no scripts/lib/t0_context_budget.py under this home
     assert f"--settings '{FALLBACK_SETTINGS}'" in cmd
     assert err.count("compact-window: t0_context_budget.py --compact-window failed") == 1

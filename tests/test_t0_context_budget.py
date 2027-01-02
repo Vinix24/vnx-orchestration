@@ -214,23 +214,23 @@ def test_level_bands(tokens, expected):
 # ── auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────────
 
 
-def test_compact_window_is_hard_plus_the_margin():
+def test_compact_window_is_the_warn_band():
     th = budget.Thresholds(warn=400_000, force=500_000, hard=600_000)
-    assert budget.compact_window(th) == 700_000 == th.hard + budget.COMPACT_MARGIN_TOKENS
+    assert budget.compact_window(th) == 400_000 == th.warn
 
 
-def test_compact_window_follows_a_changed_hard_band(monkeypatch):
-    monkeypatch.setenv(budget.HARD_KEY, "650000")
-    assert budget.compact_window(budget.thresholds()) == 750_000
+def test_compact_window_follows_a_changed_warn_band(monkeypatch):
+    monkeypatch.setenv(budget.WARN_KEY, "350000")
+    assert budget.compact_window(budget.thresholds()) == 350_000
 
 
 def test_the_cli_prints_the_compact_window(monkeypatch, capsys):
-    monkeypatch.delenv(budget.HARD_KEY, raising=False)
+    monkeypatch.delenv(budget.WARN_KEY, raising=False)
     assert budget.main(["--compact-window"]) == 0
-    assert capsys.readouterr().out.strip() == "700000"
+    assert capsys.readouterr().out.strip() == "400000"
 
 
 def test_the_cli_prints_the_claude_settings_on_one_line(monkeypatch, capsys):
-    monkeypatch.setenv(budget.HARD_KEY, "650000")
+    monkeypatch.setenv(budget.WARN_KEY, "350000")
     assert budget.main(["--claude-settings"]) == 0
-    assert capsys.readouterr().out == '{"autoCompactWindow":750000,"idleCompaction":false}\n'
+    assert capsys.readouterr().out == '{"autoCompactWindow":350000}\n'

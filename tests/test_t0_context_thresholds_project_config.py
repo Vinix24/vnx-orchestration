@@ -180,16 +180,16 @@ def test_wrong_order_gives_defaults_for_all_three(tmp_path, capfd):
 
 
 def test_compact_window_follows_the_project_row(tmp_path):
-    root = _project(tmp_path, "proj-a", {HARD: "650000"})
+    root = _project(tmp_path, "proj-a", {WARN: "350000"})
     proc = _compact_window(root)
     assert proc.returncode == 0
-    assert proc.stdout.strip() == str(650_000 + budget.COMPACT_MARGIN_TOKENS)
+    assert proc.stdout.strip() == "350000"
 
 
 def test_compact_window_wrong_order_uses_defaults(tmp_path):
     root = _project(tmp_path, "proj-a", {HARD: "450000"})
     proc = _compact_window(root)
-    assert proc.stdout.strip() == "700000"
+    assert proc.stdout.strip() == "400000"
     assert "break warn < force < hard" in proc.stderr
 
 
@@ -252,15 +252,13 @@ def _cli(cwd: Path, *args: str):
 
 
 @pytest.mark.parametrize("option,of_a,of_b,of_none", [
-    ("--compact-window", "750000", "850000", "700000"),
-    ("--claude-settings", '{"autoCompactWindow":750000,"idleCompaction":false}',
-     '{"autoCompactWindow":850000,"idleCompaction":false}',
-     '{"autoCompactWindow":700000,"idleCompaction":false}'),
+    ("--compact-window", "350000", "450000", "400000"),
+    ("--claude-settings", '{"autoCompactWindow":350000}', '{"autoCompactWindow":450000}', '{"autoCompactWindow":400000}'),
     ("--effort", "low", "high", "xhigh"),
 ])
 def test_project_root_option_names_the_only_project(tmp_path, option, of_a, of_b, of_none):
-    a = _project(tmp_path, "proj-a", {HARD: "650000", budget.EFFORT_KEY: "low"})
-    b = _project(tmp_path, "proj-b", {HARD: "750000", budget.EFFORT_KEY: "high"})
+    a = _project(tmp_path, "proj-a", {WARN: "350000", budget.EFFORT_KEY: "low"})
+    b = _project(tmp_path, "proj-b", {WARN: "450000", budget.EFFORT_KEY: "high"})
     empty = tmp_path / "no-project"
     empty.mkdir()
     for args, expected in (([option, "--project-root", str(b)], of_b), ([option], of_a),

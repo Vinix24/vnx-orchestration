@@ -228,7 +228,7 @@ timeout, against the checkout the guard's code lives in rather than the project.
 and every `~/.claude-*` directory holding a `settings.json` or a `.claude.json`. `--config-dir`
 replaces discovery. It refuses when `~/.vnx-system/current` lacks the shim or the guard, and on a
 platform without an atomic exchange (see below), `--dry-run` included. In each account it writes
-three entries with `hook_coverage.registered_command(..., "user")` and
+four entries with `hook_coverage.registered_command(..., "user")` and
 `"timeout": 10` (seconds):
 
 | Event | Matcher |
@@ -236,9 +236,10 @@ three entries with `hook_coverage.registered_command(..., "user")` and
 | UserPromptSubmit | `""` |
 | PreToolUse | `Bash\|Skill\|SlashCommand` |
 | Stop | `""` |
+| PreCompact | `""` |
 
 An entry is the install's own when its command names the shim path, the guard entry and
-`--scope user`. A second run finds three entries in the exact form and changes nothing. An entry
+`--scope user`. A second run finds four entries in the exact form and changes nothing. An entry
 of ours in another form is replaced, and so is every further entry of ours in an event: an event
 ends with exactly one, also when a correct entry sat next to an older registration (for example
 `"timeout": 5000`). Every other hook stays. `--dry-run` lists the accounts,
@@ -264,14 +265,14 @@ RENAME_EXCHANGE)` on Linux, through `ctypes` (`scripts/lib/atomic_swap.py`). Mea
 ENOENT and changes nothing. After the exchange the scratch name holds exactly the file that was
 at `settings.json` at that instant. It is compared with the backup. Equal, it is removed.
 Different, it is kept as `settings.json.vnx-displaced-<id>`, the run reports the top-level keys
-that differ and exits 1. Then the file is read back: the three entries and every top-level key
+that differ and exits 1. Then the file is read back: the four entries and every top-level key
 of the backup must be there.
 
 What this guarantees: a write that landed before the replace, by rename or in place, is never
 lost. It is either in the file the install read, or in the kept displaced file.
 
 What it does not guarantee: a writer that read the file before the replace and writes after it
-removes the three entries again. Nothing of its own is lost, and the read-back reports it when it
+removes the four entries again. Nothing of its own is lost, and the read-back reports it when it
 lands first, `vnx guard check` afterwards. A writer that holds the old file open and writes into
 it after the comparison writes into the moved-aside copy, which is gone when it still matched
 the backup. Run the install while no session is answering a permission prompt.
@@ -284,7 +285,7 @@ EINVAL or ENOSYS: then nothing is written and no backup is left. There is no fal
 **Check.** `vnx guard check [--config-dir DIR]... [--scan-root DIR]...` is read-only and exits 0
 only when everything below holds:
 
-- per account: the three entries are in the exact form and there is one per event (an event with
+- per account: the four entries are in the exact form and there is one per event (an event with
   more than one entry of ours is `duplicate` and named in the findings), `vnx_hook_shim.sh` and
   `t0_context_guard.py` exist in `current`, and the report names the root the registry trusts to
   run repo code, which is the first `vnx-dev` entry of `~/.vnx/projects.json` (shim step 2). When
@@ -292,6 +293,8 @@ only when everything below holds:
   whose `settings.json` cannot be read, is not a JSON object or holds a malformed `hooks` tree is
   `unknown` with the reason (for the tree, the path to the bad node), and so is every project row
   of that account that the project itself does not cover;
+- the `python3` on PATH can `import yaml`: without it every automatic compaction goes through as
+  `unknown_model`. A PreCompact hook of somebody else is mentioned in one line and is no fault;
 - project inventory: the registry plus every `.vnx-project-id` under each `--scan-root` (depth 3,
   `.vnx-data` skipped). A scan hit the registry does not list is marked;
 - a project without `.claude/terminals/T0/CLAUDE.md` prints `not guarded (no T0)` and is never a
@@ -314,7 +317,7 @@ only when everything below holds:
 
 `vnx doctor` runs the same report without scan roots as check `guard:user-level`: PASS when no
 Claude account directory exists or everything is covered, WARN otherwise. It also warns, naming
-`vnx guard install`, when no account has the three entries.
+`vnx guard install`, when no account has the four entries.
 
 `vnx init` (when it writes `settings.json`) and `vnx regen-settings` (`--full` and `--merge`,
 not `--dry-run`) print one line when an account on the machine lacks the user-level guard, using
@@ -712,23 +715,26 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
 
 ## Auto-compact window
 
-Claude Code compacts a session on its own at 400k tokens by default (`autoCompactWindow`). That is
-below the FORCE and HARD bands, and after a compaction the guard measures the small post-compact
-count, so no band would ever fire. A T0 therefore starts with
-`--settings '{"autoCompactWindow":<n>,"idleCompaction":false}'`,
-where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the HARD band plus 100000
-(700000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
+A T0 compacts itself from the WARN band on, on a brief that is fresh (PreCompact, below). It starts with
+`--settings '{"autoCompactWindow":<n>}'`,
+where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the WARN band
+(400000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
 `--claude-settings` prints the whole JSON that both launch paths pass). No config key:
 the window follows the bands. Both launch paths pass `--project-root`, so the window (and the
 spawner's effort) come from the launched project, not from the shell's folder. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
 `scripts/commands/start.sh` (claude branch only). A flag is used, not an exported env var, because a
 flag applies to that session only; an env var would reach every `claude -p` the T0 starts. A failed
-budget call launches with 700000 and logs one line; it never blocks a rotation or a start.
+budget call launches with 400000 and logs one line; it never blocks a rotation or a start.
 
 `idleCompaction` is a second Claude Code setting, on by default: a session that stands still for
 about an hour and holds more than `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is summarised, whatever
-`autoCompactWindow` says. A T0 waits for builds, so it is off for a T0. A T0 started by hand with
-plain `claude` does not have this setting, nor the window.
+`autoCompactWindow` says. Neither launch path sets it, so a T0 that waits with a fresh brief compacts too.
+A T0 started by hand with plain `claude` does not get the window of its project.
+
+**On and off per account.** On: `vnx guard install --config-dir <account folder>` (every account without
+`--config-dir`), then `vnx guard check`. Off: take the PreCompact group that names `vnx_hook_shim.sh` out of
+that account's `settings.json`; `check` then names it as missing. A T0 still compacts from the WARN band on
+without the entry, but nothing holds it for a fresh brief.
 
 A T0 that reaches `autoCompactWindow` compacts itself and goes on, and that asks for no rotation
 ([ADR-132](../governance/decisions/ADR-132-compaction-with-a-read-brief.md)). The bands follow the measured
@@ -747,8 +753,8 @@ compaction do not count. Without a brief (missing, empty, no regular file, or a 
 project) the guard asks nothing. A band's text comes first. When one `Read` cannot hold
 the whole brief, shorten the brief first: the request says so. Check: `scripts/lib/compaction_brief.py`.
 
-**Before a compaction: PreCompact.** The guard answers this event, but no settings file registers it yet,
-so today every compaction still goes through unasked. `scripts/lib/compaction_gate.py` decides:
+**Before a compaction: PreCompact.** `vnx guard install` registers this event. In an account without the entry
+every compaction goes through unasked. `scripts/lib/compaction_gate.py` decides:
 
 | Situation | Answer (`reason`) |
 |---|---|
