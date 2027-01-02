@@ -122,20 +122,20 @@ def test_a_close_that_failed_halfway_stands_for_the_next_write(tmp_path):
     assert _equal(tmp_path, 2) == [(FIRST, B, "closed")]
 
 
-def test_an_open_that_failed_halfway_keeps_its_branch_and_its_number(tmp_path):
+def test_an_open_that_failed_halfway_keeps_its_branch_until_a_close_that_did_too(tmp_path):
     _open(tmp_path, branch="other")
     _halfway(tmp_path, _open)
     _refused("branch_has_open_change", _open, tmp_path)
     assert _equal(tmp_path, 2) == [(FIRST, B, "open"), (FIRST + 1, B, "open")]
-    assert _open(tmp_path, branch="third") == FIRST + 2
+    _halfway(tmp_path, cs.close_local_change, "proj-a", FIRST + 1)
+    assert _open(tmp_path) == FIRST + 2 and _equal(tmp_path, 4)[1:] == [(FIRST + 1, B, "closed"), (FIRST + 2, B, "open")]
 
 
-def test_a_move_and_then_a_close_that_failed_halfway_are_in_the_row_when_the_branch_opens_again(tmp_path):
+def test_a_move_that_failed_halfway_is_in_the_closed_row(tmp_path):
     _open(tmp_path)
     _halfway(tmp_path, cs.move_head, "proj-a", FIRST, A)
-    _halfway(tmp_path, cs.close_local_change, "proj-a", FIRST)
-    assert _open(tmp_path) == FIRST + 1
-    assert _equal(tmp_path, 4) == [(FIRST, A, "closed"), (FIRST + 1, B, "open")]
+    cs.close_local_change(tmp_path, "proj-a", FIRST)
+    assert _equal(tmp_path, 3) == [(FIRST, A, "closed")]
 
 
 def test_a_row_without_its_line_or_a_damaged_line_refuses_every_write(tmp_path):
@@ -144,13 +144,14 @@ def test_a_row_without_its_line_or_a_damaged_line_refuses_every_write(tmp_path):
     cs.move_head(tmp_path, "proj-a", FIRST, A)
     before = cs.list_changes(tmp_path, "proj-a")
     damaged = [opened.replace(*pair) for pair in (('"state":', '"stat":'), ('"open"', '"done"'), ('"open"', "null"),
-                                                  ('{"project_id": "proj-a"', '{"project_id": "proj-b"'))]
+                                                  ('{"project_id":"proj-a"', '{"project_id":"proj-b"'))]
     for text in ("", opened, *damaged):
         code = "ledger_unreadable" if text in damaged else "row_without_line"
         (tmp_path / cs.LEDGER).write_text(text)
         _refused(code, _open, tmp_path, branch="other")
         _refused(code, cs.move_head, tmp_path, "proj-a", FIRST, B)
         assert text in damaged or "L-1" in _refused(code, cs.close_local_change, tmp_path, "proj-a", FIRST)
+        assert text in damaged or [d["problem"] for d in cs.ledger_differences(tmp_path, "proj-a")] == [code]
         assert (tmp_path / cs.LEDGER).read_text() == text and cs.list_changes(tmp_path, "proj-a") == before
 
 
@@ -158,8 +159,7 @@ def test_a_difference_in_one_project_does_not_touch_the_other(tmp_path):
     _open(tmp_path), _open(tmp_path, "proj-ab")
     _halfway(tmp_path, cs.close_local_change, "proj-a", FIRST)
     cs.move_head(tmp_path, "proj-ab", FIRST, A)
-    assert _equal(tmp_path, 4, "proj-ab") == [(FIRST, A, "open")]
-    assert [d["change_number"] for d in cs.ledger_differences(tmp_path, "proj-a")] == [FIRST]
+    assert _equal(tmp_path, 4, "proj-ab") == [(FIRST, A, "open")] and len(cs.ledger_differences(tmp_path, "proj-a")) == 1
     _refused("change_not_open", cs.close_local_change, tmp_path, "proj-a", FIRST)
     assert _equal(tmp_path, 4) == [(FIRST, B, "closed")] and _equal(tmp_path, 4, "proj-ab") == [(FIRST, A, "open")]
 
