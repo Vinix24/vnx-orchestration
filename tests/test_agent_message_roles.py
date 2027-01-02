@@ -157,8 +157,10 @@ def test_clear_and_a_planned_rotation_keep_the_taken_messages(box):
     refuses("generation_stale", box.release)
     assert _fold(box.dir).messages[LOST[0]].state == "taken"
     box.be("new", pid=2)
-    assert box.release() == LOST
-    box.be("cleared"), box.listen(), box.be("new", pid=2)
+    assert box.release() == ()
+    box.be("cleared")
+    assert box.listen()[1] == LOST
+    box.be("new", pid=2)
     refuses("run_id_refused", box.listen, RUN, why="used before")
 
 
@@ -182,7 +184,44 @@ def test_a_reopened_session_in_a_new_process_listens_as_without_a_run_id(box):
     del box.procs[2]  # gone without a release
     box.be("new", pid=3)
     back, lost = box.listen(RUN)
-    assert (back.action, back.run_id, back.pid, lost) == ("taken_over", None, 3, LOST)
+    assert (back.action, back.run_id, back.pid, lost) == ("taken_over", None, 3, ())
+
+
+def _stranger(box):
+    box.be("other", pid=3), box.listen(), box.release()
+
+
+@pytest.mark.parametrize("crash", [False, True], ids=["released", "crashed"])
+@pytest.mark.parametrize("who,between,lost", [
+    ({}, None, ()), ({"account": "sm"}, None, ()),  # a new process, also on the other account
+    ({"harness": "deepseek_harness"}, None, LOST), ({"session": "other"}, None, LOST),
+    ({}, lambda box: _post(box.dir, {"event": "damaged"}), LOST), ({}, _stranger, LOST),
+], ids=["same", "other-account", "other-harness", "other-conversation", "damaged", "held-in-between"])
+def test_only_the_same_conversation_gets_its_messages_back(box, crash, who, between, lost):
+    box.data["roles"][0]["accounts"] = ["vnx", "sm"]
+    box.file.write_text(json.dumps(box.data))
+    box.held(then=None)
+    if crash:
+        del box.procs[1]
+    else:
+        assert box.release() == () and [m.state for m in _fold(box.dir).messages.values()] == ["taken", "waiting", "new", "taken"]
+    holder = _lines(box.dir)[-1 if not crash else 0]
+    between(box) if between else None
+    box.be(**{"session": "old", "pid": 2, **who})
+    back, now_unknown = box.listen()
+    moved = [line for line in _lines(box.dir) if line["event"] == "transition"]
+    assert (back.action, back.pid) == ("taken_over" if crash and between is not _stranger else "registered", 2)
+    assert now_unknown == (() if between is _stranger else lost) and tuple(line["message_id"] for line in moved) == lost
+    assert all((line["session"], line["generation"], line["cause"]) == ("old", holder["generation"], "takeover") for line in moved)
+    assert [m.state for m in _fold(box.dir).messages.values()] == (["unknown"] * 2 if lost else ["taken", "waiting"]) + ["new", "taken"]
+
+
+def test_a_second_process_of_a_living_conversation_gets_nothing_and_a_forced_release_frees_at_once(box):
+    box.held(then=None)
+    box.be("old", pid=2)
+    refuses("role_held", box.listen)
+    assert box.release(T0, DECISION) == LOST and box.listen()[1] == ()
+    assert [m.state for m in _fold(box.dir).messages.values()] == ["unknown", "unknown", "new", "taken"]
 
 
 @pytest.mark.parametrize("spoil", [
@@ -461,8 +500,8 @@ def test_a_codex_holder_goes_through_every_command(shells):
     box.claude("m", account="sm")
     assert (box.ack(box.other, back), box.done(box.other, back)) == ("taken", "done")
     box.codex()
-    assert box.ack(box.cwd, back) == "done" and box.release() == (second,)
-    assert box.listen()[0].action == "registered" and box.release(T0, DECISION) == ()
+    assert box.ack(box.cwd, back) == "done" and box.release() == ()
+    assert box.listen()[0].action == "registered" and box.release(T0, DECISION) == (second,)
     lines = _lines(box.dir)
     for line in lines:
         for name, allowed in OLD_VALUES.items():

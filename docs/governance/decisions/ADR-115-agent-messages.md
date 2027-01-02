@@ -71,7 +71,7 @@ The optional `note` of an `update` is at most 1024 bytes. One line is at most 32
 | `taken` | `waiting` | holder of `to_role`, with `update` | kind is not `info` |
 | `taken`, `waiting` | `done` | holder of `to_role`, with `update` | kind is not `info` |
 | `taken`, `waiting` | `declined` | holder of `to_role`, with `update` | kind is not `info` |
-| `taken`, `waiting` | `unknown` | `listen` or `release` | the holder is gone without a planned rotation; kind is not `info` |
+| `taken`, `waiting` | `unknown` | `listen`, `release --role` or `sweep` | the holder is gone without a planned rotation and its conversation did not come back (amendment of 2 January 2027); kind is not `info` |
 | any | `unknown` | the fold, no line | a damaged line, as decision 5 says |
 | `unknown` | `new`, `done`, `declined` | holder of `from_role`, with `update --state <state> --decision <id>` | a decision id `^B-[0-9]{8}-[0-9a-f]{8}$` (ADR-077), after the operator answered |
 
@@ -96,16 +96,16 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 | Situation at `listen` or `release` | Outcome |
 |---|---|
 | the session's account is not in the role's `accounts`, or is `unknown` | `account_not_allowed` |
-| nobody holds the role | registered |
+| nobody holds the role | registered; after a release the same conversation keeps its messages, for another one `taken` and `waiting` become `unknown` (amendment of 2 January 2027) |
 | same session, same process | the current holder is returned, no line |
 | same process, new session id (`/clear`) | same listener, new generation, messages stay `taken` |
 | planned rotation with a valid run id | taken over, messages stay `taken` |
-| old process is dead | taken over; `taken` and `waiting` become `unknown` |
+| old process is dead | taken over; the same conversation keeps its messages, for another one `taken` and `waiting` become `unknown` (amendment of 2 January 2027) |
 | old listener alive or not provably dead, no run id | `role_held`, with the holder in the message |
 | run id used before, of another role, holder or successor, or without a valid `takeover.json` | `run_id_refused`. A run id proves one takeover |
 | run id this session used itself, its listener line is still the last one of the role with no damaged line after it, and the proof is readable, of this role and names it | as without a run id; the line holds none |
-| `release` by the holder | released; `taken` and `waiting` become `unknown` |
-| `release --role <role> --decision <id>` (a Codex thread that no longer answers) | the same, with the decision id on the line |
+| `release` by the holder | released; `taken` and `waiting` stay, until another conversation takes the role or the sweep finds the release too old (amendment of 2 January 2027) |
+| `release --role <role> --decision <id>` (a Codex thread that no longer answers) | released; `taken` and `waiting` become `unknown`, with the decision id on the line |
 | old session writes after the takeover | `generation_stale` |
 
 `listen` runs in the SessionStart hook; for Codex the start package or the user runs it. `release` runs in SessionEnd, but not when the process lives on (`/clear`). In a planned rotation the new session takes over before the old one ends, so the old `release` is `generation_stale` and frees nothing. The hook does nothing in a session that a dispatch lane started, so a builder never takes a role.
@@ -116,7 +116,7 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 {"run_id": "rotation-20261222-150000-4242", "role_dir": "/path/to/project", "from_session": "5b0e6c1a", "to_session": "c41d90aa"}
 ```
 
-A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. One exception: a role that never had a listener line, in a ledger without a damaged line, is registered with such a run id without a check of `from_session`, because the old session of the first rotation started before the mailbox did and there is nothing to compare it with (with a damaged line "never" is not certain). A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: a release moves the taken messages to `unknown`. Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
+A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. One exception: a role that never had a listener line, in a ledger without a damaged line, is registered with such a run id without a check of `from_session`, because the old session of the first rotation started before the mailbox did and there is nothing to compare it with (with a damaged line "never" is not certain). A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: without this holder the taken messages become `unknown` (amendment of 2 January 2027). Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
 
 **8. Two checks.** The check on send and the check on every read are separate, and the second one does not trust the first.
 
@@ -271,7 +271,7 @@ The three `client_*` codes are reserved until the policy modules cover `client`.
 
 ### Settings
 
-All in `config_registry.py`, scope `global`, added by MSG-K and only read by the other builds: `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` 0, `VNX_MSG_DOORBELL` 1, `VNX_MSG_CROSS_ACCOUNT` 0, `VNX_MSG_RATE_PER_HOUR` 20 (`sent` lines per route), `VNX_MSG_RING_AFTER_S` 120, `VNX_MSG_RING_RETRIES` 2, `VNX_MSG_STALE_H` 24, `VNX_MSG_SWEEP_FRESH_S` 900. `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` and `VNX_MSG_CROSS_ACCOUNT` need approval. The registry leaves paths out as a rule; the two paths here are a named exception, so that one machine has one value. A value that does not parse is `config_invalid`.
+All in `config_registry.py`, scope `global`, added by MSG-K and only read by the other builds: `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` 0, `VNX_MSG_DOORBELL` 1, `VNX_MSG_CROSS_ACCOUNT` 0, `VNX_MSG_RATE_PER_HOUR` 20 (`sent` lines per route), `VNX_MSG_RING_AFTER_S` 120, `VNX_MSG_RING_RETRIES` 2, `VNX_MSG_STALE_H` 24, `VNX_MSG_RETURN_S` 7200, `VNX_MSG_SWEEP_FRESH_S` 900. `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` and `VNX_MSG_CROSS_ACCOUNT` need approval. The registry leaves paths out as a rule; the two paths here are a named exception, so that one machine has one value. A value that does not parse is `config_invalid`.
 
 ### Functions
 
@@ -402,7 +402,7 @@ A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `mov
 
 - With the defaults, a message can be sent between roles on one account, but it can be read and taken only after MSG-2d is merged and the rows of operator decision (b) are in the boundary file. Messages between the accounts also need `VNX_MSG_CROSS_ACCOUNT` 1.
 - Until the row for `operating` is in `own_message_senders`, that role can receive and not send.
-- Until MSG-2e is merged, every `listen` with a run id is `run_id_refused`, so a planned rotation does not carry the role over, and the `release` of the old session moves its taken messages to `unknown`.
+- Until MSG-2e is merged, every `listen` with a run id is `run_id_refused`, so a planned rotation does not carry the role over, and the taken messages of the old session become `unknown` when the new one listens (amendment of 2 January 2027).
 - A changed `asyncRewake` or `codex queue` costs only the bell; the sweep reports the missing `ack`.
 - One damaged line can move several messages to `unknown` and make sessions listen again. That is accepted: the other direction executes work twice.
 - `VNX_MSG_RATE_PER_HOUR` stops two agents that keep each other busy.
@@ -426,3 +426,18 @@ A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `mov
 **In the ledger stands harness `codex` with account `unknown`**, and `null` for the process. Both checks accept that pair on an opened role and no other `unknown`. It counts as another account than `vnx`, `sm` and another Codex session, so every message needs `VNX_MSG_CROSS_ACCOUNT` 1. The ceiling `own` and the provider rules stay. A standing grant (ADR-116) still refuses a Codex session as `role_unknown`.
 
 **No new account value and no new field, in the ledger or in the roles file.** Engines 1.14.1 and 1.15.1 read both files on the same machine. An unknown account is a damaged line to them, and it makes them refuse the whole roles file; either stops the messages of every project. They can read this pair, and refuse the message itself as `account_crosses`.
+
+## Amendment of 2 January 2027: a conversation that comes back keeps its requests
+
+**Measured** on 2 January 2027 on the ledger in use: 15 releases at the end of a session moved 132 messages to `unknown`. After 13 of them, good for 128 messages, the same conversation came back in a new process, at most 44 minutes later and often on the other account. It still knew what it was doing, so nothing was unknown, and each message cost the operator a decision.
+
+**What changes**, in the tables of decisions 4 and 7:
+
+- **`release` by the holder** writes only the `released` line. `release --role <role> --decision <id>` does not change: the operator says that this session does not come back.
+- **`listen` by the same conversation** keeps the messages: the last listener line of the role has its session id and harness, and no damaged line stands after it. This holds after a release and when its process is provably dead. The process and the account do not count; the account must still be allowed for the role.
+- **`listen` by another conversation** without a run id moves the messages to `unknown` at that moment, also after a release. The lines carry the session and generation of the last listener line, so of the holder that lost them, and cause `takeover`.
+- **The sweep** does it when nobody comes back: the last line of the role is `released` and older than `VNX_MSG_RETURN_S` (scope `global`, 7200 seconds, because 44 minutes was the longest absence measured). Cause `release`, with the session and generation of that line. It decides on the fold under the lock, in one transaction per role, so a conversation that returns during a round keeps all its messages or finds all of them `unknown`. A time that cannot be read or lies in the future counts as too old; up to 60 seconds ahead is not the future, because a release can be written while the round waits for the lock.
+
+**The other way was refused:** leave `release` as it was and move the messages from `unknown` back to `taken` when the conversation returns. The table of decision 4 has no such transition, so a release that is already in use reads that line as damage, and it would give `unknown` a way out without a decision. This change has no new event, cause, action or field: 1.16.0 reads a `released` line without transitions, and the later transition of the sweep, without damage.
+
+**The ground rule stays:** a message that is `unknown` is never executed again by itself. Not changed: a planned rotation whose old session closed first is still `run_id_refused`, and a session that crashed and never returns keeps its messages `taken` until another conversation listens; after `VNX_MSG_STALE_H` they are reported.

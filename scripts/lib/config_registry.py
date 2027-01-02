@@ -326,7 +326,7 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "Claude account directories as a JSON list (ADR-090). The reader validates the content.",
         scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     # agent-messages MSG-K (ADR-115, Settings). ENABLED, DIR and ROLES_FILE are read by agent_message_roles.py
-    # and agent_messages.py; the other seven rows change with the PR that reads them.
+    # and agent_messages.py; the other rows change with the PR that reads them.
     "VNX_MSG_ENABLED": _e(
         "VNX_MSG_ENABLED", "bool", "0", "dispatch",
         "Agent messages (`vnx msg`) on or off.",
@@ -368,6 +368,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_MSG_STALE_H": _e(
         "VNX_MSG_STALE_H", "integer", "24", "dispatch",
         "Hours in `taken` or `waiting` before the operator gets a report.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_RETURN_S": _e(
+        "VNX_MSG_RETURN_S", "integer", "7200", "dispatch",
+        "Seconds after a release in which the same conversation can come back to its `taken` and `waiting` messages.",
         scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
     "VNX_MSG_SWEEP_FRESH_S": _e(
         "VNX_MSG_SWEEP_FRESH_S", "integer", "900", "dispatch",

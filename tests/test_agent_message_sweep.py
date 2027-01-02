@@ -13,6 +13,7 @@ import pytest
 LIB = Path(__file__).resolve().parent.parent / "scripts" / "lib"
 sys.path.insert(0, str(LIB))
 
+import agent_message_roles as roles  # noqa: E402
 import agent_message_sweep as sw  # noqa: E402
 import agent_messages as am  # noqa: E402
 import operator_queue as oq  # noqa: E402
@@ -319,3 +320,87 @@ def test_a_crash_after_the_claims_uses_up_every_attempt_of_that_ring(box, bell, 
             run(box, at(seconds=1))
     assert len(am.read_fold(box).claims) == 3 and am.read_fold(box).rings == {}
     assert run(box, at(seconds=2))["rung"] == 0 and bell == []
+
+
+@pytest.fixture
+def left(box, bell, tmp_path, monkeypatch):
+    """Conversation ``s`` took a request, a blocker and an info of ``alpha`` and released its role at T0."""
+    entries = [{"role": role, "dir": str(tmp_path / role), "accounts": ["vnx"], "max_class": "own"} for role in (A, B)]
+    (tmp_path / "roles.json").write_text(sw.json.dumps({"version": 1, "roles": entries, "routes": []}))
+    monkeypatch.setenv("VNX_MSG_ROLES_FILE", str(tmp_path / "roles.json"))
+    monkeypatch.setattr(roles, "_probe", lambda pid: ("alive", "x"))
+
+    def call(name, session="s", when=T0, **args):
+        monkeypatch.setattr(roles, "current_session", lambda: roles.Session(session, "claude_code", "vnx", 1, "x"))
+        return getattr(roles, name)(box, cwd=tmp_path / B, now=when, **args)
+
+    left = types.SimpleNamespace(listen=lambda *a: call("listen", *a, run_id=None)[1],
+                                 release=lambda *a: call("release", *a, role=None, decision=None))
+    left.listen()
+    left.ids = [sent(box, kind, kind) for kind in ("request", "blocker", "info")]
+    for mid in left.ids:
+        move(box, mid, "new", "taken", T0)
+    move(box, left.ids[1], "taken", "waiting", T0)
+    assert left.release() == ()
+    left.states = lambda: [am.read_fold(box).messages[mid].state for mid in left.ids]
+    return left
+
+
+KEPT, GONE = ["taken", "waiting", "taken"], ["unknown", "unknown", "taken"]
+
+
+def test_the_sweep_frees_what_nobody_came_back_for(box, left):
+    listen(box, A)
+    released = am.read_fold(box).last_line[B]
+    assert run(box, at(seconds=7200))["reported"] == 0 and left.states() == KEPT  # two hours exactly is not older
+    result = run(box, at(seconds=7201))
+    assert left.states() == GONE and (result["rung"], result["reported"], result["errors"]) == (1, 2, [])  # the same round tells it
+    moved = [line for line in map(sw.json.loads, (box / am.LEDGER).read_text().splitlines()) if line.get("to") == "unknown"]
+    assert {(line["session"], line["generation"], line["cause"], line["by_role"]) for line in moved} == {
+        ("s", released.generation, "release", B)} and not am.read_fold(box).damaged
+    assert run(box, at(hours=3))["reported"] == 0 and left.listen() == ()  # once, and the return finds them unknown
+    assert left.states() == GONE
+
+
+# A minute is what a release can be "later" than a round that waited for the lock; more is a wrong clock.
+@pytest.mark.parametrize("seconds,states", [(-60, KEPT), (-61, GONE)])
+def test_a_release_in_the_future_counts_as_too_old(box, left, seconds, states):
+    run(box, at(seconds=seconds))
+    assert left.states() == states
+
+
+def test_a_release_time_that_cannot_be_read_counts_as_too_old(box, left, monkeypatch):
+    real = am.read_fold(box).last_line[B].ts
+    monkeypatch.setattr(sw.oq, "parse_ts", lambda value, parse=sw.oq.parse_ts: None if value == real else parse(value))
+    run(box, at(seconds=1))
+    assert left.states() == GONE
+
+
+def test_a_role_that_is_held_or_messages_that_are_off_change_nothing(box, left, monkeypatch):
+    monkeypatch.setenv("VNX_MSG_ENABLED", "0")
+    run(box, at(hours=3))
+    assert left.states() == KEPT
+    monkeypatch.setenv("VNX_MSG_ENABLED", "1")
+    assert left.listen() == ()
+    run(box, at(hours=3))
+    assert left.states() == KEPT
+
+
+@pytest.mark.parametrize("returns", ["before", "after"])
+def test_a_return_during_the_round_keeps_everything_or_finds_everything_unknown(box, left, monkeypatch, returns):
+    real, calls = am.transact, []
+
+    def transact(directory, build, *, now):
+        first = not calls
+        calls.append(1)
+        if first and returns == "before":  # the round has read its fold; the sweep does not have the lock yet
+            left.listen("s", at(seconds=7199))
+        done = real(directory, build, now=now)
+        if first and returns == "after":
+            left.listen("s", at(seconds=7199))
+        return done
+
+    monkeypatch.setattr(am, "transact", transact)
+    run(box, at(seconds=7201))
+    assert left.states() == (KEPT if returns == "before" else GONE)
+    assert am.read_fold(box).listeners[B].session == "s"

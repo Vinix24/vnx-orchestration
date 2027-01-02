@@ -20,6 +20,7 @@ import operator_queue as oq
 import operator_queue_ask as qa
 from project_root import resolve_central_data_dir
 
+LAG_S = 60  # a release written while this round waited for the lock is that much "later" than ``now``, not in the future
 MAX_ATTEMPTS = 3  # the ledger refuses a fourth attempt: one by send, two by sweep
 _DETAILS = ("none", "command_failed", "command_missing", "timeout", "bell_unwritable", "listener_gone")
 
@@ -84,6 +85,19 @@ def _age(times: Mapping[str, datetime], event_id: Optional[str], now: datetime) 
     return seconds if seconds >= 0 else float("inf")
 
 
+def _left_behind(fold: am.Fold, role: str, now: datetime, return_s: int) -> List[dict]:
+    """The transitions to ``unknown`` of a role whose last line is a release of more than ``return_s`` ago. A time that
+    cannot be read or lies in the future counts as too old."""
+    import agent_message_roles
+    last = fold.last_line.get(role)
+    if last is None or last.action != "released":
+        return []
+    stamp = oq.parse_ts(last.ts)
+    if stamp is not None and -LAG_S <= (now - stamp).total_seconds() <= return_s:
+        return []
+    return agent_message_roles.to_unknown(fold, role, "release")
+
+
 class _Round:
     def __init__(self, directory: Path, now: datetime) -> None:
         self.directory, self.now = Path(directory), now
@@ -92,6 +106,14 @@ class _Round:
         self.due: Dict[str, List[Tuple[str, str, int]]] = {}  # role -> (message, about, attempt)
         self.fold = am.read_fold(self.directory)
         self.times = _line_times(self.directory)
+
+    def nobody_came_back(self, return_s: int) -> None:
+        """One transaction per role. The fold of this round only picks the roles; the fold under the lock decides."""
+        for role in sorted(self.fold.last_line):
+            if _left_behind(self.fold, role, self.now, return_s):
+                self.fold = am.transact(self.directory, lambda fold: _left_behind(fold, role, self.now, return_s),
+                                        now=self.now)[0]
+                self.times = _line_times(self.directory)
 
     def ring_due(self) -> None:
         for role in sorted(self.due):
@@ -227,6 +249,7 @@ def sweep(directory: Path, *, runner: Optional[str], now: datetime) -> Dict[str,
         after_s = _number("VNX_MSG_RING_AFTER_S")
         max_attempt = min(1 + _number("VNX_MSG_RING_RETRIES"), MAX_ATTEMPTS)
         stale_s = _number("VNX_MSG_STALE_H") * 3600
+        round_.nobody_came_back(_number("VNX_MSG_RETURN_S"))
         for message in round_.fold.messages.values():
             try:
                 round_.message(message, bell, after_s, max_attempt, stale_s)

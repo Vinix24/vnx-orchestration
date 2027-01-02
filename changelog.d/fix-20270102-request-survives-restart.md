@@ -1,0 +1,1 @@
+- `vnx msg`: a conversation that comes back after its session ended or crashed keeps the requests it had taken; they become `unknown` only when another conversation takes the role, the operator releases it, or nobody returns within `VNX_MSG_RETURN_S` seconds (7200).
