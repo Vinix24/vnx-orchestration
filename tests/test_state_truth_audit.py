@@ -101,6 +101,8 @@ def state(tmp_path, monkeypatch):
         "schema": memory_ledger.LEDGER_SCHEMA, "event": "added", "project_id": one, "note": one} for one in (PID, NEAR)))
     put(state / "pending_rules.json", {"pending_rules": [{"project_id": one, "created_at": EARLIER, "text": SECRET} for one in (PID, NEAR, NEAR)]})
     put(state / "prevention_rule_decisions.ndjson", *({"project_id": one, "decided_at": EARLIER} for one in (PID, NEAR, NEAR)))
+    for one in (data, *data.rglob("*")):  # a folder is a source too: no source changed after the build
+        os.utime(one, (datetime.fromisoformat(EARLIER).timestamp(),) * 2)
     return state
 
 
@@ -188,7 +190,7 @@ def test_a_source_that_gives_no_answer_is_never_true(state, capsys, source, how)
     hit += [learning[f"{one[0]}.{one[1]}"] for one in sta.LEARNING if source in (one[2], DBS[1] if "." not in one[2] else "")]
     hit += {"t0_decision_log.jsonl": [fields["t0_index.open_outcomes.total"]],
             "review_gates/rounds.ndjson": [fields["t0_index.review_silence.line"]]}.get(source, [])
-    want = {"absent": "source_absent", "empty": "source_empty"}.get(how, "source_unreadable" if folder or how == "unreadable" else "source_corrupt")
+    want = {"absent": "source_absent", "empty": "source_empty"}.get(how, "source_unreadable" if folder or how == "unreadable" and path.suffix != ".db" else "source_corrupt")
     assert {one["code"] for one in hit} == {want} and code == 3
     assert all(one.get("result", "not_measured") == "not_measured" and one.get("count") is None for one in hit)
 
