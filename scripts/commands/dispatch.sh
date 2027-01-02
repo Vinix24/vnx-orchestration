@@ -134,7 +134,7 @@ Single-entry gate (the default lane). Staged forms route through the door:
 Any other --flag (with its value, if any) is passed through verbatim to the door
 (dispatch_cli.py), which decides whether it recognizes it — e.g. --refire REASON,
 --reopen-lane PROVIDER, --reopen-reason REASON, --override-stop-conditions REASON,
---track TRACK_ID.
+--track TRACK_ID, --max-live N.
 
 Headless lane: set allow_headless=true + headless_reason in dispatch-spec.json.
   Billing is auth-derived, not lane-derived (dispatch_plan.claude_auth_is_api_metered):

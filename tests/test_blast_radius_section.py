@@ -53,7 +53,7 @@ def _stage_spec(data_dir: Path, dispatch_id: str, paths=SHARED) -> None:
         json.dumps({"dispatch_paths": [{"path": p} for p in paths]}), encoding="utf-8")
 
 
-def _door(monkeypatch, tmp_path: Path, first_holds, release):
+def _door(monkeypatch, tmp_path: Path, first_holds, release, second_paths=SHARED):
     """run_dispatch with every collaborator but the check, the claim and the section replaced.
 
     The gate, the claim (``_persist_dispatch_row``) and ``blast_radius_gate.section`` are
@@ -64,7 +64,7 @@ def _door(monkeypatch, tmp_path: Path, first_holds, release):
     state_dir = data_dir / "state"
     (tmp_path / "scripts").mkdir()
     _stage_spec(data_dir, FIRST)
-    specs = {"/x/first.json": _spec(FIRST), "/x/second.json": _spec(SECOND)}
+    specs = {"/x/first.json": _spec(FIRST), "/x/second.json": _spec(SECOND, paths=second_paths)}
     files = {p: SimpleNamespace(spec=s) for p, s in specs.items()}
     monkeypatch.setattr(crt, "get", lambda key: "refuse" if key == brg.MODE_KEY else None)
     monkeypatch.setattr(brs, "open_pr_subjects", lambda *a, **k: brs.Sources())
@@ -206,3 +206,125 @@ def test_the_section_blocks_a_second_holder_until_the_first_exits(tmp_path):
     release.set()
     first.join(10), second.join(10)
     assert order == ["first-in", "first-out", "second-in"]
+
+
+# --- --max-live (ADR-130 decision 4) ---------------------------------------------------------------
+
+def _max_live_door(monkeypatch, tmp_path):
+    """The door with two specs that do not overlap; the first fire is released unless a test clears ``release``."""
+    first_holds, release = threading.Event(), threading.Event()
+    release.set()
+    state_dir, _ = _door(monkeypatch, tmp_path, first_holds, release, second_paths=("scripts/b.py",))
+    reads: list = []
+    real = brs.live_subjects
+    monkeypatch.setattr(brs, "live_subjects", lambda *a: reads.append(a) or real(*a))
+    return state_dir, reads, first_holds, release
+
+
+def _start(which: str, *flags: str) -> int:
+    try:
+        return dispatch_cli.main(["--spec-file", f"/x/{which}.json", *flags])
+    except SystemExit as exc:  # a usage error of argparse
+        return exc.code
+
+
+def _claims(state_dir: Path) -> list:
+    with dispatch_cli._rc_get_connection(state_dir) as conn:
+        return [tuple(r) for r in conn.execute("SELECT dispatch_id FROM dispatch_attempts ORDER BY id")]
+
+
+@contextlib.contextmanager
+def _builder(state_dir: Path, dispatch_id: str, project_id: str = PID):
+    """A claimed row whose occupancy lock is really held, so its age plays no part."""
+    with dispatch_cli._rc_get_connection(state_dir) as conn:
+        conn.execute("INSERT INTO dispatches (dispatch_id, project_id, state) VALUES (?, ?, 'claimed')",
+                     (dispatch_id, project_id))
+        conn.commit()
+    lock = state_dir / "dispatch_worktree_claims" / f"{dispatch_id}.occupancy"
+    lock.parent.mkdir(exist_ok=True)
+    with open(lock, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def test_two_starts_at_the_same_moment_with_max_live_one_claim_once(monkeypatch, tmp_path, capsys):
+    state_dir, reads, first_holds, release = _max_live_door(monkeypatch, tmp_path)
+    release.clear()
+    results: dict = {}
+    flags = {"first": (), "second": ("--override-overlap", "I know")}  # the override does not open this refusal
+    threads = [threading.Thread(target=lambda w=w: results.update({w: _start(w, "--max-live", "1", *flags[w])}),
+                                daemon=True) for w in flags]
+    threads[0].start()
+    assert first_holds.wait(10), "the first start never reached its claim"
+    threads[1].start()
+    time.sleep(0.3)
+    assert len(reads) == 1  # the second start waits for the section before it counts
+    release.set()
+    for t in threads:
+        t.join(10)
+    assert results == {"first": 0, "second": 1}
+    err = capsys.readouterr().err
+    assert "REJECT [max_live_reached]" in err and FIRST in err
+    assert _claims(state_dir) == [(FIRST,)] and len(reads) == 2  # one measurement per start
+    [line] = [json.loads(x) for x in (state_dir / brg.LEDGER).read_text().splitlines()]
+    assert (line["project_id"], line["dispatch_id"], line["other"], line["verdict"], line["outcome"]) == (
+        PID, SECOND, FIRST, "max_live_reached", "refused")
+
+
+def test_without_the_flag_two_starts_without_overlap_both_claim(monkeypatch, tmp_path, capsys):
+    state_dir, *_ = _max_live_door(monkeypatch, tmp_path)
+    assert (_start("first"), _start("second")) == (0, 0)
+    assert _claims(state_dir) == [(FIRST,), (SECOND,)] and "max_live" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("other, project, rc", [
+    ("dlv-other", "other-project", 0),  # the promise is per project
+    (SECOND, PID, 0),                   # the same id started again by hand does not count itself
+    (f"{SECOND}-r2", PID, 1),           # another round is another builder
+])
+def test_who_counts_as_another_builder(monkeypatch, tmp_path, capsys, other, project, rc):
+    state_dir, *_ = _max_live_door(monkeypatch, tmp_path)
+    _stage_spec(tmp_path / "data", other, ("scripts/c.py",))
+    with _builder(state_dir, other, project):
+        assert _start("second", "--max-live", "1") == rc
+    assert ("REJECT [max_live_reached]" in capsys.readouterr().err) is bool(rc)
+
+
+@pytest.mark.parametrize("broken", ["lock", "store"])
+def test_an_unmeasured_lock_or_an_unreadable_store_is_unknown_and_claims_nothing(monkeypatch, tmp_path, capsys, broken):
+    state_dir, *_ = _max_live_door(monkeypatch, tmp_path)
+    with _builder(state_dir, "dlv-other"):
+        pass
+    if broken == "lock":
+        lock = state_dir / "dispatch_worktree_claims" / "dlv-other.occupancy"
+        lock.unlink(), lock.mkdir()  # a folder cannot be opened as a lock: the probe raises OSError
+    else:
+        import build_t0_state
+        monkeypatch.setattr(build_t0_state, "_build_live_work", lambda *a: {"available": False, "reason": "boom"})
+    assert _start("second", "--max-live", "1", "--dry-run") == 1
+    assert not (state_dir / brg.LEDGER).exists()  # a dry run gives the verdict and books nothing
+    assert _start("second", "--max-live", "1") == 1
+    err = capsys.readouterr().err
+    assert err.count("REJECT [max_live_unknown]") == 2 and ("dlv-other" if broken == "lock" else "boom") in err
+    assert _claims(state_dir) == [] and '"max_live_unknown"' in (state_dir / brg.LEDGER).read_text()
+
+
+@pytest.mark.parametrize("limit, verdict", [(1, "max_live_reached"), (2, "max_live_unknown"), (3, "max_live_unknown")])
+def test_an_unmeasured_builder_never_reads_as_clear(limit, verdict):
+    live = brs.Sources((brs.Subject("a", None, "x"), brs.Subject("b", None, "y")), None, {"b": "EIO"}, ("b",))
+    assert brg.judge_max_live("c", live, limit)[0] == verdict
+    assert brg.judge_max_live("c", brs.Sources(None), limit)[0] == "max_live_unknown"
+
+
+def test_a_ledger_that_cannot_be_written_leaves_the_refusal(monkeypatch, tmp_path, capsys):
+    state_dir, *_ = _max_live_door(monkeypatch, tmp_path)
+    (state_dir / brg.LEDGER).mkdir()
+    with _builder(state_dir, "dlv-other"):
+        assert _start("second", "--max-live", "1") == 1
+    assert "line not written" in capsys.readouterr().err and _claims(state_dir) == []
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "two", "", "\u0661"])
+def test_max_live_takes_only_a_whole_number_of_one_or_more(capsys, value):
+    assert _start("first", "--max-live", value) == 2
+    assert "is not a whole number of 1 or more" in capsys.readouterr().err

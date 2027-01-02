@@ -3021,13 +3021,13 @@ def _blast_radius_open_pr_read(repo_root: Path, state_dir: Path, project_id: str
 
 def _check_blast_radius_verdict(
     spec: DispatchSpec, repo_root: Path, state_dir: Path, override_reason: Optional[str] = None,
-    dry_run: bool = False, predecessor_override_reason: Optional[str] = None,
+    dry_run: bool = False, predecessor_override_reason: Optional[str] = None, live: "Optional[brs.Sources]" = None,
 ) -> Optional[ConstraintVerdict]:
     """ADR-096 B4b: overlap (or unknown overlap) with live work or an open PR warns or refuses this fire per mode; a dry run writes no line.
 
     The candidate is this fire's own work as staged (``pr_id``, ``work_ref``, else the dispatch-id
     prefix branch), and only a hard predecessor the gate guarantees under ``refuse`` is excluded
-    (``_blast_radius_candidate``, OI-3070).
+    (``_blast_radius_candidate``, OI-3070). ``live`` is live work the section already measured.
     """
     import config_runtime
     import blast_radius_gate as brg
@@ -3039,7 +3039,7 @@ def _check_blast_radius_verdict(
         return None
     candidate = _blast_radius_candidate(spec, repo_root, state_dir, predecessor_override_reason)
     verdict, hits = brg.judge(candidate, (
-        ("live_work", brs.live_subjects(state_dir, spec.project_id)),
+        ("live_work", live if live is not None else brs.live_subjects(state_dir, spec.project_id)),
         ("open_pr", _blast_radius_open_pr_read(repo_root, state_dir, spec.project_id))), repo_root)
     if verdict == brg.CLEAR:
         return None
@@ -3068,6 +3068,35 @@ def _blast_radius_reject(spec: DispatchSpec, *args) -> Optional[Reject]:
     if verdict is not None:
         print(f"[dispatch_cli] [WARN] {verdict.message}", file=sys.stderr)
     return None
+
+
+def _section_reject(
+    spec: DispatchSpec, repo_root: Path, state_dir: Path, overlap_override_reason: Optional[str], dry_run: bool,
+    predecessor_override_reason: Optional[str], max_live: Optional[int],
+) -> Optional[Reject]:
+    """The checks of the claim section: ``--max-live`` (ADR-130 decision 4), then the blast radius.
+
+    Both use one measurement of live work. No override opens the first; its refusal is booked in the
+    blast-radius ledger, and a failed write leaves it a refusal.
+    """
+    args = (spec, repo_root, state_dir, overlap_override_reason, dry_run, predecessor_override_reason)
+    if max_live is None:
+        return _blast_radius_reject(*args)
+    import blast_radius_gate as brg
+    import blast_radius_sources as brs
+
+    live = brs.live_subjects(state_dir, spec.project_id)
+    verdict, hits = brg.judge_max_live(spec.dispatch_id, live, max_live)
+    if verdict == brg.CLEAR:
+        return _blast_radius_reject(*args, live)
+    if not dry_run:
+        try:
+            brg.record(state_dir, spec.project_id, spec.dispatch_id, hits, mode=f"max_live={max_live}",
+                       verdict=verdict, outcome="refused")
+        except (OSError, ValueError) as exc:
+            print(f"[dispatch_cli] [WARN] {brg.LEDGER} line not written: {exc!r}", file=sys.stderr)
+    return Reject(verdict, f"{verdict} for {spec.dispatch_id}: {brg.describe(hits)} (--max-live {max_live}). "
+                           "Refusing to fire: nothing was claimed.")
 
 
 def _check_stop_conditions_verdict(
@@ -4779,7 +4808,7 @@ def run_dispatch(
     dry_run: bool = False,
     refire_reason: Optional[str] = None,
     stop_conditions_override_reason: Optional[str] = None,
-    track_id_override: Optional[str] = None, predecessor_override_reason: Optional[str] = None, overlap_override_reason: Optional[str] = None,
+    track_id_override: Optional[str] = None, predecessor_override_reason: Optional[str] = None, overlap_override_reason: Optional[str] = None, max_live: Optional[int] = None,
 ) -> int:
     """Turn a spec file into a governed dispatch for BOTH lanes.
 
@@ -4862,7 +4891,7 @@ def run_dispatch(
             return 1
 
         overlap_reject, attempt_id = _check_and_claim_in_section(
-            vspec, plan, snapshot, repo_root, state_dir, overlap_override_reason, refire_reason, dry_run, predecessor_override_reason)
+            vspec, plan, snapshot, repo_root, state_dir, overlap_override_reason, refire_reason, dry_run, predecessor_override_reason, max_live)
         if overlap_reject is not None:
             _emit_reject(overlap_reject)
             return 1
@@ -4965,7 +4994,7 @@ def run_dispatch(
 def _check_and_claim_in_section(
     vspec, plan: ExecutionPlan, snapshot, repo_root: Path, state_dir: Path,
     overlap_override_reason: Optional[str], refire_reason: Optional[str], dry_run: bool,
-    predecessor_override_reason: Optional[str] = None,
+    predecessor_override_reason: Optional[str] = None, max_live: Optional[int] = None,
 ) -> "tuple[Optional[Reject], Optional[str]]":
     """The door's blast-radius check and dispatch claim, in ONE section on the real path.
 
@@ -4974,6 +5003,7 @@ def _check_and_claim_in_section(
     fire in the same second blocks here and then sees it as overlap instead of also
     reading "clear". A dry run compares against the same sources but claims nothing
     and writes no ledger line, so it takes no lock and makes a single check call.
+    ``max_live`` is counted in the same section, so two such starts never both claim.
 
     The scout pre-pass (opt-in VNX_SCOUT_PREPASS, fail-open) runs FIRST, before the
     section: it ranks the deterministic anchors into a sidecar before the permit is
@@ -4986,14 +5016,14 @@ def _check_and_claim_in_section(
     no row (best-effort — see _persist_dispatch_row).
     """
     if dry_run:
-        return _blast_radius_reject(
-            vspec.spec, repo_root, state_dir, overlap_override_reason, dry_run, predecessor_override_reason), None
+        return _section_reject(
+            vspec.spec, repo_root, state_dir, overlap_override_reason, dry_run, predecessor_override_reason, max_live), None
 
     _run_scout_prepass(plan, vspec, state_dir=state_dir)
     from blast_radius_gate import section
     with section(state_dir):
-        overlap_reject = _blast_radius_reject(
-            vspec.spec, repo_root, state_dir, overlap_override_reason, False, predecessor_override_reason)
+        overlap_reject = _section_reject(
+            vspec.spec, repo_root, state_dir, overlap_override_reason, False, predecessor_override_reason, max_live)
         if overlap_reject is not None:
             return overlap_reject, None
 
@@ -5202,8 +5232,17 @@ def reopen_lane(provider_val: str, reason: str, *, state_dir: Path) -> int:
     return 0
 
 
+def _max_live_value(text: str) -> int:
+    """The ``--max-live`` number: ASCII digits, 1 or more; argparse makes anything else a usage error."""
+    import argparse
+
+    if not (text.isascii() and text.isdigit() and int(text) >= 1):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of 1 or more")
+    return int(text)
+
+
 def _add_b3_override_arguments(parser) -> None:
-    """``--override-b3 --reason "..."`` (R1) and ``--override-predecessor "..."`` (ADR-096 B2)."""
+    """``--override-b3 --reason "..."`` (R1), ``--override-predecessor "..."`` (ADR-096 B2) and the claim-section flags."""
     parser.add_argument(
         "--override-b3", dest="override_b3", action="store_true",
         help="Fire a build dispatch on the branch of a PR at the B3 cap anyway; requires --reason. "
@@ -5220,6 +5259,11 @@ def _add_b3_override_arguments(parser) -> None:
         "--override-overlap", dest="overlap_override_reason", metavar="REASON", default=None,
         help="Fire although its paths overlap live work or an open PR (ADR-096); THIS fire only, "
              "one line per hit in state/blast_radius.ndjson",
+    )
+    parser.add_argument(
+        "--max-live", dest="max_live", metavar="N", type=_max_live_value, default=None,
+        help="Refuse when N or more other dispatches of this project are live or starting, or when that "
+             "cannot be measured (ADR-130); counted where the dispatch is claimed, and no override opens it",
     )
 
 
@@ -5311,7 +5355,7 @@ def _main(argv: Optional[list] = None) -> int:
         stop_conditions_override_reason=args.stop_conditions_override_reason,
         track_id_override=args.track_id_override,
         predecessor_override_reason=args.predecessor_override_reason,
-        overlap_override_reason=args.overlap_override_reason,
+        overlap_override_reason=args.overlap_override_reason, max_live=args.max_live,
     )
 
 
