@@ -1,8 +1,9 @@
-"""Compare the skills of a project with the release its pin names (ADR-125, decisions 3 to 6). Read only.
+"""Compare the skills and permission rules of a project with the release its pin names (ADR-125, decisions 3 to 6). Read only.
 
 The list in the pinned release says which names are canon (``shipped``) or a leftover (``retired``). A name on neither
 list belongs to the project and is never opened, so a link behind it does not matter. What cannot be read is
-``unmeasured``, never ``equal``. An item holds names only: no content, absolute path or exception text.
+``unmeasured``, never ``equal``. An item holds names only: no content, absolute path or exception text. A permission
+rule is named by its list and position (from 0), never by its text.
 """
 from __future__ import annotations
 
@@ -29,7 +30,10 @@ EQUAL, DIFFERS, MISSING, RETIRED = "equal", "differs", "missing", "retired"
 PROJECT_OWNED, UNDECLARED, UNMEASURED = "project_owned", "undeclared_folder", "unmeasured"
 DEVIATIONS = (MISSING, DIFFERS, RETIRED)
 STATES = (EQUAL, *DEVIATIONS, PROJECT_OWNED, UNDECLARED, UNMEASURED)
+SETTINGS, TEMPLATE = ".claude/settings.json", "templates/settings_vnx_keys.json.tmpl"
+RULE_LISTS = ("allow", "deny")
 _CHUNK = 1 << 16
+Rules = dict[str, tuple[str, ...]]  # per name in RULE_LISTS
 
 
 @dataclass(frozen=True)
@@ -41,9 +45,16 @@ class Item:
 
 
 @dataclass(frozen=True)
+class Permissions:
+    shipped: Rules  # in the order of the template, so that a position counts in that file
+    retired: Rules
+
+
+@dataclass(frozen=True)
 class Surface:
     shipped: frozenset[str]  # each list holds the names of its skills, and each file as ``skill/path``
     retired: frozenset[str]
+    permissions: Optional[Permissions] = None  # None: the list of this release has no rules
 
 
 class Unreadable(Exception):
@@ -68,14 +79,33 @@ def _labels(skills: list[str], files: dict[str, list[str]]) -> frozenset[str]:
     return labels
 
 
+def parse_rules(data: dict) -> Rules:
+    """The ``allow`` and ``deny`` rules of ``data``; ValueError on another shape or a rule with a placeholder."""
+    if not isinstance(data, dict) or not all(isinstance(data.get(name), list) for name in RULE_LISTS):
+        raise ValueError("permissions: not an allow and a deny list")
+    rules = {name: tuple(data[name]) for name in RULE_LISTS}
+    if not all(isinstance(rule, str) and rule and "{{" not in rule for listed in rules.values() for rule in listed):
+        raise ValueError("permissions: a rule is empty, not text or holds a placeholder")
+    return rules
+
+
+def _permissions(data: dict) -> Permissions:
+    permissions = Permissions(parse_rules(data["shipped"]), parse_rules(data["retired"]))
+    shipped, retired = permissions.shipped, permissions.retired
+    if not any(shipped.values()) or any(set(shipped[name]) & set(retired[name]) for name in RULE_LISTS):
+        raise ValueError("no rule to compare with, or a rule on both lists")
+    return permissions
+
+
 def parse_surface(text: str) -> Surface:
-    """The skills in the text of a release list. Raises :class:`Unreadable`; a key it does not know is ignored."""
+    """The skills and rules in the text of a release list. Raises :class:`Unreadable`; a key it does not know is ignored."""
     try:
         data = json.loads(text)
         if data.get("schema") != SCHEMA:
             raise Unreadable("UnknownSchema")
         shipped, retired = data["skills"]["shipped"], data["skills"]["retired"]
-        surface = Surface(_labels(list(shipped), shipped), _labels(retired["skills"], retired["files"]))
+        rules = _permissions(data["permissions"]) if "permissions" in data else None
+        surface = Surface(_labels(list(shipped), shipped), _labels(retired["skills"], retired["files"]), rules)
         if not shipped or not all(shipped.values()) or surface.shipped & surface.retired:
             raise ValueError("nothing to compare with, or a name on both lists")
         return surface
@@ -154,6 +184,45 @@ def _folder(checkout: Path, engine: Path, harness: str, declared: bool, surface:
                     for path in sorted(found - shipped - {REGISTRY, README})]
 
 
+def _project_rules(checkout: Path) -> Rules:
+    """The rules in the settings of the checkout; none when there is no such file. Raises :class:`Unreadable`."""
+    with _error_as_kind():
+        try:
+            (checkout / SETTINGS).lstat()
+        except FileNotFoundError:
+            return {name: () for name in RULE_LISTS}
+        with _open(checkout / SETTINGS, checkout) as handle:
+            data = json.loads(handle.read().decode("utf-8"))
+    permissions = data.get("permissions", {}) if isinstance(data, dict) else None
+    if not isinstance(permissions, dict):
+        raise Unreadable("UnexpectedShape")
+    rules = {name: permissions.get(name, []) for name in RULE_LISTS}
+    if not all(isinstance(listed, list) and all(isinstance(rule, str) for rule in listed) for listed in rules.values()):
+        raise Unreadable("UnexpectedShape")
+    return {name: tuple(listed) for name, listed in rules.items()}
+
+
+def _rules(checkout: Path, release: Optional[Permissions]) -> list[Item]:
+    """The items of the permission rules: each shipped rule, then each other rule of the project, per list."""
+    try:
+        if release is None:
+            raise Unreadable("NoPermissionList")
+        mine = _project_rules(checkout)
+    except Unreadable as exc:
+        return [Item(SETTINGS, "permissions", UNMEASURED, str(exc))]
+    items = []
+    for name in RULE_LISTS:
+        for position, rule in enumerate(release.shipped[name]):
+            denied = name == "allow" and rule in mine["deny"]  # a project may be stricter than the release
+            state = PROJECT_OWNED if denied else EQUAL if rule in mine[name] else MISSING
+            items.append(Item(SETTINGS, f"permissions.{name}[{position}] of {TEMPLATE}", state))
+        for position, rule in enumerate(mine[name]):
+            if rule not in release.shipped[name]:
+                state = RETIRED if rule in release.retired[name] else PROJECT_OWNED
+                items.append(Item(SETTINGS, f"permissions.{name}[{position}] of {SETTINGS}", state))
+    return items
+
+
 def _release(checkout: Path, declared_home: Path | str) -> tuple[Path, Surface]:
     with _error_as_kind():
         choice = pinned_engine.resolve_engine_for_checkout(checkout, declared_home)
@@ -193,7 +262,8 @@ def check(checkout: Path | str, declared_home: Path | str, state_dir: Optional[P
         declared = _harnesses(root, state_dir)
     except Unreadable as exc:
         return [Item(".", subject, UNMEASURED, str(exc))]
-    return [item for harness in FOLDERS for item in _folder(root, engine, harness, harness in declared, surface)]
+    skills = [item for harness in FOLDERS for item in _folder(root, engine, harness, harness in declared, surface)]
+    return skills + _rules(root, surface.permissions)
 
 
 def exit_code(items: list[Item]) -> int:
