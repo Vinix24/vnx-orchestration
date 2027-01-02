@@ -3444,11 +3444,10 @@ def _add_state_truth(state_dir: Path, built_at: Optional[str]) -> None:
 
     The index is complete before this starts, and says ``not_compared_yet`` until the result is there. Never raises."""
     try:
-        from state_rebuild_trigger import setting
         path = state_dir / "t0_index.json"
         if not path.is_file():
             return  # its write failed, and that is logged and counted already
-        found = state_truth.measure(state_dir, _project_id_for(state_dir), setting(state_truth.LIMIT_KEY, state_dir))
+        found = state_truth.measure(state_dir, _project_id_for(state_dir), state_truth.BUILD_LIMIT_S)
         with state_truth.index_lock(state_dir):
             index = json.loads(path.read_text(encoding="utf-8"))
             if index["timestamp"] != built_at:

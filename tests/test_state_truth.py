@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -31,7 +32,7 @@ def ready(state, monkeypatch, tmp_path):  # noqa: F811
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "one.py").write_text('HealthBeacon(data, "never_written", expected_interval_seconds=60)\n')
     monkeypatch.setenv("VNX_PROJECT_ID", PID)
-    monkeypatch.setenv("VNX_STATE_TRUTH_LIMIT_S", "60")  # only a test about the limit may reach it
+    monkeypatch.setattr(st, "BUILD_LIMIT_S", 60, raising=False)  # only a test about the limit may reach it
     return state
 
 
@@ -77,11 +78,11 @@ def test_the_build_itself_writes_the_index_and_then_the_result(ready, monkeypatc
     assert {**after, "state_truth": 0} == {**seen[0], "state_truth": 0}
 
 
-@pytest.mark.parametrize("limit, code", [("1", "time_limit"), ("0", "limit_is_zero")])
+@pytest.mark.parametrize("limit, code", [(1, "time_limit"), (0, "limit_is_zero")])
 def test_past_the_limit_the_index_is_there_and_says_so(ready, monkeypatch, limit, code):
     (ready / "open_items.json").unlink()
     os.mkfifo(ready / "open_items.json")  # a read of it waits for a writer that never comes
-    monkeypatch.setenv("VNX_STATE_TRUTH_LIMIT_S", limit)
+    monkeypatch.setattr(st, "BUILD_LIMIT_S", limit)
     found = kept_after_build(ready)
     assert (found["status"], found["code"]) == ("not_measured", code)
     assert found["line"] == f"state truth: not measured ({code})"
@@ -164,6 +165,23 @@ def test_both_doctors_fail_on_untrue_and_warn_on_not_measured(ready, monkeypatch
     assert doctors(ready) == [("warn", "state truth: not measured (limit_is_zero)")] * 2
     (ready / "t0_index.json").unlink(), (ready / "t0_state.json").unlink()
     assert doctors(ready) == []  # no state was ever built here
+
+
+def test_both_doctors_pass_when_only_sources_are_absent(ready, monkeypatch, tmp_path_factory):
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
+    shutil.rmtree(ready / "pr_carry")  # the only field the fixture cannot measure: now its source is not there
+    for status, text in doctors(ready):
+        assert status == "pass" and "0 untrue, 0 moved, 1 not measured" in text
+
+
+@pytest.mark.parametrize("code, status", [("source_absent", "pass"), ("source_table_absent", "pass"),
+                                          ("record_without_field", "pass"), ("source_corrupt", "warn"),
+                                          ("source_unreadable", "warn"), ("source_empty", "warn"), ("a_new_code", "warn")])
+def test_the_doctor_warns_on_every_code_that_is_not_quiet_also_past_ten_names(ready, monkeypatch, code, status):
+    quiet = [{"field": f"f{number}", "result": "not_measured", "code": "source_absent"} for number in range(12)]
+    found = st.summary([*quiet, {"field": "last", "result": "not_measured", "code": code}], BUILT)
+    monkeypatch.setattr(st, "measure", lambda *_: found)
+    assert st.doctor_row(ready, ready.parent)[0] == status
 
 
 def test_a_source_that_changed_after_the_build_is_moved_and_no_failure(ready, capsys):

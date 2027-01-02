@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 RESULTS = ("true", "untrue", "moved", "not_measured")
-LIMIT_KEY = "VNX_STATE_TRUTH_LIMIT_S"
+#: seconds a build may compare: it took 7 on the store of this repository at a load of 4, and a busy evening is slower
+BUILD_LIMIT_S = 30
+#: not_measured codes the doctor does not warn about: the source is not there, or an older release wrote the record.
+#: Both are normal for a project, and a check that always warns is read by nobody. Any other code, also a new one, warns.
+QUIET_CODES = frozenset({"source_absent", "source_table_absent", "record_without_field"})
 CHECK = Path(__file__).resolve().parents[1] / "state_cli.py"
 NAMES_MAX, DOCTOR_NAMES_MAX, DOCTOR_LIMIT_S = 10, 5, 60  # a person waits for the doctor, so it has its own limit
 #: why there is no result at all; any other code in a file is not repeated
@@ -46,10 +50,12 @@ def not_measured(code: str) -> Dict[str, Any]:
 
 
 def summary(fields: List[Dict[str, Any]], index_built_at: Optional[str]) -> Dict[str, Any]:
-    """The short form of the rows of one comparison; at most ten names per result, the counts are of all."""
+    """The short form of the rows of one comparison; at most ten names per result, the counts are of all.
+
+    A code the doctor warns about is named before a quiet one, so the ten never hide it."""
     counts, checked = dict.fromkeys(RESULTS, 0), _now()
     names: Dict[str, Dict[str, str]] = {one: {} for one in RESULTS[1:]}
-    for row in fields:
+    for row in sorted(fields, key=lambda one: one["code"] in QUIET_CODES):
         counts[row["result"]] += 1
         if row["result"] != "true" and len(names[row["result"]]) < NAMES_MAX:
             names[row["result"]][row["field"]] = row["code"]
@@ -114,7 +120,11 @@ def doctor_row(state_dir: Path, project_root: Path) -> Optional[Tuple[str, str]]
     found = measure(state_dir, project_id, DOCTOR_LIMIT_S, project_root)
     if found["status"] != "measured":
         return "warn", found["line"]
-    bad = {**found["names"]["untrue"], **found["names"]["not_measured"]}
+    unmeasured = found["names"]["not_measured"]
+    loud = any(code not in QUIET_CODES for code in unmeasured.values())
+    status = "fail" if found["counts"]["untrue"] else "warn" if loud else "pass"
+    if status == "pass":
+        return status, found["line"]
+    bad = {**found["names"]["untrue"], **unmeasured}
     shown = ", ".join(f"{name} ({code})" for name, code in list(bad.items())[:DOCTOR_NAMES_MAX])
-    status = "fail" if found["counts"]["untrue"] else "warn" if found["counts"]["not_measured"] else "pass"
-    return status, found["line"] + (f": {shown}; see: vnx state check" if shown else "")
+    return status, f"{found['line']}: {shown}; see: vnx state check"

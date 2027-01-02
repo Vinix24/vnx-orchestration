@@ -46,13 +46,12 @@ its actor `operator` is a fixed text, not proof of a person).
 
 ### Current: how `build_t0_state.py` is started in the background
 
-`scripts/lib/state_rebuild_trigger.py` rebuilds `t0_state.json` after dispatch events. The first two settings steer those builds. A build you start by hand ignores them.
+`scripts/lib/state_rebuild_trigger.py` rebuilds `t0_state.json` after dispatch events. Two settings steer those builds. A build you start by hand ignores them.
 
 | setting | default | what it does |
 |---|---|---|
 | `VNX_STATE_REBUILD_NICE` | `15` | How far the build lowers its priority, so other work goes first. `0` keeps normal priority. The session-end reconcile uses the same value. |
 | `VNX_STATE_REBUILD_TIMEOUT_S` | `900` | Seconds one build may take. Then it is killed, `t0_state.json` is not refreshed, and `logs/build_t0_state.err` says `time limit`. |
-| `VNX_STATE_TRUTH_LIMIT_S` | `8` | Seconds the comparison of the start fields with their source may take at the end of a build, also one you start by hand (ADR-134, `docs/operations/STATE_FIELDS.md`). Past it, or with `0`, the index says `not_measured`. |
 
 A value that cannot be used (not a number, a negative priority, a limit below 1) counts as the default, and the same log says so.
 
