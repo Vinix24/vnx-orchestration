@@ -47,5 +47,24 @@
    "allow": [],
    "deny": []
   }
+ },
+ "hooks": {
+  "shipped": {
+   "events": {
+    "PreToolUse": [{"matcher": "Agent|Task", "scripts": ["scripts/hooks/pretooluse_t0_no_subagents.py"]}, {"matcher": "Bash", "scripts": ["scripts/hooks/pretooluse_block_raw_claude_spawn.sh"]}],
+    "SessionStart": [{"matcher": "", "scripts": ["scripts/hooks/build_t0_state_hook.sh"]}, {"matcher": "*", "scripts": [".claude/hooks/sessionstart.sh"]}, {"matcher": "*", "scripts": ["scripts/hooks/hookpin_check.sh"]}],
+    "UserPromptSubmit": [{"matcher": "*", "scripts": ["scripts/userpromptsubmit_intelligence_inject.sh", "scripts/userpromptsubmit_worker_intelligence_inject.sh"]}]
+   },
+   "copied": [".claude/hooks/sessionstart.sh"]
+  },
+  "retired": {
+   "events": {
+    "PreToolUse": [{"matcher": "Bash|Skill|SlashCommand", "scripts": ["scripts/hooks/t0_context_guard.py"]}],
+    "SessionStart": [{"matcher": "terminals/T0", "scripts": ["scripts/hooks/build_t0_state_hook.sh"]}],
+    "Stop": [{"matcher": "", "scripts": ["scripts/hooks/t0_context_guard.py"]}],
+    "UserPromptSubmit": [{"matcher": "", "scripts": ["scripts/hooks/t0_context_guard.py"]}, {"matcher": "*", "scripts": ["scripts/userpromptsubmit_intelligence_inject_v5.sh", "scripts/userpromptsubmit_worker_intelligence_inject.sh"]}]
+   },
+   "copied": []
+  }
  }
 }

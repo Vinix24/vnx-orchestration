@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""vnx align check [--json] [--project-dir DIR]: skills and permission rules beside the pinned release (ADR-125).
+"""vnx align check [--json] [--project-dir DIR]: skills, permission rules and hooks beside the pinned release (ADR-125).
 
 Prints per folder the count of each state, then every item that is not ``equal`` or ``project_owned``, deviations
 first. A permission rule is shown as list and
-position (from 0) in the file that is named, never as text. It writes nothing. Exit 0 aligned, 1 a deviation, 2 something is unmeasured (also beside one) or a usage error.
+position (from 0) in the file that is named, never as text; a hook as event and script name. It writes nothing. Exit 0 aligned, 1 a deviation, 2 something is unmeasured (also beside one) or a usage error.
 """
 from __future__ import annotations
 

@@ -1779,6 +1779,34 @@ def _check_review_silence(project_dir: Path, data_root: Path) -> Check:
         return Check("reviews:silence", WARN, f"reviews: unmeasured ({type(exc).__name__}: {exc})")
 
 
+def _alignment(result: dict, code: int) -> tuple[str, str]:
+    """The status and the line for the JSON of ``vnx align check``. A KeyError or ValueError when it is no answer."""
+    counts = {state: sum(folder.get(state, 0) for folder in result["folders"].values())
+              for state in ("missing", "differs", "retired", "unmeasured")}
+    found = {state: count for state, count in counts.items() if count}
+    expected = 2 if counts["unmeasured"] else 1 if found else 0
+    if (result["schema"], result["exit_code"], code) != ("align_check/1", expected, expected) or not result["folders"]:
+        raise ValueError("the counts and the exit code do not agree")
+    if not found:
+        return PASS, "alignment: equal"
+    kinds = sorted({item["kind"] for item in result["items"] if item["state"] == "unmeasured"})
+    if kinds == ["NoPin"] and len(found) == 1:  # a project without a pin has no release to follow
+        return PASS, "alignment: unmeasured (NoPin)"
+    parts = [f"unmeasured ({', '.join(kinds)})" if state == "unmeasured" else f"{state} {n}" for state, n in found.items()]
+    return WARN, f"alignment: {', '.join(parts)}; `vnx align check` shows them"
+
+
+def _check_alignment(project_dir: Path) -> Check:
+    """ADR-125: the command itself in its own process, which writes no bytecode into the engine tree."""
+    try:
+        script = _engine.engine_root() / "scripts" / "align_cli.py"
+        done = subprocess.run([sys.executable, str(script), "check", "--json", "--project-dir", str(project_dir)],
+                              capture_output=True, text=True, timeout=60, check=False)
+        return Check("release:alignment", *_alignment(json.loads(done.stdout), done.returncode))
+    except Exception as exc:  # fail-closed: no answer is a WARN, never a PASS and never a crash; the text can hold a path
+        return Check("release:alignment", WARN, f"alignment: unmeasured ({type(exc).__name__})")
+
+
 def _check_setup_steps(project_dir: Path, data_root: Path) -> Check:
     """ADR-131 decision 5: the rows of ``vnx setup status``; no ledger is no open step, an unreadable one is a FAIL."""
     try:
@@ -1931,7 +1959,7 @@ def vnx_doctor(args) -> int:
     checks.extend(_check_t0_state_freshness(project_dir, data_root))
     checks.extend(_check_state_truth(project_dir, data_root))
     checks.extend(_check_dream(project_dir))
-    checks.extend([_check_steering(data_root), _check_review_silence(project_dir, data_root), _check_claude_login()])
+    checks.extend([_check_steering(data_root), _check_review_silence(project_dir, data_root), _check_alignment(project_dir), _check_claude_login()])
     checks.append(_check_setup_steps(project_dir, data_root))
     optional_checks = _check_optional_features(project_dir, data_root)
     checks.extend(optional_checks)
