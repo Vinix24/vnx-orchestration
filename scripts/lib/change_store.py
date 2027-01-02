@@ -152,6 +152,11 @@ def _ledger_rows(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
     return rows
 
 
+def change_lines(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
+    """Read-only: the row in every ledger line of this project, oldest first; an unreadable part raises."""
+    return _ledger_rows(_check_project(state_dir, project_id), project_id)
+
+
 def open_local_change(state_dir: Path, project_id: str, *, branch: str, base_sha: str, head_sha: str,
                       title: str) -> Dict[str, Any]:
     """Open a change under the next number; the table is up to the ledger here, so a crash never gives a number twice."""
@@ -196,7 +201,10 @@ def list_changes(state_dir: Path, project_id: str, state: Optional[str] = None) 
     try:
         if not db.exists():
             return []
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=LOCK_WAIT_S)) as conn:
+        real = db.resolve()
+        # Without a -wal file the database is whole. A plain read-only open of a WAL database would make -wal and -shm.
+        mode = "?mode=ro" if real.with_name(real.name + "-wal").exists() else "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(real.as_uri() + mode, uri=True, timeout=LOCK_WAIT_S)) as conn:
             conn.row_factory = sqlite3.Row
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_changes'").fetchone():
                 return []

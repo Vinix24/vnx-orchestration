@@ -472,6 +472,7 @@ Process commands (visibility and control):
                      Which agents wait for you and which answers are unread (docs/core/AGENT_OVERVIEW.md)
   msg send|inbox|ack|update|show|status|listen|release|sweep [--json]
                      Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
+  change list [--state <state>] | show <L-12> [--json]  The local changes of this project, read-only
   recall "<words or a number>" [--also <path>] [--limit <n>] [--json]  Search the decisions, questions and messages of this project
   state check [--json] [--field <name>]  Compare the fields a T0 reads at its start with their source
   action classes  Show the register of action classes and actions, as JSON
@@ -2943,6 +2944,9 @@ main() {
       ;;
     recall)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/recall_cli.py" "$@"
+      ;;
+    change)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/change_cli.py" "$@"
       ;;
     state)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/state_cli.py" "$@"
