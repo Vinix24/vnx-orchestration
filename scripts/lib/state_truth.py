@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 RESULTS = ("true", "untrue", "moved", "not_measured")
-#: seconds a build may compare: it took 7 on the store of this repository at a load of 4, and a busy evening is slower
-BUILD_LIMIT_S = 30
 #: not_measured codes the doctor does not warn about: the source is not there, or an older release wrote the record.
 #: Both are normal for a project, and a check that always warns is read by nobody. worktrees_not_visible is quiet too:
 #: the comparison itself cannot answer, whatever the state of the project. Any other code, also a new one, warns.
@@ -48,7 +46,9 @@ def _line(counts: Dict[str, int], checked: datetime) -> str:
 
 
 def not_measured(code: str) -> Dict[str, Any]:
-    return {"status": "not_measured", "code": code, "checked_at": _now(), "line": f"state truth: not measured ({code})"}
+    line = ("state truth: switched off (VNX_STATE_TRUTH_LIMIT_S=0)" if code == "limit_is_zero"
+            else f"state truth: not measured ({code})")
+    return {"status": "not_measured", "code": code, "checked_at": _now(), "line": line}
 
 
 def summary(fields: List[Dict[str, Any]], index_built_at: Optional[str]) -> Dict[str, Any]:

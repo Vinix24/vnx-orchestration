@@ -12,6 +12,7 @@ from functools import reduce
 import pytest
 from test_state_truth_audit import BUILT, CLIENT, DBS, INDEX, NEAR, PID, ROOT, SECRET, STATE, bts, put, receipt, rows, sta, state  # noqa: F401
 
+import config_store_db
 import health_beacon
 import vnx_doctor
 from vnx_cli.commands import doctor as pip_doctor
@@ -33,7 +34,7 @@ def ready(state, monkeypatch, tmp_path):  # noqa: F811
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "one.py").write_text('HealthBeacon(data, "never_written", expected_interval_seconds=60)\n')
     monkeypatch.setenv("VNX_PROJECT_ID", PID)
-    monkeypatch.setattr(st, "BUILD_LIMIT_S", 60, raising=False)  # only a test about the limit may reach it
+    monkeypatch.setenv("VNX_STATE_TRUTH_LIMIT_S", "60")  # only a test about the limit may reach it
     return state
 
 
@@ -83,10 +84,44 @@ def test_the_build_itself_writes_the_index_and_then_the_result(ready, monkeypatc
 def test_past_the_limit_the_index_is_there_and_says_so(ready, monkeypatch, limit, code):
     (ready / "open_items.json").unlink()
     os.mkfifo(ready / "open_items.json")  # a read of it waits for a writer that never comes
-    monkeypatch.setattr(st, "BUILD_LIMIT_S", limit)
+    monkeypatch.setenv("VNX_STATE_TRUTH_LIMIT_S", str(limit))
     found = kept_after_build(ready)
     assert (found["status"], found["code"]) == ("not_measured", code)
-    assert found["line"] == f"state truth: not measured ({code})"
+    assert found["line"] == ("state truth: switched off (VNX_STATE_TRUTH_LIMIT_S=0)" if limit == 0
+                             else f"state truth: not measured ({code})")
+
+
+def setting(folder, project, value):
+    with sqlite3.connect(folder / DBS[0]) as conn:
+        config_store_db.ensure_config_tables(conn)
+        conn.execute("INSERT INTO project_config (project_id, config_key, config_value, config_type, updated_by) "
+                     "VALUES (?, 'VNX_STATE_TRUTH_LIMIT_S', ?, 'integer', 't')", (project, value))
+    conn.close()
+
+
+def limits_of_a_build(folder, monkeypatch):
+    seen = []
+    monkeypatch.setattr(st, "measure", lambda _dir, _project, limit: seen.append(limit) or st.not_measured("time_limit"))
+    kept_after_build(folder)
+    return seen
+
+
+@pytest.mark.parametrize("rows_, limit", [([], 30), ([(NEAR, "7")], 30), ([(NEAR, "7"), (PID, "600")], 600)])
+def test_the_limit_is_the_setting_of_the_project_of_the_state_dir(ready, monkeypatch, rows_, limit):
+    monkeypatch.delenv("VNX_STATE_TRUTH_LIMIT_S")
+    for project, value in rows_:
+        setting(ready, project, value)
+    assert limits_of_a_build(ready, monkeypatch) == [limit]  # 30 is the registry default, 600 the highest allowed
+
+
+@pytest.mark.parametrize("value, code", [("0", "limit_is_zero"), ("-1", "limit_unreadable"), ("abc", "limit_unreadable"),
+                                         ("601", "limit_unreadable"), (None, "limit_unreadable")])
+def test_a_setting_without_a_usable_number_says_so(ready, value, code):
+    if value is None:
+        (ready / DBS[0]).write_bytes(b"not a database " * 100)
+    else:
+        setting(ready, PID, value)
+    assert kept_after_build(ready)["code"] == code
 
 
 @pytest.mark.parametrize("body", [f"raise ValueError('{SECRET}')", f"print('{SECRET}')", "print('{}')", "print('[1]')"])
@@ -163,7 +198,7 @@ def test_both_doctors_fail_on_untrue_and_warn_on_not_measured(ready, monkeypatch
     for status, text in doctors(ready):  # 18 fields without an index, five of them named
         assert status == "warn" and text.count("(record_empty)") == 5
     monkeypatch.setattr(st, "DOCTOR_LIMIT_S", 0)
-    assert doctors(ready) == [("warn", "state truth: not measured (limit_is_zero)")] * 2
+    assert doctors(ready) == [("warn", "state truth: switched off (VNX_STATE_TRUTH_LIMIT_S=0)")] * 2
     (ready / "t0_index.json").unlink(), (ready / "t0_state.json").unlink()
     assert doctors(ready) == []  # no state was ever built here
 

@@ -3439,6 +3439,17 @@ def _write_all_state_outputs(
     return write_failed
 
 
+def _state_truth_limit(state_dir: Path, project_id: str) -> Optional[int]:
+    """ADR-134: the seconds a build of this project may compare; None for a value that cannot be read or is out of range."""
+    import config_registry
+
+    try:  # the registry refuses a value below 0, and an unreadable store
+        limit = int(config_registry.get_for_project("VNX_STATE_TRUTH_LIMIT_S", project_id, state_dir))
+    except (sqlite3.Error, OSError, TypeError, ValueError):  # vnx-silent-except: measure() says limit_unreadable
+        return None
+    return limit if limit <= 600 else None  # the build holds its lock this long
+
+
 def _add_state_truth(state_dir: Path, built_at: Optional[str]) -> None:
     """ADR-134: compare the fields on disk with their source and add the result to that same index.
 
@@ -3447,7 +3458,8 @@ def _add_state_truth(state_dir: Path, built_at: Optional[str]) -> None:
         path = state_dir / "t0_index.json"
         if not path.is_file():
             return  # its write failed, and that is logged and counted already
-        found = state_truth.measure(state_dir, _project_id_for(state_dir), state_truth.BUILD_LIMIT_S)
+        project_id = _project_id_for(state_dir)
+        found = state_truth.measure(state_dir, project_id, _state_truth_limit(state_dir, project_id))
         with state_truth.index_lock(state_dir):
             index = json.loads(path.read_text(encoding="utf-8"))
             if index["timestamp"] != built_at:

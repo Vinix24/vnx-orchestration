@@ -1,0 +1,1 @@
+- New: `VNX_STATE_TRUTH_LIMIT_S` sets per project how many seconds a state build may compare its start fields (default 30, at most 600, `0` switches it off; ADR-134).

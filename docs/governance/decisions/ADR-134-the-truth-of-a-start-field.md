@@ -31,7 +31,7 @@ A T0 acts on the fields of `t0_index.json` and `t0_state.json`. The checks on th
 
 **4. A kept result names its index.** It says when it was measured and for which index. For another index than the one that is read it says nothing, and it counts as `not_measured`.
 
-**5. Every build compares.** The index is on disk first, with `not_compared_yet`. Then the comparison runs in its own process, at most 30 seconds (`state_truth.py::BUILD_LIMIT_S`), and its result goes into that same index in one atomic write. The limit becomes a setting in a pull request of its own. A comparison that fails never costs the index.
+**5. Every build compares.** The index is on disk first, with `not_compared_yet`. Then the comparison runs in its own process, at most `VNX_STATE_TRUTH_LIMIT_S` seconds, and its result goes into that same index in one atomic write. The setting is per project, 30 without one, at most 600; `0` switches the comparison of a build off (`limit_is_zero`), and a value that is no whole number from 0 to 600 or cannot be read compares nothing (`limit_unreadable`), never the default. A comparison that fails never costs the index.
 
 **6. What leaves.** A field that nobody reads leaves. A field without a comparison is named as not measured, and that alone is no reason to remove it.
 
@@ -39,4 +39,4 @@ A T0 acts on the fields of `t0_index.json` and `t0_state.json`. The checks on th
 
 - A build holds its lock a few seconds longer. No session start waits for it, because that build runs detached.
 - `vnx state check` and `vnx doctor` measure again when asked, so they can say `moved` where the kept result says `true`.
-- **The way back:** revert the pull request that added the comparison. No setting turns it off today.
+- **The way back:** revert the pull request that added the comparison. `VNX_STATE_TRUTH_LIMIT_S=0` switches it off for the builds of a project.
