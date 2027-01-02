@@ -333,6 +333,16 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from scripts.lib import forge
 repo, one, two = sys.argv[2:]
+class Broken:  # a module that local_origin would need is missing
+    def find_spec(self, name, path=None, target=None):
+        if name == "local_origin":
+            raise ModuleNotFoundError("broken inside", name="inside")
+sys.meta_path.insert(0, Broken())
+try:
+    forge.move_protected_branch(repo, "main", two, one)
+except ModuleNotFoundError as exc:
+    print(exc.name)
+del sys.meta_path[0]
 forge.move_protected_branch(repo, "main", two, one)
 from scripts.lib.local_origin import LocalOriginError
 try:
