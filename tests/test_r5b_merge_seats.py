@@ -460,7 +460,26 @@ class TestBlockingAndSwitchedOff:
         message = verdict["message"]
         assert "seat deepseek_gate" in message and "provider-schakelaar" in message
         assert "`vnx providers on deepseek`" in message and "VNX_DEFAULT_REVIEW_STACK" in message
-        assert "geprobeerd: deepseek_gate, claude_gate, glm_gate" in message
+        assert "no_reader_left" in message and "claude_gate (credit_exhausted), glm_gate (credit_exhausted) on an unknown head" in message
+
+    @pytest.mark.parametrize("about", ({"commit_sha": HEAD}, {"commit_sha": "f" * 40}, {}, {"commit_sha": ""}, {"commit_sha": 5}))
+    def test_the_passed_over_record_changes_the_text_and_not_the_door(self, about, store, monkeypatch, capsys):
+        _write(store, "codex_gate", _record(store, "codex_gate"))
+        _obligation(store)
+        _stub_door_edges(monkeypatch)
+
+        def door():
+            rc = pr_merge.main(["--pr", PR_ID, "--dry-run", "--json"])
+            payload, seats = _json_out(capsys), _door(store)["review_seats"]
+            return (rc, payload["refused_by"], seats["filled_by"], seats["blocking"]), payload["error"]
+
+        without = door()[0]
+        (store["results"] / f"pr-{PR}-deepseek_gate-chain-exhausted.json").write_text(json.dumps(
+            {"takeover_path": [{"gate": "glm_gate", "reason": "credit_exhausted"}], **about}), encoding="utf-8")
+        decided, error = door()
+
+        assert decided == without and decided[0] == pr_merge.EXIT_ERROR
+        assert ("glm_gate (credit_exhausted)" in error) is (about.get("commit_sha") != "f" * 40)
 
 
 # ---------------------------------------------------------------------------

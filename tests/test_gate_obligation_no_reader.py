@@ -8,13 +8,15 @@ from itertools import count
 
 import pytest
 
-from test_gate_obligation_after_gate import KEY, NAMED, _verdict
+from test_gate_obligation_after_gate import FAIL, KEY, NAMED, _evaluate, _verdict
 from test_gate_obligation_quiet_time import HEAD, KEY as QUIET, NEW_HEAD, PR, _project, gh  # noqa: F401
 from test_gate_obligation_runner_gh_budget import _FakeReviewGateManager, _patch_runner
 from test_gate_obligation_skip_drafts import draft  # noqa: F401
 
 import gate_obligation_runner as runner
 import open_outcomes
+import pr_readiness
+import review_seat_evaluation as rse
 
 REASON = "no_reader_left"
 SAME_MODEL = {"gate": NAMED, "reason": "model_matches_builder", "status": "model_match", "detail": "same model"}
@@ -166,3 +168,33 @@ def test_the_waiting_gate_says_it_about_this_head_only(head, left, tmp_path, mon
     assert (REASON in waiting and "model_matches_builder" in waiting) is left
     assert ("Ask for that reading with" in waiting) is not left
     assert ("unknown head" in _read(path)["reason_detail"]) is (head not in (HEAD, NEW_HEAD))
+
+
+def _door(state):
+    """What the seats decide and, apart from that, what is written."""
+    found, _, hint = _evaluate(state)
+    with pytest.MonkeyPatch.context() as patch:  # readiness asks for its own seats; give it this evaluation
+        patch.setattr(rse, "evaluate_review_seats", lambda *args, **kwargs: found)
+        lines = pr_readiness.collect_gate_evidence(PR, [], state, branch="dispatch/q", head_sha=HEAD)
+    decided = ([(f.seat, f.filled) for f in found.fills], found.go, [(line.gate, line.verdict) for line in lines])
+    return decided, hint, str(found.message), {line.gate: line for line in lines}[NAMED]
+
+
+@pytest.mark.parametrize("head", (HEAD, NEW_HEAD, None, "", 5))
+def test_the_door_names_the_passed_over_readers_and_decides_the_same(head, tmp_path, monkeypatch):
+    state, _, _ = _project(tmp_path, monkeypatch)
+    without = _door(state)[0]
+    _NoReader(state, [SAME_MODEL], head).request_and_execute(pr_number=PR, review_stack=[NAMED])
+    decided, hint, message, line = _door(state)
+    assert decided == without
+    assert (REASON in hint and f"{NAMED} (model_matches_builder)" in hint) is (head != NEW_HEAD)
+    assert (f"on head {HEAD[:8]}" in hint) is (head == HEAD)
+    assert line.verdict == "NO-GO" and hint in line.message and hint in message
+
+
+@pytest.mark.parametrize("fields", ({}, FAIL))
+def test_a_seat_with_a_verdict_gets_no_such_hint(fields, tmp_path, monkeypatch):
+    state, _, _ = _project(tmp_path, monkeypatch)
+    _verdict(state, tmp_path, **fields)
+    _NoReader(state, [SAME_MODEL], HEAD).request_and_execute(pr_number=PR, review_stack=[NAMED])
+    assert REASON not in _evaluate(state)[2]
