@@ -107,7 +107,7 @@ Checked in the code of the same day:
    - A record that cannot be read changes nothing. Every count is then `not_measured`.
    - `decide-rule` does the whole of this itself. `VNX_LEARNING_LOOP_PERSIST` no longer decides whether an approval works.
 
-**9. The pieces.** A piece that touches `config_registry.py` or `receipt_processor.sh` is on a security path: at most 300 lines. The others: 800.
+**9. The pieces.** A piece that touches `config_registry.py`, `operator_queue.py` or `receipt_processor.sh` is on a security path: at most 300 lines. The others: 800.
 
 | # | Name and main files | What a user sees | Test | Needs |
 |---|---|---|---|---|
