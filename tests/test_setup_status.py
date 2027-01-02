@@ -14,6 +14,16 @@ from test_setup_steps import NOW, S, put
 REPO = Path(__file__).resolve().parent.parent
 ENTRANCES = {"pip": [sys.executable, "-m", "vnx_cli.main"], "bin": ["bash", str(REPO / "bin" / "vnx")]}
 
+CLI = """#!/bin/sh
+# Stands in for claude and codex: it answers the probe as the model that was asked for, or fails with the text in `error`.
+case $1 in mcp) echo "[]"; exit;; exec|-p) ;; *) exit;; esac
+here=$(dirname "$0"); kind=$1; while [ $# -gt 0 ]; do [ "$1" = --model ] && model=$2; shift; done
+echo $model >> "$here/calls"; [ -f "$here/error" ] && cat "$here/error" >&2 && exit 1
+[ $kind = exec ] && echo '{"type":"item.completed","item":{"type":"agent_message","text":"PINEAPPLE"}}' && echo '{"type":"turn.completed"}' && exit
+echo '{"type":"assistant","message":{"model":"'$model'"}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"PINEAPPLE"}'
+"""
+
 
 def place(tmp_path):
     """An invented project and store, and programs that do nothing: a real setup would reach launchd."""
@@ -24,6 +34,7 @@ def place(tmp_path):
     (tmp_path / "bin").mkdir(exist_ok=True)
     for name in "launchctl", "claude", "gh", "npm":
         (tmp_path / "bin" / name).write_text("#!/bin/sh\nexit 0\n"), (tmp_path / "bin" / name).chmod(0o755)
+    (tmp_path / "bin" / "claude").write_text(CLI)
     clean.update(HOME=str(tmp_path), VNX_DATA_DIR=str(state.parent), VNX_DATA_DIR_EXPLICIT="1", VNX_PROJECT_ROOT=str(project),
                  PYTHONPATH=str(REPO), PATH=f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
                  VNX_TEST_LAUNCHCTL_SHIM=str(tmp_path / "bin" / "launchctl"))

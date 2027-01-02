@@ -40,6 +40,7 @@ StepRow = namedtuple("StepRow", "schema seq ts project_id run_id step state atte
 StepResult = namedtuple("StepResult", "state reason result_ref", defaults=(None, None))
 StepContext = namedtuple("StepContext", "project_dir project_id state_dir face answers clock")
 Step = namedtuple("Step", "id act measure")
+Question = namedtuple("Question", "name step text choices")
 OpenStep = namedtuple("OpenStep", "step state reason since command")
 
 

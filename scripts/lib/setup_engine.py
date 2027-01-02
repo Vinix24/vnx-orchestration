@@ -20,16 +20,16 @@ from typing import Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 import project_contract
 import readiness
 import secret_patterns
+import setup_settings as settings
 import setup_steps
 from atomic_io import atomic_write_text
-from setup_steps import SetupRefused, StepContext, StepResult
+from setup_steps import Question, SetupRefused, StepContext, StepResult
 from vnx_paths import refuse_real_central_store_write_under_test_runner
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))  # a checkout: the package stands beside `scripts/`
 from vnx_cli import _engine  # noqa: E402
 
 SetupResult = namedtuple("SetupResult", "stages open_steps command")
-Question = namedtuple("Question", "name step text choices")
 # ``names``: the only answers the step sees, because another answer starts a step again. ``needs`` gives its open questions.
 _Row = namedtuple("_Row", "id act measure names needs", defaults=((), lambda project, answers: ()))
 _COLOUR = re.compile(r"\x1b\[[0-9;]*m")  # a colour code glued to a secret hides where the secret begins
@@ -323,6 +323,7 @@ def _orchestrator(ctx: StepContext) -> StepResult:
 _ROW = (
     _Row("bootstraps", _bootstrap, _bootstrapped),
     _Row("contract", _contract, _contract_there, ("goal", "done_when", "kind", "test_command", "ends_in"), _contract_needs),
+    _Row("providers", settings.providers, settings.providers_there, settings.VENDORS, settings.providers_needs),
     _Row("orchestrator", _orchestrator, _orchestrator),
 )
 

@@ -23,6 +23,7 @@ Killed = type("Killed", (BaseException,), {})
 @pytest.fixture
 def shop(tmp_path, temp_lock_home, monkeypatch, capsys):
     assert E, "scripts/lib/setup_engine.py is not there"
+    monkeypatch.setattr(E, "_ROW", tuple(row for row in E._ROW if row.id in STEPS))  # the settings: test_setup_settings.py
     monkeypatch.setattr(init_cmd, "_install_launchd_agent", lambda *_, **__: False)
     monkeypatch.chdir(tmp_path)  # not the project: a step that looks at the folder of the caller goes wrong here
     project, data, said = tmp_path / "my shop", tmp_path / "_vnx_test_data", []

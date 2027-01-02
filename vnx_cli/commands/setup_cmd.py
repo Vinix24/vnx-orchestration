@@ -11,7 +11,9 @@ _WORDS = {"stored": "it is running now", "failed": "it did not happen", "unknown
 _ANSWERS = {  # one option for each answer of ``setup_engine.questions``
     "goal": "what this project is for", "done_when": "a thing one can check when it is done; give the option once for each",
     "kind": "code or business", "test_command": "how the tests run",
-    "ends_in": "pull_request or local_merge (code), document or approval_box (business)"}
+    "ends_in": "pull_request or local_merge (code), document or approval_box (business)",
+    "anthropic": "subscription, not_used, or own_key:NAME with the name of the variable that holds the key",
+    "openai": "as for --anthropic"}
 _GONE = {
     "--starter": "There are no modes here any more: `vnx setup` is the whole setup.",
     "--operator": "There are no modes here any more: use `vnx setup`, and in a checkout `bin/vnx init --operator` for the tmux grid.",
