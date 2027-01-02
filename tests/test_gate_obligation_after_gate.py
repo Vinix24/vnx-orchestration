@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 
 import pytest
 
@@ -11,6 +12,7 @@ from test_gate_obligation_quiet_time import HEAD, NEW_HEAD, PR, _project, gh  # 
 from test_gate_obligation_skip_drafts import _pass_result, draft  # noqa: F401
 
 import config_registry
+import config_store_db
 import gate_obligation_runner as runner
 import pr_readiness
 import review_seat_evaluation as rse
@@ -24,6 +26,7 @@ FAIL = {"status": "fail", "blocking_findings": [{"severity": "blocking", "messag
 def key(monkeypatch):
     monkeypatch.delenv("VNX_OVERRIDE_" + KEY[4:], raising=False)
     monkeypatch.setenv(KEY, NAMED)
+    monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", f"codex_gate,{NAMED}")
 
 
 def _verdict(state, tmp_path, gate=NAMED, **fields):
@@ -117,6 +120,33 @@ def test_a_forced_run_starts_and_names_what_it_went_over(tmp_path, monkeypatch):
     outcome = runner.run(state, force_rerun="operator asks now", dispatch_prefix="20261226-q")["outcomes"][0]
     assert _started(manager) == [["codex_gate"]]
     assert outcome["forced_over"] == "after_gate_wait"
+
+
+@pytest.mark.parametrize("stack, starts", (
+    ("codex_gate,kimi_gate", True), (f"codex_gate,{NAMED}", False), ("codex_gate,no_such_gate", True),
+    (None, True),
+))
+def test_only_a_seat_of_the_project_is_waited_for(stack, starts, tmp_path, monkeypatch, caplog):
+    """``None``: the store row of the stack cannot be read, while the row of the key can."""
+    state, _, manager = _project(tmp_path, monkeypatch)
+    if stack is None:
+        read = config_store_db.read_config
+
+        def broken(conn, project_id, key, **kwargs):
+            if key == "VNX_DEFAULT_REVIEW_STACK":
+                raise sqlite3.OperationalError("disk I/O error")
+            return read(conn, project_id, key, **kwargs)
+        monkeypatch.setattr(config_store_db, "read_config", broken)
+        monkeypatch.setenv("VNX_PROJECT_ID", "project-a")
+        sqlite3.connect(state / "runtime_coordination.db").close()
+    else:
+        monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", stack)
+    runner.run(state)
+    assert _started(manager) == ([["codex_gate"]] if starts else [])
+    said = [r.getMessage() for r in caplog.records if r.name == "obligation_after_gate" and KEY in r.getMessage()]
+    assert len(said) == starts and all(NAMED in line for line in said)
+    if stack == "codex_gate,kimi_gate":
+        assert "codex_gate, kimi_gate" in said[0]
 
 
 def _evaluate(state):

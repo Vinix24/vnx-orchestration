@@ -1,0 +1,1 @@
+- The obligation runner no longer waits for a gate that is no review seat of the project, `vnx state` reports a child it cannot start in one line, and two untested paths (a forced release after a damaged line, a passed-over record about another head) have tests.

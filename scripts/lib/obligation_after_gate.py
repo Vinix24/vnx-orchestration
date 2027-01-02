@@ -9,29 +9,59 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 _LOG = logging.getLogger(__name__)
 
 AFTER_GATE_KEY = "VNX_GATE_OBLIGATION_AFTER_GATE"
 
 
-def named_gate(read: Callable[[], Optional[str]]) -> str:
+def named_gate(read: Callable[[], Optional[str]], state_dir: Path, project_id: Optional[str] = None) -> str:
     """The gate the key names, or ``""`` (off).
 
-    A value that is no review peer, or that ``read`` cannot give, is off with one WARNING:
-    a broken setting never holds a review back.
+    A value that is no review seat of the project of the store at ``state_dir`` (no pass of it is
+    ever asked for), seats that cannot be read, or a value that ``read`` cannot give, is off with
+    one WARNING: a broken setting never holds a review back.
     """
-    from review_seats import review_peer_gates
+    from dispatch_spec import ReviewGateConfigError  # a stack or profile nobody can read
 
+    value = ""
     try:
         value = str(read() or "").strip()
-        if value and value not in review_peer_gates():
-            raise ValueError(f"{value!r} is no review gate")
-    except (TypeError, ValueError) as exc:
-        _LOG.warning("%s unusable (%s), no review waits for another gate", AFTER_GATE_KEY, exc)
+        if not value:
+            return ""
+        seats = _seats_of_store(state_dir, project_id)
+        if value not in seats:
+            raise ValueError(f"no review seat of this project, its seats: {', '.join(seats) or 'none'}")
+    except (TypeError, ValueError, ReviewGateConfigError) as exc:
+        _LOG.warning("%s=%r unusable (%s), no review waits for another gate", AFTER_GATE_KEY, value, exc)
         return ""
     return value
+
+
+def _seats_of_store(state_dir: Path, project_id: Optional[str]) -> Tuple[str, ...]:
+    """The review seats of the project of the store at ``state_dir``; ValueError when a read fails."""
+    import config_runtime
+    import config_store_db
+    import gate_profile
+    from review_seats import REVIEW_STACK_KEY, classify_stack
+
+    read_row = config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True)
+    failed = []
+
+    def resolver(pid: Optional[str], key: str) -> Optional[str]:
+        try:
+            return read_row(pid, key)
+        except Exception as exc:  # the profile readers take a raise as "no row": keep it
+            failed.append(f"{key}: {type(exc).__name__}")
+            raise
+
+    project_id = config_runtime._resolve_project_id(state_dir, project_id)
+    resolution = gate_profile.resolve(project_id, resolver=resolver)
+    names, _source = gate_profile.review_stack(project_id, resolution, resolver)
+    if failed:
+        raise ValueError(f"the review seats cannot be read ({failed[0]})")
+    return classify_stack(names, origin=REVIEW_STACK_KEY, value=",".join(names))[0]
 
 
 def must_wait_for(named: str, gate: str) -> bool:
@@ -89,7 +119,8 @@ def seat_hint(scope: Any, seat: str, seated: Dict[str, Any]) -> str:
     from gate_status import has_complete_evidence, is_pass
 
     try:
-        named = named_gate(lambda: _setting_of_store(Path(scope.results_dir).parent.parent, scope.project_id))
+        state_dir = Path(scope.results_dir).parent.parent
+        named = named_gate(lambda: _setting_of_store(state_dir, scope.project_id), state_dir, scope.project_id)
         entry = seated.get(named)
         passed = entry is not None and is_pass(entry.record)[0] and has_complete_evidence(entry.record)
         if passed or not must_wait_for(named, seat):
