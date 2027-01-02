@@ -336,6 +336,41 @@ def test_the_folder_of_name_lists_and_what_it_links_to_are_denied_to_a_builder(w
     _assert_readable(sb, default)  # the commit check reads it, also when the folder links to it
 
 
+@pytest.mark.parametrize("through", ["link", "link_to_a_link"])
+@pytest.mark.parametrize("override", [False, True], ids=["default", "override"])
+def test_an_entry_that_links_to_the_default_list_is_left_out_whole(vnx_home: Path, monkeypatch, override, through) -> None:
+    """Claude Code denies the target of a denied link too, so the link on the list closes the default list."""
+    config = vnx_home / ".config" / "vnx"
+    folder, default = config / "private-names.d", _canary(config / "private-names.txt")
+    other, real = folder / "other.txt", _canary(vnx_home / "other-project" / "names.txt")
+    folder.mkdir()
+    other.symlink_to(real)
+    links = [folder / "own.txt"]
+    if through == "link_to_a_link":
+        links.append(vnx_home / "between.txt")
+        links[1].symlink_to(default)
+        links[0].symlink_to(links[1])
+    else:
+        links[0].symlink_to("../private-names.txt")
+    if override:
+        own = _canary(vnx_home / "own-names.txt")
+        monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(own))
+        links.append(folder / "to-override.txt")
+        links[-1].symlink_to(own)
+    denied = set(deny_read_paths(vnx_home))
+    assert {str(folder), str(other), str(real)} <= denied
+    assert not denied & {str(default), *map(str, links)}
+    seat = set(claude_sandbox.seat_deny_read_paths(vnx_home))
+    assert {str(folder), str(default)} <= seat
+
+
+def test_a_folder_of_name_lists_that_is_a_link_is_denied_by_both_paths(worktree: Path, vnx_home: Path) -> None:
+    folder, other = vnx_home / ".config" / "vnx" / "private-names.d", vnx_home / "lists"
+    entry = _canary(other / "names.txt")
+    folder.symlink_to(other)
+    _assert_denied(build_sandbox(worktree, "d-1", home=vnx_home), folder, other, folder / "names.txt", entry)
+
+
 # (the folder, the default list, the refusal of the start, the publication cannot list the folder)
 NAME_FOLDER_CASES = {
     "link_to_nothing": ("dangling", "plain", "cannot be listed", True),

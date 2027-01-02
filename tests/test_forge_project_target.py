@@ -291,6 +291,30 @@ def gh_calls(monkeypatch: pytest.MonkeyPatch) -> List[List[str]]:
     return calls
 
 
+def _names_repo(argv: List[str], repo: str) -> bool:
+    """``gh api`` names the repository in its path, every other ``gh`` call with ``--repo``."""
+    if argv[1:2] == ["api"]:
+        rest = argv[4:] if argv[2:3] == ["--hostname"] else argv[2:]
+        return bool(rest) and (rest[0] == f"repos/{repo}" or rest[0].startswith(f"repos/{repo}/"))
+    return "--repo" in argv and argv[argv.index("--repo") + 1 :][:1] == [repo]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["api", "repos/{owner}/{repo}"],
+        ["api", "--hostname", "github.com", "repos/acme/project-a"],
+        ["api", "repos/acme/project-b-fork/pulls"],
+        ["api", "graphql", "-f", "repos/acme/project-b"],
+        ["pr", "view", "--repo", "acme/project-a"],
+        ["pr", "view", "--repo"],
+        ["pr", "view"],
+    ],
+)
+def test_a_gh_call_for_another_or_no_repo_does_not_pass(args: List[str]) -> None:
+    assert not _names_repo(["gh", *args], "acme/project-b")
+
+
 def test_the_auto_merge_lookup_and_the_cli_head_lookup_pin_the_project_repo(
     tmp_path: Path, home: Path, posts: List[Any], gh_calls: List[List[str]],
     monkeypatch: pytest.MonkeyPatch,
@@ -311,8 +335,7 @@ def test_the_auto_merge_lookup_and_the_cli_head_lookup_pin_the_project_repo(
 
     assert gh_calls, "er is geen enkele gh-aanroep vastgelegd"
     for argv in gh_calls:
-        assert "--repo" in argv, f"gh zonder --repo leest de repo van de cwd: {argv}"
-        assert argv[argv.index("--repo") + 1] == "acme/project-b", argv
+        assert _names_repo(argv, "acme/project-b"), f"gh call that does not name the project repo: {argv}"
     assert _urls(posts) == ["https://api.github.com/repos/acme/project-b/check-runs"] * 2
 
 
