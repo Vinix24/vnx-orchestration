@@ -1,0 +1,1 @@
+- `vnx init` tells the person who ran it about the nightly measurement (and that it is not available without launchd), and the T0 file it writes points to the tracks plan instead of a missing `FEATURE_PLAN.md`.
