@@ -241,6 +241,18 @@ def test_a_forced_release_after_an_ordinary_one_makes_what_is_left_unknown(box):
     assert box.listen()[1] == () and [_fold(box.dir).messages[mid].state for mid in LOST] == ["unknown"] * 2
 
 
+def test_a_forced_release_of_a_released_role_goes_through_after_a_damaged_line(box):
+    box.held(then=None)
+    box.release()
+    box.be("operator", pid=3)
+    box.release(T0, DECISION)
+    refuses("not_listener", box.release, T0, DECISION)  # nothing is left and nothing is doubtful
+    _post(box.dir, {"event": "damaged"})
+    assert box.release(T0, DECISION) == ()
+    last = _lines(box.dir)[-1]
+    assert (last["action"], last["session"], last["decision"]) == ("released", "old", DECISION)
+
+
 @pytest.mark.parametrize("spoil", [
     lambda box: (box.be("other", pid=3), box.listen(), box.release(), box.be("new", pid=2)),
     lambda box: box.be("other", pid=3),
