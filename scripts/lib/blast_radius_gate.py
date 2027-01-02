@@ -16,6 +16,7 @@ from deliverable_predecessor_gate import append_lines
 MODE_KEY, MODES, DEFAULT_MODE, LEDGER = "VNX_BLAST_RADIUS_MODE", ("off", "warn", "refuse"), "warn", "blast_radius.ndjson"
 LOCK_FILENAME = "blast_radius.lock"  # the check-and-claim section (ADR-096 §15)
 CLEAR, OVERLAP, UNKNOWN = "clear", "blast_radius_overlap", "blast_radius_unknown"
+MAX_LIVE_REACHED, MAX_LIVE_UNKNOWN = "max_live_reached", "max_live_unknown"
 Hit = namedtuple("Hit", "source other path reason")  # reason "overlap", or why it is unknown
 
 
@@ -64,6 +65,23 @@ def judge(candidate: br.Subject, sources: Iterable[Tuple[str, brs.Sources]], rep
                 elif r.outcome != br.CLEAR:  # unknown, or an outcome this gate does not know: never clear
                     hits.append(Hit(name, label, "", src.reasons.get(other.deliverable_id) or r.reason or r.outcome))
     return (OVERLAP if any(h.reason == "overlap" for h in hits) else UNKNOWN if hits else CLEAR), tuple(hits)
+
+
+def judge_max_live(dispatch_id: str, live: brs.Sources, limit: int) -> Tuple[str, Tuple[Hit, ...]]:
+    """``--max-live``: clear only when the other live work is measured and below ``limit`` (ADR-130 decision 4).
+
+    Only the exact ``dispatch_id`` is left out; another round of the same deliverable is another builder.
+    """
+    if live.unavailable is not None or not isinstance(live.subjects, tuple):
+        return MAX_LIVE_UNKNOWN, (Hit("live_work", "", "", f"source unavailable: {live.unavailable}"),)
+    others = [s.deliverable_id for s in live.subjects if s.deliverable_id != dispatch_id]
+    unmeasured = [did for did in others if did in live.unmeasured]
+    if len(others) - len(unmeasured) >= limit:
+        return MAX_LIVE_REACHED, tuple(
+            Hit("live_work", did, "", live.reasons[did] if did in unmeasured else "live or starting") for did in others)
+    if unmeasured:
+        return MAX_LIVE_UNKNOWN, tuple(Hit("live_work", did, "", live.reasons[did]) for did in unmeasured)
+    return CLEAR, ()
 
 
 def describe(hits: Sequence[Hit]) -> str:

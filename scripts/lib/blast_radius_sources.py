@@ -35,6 +35,7 @@ class Sources:
     subjects: Tuple[Subject, ...] = ()
     unavailable: Optional[str] = None  # the whole source could not be read; subjects is empty
     reasons: Dict[str, str] = field(default_factory=dict)  # deliverable key -> why paths is None
+    unmeasured: Tuple[str, ...] = ()  # live work whose lock could not be probed: it may or may not be live
 
 
 def default_cache_path(state_dir: "str | Path") -> Path:
@@ -92,6 +93,7 @@ def live_subjects(state_dir: "str | Path", project_id: Optional[str] = None) -> 
         return Sources(unavailable=f"live_work unavailable: {lw.get('reason') if isinstance(lw, dict) else lw!r}")
     subjects: List[Subject] = []
     reasons: Dict[str, str] = {}
+    unmeasured: List[str] = []
     for status in ("live", "starting", "unmeasured"):
         items = lw.get(status)
         if not isinstance(items, list):
@@ -102,12 +104,13 @@ def live_subjects(state_dir: "str | Path", project_id: Optional[str] = None) -> 
                 return Sources(unavailable=f"live_work.{status} has an item without a dispatch_id: {item!r}")
             if status == "unmeasured":  # the lock probe raised: not known to be live, paths unknown
                 paths, why = None, f"lock probe unmeasured: {item.get('lock')}"
+                unmeasured.append(did)
             else:
                 paths, why, _readable = _spec_paths(state.parent, did)
             if paths is None:
                 reasons[did] = why
             subjects.append(Subject(did, paths, _branch_of(did)))
-    return Sources(tuple(subjects), None, reasons)
+    return Sources(tuple(subjects), None, reasons, tuple(unmeasured))
 
 
 def _load_cache(cache_path: Path) -> Dict[str, List[str]]:

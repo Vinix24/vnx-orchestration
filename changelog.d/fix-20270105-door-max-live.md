@@ -1,0 +1,1 @@
+- `vnx dispatch <id> --max-live <n>` refuses a start when `n` other dispatches of the project are live or starting (`max_live_reached`), or when that cannot be measured (`max_live_unknown`); the door decides it in the same locked section as the claim.
