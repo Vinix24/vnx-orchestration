@@ -1,0 +1,187 @@
+"""change_store: the local form of a pull request and its number (ADR-124 decisions 2, 22, 23, 24).
+
+One table in ``runtime_coordination.db`` of the project, next to ``project_config``: the claim on a number has to
+hold for every process that shares this file. It is made here and not by a numbered schema file, which a database
+with a higher ``user_version`` skips without a message (the docstring of ``config_store_db`` gives the reason).
+
+The table is an index on the ledger (ADR-005). Every write is one BEGIN IMMEDIATE transaction: read, one receipt
+in ``t0_receipts.ndjson`` that holds the whole new row, then the row, which names that receipt in ``ledger_id``.
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
+
+import secret_patterns
+from coordination_db import db_path_from_state_dir, get_connection
+from gate_obligations import LOCAL_BASE, LOCAL_MAX, change_label
+from ndjson_hash_chain import ledger_segments
+from ndjson_io import NdjsonCorruptionError, read_ndjson_strict_naming
+from vnx_ids import PROJECT_ID_RE
+
+LEDGER, SOURCE, LOCK_WAIT_S = "t0_receipts.ndjson", "vnx_change_store", 10.0
+STATES = ("open", "unresolved", "merged", "closed")
+_SCHEMA = (
+    f"""CREATE TABLE IF NOT EXISTS local_changes (
+    project_id TEXT NOT NULL, change_number INTEGER NOT NULL, branch TEXT NOT NULL, base_sha TEXT NOT NULL,
+    head_sha TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN {STATES}),
+    updated_at TEXT NOT NULL, ledger_id TEXT NOT NULL, PRIMARY KEY (project_id, change_number))""",
+    """CREATE UNIQUE INDEX IF NOT EXISTS idx_local_changes_open_branch
+    ON local_changes (project_id, branch) WHERE state = 'open'""")
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_FORMS = {"base_sha": _SHA, "head_sha": _SHA, "title": re.compile(r".*\S.*"),
+          "branch": re.compile(r"(?![-/])(?!.*(?:\.\.|/$))[^\s~^:?*\[\\]+")}
+
+
+class ChangeError(RuntimeError):
+    """``code`` says why; the message never holds a title or a branch."""
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+
+
+def _check_project(state_dir: Path, project_id: str) -> Path:
+    if not isinstance(project_id, str) or not PROJECT_ID_RE.fullmatch(project_id):
+        raise ChangeError("invalid_project", "the project id is not valid")
+    if not Path(state_dir).is_dir():
+        raise ChangeError("no_state_dir", "the state directory does not exist")
+    return Path(state_dir)
+
+
+def _check(**values: Any) -> None:
+    """Refuse a value without the form of its name, or one that the secret patterns know; never with its text."""
+    for name, value in values.items():
+        if not isinstance(value, str) or not value.isprintable() or not _FORMS[name].fullmatch(value):
+            raise ChangeError(f"invalid_{name}", f"the {name} does not have the form of one")
+        if found := secret_patterns.find(value):
+            raise ChangeError("secret_in_text", f"the {name} looks like it holds a secret ({', '.join(found)})")
+
+
+@contextmanager
+def _transaction(state_dir: Path, project_id: str) -> Iterator[sqlite3.Connection]:
+    """The write lock of the database, from before the first read until the commit; an error rolls back."""
+    try:
+        with get_connection(_check_project(state_dir, project_id), timeout=LOCK_WAIT_S) as conn:
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            for statement in _SCHEMA:
+                conn.execute(statement)
+            yield conn
+            conn.commit()  # not reached on an error: closing the connection rolls back
+    except (sqlite3.Error, OSError) as exc:
+        raise ChangeError("store_failed", f"the change was not stored, its ledger line may stand ({exc})") from exc
+
+
+def _book(conn: sqlite3.Connection, state_dir: Path, trigger: str, values: Dict[str, Any]) -> Dict[str, Any]:
+    """One receipt with the whole new row, then the row. A receipt that is not ``appended`` changes nothing."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    row = {**values, "updated_at": now, "ledger_id": uuid.uuid4().hex}
+    receipt = {"timestamp": now, "event_type": "state_mutation", "receipt_kind": "state_mutation", "terminal": "T0",
+               "source": SOURCE, "trigger": trigger, "status": f"{trigger}:{row['ledger_id']}",
+               "project_id": row["project_id"], "change": row}
+    try:
+        from governance_receipts import append_receipt_payload  # deferred: it loads the whole receipt writer
+        result = append_receipt_payload(receipt, receipts_file=str(Path(state_dir) / LEDGER), skip_enrichment=True,
+                                        lock_timeout=LOCK_WAIT_S)  # bounded: this caller holds the database
+    except (Exception, SystemExit) as exc:  # SystemExit: the import bootstrap of the writer failing
+        raise ChangeError("ledger_refused", f"no {trigger} receipt, so nothing changed ({exc})") from exc
+    if getattr(result, "status", None) != "appended":
+        raise ChangeError("ledger_refused", f"the {trigger} receipt was not appended, so nothing changed")
+    conn.execute(f"INSERT INTO local_changes ({','.join(row)}) VALUES ({','.join('?' * len(row))})"
+                 " ON CONFLICT (project_id, change_number) DO UPDATE SET head_sha=excluded.head_sha,"
+                 " state=excluded.state, updated_at=excluded.updated_at, ledger_id=excluded.ledger_id",
+                 tuple(row.values()))
+    return row
+
+
+def _ledger_rows(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
+    """The row in every line of this store for one project, oldest first; an unreadable part refuses."""
+    try:
+        lines = [line for segment in ledger_segments(Path(state_dir) / LEDGER)
+                 for line in read_ndjson_strict_naming(segment.read(), f'"{SOURCE}"', source=segment.path)]
+        rows = [line["change"] for line in lines if line.get("source") == SOURCE and line.get("project_id") == project_id]
+        if any(type(row["change_number"]) is not int or not isinstance(row["ledger_id"], str) for row in rows):
+            raise ValueError("a line of the change store is damaged")
+    except (NdjsonCorruptionError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ChangeError("ledger_unreadable", f"{type(exc).__name__}: {exc}") from exc
+    return rows
+
+
+def open_change(state_dir: Path, project_id: str, *, branch: str, base_sha: str, head_sha: str,
+                title: str) -> Dict[str, Any]:
+    """Open a change under the next number; the ledger counts too, so a crash never gives a number twice."""
+    _check(branch=branch, title=title, base_sha=base_sha, head_sha=head_sha)
+    with _transaction(state_dir, project_id) as conn:
+        if taken := conn.execute("SELECT change_number FROM local_changes WHERE project_id=? AND branch=?"
+                                 " AND state='open'", (project_id, branch)).fetchone():
+            raise ChangeError("branch_has_open_change", f"{change_label(taken[0])} is open on this branch")
+        highest = conn.execute("SELECT MAX(change_number) FROM local_changes WHERE project_id=?", (project_id,)).fetchone()[0]
+        number = max([LOCAL_BASE, highest or 0, *(row["change_number"] for row in _ledger_rows(state_dir, project_id))]) + 1
+        if number > LOCAL_MAX:
+            raise ChangeError("numbers_used_up", "the row of local numbers is full")
+        return _book(conn, state_dir, "change_opened", {
+            "project_id": project_id, "change_number": number, "branch": branch, "base_sha": base_sha,
+            "head_sha": head_sha, "title": title, "state": "open"})
+
+
+def _update(state_dir: Path, project_id: str, number: int, trigger: str, **new: str) -> Dict[str, Any]:
+    with _transaction(state_dir, project_id) as conn:
+        row = conn.execute("SELECT * FROM local_changes WHERE project_id=? AND change_number=?",
+                           (project_id, number)).fetchone()
+        if row is None or row["state"] != "open":
+            raise ChangeError("change_not_open", "there is no open change with this number in this project")
+        return _book(conn, state_dir, trigger, {**dict(row), **new})
+
+
+def move_head(state_dir: Path, project_id: str, number: int, head_sha: str) -> Dict[str, Any]:
+    _check(head_sha=head_sha)
+    return _update(state_dir, project_id, number, "change_head_moved", head_sha=head_sha)
+
+
+def close_change(state_dir: Path, project_id: str, number: int) -> Dict[str, Any]:
+    """Close without a merge; ``merged`` needs the proof of ADR-124 decision 9 and is not written here."""
+    return _update(state_dir, project_id, number, "change_closed", state="closed")
+
+
+def list_changes(state_dir: Path, project_id: str, state: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Read-only, by number. No database or no table yet is no changes; one that cannot be read raises."""
+    if state is not None and state not in STATES:
+        raise ChangeError("unknown_state", f"a change is one of {', '.join(STATES)}")
+    db = db_path_from_state_dir(_check_project(state_dir, project_id))
+    try:
+        if not db.exists():
+            return []
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=LOCK_WAIT_S)) as conn:
+            conn.row_factory = sqlite3.Row
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_changes'").fetchone():
+                return []
+            rows = [dict(row) for row in conn.execute(
+                "SELECT * FROM local_changes WHERE project_id=? ORDER BY change_number", (project_id,))]
+    except (sqlite3.Error, OSError) as exc:
+        raise ChangeError("store_unreadable", f"{type(exc).__name__}: {exc}") from exc
+    return [row for row in rows if state in (None, row["state"])]
+
+
+def read_change(state_dir: Path, project_id: str, number: int) -> Optional[Dict[str, Any]]:
+    """The change with this number, or None when this project has none."""
+    return next((row for row in list_changes(state_dir, project_id) if row["change_number"] == number), None)
+
+
+def ledger_differences(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
+    """Every change whose row and last ledger line differ; repairs nothing. A write underway can show as one."""
+    rows = {row["change_number"]: row for row in list_changes(state_dir, project_id)}
+    lines = _ledger_rows(state_dir, project_id)
+    last, booked = {line["change_number"]: line for line in lines}, {line["ledger_id"] for line in lines}
+    found = []
+    for number in sorted(n for n in {*rows, *last} if rows.get(n) != last.get(n)):
+        row, line = rows.get(number, {}), last.get(number, {})
+        problem = ("row_without_line" if row and row["ledger_id"] not in booked else
+                   "line_without_row" if row.get("ledger_id") != line.get("ledger_id") else "row_differs_from_line")
+        fields = sorted(name for name in {**row, **line} if row.get(name) != line.get(name))
+        found.append({"problem": problem, "change_number": number, "fields": fields})
+    return found

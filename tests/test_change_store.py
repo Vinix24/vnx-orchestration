@@ -1,0 +1,91 @@
+"""change_store: number, table and ledger line of a local change (ADR-124 decisions 2, 22, 23, 24)."""
+import importlib
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
+sys.path.insert(0, str(LIB))
+import gate_obligations as go  # noqa: E402
+cs = importlib.import_module("change_store") if (LIB / "change_store.py").exists() else None  # None: the base
+
+A, B, FIRST = "a" * 40, "b" * 40, 900000001
+OPENER = """import sys; sys.path.insert(0, sys.argv[1]); import change_store as cs
+for branch in ("shared", sys.argv[3] + "-1", sys.argv[3] + "-2"):
+    try: print(cs.open_change(sys.argv[2], "proj-a", branch=branch, base_sha="a"*40, head_sha="b"*40, title="t")["change_number"])
+    except cs.ChangeError as exc: print(exc.code)"""
+
+
+def _open(state, project="proj-a", branch="work", title="a title"):
+    assert cs, "the store does not exist"
+    return cs.open_change(state, project, branch=branch, base_sha=A, head_sha=B, title=title)["change_number"]
+
+
+def _refused(code, call, *args, **kw):
+    with pytest.raises(RuntimeError, match=f"^{code}: ") as caught:
+        call(*args, **kw)
+    return str(caught.value)
+
+
+def test_projects_stay_apart_and_a_closed_change_frees_its_branch_only(tmp_path):
+    assert [_open(tmp_path), _open(tmp_path, "proj-ab")] == [FIRST, FIRST]
+    _refused("branch_has_open_change", _open, tmp_path)
+    cs.move_head(tmp_path, "proj-a", FIRST, A)
+    cs.close_change(tmp_path, "proj-a", FIRST)
+    _refused("change_not_open", cs.move_head, tmp_path, "proj-a", FIRST, B)
+    assert _open(tmp_path) == FIRST + 1
+    assert [(c["head_sha"], c["state"]) for c in cs.list_changes(tmp_path, "proj-a")] == [(A, "closed"), (B, "open")]
+    assert [(cs.read_change(tmp_path, "proj-ab", FIRST + n) or {}).get("state") for n in (0, 1)] == ["open", None]
+    assert cs.ledger_differences(tmp_path, "proj-a") == cs.ledger_differences(tmp_path, "proj-ab") == []
+    _refused("unknown_state", cs.list_changes, tmp_path, "proj-a", "done")
+
+
+def test_openers_at_the_same_time_never_share_a_number_or_a_branch(tmp_path):
+    runs = [subprocess.Popen([sys.executable, "-c", OPENER, str(LIB), str(tmp_path), f"p{n}"], text=True,
+                             stdout=subprocess.PIPE) for n in range(4)]
+    said = sorted(line for run in runs for line in run.communicate(timeout=120)[0].split())
+    assert said == [str(FIRST + n) for n in range(9)] + ["branch_has_open_change"] * 3
+
+
+def test_a_refusing_ledger_leaves_the_table_as_it_was(tmp_path):
+    _open(tmp_path)
+    before = cs.list_changes(tmp_path, "proj-a")
+    (tmp_path / cs.LEDGER).rename(tmp_path / "kept")
+    (tmp_path / cs.LEDGER).mkdir()
+    _refused("ledger_refused", cs.close_change, tmp_path, "proj-a", FIRST)
+    _refused("ledger_unreadable", _open, tmp_path, branch="other")
+    _refused("ledger_unreadable", cs.ledger_differences, tmp_path, "proj-a")
+    assert cs.list_changes(tmp_path, "proj-a") == before
+    (tmp_path / "runtime_coordination.db").write_bytes(b"no database" * 99)
+    _refused("store_unreadable", cs.list_changes, tmp_path, "proj-a")
+
+
+def test_a_crash_between_ledger_and_table_is_named_and_its_number_stays_used(tmp_path):
+    _open(tmp_path)
+    with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn:
+        conn.execute("CREATE TRIGGER crash BEFORE INSERT ON local_changes WHEN NEW.branch = 'crash' BEGIN SELECT RAISE(ABORT, 'crash'); END")
+    _refused("store_failed", _open, tmp_path, branch="crash")
+    assert _open(tmp_path, branch="other") == FIRST + 2
+    assert [(d["problem"], d["change_number"]) for d in cs.ledger_differences(tmp_path, "proj-a")] == [("line_without_row", FIRST + 1)]
+    (tmp_path / cs.LEDGER).write_text("")
+    assert {d["problem"] for d in cs.ledger_differences(tmp_path, "proj-a")} == {"row_without_line"}
+
+
+def test_a_planted_secret_reaches_neither_ledger_nor_table_nor_message(tmp_path):
+    planted = "sk-" + "a1" * 12
+    for field in ("title", "branch"):
+        assert planted not in _refused("secret_in_text", _open, tmp_path, **{field: planted})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_forms_of_a_local_number():
+    assert [go.pr_number_from_pr_id(t) for t in ("L-12", "l-12", "900000000")] == [900000012, 900000012, 900000000]
+    for text in ("L-0", "L-", "L-12a", "L-012", "L12", "L-100000000", "900000001", "PR-900000012"):
+        assert go.pr_number_from_pr_id(text) is None, text
+    assert go.change_label(900000012) == "L-12" and go.normalise_pr_id("l-12") == "900000012"
+    assert go.obligation_matches_pr({"pr_id": "L-12"}, 900000012) and not go.obligation_matches_pr({"pr_id": "L-12"}, 12)
+    for number in (900000000, 1000000000, True, "900000012", None):
+        pytest.raises(ValueError, go.change_label, number)

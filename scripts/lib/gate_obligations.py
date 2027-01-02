@@ -184,6 +184,10 @@ NO_GATE_KEY = "__no_gate__"
 # like "pr-4d" must NOT resolve to PR 4 — they are not GitHub PRs.
 _PR_NUMBER_RE = re.compile(r"^(?:#|PR[- ]?#?)?(\d+)$", re.IGNORECASE)
 
+# ADR-124 decision 2: local change ``L-1`` is 900000001. The row ends before a tenth digit: one width for all.
+LOCAL_BASE, LOCAL_MAX = 900_000_000, 999_999_999
+_LOCAL_RE = re.compile(r"L-([1-9][0-9]{0,7})", re.IGNORECASE)
+
 
 def obligations_dir(state_dir: Path) -> Path:
     return Path(state_dir) / OBLIGATIONS_SUBDIR
@@ -199,22 +203,34 @@ def pr_number_from_pr_id(pr_id: Optional[str]) -> Optional[int]:
     Accepts the shapes the fabric actually uses: ``"879"``, ``"PR-879"``,
     ``"pr879"``, ``"#879"``. Returns None when no digits are present (e.g.
     contract slugs like ``pr-4d`` — those are not GitHub PRs).
+    ``"L-12"`` is the local change 900000012; a PR above ``LOCAL_BASE`` is None.
     """
     if not pr_id:
         return None
+    if local := _LOCAL_RE.fullmatch(str(pr_id).strip()):
+        return LOCAL_BASE + int(local.group(1))
     match = _PR_NUMBER_RE.match(str(pr_id).strip())
     if match is None:
         return None
     try:
-        return int(match.group(1))
+        number = int(match.group(1))
     except ValueError:
         return None
+    return number if number <= LOCAL_BASE else None
+
+
+def change_label(number: int) -> str:
+    """``L-12`` for 900000012; ValueError for a number that is no local change."""
+    if type(number) is not int or not LOCAL_BASE < number <= LOCAL_MAX:
+        raise ValueError("not the number of a local change")
+    return f"L-{number - LOCAL_BASE}"
 
 
 def normalise_pr_id(pr_id: str) -> str:
     """Normalise an internal PR id for obligation matching.
 
     "PR-879", "pr879" and "879" all normalise to "879"; "PR-HYG-1" to "HYG-1".
+    "L-12" becomes its number, "900000012".
     The door stores the raw spec pr_id on the obligation; every consumer joins
     that against the GitHub PR number, which may differ in case, hyphen and the
     "PR" prefix.
@@ -225,6 +241,8 @@ def normalise_pr_id(pr_id: str) -> str:
     disagreeing about a PR's obligations.
     """
     s = (pr_id or "").strip().upper()
+    if _LOCAL_RE.fullmatch(s):
+        return str(pr_number_from_pr_id(s))
     if s.startswith("PR-"):
         return s[3:]
     if len(s) > 2 and s.startswith("PR") and s[2].isdigit():
@@ -688,6 +706,7 @@ __all__ = [
     "obligations_dir",
     "obligation_path",
     "pr_number_from_pr_id",
+    "change_label",
     "normalise_pr_id",
     "obligation_matches_pr",
     "declared_gates_for_pr",
