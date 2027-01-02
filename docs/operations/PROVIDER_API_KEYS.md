@@ -51,6 +51,8 @@ No command starts that call today. Set them with `vnx config` from the operator 
 - `VNX_PROVIDER_PROBE_TIMEOUT_SECONDS`: the time limit of one probe call, default `120` seconds; set it with `vnx config set`.
 - `VNX_PROVIDER_PROBE_MAX_AGE_HOURS`: a probe result older than this counts as `probe_stale`, default `168` hours; set it with `vnx config set`.
 
+Readiness, the probe lookup and the single-vendor models read the probe ledger by one rule: only a probe over the access of today, with the same secret name, counts; the last line in the file decides; a torn line or a time in the future voids the answers before it until a new probe.
+
 ## Model registry
 
 `scripts/lib/providers/wave7_models.yaml` is the SSOT for model names, pricing, and feature

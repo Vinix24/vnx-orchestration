@@ -1,0 +1,1 @@
+- The provider probe ledger has one reader: `vnx doctor` readiness, the probe lookup and the single-vendor models now agree, so a probe over an old access or secret name never counts and a torn line is repaired by a later probe (OI-3878).
