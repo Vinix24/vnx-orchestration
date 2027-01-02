@@ -308,6 +308,7 @@ only when everything below holds:
   tool (`Bash`, `Skill`, `SlashCommand`): `project (direct|shim)` when the project's own settings
   run the guard, `user` when nothing in the project covers and this account has the entry,
   `missing` when it has not, `unknown` when a settings file of the project cannot be loaded.
+  A project's PreCompact matcher is read against the trigger; `check` has none, so it must match `manual` and `auto`.
   `hook_coverage.coverage` runs with the environment of the account it reports, because what
   Claude Code records per project (the trust decision) lives per account in its global config:
   `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set, else `$HOME/.claude.json`. So

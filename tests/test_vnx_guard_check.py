@@ -168,9 +168,13 @@ def test_a_python3_that_cannot_import_yaml_is_a_fault_with_its_reason(home, tmp_
 
 
 @pytest.mark.parametrize("now, held", [(200_000, True), (110_000, False)])
-@pytest.mark.parametrize("matcher, who", [(None, "user"), ("", "project"), ("*", "project"), ("manual", "user")])
-def test_an_automatic_compaction_gets_exactly_one_answer(home, tmp_path, matcher, who, now, held):
-    """The registered hooks, run as Claude Code runs them. ``matcher`` is that of the project's own entry, None for none."""
+@pytest.mark.parametrize("trigger, matcher, who", [
+    ("auto", False, "user"), ("auto", None, "project"), ("auto", "", "project"), ("auto", "*", "project"),
+    ("auto", "auto", "project"), ("auto", "manual|auto", "project"), ("auto", "manual", "user"), ("manual", "auto", "user")])
+def test_a_compaction_gets_exactly_one_answer(home, tmp_path, trigger, matcher, who, now, held):
+    """The registered hooks, run as Claude Code runs them. ``matcher`` is that of the project's own entry,
+    None for an entry without one, False for no entry."""
+    held = held and trigger == "auto"  # the guard never holds back a compaction the operator asks for
     shutil.rmtree(home / ".vnx-system" / "current" / "scripts")
     project = _project(tmp_path, "t0")
     for root in (home / ".vnx-system" / "current", project):
@@ -181,17 +185,18 @@ def test_an_automatic_compaction_gets_exactly_one_answer(home, tmp_path, matcher
     transcript.write_text("".join(json.dumps(line) + "\n" for line in _wrote(brief, now)), encoding="utf-8")
     guard = '"$CLAUDE_PROJECT_DIR/scripts/hooks/t0_context_guard.py"'
     own = {"type": "command", "command": f"bash -c '[ ! -f {guard} ] || exec python3 {guard}'", "timeout": 10}
-    _settings(project, {} if matcher is None else {"PreCompact": [{"matcher": matcher, "hooks": [own]}]})
+    group = {"hooks": [own]} if matcher is None else {"matcher": matcher, "hooks": [own]}
+    _settings(project, {} if matcher is False else {"PreCompact": [group]})
     _account(home)
     _register(home, project)
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(project),
            "VNX_T0_ROTATION_STATE_DIR": str(home / "state"), "VNX_T0_ROTATION_RECEIPTS_FILE": str(ledger)}
-    payload = json.dumps({"hook_event_name": "PreCompact", "trigger": "auto", "session_id": "s", "cwd": str(project),
+    payload = json.dumps({"hook_event_name": "PreCompact", "trigger": trigger, "session_id": "s", "cwd": str(project),
                           "transcript_path": str(transcript)})
     said = []
     for name, folder in (("user", home), ("project", project)):
         groups = json.loads((folder / ".claude" / "settings.json").read_text())["hooks"].get("PreCompact", [])
-        for command in [g["hooks"][0]["command"] for g in groups if g["matcher"] in ("", "*")]:
+        for command in [g["hooks"][0]["command"] for g in groups if hc.matcher_matches(g.get("matcher"), trigger)]:
             proc = subprocess.run(["bash", "-c", command], input=payload, env=env, cwd=project, capture_output=True, text=True, timeout=60)
             said += [(name, proc.stdout)] if proc.returncode or proc.stdout else []
     [(answered, text)] = said

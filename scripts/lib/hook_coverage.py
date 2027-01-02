@@ -58,7 +58,8 @@ For ``PreToolUse`` and ``PostToolUse`` the group's ``matcher`` must match the to
 ``""`` and ``"*"`` match all, a plain name or ``A|B`` list matches exactly (Claude Code: "simple
 strings match exactly"), anything else is a regex searched in the tool name. An invalid regex
 matches nothing. Other events ignore the matcher, as Claude Code does.
-Except ``PreCompact``, where it names a trigger (``manual``, ``auto``): only absent, ``""`` or ``"*"`` covers.
+``PreCompact`` matches it against the trigger, passed as ``tool_name``; without one, a group covers
+only when it matches both ``manual`` and ``auto``.
 
 A registration that cannot run (a direct entry to a missing path, a shim or entry that is
 missing or cannot be resolved, a shim call the shim itself refuses) reports MISSING, not
@@ -1102,7 +1103,8 @@ def _commands(hooks: dict, event: str, tool_name: Optional[str]) -> Iterator[str
     for group in hooks.get(event, []):
         if event in _TOOL_EVENTS and not matcher_matches(group.get("matcher"), tool_name or ""):
             continue
-        if event == "PreCompact" and (group.get("matcher") or "").strip() not in ("", "*"):
+        if event == "PreCompact" and not all(matcher_matches(group.get("matcher"), trigger)
+                                             for trigger in ([tool_name] if tool_name else ("manual", "auto"))):
             continue
         for hook in group.get("hooks", []):
             if _decides_every_time(hook):
