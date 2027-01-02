@@ -83,6 +83,8 @@ def unwritten(writes, root: Path) -> list[tuple[str, str]]:
 
 
 class EnvLeftBehind:
+    SECTION, KEY = SECTION, "env_left_behind"  # import_left_behind reuses the report methods
+
     def __init__(self, config: pytest.Config) -> None:
         self.config = config
         self.lines: set[str] = set()
@@ -218,11 +220,11 @@ class EnvLeftBehind:
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionfinish(self, session):
         if hasattr(self.config, "workeroutput"):
-            self.config.workeroutput["env_left_behind"] = sorted(self.lines)
+            self.config.workeroutput[self.KEY] = sorted(self.lines)
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node, error):
-        lines = (getattr(node, "workeroutput", None) or {}).get("env_left_behind")
+        lines = (getattr(node, "workeroutput", None) or {}).get(self.KEY)
         if lines is None:
             self.lines.add(f"plugin error: no findings received from worker {node.gateway.id}")
         else:
@@ -231,7 +233,7 @@ class EnvLeftBehind:
     def pytest_terminal_summary(self, terminalreporter):
         if not self.lines:
             return
-        terminalreporter.section(SECTION)
+        terminalreporter.section(self.SECTION)
         ordered = sorted(self.lines)
         for line in ordered[:MAX_LINES]:
             terminalreporter.write_line(line)

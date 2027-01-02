@@ -1,0 +1,1 @@
+- test(guard): what a test file leaves in `sys.path` from a temporary folder is removed (OI-3900)
