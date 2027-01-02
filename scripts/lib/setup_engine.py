@@ -201,7 +201,7 @@ def _hooks(project: Path, home: Path) -> str:
         return "make"
     if hook == "make" and os.path.lexists(settings) and b"/.claude/hooks/sessionstart.sh" in settings.read_bytes():
         return "copy"
-    return "there" if hook == "there" else "keep"
+    return "there" if hook == "there" and os.path.lexists(settings) else "keep"
 
 
 def _tri_files(project: Path, home: Path) -> str:

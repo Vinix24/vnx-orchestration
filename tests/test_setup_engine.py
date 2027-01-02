@@ -226,7 +226,7 @@ def test_the_other_work_replaces_no_file_of_the_project_either(shop):
            ".claude/terminals/T0/.mcp.json": '{"mcpServers": {}, "mine": 1}', ".vnx/worker_permissions.yaml": "# mine\nprofiles: {}\n"}
     for name, text in own.items():
         (shop.project / name).write_text(text)
-    for gone in "GEMINI.md", ".claude/terminals/T0/CLAUDE.md", ".claude/settings.json":
+    for gone in ".claude/terminals/T0/CLAUDE.md", ".claude/settings.json":  # and there is no GEMINI.md
         (shop.project / gone).unlink()
     shop.run(retry="bootstraps")
     assert {name: (shop.project / name).read_text() for name in own} == own
