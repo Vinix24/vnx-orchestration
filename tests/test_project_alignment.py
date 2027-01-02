@@ -234,3 +234,10 @@ def test_a_malformed_rule_list_is_refused(side, name, value):
     permissions = {**RULES, side: {**RULES[side], name: value}}
     with pytest.raises(pa.Unreadable, match="^MalformedReleaseList$"):
         pa.parse_surface(json.dumps({"schema": pa.SCHEMA, "skills": LISTS, "permissions": permissions}))
+
+
+def test_a_deny_rule_of_the_release_under_allow_is_missing(project):
+    allowed, denied = RULES["shipped"]["allow"], RULES["shipped"]["deny"]
+    project.allow_and_deny([*allowed, denied[1]], [denied[0]])  # the project allows what the release refuses
+    assert project.states(1) == [rule("missing", "deny", 1)]
+    assert project.rules == {"equal": 3, "missing": 1, "project_owned": 1}
