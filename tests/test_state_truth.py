@@ -28,6 +28,8 @@ LATER = datetime.fromisoformat(BUILT).timestamp() + 60
 def ready(state, monkeypatch, tmp_path):  # noqa: F811
     assert st, "scripts/lib/state_truth.py is not there"
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # the expected beacons come from the checkout
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "one.py").write_text('HealthBeacon(data, "never_written", expected_interval_seconds=60)\n')
     monkeypatch.setenv("VNX_PROJECT_ID", PID)
     monkeypatch.setenv("VNX_STATE_TRUTH_LIMIT_S", "60")  # only a test about the limit may reach it
     return state
