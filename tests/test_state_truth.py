@@ -176,7 +176,7 @@ def test_both_doctors_pass_when_only_sources_are_absent(ready, monkeypatch, tmp_
 
 @pytest.mark.parametrize("code, status", [("source_absent", "pass"), ("source_table_absent", "pass"),
                                           ("record_without_field", "pass"), ("source_corrupt", "warn"),
-                                          ("source_unreadable", "warn"), ("source_empty", "warn"), ("a_new_code", "warn")])
+                                          ("worktrees_not_visible", "pass"), ("source_unreadable", "warn"), ("source_empty", "warn"), ("a_new_code", "warn")])
 def test_the_doctor_warns_on_every_code_that_is_not_quiet_also_past_ten_names(ready, monkeypatch, code, status):
     quiet = [{"field": f"f{number}", "result": "not_measured", "code": "source_absent"} for number in range(12)]
     found = st.summary([*quiet, {"field": "last", "result": "not_measured", "code": code}], BUILT)

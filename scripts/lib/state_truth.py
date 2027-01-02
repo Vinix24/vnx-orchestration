@@ -19,8 +19,10 @@ RESULTS = ("true", "untrue", "moved", "not_measured")
 #: seconds a build may compare: it took 7 on the store of this repository at a load of 4, and a busy evening is slower
 BUILD_LIMIT_S = 30
 #: not_measured codes the doctor does not warn about: the source is not there, or an older release wrote the record.
-#: Both are normal for a project, and a check that always warns is read by nobody. Any other code, also a new one, warns.
-QUIET_CODES = frozenset({"source_absent", "source_table_absent", "record_without_field"})
+#: Both are normal for a project, and a check that always warns is read by nobody. worktrees_not_visible is quiet too:
+#: the comparison itself cannot answer, whatever the state of the project. Any other code, also a new one, warns.
+QUIET_CODES = frozenset({"source_absent", "source_table_absent", "record_without_field",
+                         "worktrees_not_visible"})
 CHECK = Path(__file__).resolve().parents[1] / "state_cli.py"
 NAMES_MAX, DOCTOR_NAMES_MAX, DOCTOR_LIMIT_S = 10, 5, 60  # a person waits for the doctor, so it has its own limit
 #: why there is no result at all; any other code in a file is not repeated

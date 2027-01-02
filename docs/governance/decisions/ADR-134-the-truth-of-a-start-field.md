@@ -27,7 +27,7 @@ A T0 acts on the fields of `t0_index.json` and `t0_state.json`. The checks on th
 
 `moved` and `not_measured` are never shown as true. `moved` alone is no failure, because a busy store always moves.
 
-`vnx doctor` fails on `untrue`. It warns when the comparison as a whole gave no result, and on a `not_measured` field unless its source is not there (`source_absent`, `source_table_absent`) or an older release wrote its record (`record_without_field`). Those two are normal for a project, so the row passes and still gives the count. The set is `state_truth.py::QUIET_CODES`. `vnx state check` and its exit codes do not make this difference.
+`vnx doctor` fails on `untrue`. It warns when the comparison as a whole gave no result, and on a `not_measured` field unless its source is not there (`source_absent`, `source_table_absent`) or an older release wrote its record (`record_without_field`). Those two are normal for a project, so the row passes and still gives the count. It is also quiet on `worktrees_not_visible`: the builder leaves a bundle with a worktree out and the comparison cannot see worktrees, so the comparison itself cannot answer, whatever the state of the project. The set is `state_truth.py::QUIET_CODES`. `vnx state check` and its exit codes do not make this difference.
 
 **4. A kept result names its index.** It says when it was measured and for which index. For another index than the one that is read it says nothing, and it counts as `not_measured`.
 
