@@ -247,3 +247,53 @@ def test_dead_pid_wins_over_the_flood_lock(tmp_path: Path, dead_pid: int) -> Non
     _write(tmp_path, _heartbeat(dead_pid, age_seconds=1, flood_lock=True))
     (tmp_path / "receipt_flood.lock").write_text("", encoding="utf-8")
     assert _read(tmp_path)["state"] == "dead"
+
+
+def _cli(state_dir: Path) -> str:
+    script = _LIB / "processor_liveness.py"
+    r = subprocess.run([sys.executable, str(script), "--state-dir", str(state_dir)],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+@pytest.mark.parametrize("state, age, flood", [
+    ("fresh", 5, False), ("stalled", 7500, False), ("blocked", 7500 - 7200, True), ("dead", 7500, False),
+])
+def test_command_line_for_a_real_process(tmp_path: Path, state: str, age: int, flood: bool) -> None:
+    proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    try:
+        if state == "dead":
+            proc.communicate(timeout=30)
+        stamp = _iso(datetime.now(timezone.utc) - timedelta(seconds=age))
+        _write(tmp_path, _heartbeat(proc.pid, started_at=stamp, updated_at=stamp,
+                                    last_progress_at=stamp, flood_lock=flood))
+        out = _cli(tmp_path)
+    finally:
+        proc.communicate(timeout=30)
+    if state == "fresh":
+        assert out == ""
+        return
+    assert out.count("\n") == 1 and f"Receipt processor {state.upper()}" in out
+    assert f"{age // 3600}h {age % 3600 // 60}m ago" in out
+    assert "get no receipt until it runs" in out and "receipt_processing.log" in out
+
+
+def test_command_line_is_silent_without_a_heartbeat(tmp_path: Path) -> None:
+    assert _cli(tmp_path) == ""
+
+
+@pytest.mark.parametrize("field", [
+    "schema", "pid", "started_at", "updated_at", "last_progress_at", "flood_lock",
+    "watermark_hash", "converter", "cycle", None,
+])
+def test_command_line_never_repeats_text_from_the_file(tmp_path: Path, field: Optional[str]) -> None:
+    planted = "planted-fake-value-do-not-print"
+    body = _heartbeat(os.getpid())
+    _write(tmp_path, {**body, field: planted} if field else planted)
+    out = _cli(tmp_path)
+    assert planted not in out
+    if field in ("watermark_hash", "converter", "cycle"):
+        assert "NOT MEASURED" not in out
+    else:
+        assert "NOT MEASURED (code processor_liveness_unknown)" in out
