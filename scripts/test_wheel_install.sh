@@ -423,9 +423,9 @@ CLEAN_HOME="$TMPROOT/setup-home" LOG="$TMPROOT/setup.log"  # pip2_env reads the 
 NEW="$TMPROOT/setup-new" OWN="$TMPROOT/setup-own" BROKEN="$TMPROOT/setup-broken"
 mkdir -p "$CLEAN_HOME" "$OWN/.claude/skills/tea"
 for dir in "$NEW" "$OWN" "$BROKEN"; do git init -q "$dir"; done
-setup_run() {  # <project> <its step lines>; without answers, so it ends with 3, the code for a missing answer
+setup_run() {  # <project> <its step lines>; no answers, so 3 (missing answer). The trial home is no test write, hence -u PYTEST_*
     local rc=0
-    ( cd "$1" && pip2_env "$VENV/bin/vnx" setup </dev/null ) >"$LOG" 2>&1 || rc=$?
+    ( cd "$1" && pip2_env env -u PYTEST_CURRENT_TEST "$VENV/bin/vnx" setup </dev/null ) >"$LOG" 2>&1 || rc=$?
     [ "$rc" -eq 3 ] && grep -q '^  --goal ' "$LOG" && [ "$(grep -E '^(init|bootstraps): ' "$LOG" | paste -sd, -)" = "$2" ] \
         || { cat "$LOG" >&2; fail "vnx setup in $1 ended with $rc (expected 3, a question, and the steps '$2')"; }
 }
