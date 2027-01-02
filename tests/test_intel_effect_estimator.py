@@ -165,7 +165,7 @@ def test_one_missing_build_gives_a_verdict_and_moves_no_shown_number(rc, arm):
         assert after[key] == before[key]
     for name, counts in after["arms"].items():
         assert {**counts, "unknown": 0} == before["arms"][name]
-    assert "# unknown builds 1 (max 5), in no number above: the class holds in both extremes" in run.stdout
+    assert "# unknown builds 1 (max 5), in no rate and no interval: the class holds in both extremes" in run.stdout
 
 
 @pytest.mark.parametrize("arm", ["control", "treatment"])

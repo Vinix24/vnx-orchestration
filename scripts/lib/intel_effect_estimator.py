@@ -273,7 +273,7 @@ def render(effect: Effect) -> str:
                 f"VERDICT {data['verdict']} (true flags: "
                 f"{', '.join(k for k, v in data['verdict_flags'].items() if v)})"]
         if data["unknown_builds"]:
-            out.append(f"# unknown builds {data['unknown_builds']} (max {co.MAX_UNKNOWN_BUILDS}), in no number above: "
+            out.append(f"# unknown builds {data['unknown_builds']} (max {co.MAX_UNKNOWN_BUILDS}), in no rate and no interval: "
                        "the class holds in both extremes")
     out += ["", f"# strata {strata['total']}, dropped {strata['dropped']} ({strata['dropped_dispatches']} dispatches, "
             f"{'-' if strata['dropped_pct'] is None else strata['dropped_pct']}%), "
