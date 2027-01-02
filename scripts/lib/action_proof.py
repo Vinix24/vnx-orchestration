@@ -1,5 +1,4 @@
-"""The proof of one process (ADR-123): the daily check (decision 13), the report of who decided and who had to help (15),
-and the days with their run (12 and 14)."""
+"""The proof of one process (ADR-123): the daily check (13), the report of who decided and helped (15), the days (12, 14)."""
 from __future__ import annotations
 
 import contextlib
@@ -21,8 +20,7 @@ from action_classes import ActionRefused
 from action_offer import _form, _need
 from action_output import masked
 
-_FORM = {name: al.DAY_CHECKED[name] for name in (
-    "day", "ran", "items_in", "items_offered", "items_incomplete", "items_no_action")}
+_FORM = {n: al.DAY_CHECKED[n] for n in ("day", "ran", "items_in", "items_offered", "items_incomplete", "items_no_action")}
 FAST_S, MIN_CHAINS = 10, 30  # constants: another number is a change of ADR-123
 _COUNTED = ("approved_fast", "dropped", "withdrawn", "expired", "replaced", "changed_after_execution")
 _REASONS = ("box_off", "box_unknown", "ledger_unreadable", "probe_unreadable", "check_missing", "check_failed",
@@ -91,7 +89,7 @@ def check(data: Any, *, project_id: str, state_dir: Path, now: datetime,
 
     def build(picture: al.Fold) -> List[Mapping[str, Any]]:
         earlier.extend(one for one in picture.lines if one["event"] == "day_checked" and one["day"] == data["day"])
-        _need(all(one[name] == data[name] for one in earlier for name in _FORM), "already_checked")
+        _need(all(one.get(name) == data[name] for one in earlier for name in _FORM), "already_checked")
         return [] if earlier else [line]
 
     w.transact(Path(state_dir) / "action_proposals.ndjson", project_id, build, now=now)
@@ -115,8 +113,7 @@ class _Seen:
 def _unread(picture: al.Fold) -> Dict[int, Tuple[str, str]]:
     """By the ``seq`` of a ``repaired`` line: between which two moments a line was lost. ``--clock`` can turn them around.
     Damage of now stands at 0 and has no end. An empty text comes before every moment."""
-    found: Dict[int, Tuple[str, str]] = {}
-    seq, ts, gap = 0, "", None
+    found, seq, ts, gap = {}, 0, "", None
     for line in picture.lines:
         gap = ts if gap is None and line["seq"] != seq + 1 else gap  # the last good line before the first lost one
         if line["event"] == "repaired":
@@ -220,7 +217,8 @@ class _Days:
         found = {"ledger_unreadable": within(self.lost), "probe_unreadable": within(self.probe_lost),
                  "check_missing": check is None, "answer_missing": within(self.unanswered)}
         if check is not None:
-            told = check["items_offered"] + check["items_incomplete"] + check["items_no_action"]
+            rest = check.get("items_no_action")  # None: a line from before the field, and unknown is never good
+            told = rest if rest is None else check["items_offered"] + check["items_incomplete"] + rest
             found.update(box_off=check["box"] == "not_on", box_unknown=check["box"] not in ("on", "not_on"),
                          check_failed=check["items_incomplete"] != 0, items_unexplained=check["items_in"] != told,
                          process_not_run=check["ran"] is not True)
@@ -228,12 +226,11 @@ class _Days:
 
     def day(self, day: str) -> Dict[str, Any]:
         check, accepted, probes = self.checks.get(day), self.accepted.get(day), self.probes.get(day, ())
-        yesterday = (self.today - timedelta(days=1)).isoformat()
-        pending = day >= self.today.isoformat() or day == yesterday and check is None
+        pending = day >= self.today.isoformat() or check is None and day == (self.today - timedelta(days=1)).isoformat()
         reasons = [] if pending else self._reasons(day, check)
         return {"day": day, "state": "pending" if pending else "broken" if reasons else "counted" if check["items_in"]
                 else "quiet", "reasons": reasons,
-                "check": check and {name: check[name] for name in (*_FORM, "box") if name != "day"},
+                "check": check and {name: check.get(name) for name in (*_FORM, "box") if name != "day"},
                 "probe": next((name for name in ("failed", "passed", "partial") if name in probes), "none"),
                 "accepted": accepted and {"ts": accepted["ts"], "text": masked(accepted["text"])}}
 

@@ -247,18 +247,21 @@ def _together(out: Mapping[str, Any]) -> None:
     if out["event"] == "approval_voided" and "reason" in out:
         _need((out["offered_sha256"] is None) == (out["reason"] == "key_withdrawn"), "offered_sha256")
     if out["event"] == "day_checked":
-        _need(max(out["items_offered"], out["items_incomplete"], out["items_no_action"]) <= out["items_in"], "items_in")
+        _need(max(out["items_offered"], out["items_incomplete"], out.get("items_no_action", 0)) <= out["items_in"], "items_in")
 
 
 def encode(line: Mapping[str, Any], schema: str = PROPOSAL) -> bytes:
     """The one form of a line with ``schema``, with its newline; ``ValueError`` names the damaged field."""
     _need(schema in _FORMS, "schema")
     event, form = line.get("event") if isinstance(line, Mapping) else None, _FORMS[schema]
-    _need(isinstance(event, str) and event in form and line.keys() == form[event].keys(), "fields")
-    for name, check in form[event].items():
+    _need(isinstance(event, str) and event in form, "fields")
+    old = event == "day_checked" and "items_no_action" not in line  # from before the field: readable, number unknown
+    wanted = {name: check for name, check in form[event].items() if not (old and name == "items_no_action")}
+    _need(line.keys() == wanted.keys(), "fields")
+    for name, check in wanted.items():
         _need(check(line[name]), name)
     _need(line["schema"] == schema and _ONLY_IN.get(event, schema)[:-1] == schema[:-1], "schema")
-    out = {name: line[name] for name in form[event]}
+    out = {name: line[name] for name in wanted}
     _together(out)
     if event == "offered":
         lost, own = (out["state"], out["reason"]) == ("unknown", "offer_lost"), out["proposal_id"]

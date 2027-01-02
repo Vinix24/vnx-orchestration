@@ -78,7 +78,7 @@ def test_each_field_missing_wrong_or_next_to_another_that_does_not_fit(before, n
     whole = step(before.count(" ") + 2, name, **base)
     line = al.json.loads(whole)
     assert al.fold(data + whole, P).code is None and al.encode(dict(reversed(line.items())), TWO) == whole
-    bad = [{k: v for k, v in line.items() if k != field} for field in line]
+    bad = [{k: v for k, v in line.items() if k != field} for field in line if field != "items_no_action"]  # the old form
     bad += [{**line, "more": 1}, {**line, "schema": ONE}, dict(reversed(line.items()))]
     bad += [{**line, field: value} for field, values in wrong.items() for value in values]
     for one in bad:

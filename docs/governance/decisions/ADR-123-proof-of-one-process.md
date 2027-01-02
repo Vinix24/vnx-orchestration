@@ -94,7 +94,7 @@ Checked in the code of 2026-12-31 (`02bf60f0d`):
 | `probe_unreadable` | the same for the ledger of the probe; when that is damaged now, every day from its last good line on; when it cannot be opened, every day |
 | `check_missing` | no daily check of the consumer for this day |
 | `check_failed` | the check names items without a complete row |
-| `items_unexplained` | `items_in` is not `items_offered` + `items_incomplete` + `items_no_action`, so an item is gone or counted twice (added 2027-01-02) |
+| `items_unexplained` | `items_in` is not `items_offered` + `items_incomplete` + `items_no_action`, so an item is gone or counted twice, or the line is from before `items_no_action` and the number is unknown (added 2027-01-02) |
 | `process_not_run` | the check says that the process did not run (filled in here: such a day is neither counted nor quiet) |
 | `answer_missing` | a chain of this day has ended and misses one of the four answers |
 

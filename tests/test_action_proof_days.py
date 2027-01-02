@@ -15,8 +15,7 @@ import action_ledger_write as w
 import action_proof as ap
 
 GOOD = {"ran": True, "box": "on", "items_in": 1, "items_offered": 1, "items_incomplete": 0, "items_no_action": 0}
-QUIET, OK = {"items_in": 0, "items_offered": 0}, ("counted", [])
-D = "2027-01-{:02}".format
+QUIET, OK, D = {"items_in": 0, "items_offered": 0}, ("counted", []), "2027-01-{:02}".format
 
 
 @pytest.fixture
@@ -46,8 +45,7 @@ def mend(path, when, basis="damaged"):
     r.repair(path, P, basis=basis, expected=r.plan(path, P, basis=basis, now=when).unknown, now=when)
 
 
-def probed(box, *rows):
-    """Runs of the probe, each a line and the moment that it started and ended."""
+def probed(box, *rows):  # runs of the probe: a line, and the moment that it started and ended
     path = box.with_name("action_probe.ndjson")
     path.write_bytes(b"".join(raw({**line, "seq": seq, "day": f"{when:%Y-%m-%d}", **dict.fromkeys(
         ("ts", "started_at"), f"{when:%Y-%m-%dT%H:%M:%SZ}")}) for seq, (line, when) in enumerate(rows, 1)))
@@ -55,50 +53,41 @@ def probed(box, *rows):
 
 
 @pytest.mark.parametrize("last, state, reasons", [
-    ({}, "counted", []), (QUIET, "quiet", []), ({"items_offered": 0, "items_no_action": 1}, "counted", []),
-    ({"box": "not_on"}, "broken", ["box_off"]), ({"box": "unknown"}, "broken", ["box_unknown"]),
-    (None, "broken", ["check_missing"]), ({"items_in": 2, "items_incomplete": 1}, "broken", ["check_failed"]),
-    ({"items_offered": 0}, "broken", ["items_unexplained"]), ({"items_no_action": 1}, "broken", ["items_unexplained"]),
-    ({"ran": False}, "broken", ["process_not_run"]), ({"ran": False, **QUIET}, "broken", ["process_not_run"]),
+    ({}, "counted", []), (QUIET, "quiet", []), ({"items_offered": 0, "items_no_action": 1}, "counted", []), (None, "broken",
+    ["check_missing"]), ({"box": "not_on"}, "broken", ["box_off"]), ({"box": "unknown"}, "broken", ["box_unknown"]),
+    ({"items_in": 2, "items_incomplete": 1}, "broken", ["check_failed"]), ({"items_offered": 0}, "broken", ["items_unexplained"]),
+    ({"items_no_action": 1}, "broken", ["items_unexplained"]), ({"ran": False}, "broken", ["process_not_run"]),
+    ({"ran": False, **QUIET}, "broken", ["process_not_run"]),
     ({"box": "not_on", "items_incomplete": 1}, "broken", ["box_off", "check_failed", "items_unexplained"]),
     ({"ran": False, "items_in": 2}, "broken", ["items_unexplained", "process_not_run"])], ids=str)
 def test_the_check_of_a_day_alone_and_all_its_reasons(box, last, state, reasons):
-    check(box, 3)
-    if last is not None:
-        check(box, 4, **last)
-    check(box, 5)
+    check(box, 3), last is None or check(box, 4, **last), check(box, 5)
     assert days(box, 3, 5) == {3: OK, 4: (state, reasons), 5: OK}
     one, = report(box, 4, 4)["days"]
-    assert one["check"] == (None if last is None else {**GOOD, **last}) and (one["probe"], one["accepted"]) == ("none", None)
+    assert (one["check"], one["probe"], one["accepted"]) == (None if last is None else {**GOOD, **last}, "none", None)
 
 
 def test_a_chain_that_ended_without_an_answer_breaks_only_the_day_that_it_started(box):
-    put(box, at(3), ("offer", 1, {"expires_at": None}), ("reject", 1, {"follow_up": "revise"}))
-    check(box, 3, 4, 5)
+    put(box, at(3), ("offer", 1, {"expires_at": None}), ("reject", 1, {"follow_up": "revise"})), check(box, 3, 4, 5)
     box.write_bytes(box.read_bytes() + hurt(step(6, "offer", 2, of=1)))  # its successor was lost on day 6
-    mend(box, at(6, 8))
-    check(box, 6)
+    mend(box, at(6, 8)), check(box, 6, 7)
     want = {3: OK, 4: OK, 5: OK, 6: ("broken", ["ledger_unreadable"]), 7: OK}
-    check(box, 7)
     assert days(box, 3, 7) == want  # the chain is ``unknown``, so it has not ended
     put(box, at(9), ("hand", 2, {}))
     assert days(box, 3, 7) == {**want, 3: ("broken", ["answer_missing"])}
 
 
 def test_the_stretch_of_a_damaged_ledger_of_the_box(box):
-    check(box, 3)  # its line is the last good one, on day 4
-    box.write_bytes(box.read_bytes() + b"x\n")
+    check(box, 3), box.write_bytes(box.read_bytes() + b"x\n")  # the line of the check is the last good one, on day 4
     with pytest.raises(w.ActionRefused, match="^ledger_damaged$"):
         report(box, 3, 3)
-    mend(box, at(6))
-    check(box, 6, 7)
+    mend(box, at(6)), check(box, 6, 7)
     lost = ("broken", ["ledger_unreadable", "check_missing"])
     assert days(box, 3, 7) == {3: OK, 4: lost, 5: lost, 6: ("broken", ["ledger_unreadable"]), 7: OK}
 
 
 @pytest.mark.parametrize("basis, good, repaired", [
-    ("damaged", at(4, 0), at(6, 23, 59, 59)), ("restored", at(4, 0), at(6, 23, 59, 59)),
-    ("clock", at(6, 23, 59, 59), at(4, 0))])
+    ("damaged", at(4, 0), at(6, 23, 59, 59)), ("restored", at(4, 0), at(6, 23, 59, 59)), ("clock", at(6, 23, 59, 59), at(4, 0))])
 def test_the_stretch_of_the_probe_to_the_second(box, basis, good, repaired):
     check(box, *range(2, 10))
     path, bad = probed(box, (PASSED, good)), ("broken", ["probe_unreadable"])
@@ -111,9 +100,8 @@ def test_the_stretch_of_the_probe_to_the_second(box, basis, good, repaired):
 
 
 def test_a_probe_that_cannot_be_opened_breaks_every_day_and_a_held_one_gives_no_report(box, monkeypatch):
-    check(box, 3, 4)
+    check(box, 3, 4), monkeypatch.setattr(w, "LOCK_WAIT_S", 0)
     path = probed(box, (PASSED, at(3)))
-    monkeypatch.setattr(w, "LOCK_WAIT_S", 0)
     with open(f"{path}.lock", "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         with pytest.raises(w.ActionRefused, match="^lock_timeout$"):
@@ -155,3 +143,13 @@ def test_the_run_with_a_quiet_a_broken_and_an_accepted_day_for_every_period(box)
     assert run(at(19, 8)) == (15, 1, 1, D(2), D(18))
     one, = report(box, 17, 17)["days"]
     assert (one["state"], one["reasons"], one["accepted"]) == ("broken", ["box_off"], {"ts": "2027-01-19T07:00:00Z", "text": "seen"})
+
+
+def test_a_line_from_before_items_no_action_stays_readable_and_its_day_is_broken(box):
+    check(box, 3), box.write_bytes(old := box.read_bytes().replace(b',"items_no_action":0', b""))
+    one, = report(box, 3, 3)["days"]
+    assert (one["state"], one["reasons"]) == ("broken", ["items_unexplained"]) and one["check"]["items_no_action"] is None
+    with pytest.raises(w.ActionRefused, match="^already_checked$"):
+        ap.check({"day": D(3), **{k: v for k, v in GOOD.items() if k != "box"}}, project_id=P, state_dir=box.parent, now=at(4))
+    check(box, 4)
+    assert box.read_bytes().startswith(old) and days(box, 4, 4) == {4: OK}
