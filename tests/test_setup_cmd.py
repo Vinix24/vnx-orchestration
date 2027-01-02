@@ -39,8 +39,8 @@ def test_a_missing_answer_then_done_and_once_more(tmp_path, entrance):
     log = (tmp_path / "data/logs/setup.log").read_text()
     for known in "config_runtime: no runtime_coordination.db", "falling back to PRAGMA":
         assert known in log and known not in first.stdout + first.stderr + done.stdout + done.stderr
-    assert done.returncode == 0 and "contract: done\norchestrator: done\n[reached] installed\n" in done.stdout, done.stdout
-    assert re.search(r"\[not reached\] plan-ready .*\n  Missing: .* Go on with: .*\n.*\nNot offered: without_github \(not_built\), "
+    assert done.returncode == 0 and "contract: done\norchestrator: done\n" in done.stdout, done.stdout
+    assert re.search(r"\[reached\] installed\n.* project-ready\n\[not reached\] plan-ready .*\n  Missing: .* Go on with: .*\n.*\nNot offered: without_github \(not_built\), "
                      r".*\nYour orchestrator has its own folder\..*\n\Z", done.stdout), done.stdout
     project, _, clean = place(tmp_path)
     named = re.findall(r"Go on with: (.*)", done.stdout) + re.findall(r"`(cd .*?)`", done.stdout)
