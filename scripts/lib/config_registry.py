@@ -801,6 +801,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "marked ready.",
         scope="project",
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_GATE_OBLIGATION_AFTER_GATE": _e(
+        "VNX_GATE_OBLIGATION_AFTER_GATE", "string", "", "gate",
+        "Name of one review gate, for example claude_gate: the gate obligation runner starts "
+        "another review gate only after a pass of this one on the same head. Empty: off.", scope="project",
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_RED_MAIN_FOLLOW_SINCE": _e(
         "VNX_RED_MAIN_FOLLOW_SINCE", "string", "", "gate",
         "First day (YYYY-MM-DD) whose red runs of main the daily job follows. Empty: it does "

@@ -288,6 +288,9 @@ runner fulfils them:
       OPEN PR that the tick's snapshot marks ``isDraft`` exactly ``true``, until
       ``gh pr ready``. Nothing is written and no attempt is counted.
       ``--force-rerun`` does not wait; an unusable value counts as off.
+  19. ``VNX_GATE_OBLIGATION_AFTER_GATE`` (default empty, off) names one review gate. On an
+      OPEN PR another review peer starts only after a pass of that gate on the live head.
+      The wait works as in item 18 (``obligation_after_gate``).
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
 900s); also safe to run manually at any time — fulfilment is idempotent
@@ -323,6 +326,7 @@ import config_registry
 import config_runtime
 import forge
 import gate_run_guard
+import obligation_after_gate
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
     REASON_BUILD_ENDED_WITHOUT_REVIEW,
@@ -1003,6 +1007,7 @@ class _GithubSnapshot:
         # OI-3649: the project's quiet time and one commit-date read per head.
         self.quiet_minutes = 0
         self.skip_drafts = False
+        self.after_gate = ""
         self._commit_dates: Dict[str, Any] = {}
         # The tick's per-obligation fallback cap (OI-2459 round 2). Carried by
         # the snapshot because the snapshot IS the tick's GitHub context.
@@ -1210,6 +1215,22 @@ def _draft_wait_decision(
     ), "draft_wait": True}
 
 
+def _after_gate_wait_decision(
+    dispatch_id: str, gate: str, pr_number: Optional[int], result_index: GateResultIndex,
+    snapshot: Optional[_GithubSnapshot],
+) -> Optional[Dict[str, Any]]:
+    """A deferral while the named gate has no pass on the live head, else None (item 19)."""
+    if snapshot is None or not obligation_after_gate.must_wait_for(snapshot.after_gate, gate):
+        return None
+    named = snapshot.after_gate
+    lookup = _fulfilling_result(result_index, dispatch_id, named, pr_number=pr_number, snapshot=snapshot)
+    if lookup["kind"] == "found" and _gate_is_pass(lookup["entry"][1])[0]:
+        return None
+    head = _as_sha(_pr_head_sha_for_gate(pr_number, snapshot))
+    return {**_deferred_decision(
+        obligation_after_gate.wait_text(named, pr_number, head, lookup)), "after_gate_wait": True}
+
+
 def _new_github_snapshot(owner_repo: Optional[str]) -> Optional[_GithubSnapshot]:
     """This tick's snapshot, or None when no owner/repo resolves (no gh either)."""
     return _GithubSnapshot(owner_repo) if owner_repo else None
@@ -1257,6 +1278,8 @@ def _tick_github_context(
     if snapshot is not None:
         snapshot.quiet_minutes = _read_quiet_minutes(state_dir)
         snapshot.skip_drafts = _read_skip_drafts(state_dir)
+        snapshot.after_gate = obligation_after_gate.named_gate(
+            lambda: _read_project_setting(state_dir, obligation_after_gate.AFTER_GATE_KEY))
     return owner_repo, snapshot
 
 
@@ -3478,7 +3501,11 @@ def _resolved_decision(
     if lookup["kind"] == "unverifiable":
         return {"kind": "sha_unverifiable", "detail": lookup["detail"]}
     owner_repo = resolution.owner_repo or _resolve_github_owner_repo(state_dir)
-    return _pr_state_decision(resolution.pr_number, owner_repo, lookup, attempts, snapshot)
+    decision = _pr_state_decision(resolution.pr_number, owner_repo, lookup, attempts, snapshot)
+    if decision["kind"] != "attempt_gate":
+        return decision
+    return _after_gate_wait_decision(
+        dispatch_id, gate, resolution.pr_number, result_index, snapshot) or decision
 
 
 def _pr_state_decision(
@@ -4114,13 +4141,15 @@ def _apply_force_rerun(
     Only a decision in :data:`_FORCEABLE_DECISIONS`, only for a resolved PR,
     and only when gh confirms the PR is still OPEN: a merged or closed PR keeps
     its rescue, and so does a PR whose state cannot be read. A quiet wait
-    (OI-3649) or a draft wait (item 18) is passed too: the operator asked for
-    the run now.
+    (OI-3649), a draft wait (item 18) or a wait for another gate (item 19) is
+    passed too: the operator asked for the run now.
     """
     if force_rerun and decision.get("draft_wait"):
         return {"kind": "attempt_gate", "forced_over": "draft_wait"}
     if force_rerun and decision.get("quiet_wait"):
         return {"kind": "attempt_gate", "forced_over": "quiet_wait"}
+    if force_rerun and decision.get("after_gate_wait"):
+        return {"kind": "attempt_gate", "forced_over": "after_gate_wait"}
     if not force_rerun or decision["kind"] not in _FORCEABLE_DECISIONS:
         return decision
     if resolution.status != RESOLUTION_RESOLVED or not resolution.pr_number:
@@ -4132,9 +4161,9 @@ def _apply_force_rerun(
 
 
 def _name_draft_override(outcome: Dict[str, Any], decision: Dict[str, Any]) -> Dict[str, Any]:
-    """The outcome, naming the draft wait when ``--force-rerun`` went over it."""
-    if decision.get("forced_over") == "draft_wait":
-        outcome["forced_over"] = "draft_wait"
+    """The outcome, naming the draft wait or the wait for another gate when ``--force-rerun`` went over it."""
+    if decision.get("forced_over") in ("draft_wait", "after_gate_wait"):
+        outcome["forced_over"] = decision["forced_over"]
     return outcome
 
 

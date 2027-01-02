@@ -1,0 +1,1 @@
+- The gate obligation runner can wait with a review until another review gate has passed the same head: `VNX_GATE_OBLIGATION_AFTER_GATE` (per project, default empty, off).
