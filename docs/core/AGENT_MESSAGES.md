@@ -23,7 +23,7 @@ any directory; the mode of a project (`vnx init`) does not limit `vnx msg`. Ever
 | `vnx msg update <id> --state new\|done\|declined --decision <id>` | The sender's only way out of `unknown`, after the operator answered; the sender gets no ring for it and its `inbox` shows no outcome of that message |
 | `vnx msg show <id>` | One message with its history and notes |
 | `vnx msg status` | Counts, errors, unfinished messages (id, roles, kind, state and age, never text), who listens and whether messages are on |
-| `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back. What you had taken stays yours when the same conversation comes back; with `--role` it becomes `unknown` at once |
+| `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back. What you had taken stays yours when the same conversation comes back; with `--role` it becomes `unknown` at once, also when the holder already released the role |
 | `vnx msg sweep [--runner <name>]` | Ring again (one ring per role per round; `rung` counts rings) and report what was left lying; makes messages `unknown` when nobody came back after a release; run by a fixed runner |
 
 A `send` or `update --note` refused with `class_unknown` names on the sender's terminal the words that cause it (at most

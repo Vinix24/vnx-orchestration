@@ -437,8 +437,8 @@ def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Option
         def build(fold: "Fold") -> List[dict]:
             holder = current_listener(fold, name, session) if session else _prior(fold, name)
             last = None if session else fold.last_line.get(name)
-            if holder is None and last is not None and _damaged_after(fold, last):
-                holder = last  # already released, but a later damaged line makes that doubtful: release once more
+            if holder is None and last is not None and (_damaged_after(fold, last) or to_unknown(fold, name, "release")):
+                holder = last  # already released, but a later damaged line makes that doubtful or messages are left
             if holder is None:
                 raise _refused("not_listener", f"nobody holds {name}")
             return _lines(fold, name, holder, "released", role is not None, decision=decision)

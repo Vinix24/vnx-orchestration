@@ -224,6 +224,23 @@ def test_a_second_process_of_a_living_conversation_gets_nothing_and_a_forced_rel
     assert [m.state for m in _fold(box.dir).messages.values()] == ["unknown", "unknown", "new", "taken"]
 
 
+def test_a_forced_release_after_an_ordinary_one_makes_what_is_left_unknown(box):
+    box.held(then=None)
+    assert box.release() == ()
+    released = _lines(box.dir)[-1]
+    box.be("operator", pid=3)
+    assert box.release(T0, DECISION) == LOST
+    *moved, last = _lines(box.dir)[-3:]
+    assert [(line["message_id"], line["to"], line["cause"], line["session"], line["generation"]) for line in moved] == [
+        (mid, "unknown", "release", "old", released["generation"]) for mid in LOST]
+    assert (last["action"], last["session"], last["decision"]) == ("released", "old", DECISION)
+    # What is left is a new request and a taken info. A release moves neither, so there is nothing to release again.
+    assert [m.state for m in _fold(box.dir).messages.values()] == ["unknown", "unknown", "new", "taken"]
+    refuses("not_listener", box.release, T0, DECISION)
+    box.be("old", pid=2)
+    assert box.listen()[1] == () and [_fold(box.dir).messages[mid].state for mid in LOST] == ["unknown"] * 2
+
+
 @pytest.mark.parametrize("spoil", [
     lambda box: (box.be("other", pid=3), box.listen(), box.release(), box.be("new", pid=2)),
     lambda box: box.be("other", pid=3),
