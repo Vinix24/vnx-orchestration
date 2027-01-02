@@ -58,8 +58,8 @@ warn < force < hard give the defaults for all three, with a stderr line:
 | Key | Default | Band |
 |---|---|---|
 | `VNX_T0_ROTATE_WARN_TOKENS` | 400000 | warn |
-| `VNX_T0_ROTATE_FORCE_TOKENS` | 500000 | force |
-| `VNX_T0_ROTATE_HARD_TOKENS` | 600000 | hard |
+| `VNX_T0_ROTATE_FORCE_TOKENS` | 500000 | force: rotation pending |
+| `VNX_T0_ROTATE_HARD_TOKENS` | 600000 | hard: rotate now |
 
 ## What the guard does per band
 
@@ -95,7 +95,7 @@ unquoted end word a body that holds `$(...)` or backticks stays a command as a w
 shell runs that part; quote the end word (`<<'EOF'`) for a handoff. The guard helps against a
 mistake and is no lock: a file written this way and then run is not noticed.
 
-**Loop protection.** A band blocks Stop once (the mark `brief-asked-<session>`, gone below warn), never twice in a turn: on the stop after a
+**Loop protection.** A band blocks Stop once (the mark `brief-asked-<session>`, gone after any event measured below warn and after an allowed compaction), never twice in a turn: on the stop after a
 Stop-hook continuation Claude Code sets `stop_hook_active`, and the guard lets that one through.
 Once the spawner started the successor it writes a latch for the session (and for the tmux
 pane); a latched session is not Stop-blocked again. A latch older than 30 minutes no longer
@@ -671,6 +671,7 @@ All `state_mutation`, `source: t0_context_rotation`:
 | Trigger | When |
 |---|---|
 | `t0_context_rotation_pending` | force, and again hard, first refuses new work on a brief that is not fresh. The name is old: no rotation is waiting, and no program acts on it |
+| `t0_brief_asked` | a band blocks Stop for the first time: `session_id`, `pane`, `tokens`, `level`. Booked before the mark `brief-asked-<session>`; a refused append leaves no mark, so the next Stop asks and books again |
 | `t0_compaction_allowed` | the guard let a compaction through (a held one has no receipt): `session_id`, `compaction_trigger`, `reason`, `code`, `tokens`, `growth`, `ceiling`, `brief` (relative to the project root), `brief_sha256`. A value that was not measured is left out; a `brief` without `brief_sha256` could not be read |
 | `t0_context_rotation_wrap_skipped` | a `--skip-wrap-reason` run, before any window opens: `reason`, `transcript`, `handoff`, `run_dir` (also `file`), `old_window`, `pane`, `session_id` |
 | `t0_context_rotation_started` | the successor window is up and was started with the kickoff as start argument |

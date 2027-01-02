@@ -365,9 +365,10 @@ def _mark_pending(root: Path, session_id: str, pane: str, tokens: int, level: st
         return False
 
 
-def _first_stop(root: Path, session_id: str, pane: str, level: str) -> bool:
-    """True when this band may block Stop: no latch, and not asked before. The mark names the bands that asked;
-    below WARN it goes, so the bands ask again after a compaction. One session has one Stop at a time."""
+def _first_stop(root: Path, session_id: str, pane: str, tokens: int, level: str) -> bool:
+    """True when this band may block Stop: no latch, and not asked before. The mark names the bands that asked, ledger
+    first (ADR-005): without the receipt there is no mark, and the next Stop asks again. LEVEL_OK removes the mark, so
+    the bands ask again after a compaction. One session has one Stop at a time."""
     try:
         sdir = rotation_state.state_dir(str(root))
         mark = sdir / f"brief-asked-{rotation_state._safe_key(session_id or pane or 'no-session')}"
@@ -376,7 +377,9 @@ def _first_stop(root: Path, session_id: str, pane: str, level: str) -> bool:
         asked = mark.read_text(encoding="utf-8").split() if mark.exists() else []
         if level in (budget.LEVEL_OK, *asked) or rotation_state.is_latched(sdir, session_id=session_id, pane=pane):
             return False
-        rotation_state.atomic_write_text(mark, " ".join([*asked, level]))
+        if rotation_state.emit_event("t0_brief_asked", file=str(mark), lock_timeout=_RECEIPT_LOCK_SECONDS,
+                                     session_id=session_id or None, pane=pane or None, tokens=int(tokens), level=level):
+            rotation_state.atomic_write_text(mark, " ".join([*asked, level]))
     except Exception as exc:  # vnx-silent-except: without its mark the Stop asks every turn; reported
         sys.stderr.write(f"t0_context_guard: Stop mark unavailable: {exc}\n")
     return True
@@ -472,7 +475,10 @@ def handle(payload: dict, env: Dict[str, str]) -> Union[dict, str, None]:
     if project_covers(event, payload, env):
         return None
     if event == "PreCompact":
-        return _pre_compact(payload, root)
+        answer = _pre_compact(payload, root)
+        if isinstance(answer, str):  # let through: the bands ask again in the new context
+            _first_stop(root, str(payload.get("session_id") or ""), env.get("TMUX_PANE", ""), 0, budget.LEVEL_OK)
+        return answer
     tool_input = payload.get("tool_input")
     if event == "PreToolUse" and blocked_start(str(payload.get("tool_name") or ""),
                                                tool_input if isinstance(tool_input, dict) else {}) is None:
@@ -489,11 +495,11 @@ def handle(payload: dict, env: Dict[str, str]) -> Union[dict, str, None]:
         sys.stderr.write(f"t0_context_guard: the bands stay silent: {compaction_gate.NO_SIZE}\n")
     elif level != budget.LEVEL_OK and (event, level) != ("PreToolUse", budget.LEVEL_WARN):
         text = _stale_brief_text(payload, root, tokens, th, level != budget.LEVEL_WARN)
-    elif event == "Stop":
-        _first_stop(root, session_id, pane, level)
+    elif level == budget.LEVEL_OK:
+        _first_stop(root, session_id, pane, tokens, level)
     pending = text is not None and level != budget.LEVEL_WARN
     latched = _mark_pending(root, session_id, pane, tokens, level, transcript_path) if pending else False
-    decision = text and _band_decision(event, payload, text, pending, lambda: _first_stop(root, session_id, pane, level))
+    decision = text and _band_decision(event, payload, text, pending, lambda: _first_stop(root, session_id, pane, tokens, level))
     return _with_unread_brief(decision, event, payload, root,
                               lambda: latched if pending else rotation_state.is_latched(
                                   rotation_state.state_dir(str(root)), session_id=session_id, pane=pane))

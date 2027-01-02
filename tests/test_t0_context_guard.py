@@ -118,11 +118,8 @@ def test_below_warn_is_silent(tmp_path, env_base, event):
                 tool_input={"command": "vnx dispatch 20260925-x"}) is None
 
 
-@pytest.mark.parametrize("model, code", [(None, "no_size"), ("claude-unheard-of-9", "unknown_model")])
-def test_unmeasurable_transcript_is_silent(tmp_path, env_base, brief, model, code):
-    entry = _size(1, 510_000)
-    entry["message"].update({"model": model} if model else {"usage": None})
-    assert _precompact(tmp_path, env_base, [entry], event="Stop") == ("", f"t0_context_guard: the bands stay silent: {code}\n")
+def test_unmeasurable_transcript_is_silent(tmp_path, env_base):
+    assert _run(tmp_path, env_base, "Stop", None) is None
 
 
 def test_warn_injects_additional_context_on_prompt(tmp_path, env_base):
@@ -187,8 +184,6 @@ def test_force_stop_blocks_once_per_turn(tmp_path, env_base):
     assert decision["decision"] == "block"
     # the stop that follows the continuation passes
     assert _run(tmp_path, env_base, "Stop", 500_000, stop_hook_active=True) is None
-    for size, asks in ((500_000, 0), (450_000, 1), (500_000, 0), (600_000, 1), (90_000, 0), (500_000, 1)):  # 90,000: compacted
-        assert bool(_run(tmp_path, env_base, "Stop", size)) is bool(asks)
 
 
 def test_force_stop_respects_the_session_latch(tmp_path, env_base):
@@ -226,11 +221,12 @@ def test_force_writes_pending_marker_and_one_receipt_per_transition(tmp_path, en
     sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
     assert rotation_state.pending_session_id(sdir, PANE) == SESSION
     receipts = _receipts(env_base)
-    assert [r["trigger"] for r in receipts] == ["t0_context_rotation_pending"]
+    assert [[r[k] for k in ("trigger", "session_id", "pane", "tokens", "level")] for r in receipts] == [
+        [name, SESSION, PANE, 500_000, "force"] for name in ("t0_context_rotation_pending", "t0_brief_asked")]
     assert receipts[0]["receipt_kind"] == "state_mutation"
     assert receipts[0]["level"] == "force"
     _run(tmp_path, env_base, "Stop", 600_000)
-    assert [r["level"] for r in _receipts(env_base)] == ["force", "hard"]
+    assert [r["level"] for r in _receipts(env_base)] == ["force", "force", "hard", "hard"]
 
 
 def test_a_repeat_in_the_same_band_does_not_touch_the_marker(tmp_path, env_base):
@@ -244,7 +240,7 @@ def test_a_repeat_in_the_same_band_does_not_touch_the_marker(tmp_path, env_base)
 
     assert marker.read_bytes() == before
     assert marker.stat().st_mtime == 1_000_000_000
-    assert len(_receipts(env_base)) == 1
+    assert len(_receipts(env_base)) == 2  # the marker and the question, each once
 
 
 def test_a_refusing_ledger_keeps_the_guard_working_and_the_transition_retries(tmp_path, env_base):
@@ -256,11 +252,15 @@ def test_a_refusing_ledger_keeps_the_guard_working_and_the_transition_retries(tm
     marker = rotation_state.pending_path(Path(env_base["VNX_T0_ROTATION_STATE_DIR"]), PANE)
 
     assert _run(tmp_path, broken, "Stop", 500_000)["decision"] == "block"
-    assert not marker.exists()
+    assert _run(tmp_path, broken, "Stop", 500_000)["decision"] == "block"  # not recorded, so asked again
+    assert not marker.exists() and not list(marker.parent.glob("brief-asked-*"))
 
     assert _run(tmp_path, env_base, "UserPromptSubmit", 505_000) is not None
     assert marker.exists()
     assert [r["trigger"] for r in _receipts(env_base)] == ["t0_context_rotation_pending"]
+    # no folder for the mark: its receipt is there all the same, so it came first
+    assert _run(tmp_path, {**env_base, "VNX_T0_ROTATION_STATE_DIR": str(blocker)}, "Stop", 450_000)["decision"] == "block"
+    assert _receipts(env_base)[-1]["trigger"] == "t0_brief_asked"
 
 
 # ── worker sessions are always a no-op ──────────────────────────────────────
@@ -839,7 +839,7 @@ def test_a_band_asks_for_the_brief_only_when_it_is_not_fresh(tmp_path, env_base,
             assert ("may be lost" in text) is (band == "hard") and not re.search("rotat|roteer", out + err, re.I)
             assert ("Refused: " in text) is (band != "warn" and (event, extra) in ASKING[1:5])
     assert spoke == ([True, True, *[band != "warn"] * 3, True, False, False] if cause else [False] * 8)  # the second Stop is silent
-    assert [r["level"] for r in _receipts(env_base)] == ([band] if cause and band != "warn" else [])
+    assert [r["level"] for r in _receipts(env_base)] == ([band] * (1 if band == "warn" else 2) if cause else [])
 
 
 # ── a heredoc that only mentions a start (OI-3580) ───────────────────────────
@@ -955,6 +955,20 @@ def _precompact(tmp_path, env, lines, trigger="auto", shell=None, cwd=None, even
     assert proc.returncode == 0 and "STARTED A PROCESS" not in proc.stderr, proc.stderr
     assert "SECRET-IN-BRIEF" not in proc.stdout + proc.stderr
     return proc.stdout, "".join(line for line in proc.stderr.splitlines(True) if not line.startswith('{"code":'))
+
+
+@pytest.mark.parametrize("event, trigger, size, change, said, again", [
+    ("Stop", None, 450_000, {}, "", False), ("Stop", None, 500_000, {}, "text", False), ("Stop", None, 600_000, {}, "text", False),
+    *((event, None, 90_000, {}, "", True) for event in ("Stop", "UserPromptSubmit", "PreToolUse")),
+    ("PreCompact", "manual", 450_000, {}, "text", True), ("PreCompact", "auto", 450_000, {}, "text", False),  # auto: held
+    ("Stop", None, 1, {"usage": None}, "no_size", False), ("Stop", None, 510_000, {"model": "x-9"}, "unknown_model", False)])
+def test_a_band_asks_once_until_a_compaction(tmp_path, env_base, event, trigger, size, change, said, again):
+    assert _run(tmp_path, env_base, "Stop", 450_000)["decision"] == "block"
+    entry = _size(1, size)
+    entry["message"].update(change)
+    out, err = _precompact(tmp_path, env_base, [entry], trigger, event=event, **ASKING[3][1])
+    assert ("text" if out else err.removeprefix("t0_context_guard: the bands stay silent: ").strip()) == said
+    assert bool(_run(tmp_path, env_base, "Stop", 450_000)) is again
 
 
 @pytest.mark.parametrize("trigger, has_brief, now, reason, code", [
