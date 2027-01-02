@@ -7,7 +7,7 @@ Per field: who writes it, where the truth is, who reads it, how to compare it, a
 
 - Result `true`, `untrue`, `moved` or `not_measured`, with a code. Exit 0: nothing untrue or not measured. 1: one or more untrue. 3: nothing untrue, one or more not measured (a learning step counts). 2: arguments refused.
 - A source that is absent, empty, unreadable or corrupt is never `true`, so an empty `dispatches/pending` reads `source_empty`, also when the field says 0.
-- `moved`, with `source_changed_after_build`: the source changed after the build read it, so the difference proves nothing. `mismatch`: no later change explains it.
+- `moved`, with `source_changed_after_build`: the source, or another file its comparison opens, changed after the build read it, or a `running` PR chain died since, so the difference proves nothing. `mismatch`: no later change explains it.
 - The kept result names its index in `index_built_at`; for another index it counts as `not_measured` (`state_truth.py::kept`).
 - `not measured` in the column "How to compare" means that the script has no comparison; the reason is in the last column. It is no reason to remove a field.
 - `I` is `scripts/build_t0_state.py`. "T0" as reader is the session that opens the file (`role-orchestrator.md`); no function reads the field then. `P` is `scripts/build_project_status.py::build_project_status`, `H` is `hooks/sessionstart.sh`.

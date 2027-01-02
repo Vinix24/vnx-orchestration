@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 from datetime import datetime
+from functools import reduce
 
 import pytest
 from test_state_truth_audit import BUILT, CLIENT, DBS, INDEX, NEAR, PID, ROOT, SECRET, STATE, bts, put, receipt, rows, sta, state  # noqa: F401
@@ -224,3 +225,75 @@ def test_an_empty_list_that_is_a_real_zero_stays_true(ready, capsys):
     put(ready / "open_items.json", {"items": [{"status": "done", "severity": "blocker"}]})
     plant(ready, blocking_open_items=0)
     assert rows(ready, capsys)[1]["t0_index.queue.blocking_open_items"]["result"] == "true"
+
+
+def touched(folder, path, when=LATER):
+    """``path`` changed at ``when``; every folder keeps a time from before the build."""
+    for one in filter(os.path.isdir, (folder.parent, *folder.parent.rglob("*"))):
+        os.utime(one, (LATER - 600,) * 2)
+    os.utime(path, (when,) * 2)
+
+
+def test_a_removed_spec_of_a_bundle_is_moved_and_the_doctor_does_not_fail(ready, monkeypatch, tmp_path_factory, capsys):
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
+    pending = ready.parent / "dispatches" / "pending"
+    put(pending / "two" / "dispatch-spec.json", {})
+    plant(ready, pending=4), touched(ready, pending, LATER - 600)
+    assert rows(ready, capsys)[1][PENDING]["result"] == "true"
+    (pending / "two" / "dispatch-spec.json").unlink()
+    os.utime(pending, (LATER - 600,) * 2)
+    assert rows(ready, capsys)[1][PENDING]["result"] == "moved"
+    assert "fail" not in [status for status, _ in doctors(ready)]
+
+
+OPENED = [("queue.pending", "dispatches/pending/d-9/dispatch-spec.json"),
+          ("stale_staged.count", "dispatches/pending/d-9/dispatch-spec.json"),
+          *(("open_outcomes.total", one) for one in (
+              "dispatches/active/a/manifest.json", "dispatches/rejected/failure/a/manifest.json",
+              "dispatches/abandoned/a", "receipts/processed/1.json", "state/review_gates/obligations/a.json")),
+          ("pr_chains.counts", "state/pr_carry/7.json"), ("health.beacon_health.overall", "health/lifecycle_count.json"),
+          ("health.beacon_health.overall", "state/health/daily_metrics.json"),
+          ("dream_reviews.pending_count", "state/dream/c-pending-review.json")]
+
+
+@pytest.mark.parametrize("name, opened", OPENED)
+def test_a_change_in_a_file_the_comparison_opens_is_moved(ready, capsys, name, opened):
+    path, dream = ready.parent / opened, name.startswith("dream")
+    if not path.exists():
+        beacon = {"status": "ok", "last_run_ts": 1}  # of daily_metrics: {} would be a corrupt beacon
+        put(path, beacon if path.stem == "daily_metrics" else {}) if path.suffix else path.mkdir(parents=True)
+    field = ("t0_state." if dream else "t0_index.") + name
+    record = json.loads((ready / f"{field.split('.')[0]}.json").read_text())
+    *keys, last = field.split(".")[1:]
+    spot = reduce(dict.__getitem__, keys, record)
+    spot[last] = {"state_ok": 9} if last == "counts" else "ok" if last == "overall" else 9
+    put(ready / f"{field.split('.')[0]}.json", record)
+    for when, result in ((LATER - 600, "untrue"), (LATER, "moved")):
+        touched(ready, path, when)
+        assert rows(ready, capsys)[1][field]["result"] == result
+
+
+def test_another_file_of_a_bundle_does_not_hide_a_wrong_count(ready, capsys):
+    other = ready.parent / "dispatches" / "pending" / "d-1" / "note.txt"
+    put(other, {})
+    plant(ready, pending=9)
+    touched(ready, other)
+    assert rows(ready, capsys)[1][PENDING]["result"] == "untrue"
+
+
+def test_an_active_dispatch_that_passed_its_limit_after_the_build_stays_true(ready, capsys):
+    manifest = ready.parent / "dispatches" / "active" / "a" / "manifest.json"
+    put(manifest, {"dispatch_id": "a", "timestamp": "2026-10-05T11:30:00+0000"})  # half an hour old at the build
+    touched(ready, manifest, LATER - 600)
+    assert rows(ready, capsys)[1]["t0_index.open_outcomes.total"]["result"] == "true"
+
+
+@pytest.mark.parametrize("now, closed, result", [
+    ({"died": 1}, {}, "moved"), ({"unknown": 1}, {}, "moved"), ({}, {"died": 1}, "moved"),
+    ({}, {}, "untrue"), ({"died": 2}, {}, "untrue"), ({"died": 1, "state_ok": 1}, {}, "untrue")])
+def test_a_chain_that_died_after_the_build_is_moved(ready, monkeypatch, capsys, now, closed, result):
+    monkeypatch.setattr("pr_carry.waiting_chains", lambda _folder, _project, prs: {
+        "counts": {**now, **(closed if prs is None else {})}, "items": []})
+    put(ready / "t0_index.json", {**INDEX, "pr_chains": {"available": True, "counts": {"running": 1}}})
+    put(ready / "t0_state.json", {**STATE, "pr_chains": {"prs_measured": True}, "pr_queue": {"open_prs": []}})
+    assert rows(ready, capsys)[1]["t0_index.pr_chains.counts"]["result"] == result

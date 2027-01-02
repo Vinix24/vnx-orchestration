@@ -103,20 +103,24 @@ class Store:
 
     def __init__(self, state_dir: Path, project_id: str):
         self.dir, self.project_id, self._records, self._checked = state_dir, project_id, {}, {}
+        self.unwritten: set = set()  # fields that differ because of something no write shows
         self.health, self.pending = state_dir.parent / "health", state_dir.parent / "dispatches" / "pending"
 
     def changed_after_read(self, field: str) -> bool:
         """Whether a source of ``field`` changed after the build read it. The build stamps its time at the end, so its
         seconds count too; not for the database, which every build writes itself."""
+        if field in self.unwritten:
+            return True
         name, source = field.split(".")[0], COMPARISONS[field][0]
         since = self.built_at(name).timestamp()
         if source != RUNTIME_DB:
             took = self.record(name).get("last_rebuild_seconds" if name == "t0_index" else "_build_seconds")
             since -= took if type(took) in (int, float) and 0 <= took < 3600 else 0
         times = [(self.dir / source).stat().st_mtime]
-        for more in (*ALSO_READ.get(field, ()), f"{source}-wal"):
-            with contextlib.suppress(FileNotFoundError):
-                times.append((self.dir / more).stat().st_mtime)
+        for pattern in (*ALSO_OPENED.get(field, ()), f"{source}-wal"):
+            for path in self.dir.glob(pattern):
+                with contextlib.suppress(FileNotFoundError):  # gone meanwhile: the time of its folder still counts
+                    times.append(path.stat().st_mtime)
         return max(times) > since
 
     def record(self, name: str) -> Dict[str, Any]:
@@ -187,7 +191,7 @@ class Store:
         need(isinstance(recorded, dict) and all(type(one) is int for one in recorded.values()), "record_corrupt")
         return recorded if sum(recorded.values()) == (truth := self.in_flight()) else truth
 
-    def pr_chains(self, _recorded: Any) -> Dict[str, int]:
+    def pr_chains(self, recorded: Any) -> Dict[str, int]:
         import pr_carry
         rows_of([*(self.dir / "pr_carry").iterdir()])
         state = self.record("t0_state")
@@ -195,7 +199,21 @@ class Store:
         open_prs = {row["number"] for row in state["pr_queue"]["open_prs"]} if measured else None
         counts = pr_carry.waiting_chains(self.dir, self.project_id, open_prs)["counts"]
         need(pr_carry.UNREADABLE not in counts, "source_corrupt")
+        if recorded != counts and self.only_died(recorded, counts, open_prs):
+            self.unwritten.add("t0_index.pr_chains.counts")
         return counts
+
+    def only_died(self, recorded: Any, counts: Dict[str, int], open_prs: Optional[set]) -> bool:
+        """Whether the only difference is ``running`` chains that died since. One of a closed PR then leaves the list."""
+        import pr_carry
+        if not isinstance(recorded, dict) or not all(type(one) is int for one in recorded.values()):
+            return False
+        change = {key: counts.get(key, 0) - recorded.get(key, 0) for key in {*recorded, *counts}}
+        lost, dead = -change.pop("running", 0), [change.pop("died", 0), change.pop("unknown", 0)]
+        if lost <= 0 or any(change.values()) or min(dead) < 0 or sum(dead) > lost:
+            return False
+        every = pr_carry.waiting_chains(self.dir, self.project_id, None)["counts"] if sum(dead) < lost else counts
+        return lost - sum(dead) <= sum(every.get(word, 0) - counts.get(word, 0) for word in ("died", "unknown"))
 
     def stale_staged(self, recorded: Any) -> int:
         known, limit = {one.get("dispatch_id") for one in self.receipts}, (self.built_at() - STALE_STAGED).timestamp()
@@ -221,6 +239,10 @@ class Store:
         need(self.receipts and list(read_lines(self.dir / open_outcomes.DECISION_LOG_NAME)), "source_empty")  # its reader skips a bad line
         found = open_outcomes.build_open_outcomes(self.dir, project_id=self.project_id, limit=None)
         need(found.get("available") is True, "source_unreadable")
+        if found["total"] != recorded:  # an active dispatch also passes its limit without a write: ask the time of the build
+            then = open_outcomes.build_open_outcomes(self.dir, project_id=self.project_id, limit=None, now=self.built_at())
+            if then.get("available") is True and then["total"] == recorded:
+                return recorded
         if found["readings_left_out"] and recorded != found["total"]:
             raise Untrue("counts_plan_readings", recorded, found["total"])
         return found["total"]
@@ -348,9 +370,24 @@ COMPARISONS = {
     "t0_state.memory_ledger.notes": ("memory_ledger.ndjson", Store.memory),
 }
 
-#: field -> what its comparison reads beside its source
-ALSO_READ = {"t0_index.open_outcomes.total": ("t0_decision_log.jsonl",), "t0_index.stale_staged.count": (LEDGER,),
-             "t0_index.review_silence.line": ("review_gates/rounds.ndjson",)}
+BUNDLES = ("../dispatches/pending/*", "../dispatches/pending/*/dispatch-spec.json")
+#: field -> every file, folder and pattern its comparison opens beside its source, from the state dir. A folder counts
+#: with its own time: a removed file only shows there.
+ALSO_OPENED = {
+    "t0_index.queue.pending": BUNDLES,
+    "t0_index.stale_staged.count": (*BUNDLES, LEDGER),
+    "t0_index.pr_chains.counts": ("pr_carry/*.json",),
+    "t0_index.open_outcomes.total": (
+        "t0_decision_log.jsonl", "../dispatches/active", "../dispatches/active/*", "../dispatches/active/*/manifest.json",
+        "../dispatches/rejected", "../dispatches/rejected/*", "../dispatches/rejected/*/*",
+        "../dispatches/rejected/*/*/manifest.json", "../dispatches/abandoned", "../dispatches/abandoned/*",
+        "../receipts/processed", "../receipts/processed/*.json", "review_gates/obligations",
+        "review_gates/obligations/*.json", "dispatch_end/*", "dispatch_end/*/*.spawn.json",
+        "dispatch_worktree_claims/*.occupancy"),
+    "t0_index.health.beacon_health.overall": ("../health/*.json", "../state/health", "../state/health/daily_metrics.json"),
+    "t0_index.review_silence.line": ("review_gates/rounds.ndjson",),
+    "t0_state.dream_reviews.pending_count": ("dream/*-pending-review.json",),
+}
 
 #: (route, step, table or file, filter, time column), in the order of the route.
 LEARNING = (
