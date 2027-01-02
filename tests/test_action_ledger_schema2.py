@@ -12,7 +12,7 @@ ONE, TWO, KEY = "action_proposal/1", "action_proposal/2", "K-" + "0a" * 8
 PHONE = {"method": "passkey", "key_id": KEY, "shown_at": None}
 WITHDRAWN = {"offered_sha256": None, "reason": "key_withdrawn"}
 NOTHING = {"follow_up": None, "round": None, "method": None, "key_id": None}
-DAY = {"day": "2027-01-01", "ran": True, "box": "on", "items_in": 3, "items_offered": 2, "items_incomplete": 1}
+DAY = {"day": "2027-01-01", "ran": True, "box": "on", "items_in": 3, "items_offered": 2, "items_incomplete": 1, "items_no_action": 0}
 STEPS = {**STEP, "day": ("day_checked", {"proposal_id": None, **DAY}),
          "accept": ("day_accepted", {"proposal_id": None, "day": DAY["day"], "method": "terminal", "text": "seen"})}
 
@@ -69,7 +69,7 @@ COUNTS = [None, -1, 1.0, True, "1", 2**53]
                                    "offered_sha256": [None, SHA, "x", 1]}),
     ("offer approve", "void", WITHDRAWN, {"reason": ["content_changed"], "offered_sha256": [OTHER]}),
     ("offer", "day", {}, {"day": WRONG_DAY, "ran": [None, 1, "true"], "box": [None, "off", "", True],
-                          "items_in": [1, *COUNTS], "items_offered": [4, *COUNTS], "items_incomplete": [4, *COUNTS],
+                          "items_in": [1, *COUNTS], "items_offered": [4, *COUNTS], "items_incomplete": [4, *COUNTS], "items_no_action": [4, *COUNTS],
                           "proposal_id": [ID, ""]}),
     ("offer", "accept", {}, {"day": WRONG_DAY, "method": ["passkey", None, 1], "text": [None, "", 1],
                              "proposal_id": [ID, ""]})])
@@ -78,7 +78,7 @@ def test_each_field_missing_wrong_or_next_to_another_that_does_not_fit(before, n
     whole = step(before.count(" ") + 2, name, **base)
     line = al.json.loads(whole)
     assert al.fold(data + whole, P).code is None and al.encode(dict(reversed(line.items())), TWO) == whole
-    bad = [{k: v for k, v in line.items() if k != field} for field in line]
+    bad = [{k: v for k, v in line.items() if k != field} for field in line if field != "items_no_action"]  # the old form
     bad += [{**line, "more": 1}, {**line, "schema": ONE}, dict(reversed(line.items()))]
     bad += [{**line, field: value} for field, values in wrong.items() for value in values]
     for one in bad:

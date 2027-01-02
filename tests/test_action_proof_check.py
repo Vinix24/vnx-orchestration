@@ -15,7 +15,7 @@ from test_action_point_cli import points
 import config_store_db as store
 
 DAY, NOW = "2027-01-14", datetime(2027, 1, 15, 6, tzinfo=timezone.utc)
-CHECK = {"day": DAY, "ran": True, "items_in": 3, "items_offered": 2, "items_incomplete": 0}
+CHECK = {"day": DAY, "ran": True, "items_in": 3, "items_offered": 2, "items_incomplete": 0, "items_no_action": 1}
 GOOD, SWITCH = json.dumps(CHECK).encode(), "VNX_BUSINESS"
 EARLY, BEFORE, START, AFTER = "2027-01-02T09:00:00.000Z", "2027-01-13T23:59:59.000Z", f"{DAY}T00:00:00.000Z", f"{DAY}T00:00:01.000Z"
 NOON, LAST, END = f"{DAY}T12:00:00.000Z", f"{DAY}T23:59:59.999Z", "2027-01-15T00:00:00.000Z"
@@ -62,7 +62,7 @@ def test_the_line_and_the_same_check_again_also_after_the_box_changed(home, chec
                     "schema": "action_proposal/2", "ts": "2027-01-15T06:00:00Z", **CHECK, "box": "on"}
     switched(home, (EARLY, "off"))
     assert check() == done(repeated=True)
-    for other in ({"ran": False}, {"items_in": 4}, {"items_offered": 1}, {"items_incomplete": 1}):
+    for other in ({"ran": False}, {"items_in": 4}, {"items_offered": 1}, {"items_incomplete": 1}, {"items_no_action": 0}):
         assert check(**other) == no("already_checked")
     assert written(home) == [line]
     assert check(now=NOW + timedelta(days=1), day="2027-01-15") == done("not_on", day="2027-01-15")
@@ -71,7 +71,8 @@ def test_the_line_and_the_same_check_again_also_after_the_box_changed(home, chec
 
 COUNTS = [None, True, 1.0, "1", -1, 2**53, [1]]
 WRONG = {"day": [None, "", 20270114, "2027-02-30", "2027-1-14", DAY + "\n", DAY + "T00:00:00Z"],
-         "ran": [None, 1, 0, "true"], "items_in": COUNTS, "items_offered": [*COUNTS, 4], "items_incomplete": [*COUNTS, 4]}
+         "ran": [None, 1, 0, "true"], "items_in": COUNTS, "items_offered": [*COUNTS, 4], "items_incomplete": [*COUNTS, 4],
+         "items_no_action": [*COUNTS, 4]}
 
 
 @pytest.mark.parametrize("name", WRONG)
