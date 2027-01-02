@@ -7,13 +7,11 @@ from pathlib import Path
 from vnx_cli import _engine
 from vnx_cli._reexec import _find_pin_dir
 
-
 def register_align_subparser(subparsers) -> None:
     parser = subparsers.add_parser("align", help="compare this project with the release it pins",
                                    add_help=False, prefix_chars="\x00")
     parser.add_argument("align_args", nargs=argparse.REMAINDER)
     parser.set_defaults(func=vnx_align)
-
 
 def vnx_align(args) -> int:
     script = _engine.engine_root() / "scripts" / "align_cli.py"

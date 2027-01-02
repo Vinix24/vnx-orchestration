@@ -63,8 +63,7 @@ class Hook(NamedTuple):
     scripts: tuple[str, ...]  # sorted, relative to the engine; a copied script is relative to the checkout
 
 
-@dataclass(frozen=True)
-class Hooks:
+class Hooks(NamedTuple):
     shipped: frozenset[Hook]
     retired: frozenset[Hook]
 
@@ -150,21 +149,12 @@ def template_hooks(template: object) -> list[Hook]:
 
 def _listed_hooks(data: dict) -> frozenset[Hook]:
     rows = [(event, row["matcher"], row["scripts"]) for event, listed in data["events"].items() for row in listed]
-    if not isinstance(data["copied"], list) or any(event in ("", COPIED) for event, _, _ in rows):
-        raise ValueError("hooks: not a list of copied scripts, or an event without a name")
+    named = isinstance(data["copied"], list) and not any(event in ("", COPIED) for event, _, _ in rows)
     rows += [(COPIED, "", [path]) for path in data["copied"]]
-    for event, matcher, scripts in rows:
-        if not isinstance(matcher, str) or not isinstance(scripts, list) or not scripts or any(
-                _leaves_its_folder(path) or (event == COPIED and os.path.dirname(path) != COPIES) for path in scripts):
-            raise ValueError("hooks: an entry of another shape, or a path that leaves its folder")
+    if not named or not all(isinstance(matcher, str) and isinstance(scripts, list) and scripts for _, matcher, scripts in rows) or any(
+            _leaves_its_folder(path) or (event == COPIED and os.path.dirname(path) != COPIES) for event, _, scripts in rows for path in scripts):
+        raise ValueError("hooks: an entry of another shape, or a path that leaves its folder")
     return frozenset(Hook(event, matcher, tuple(sorted(scripts))) for event, matcher, scripts in rows)
-
-
-def _hook_lists(data: dict) -> Hooks:
-    hooks = Hooks(_listed_hooks(data["shipped"]), _listed_hooks(data["retired"]))
-    if not hooks.shipped or hooks.shipped & hooks.retired:
-        raise ValueError("no hook to compare with, or a hook on both lists")
-    return hooks
 
 
 def parse_surface(text: str) -> Surface:
@@ -175,7 +165,9 @@ def parse_surface(text: str) -> Surface:
             raise Unreadable("UnknownSchema")
         shipped, retired = data["skills"]["shipped"], data["skills"]["retired"]
         rules = _permissions(data["permissions"]) if "permissions" in data else None
-        hooks = _hook_lists(data["hooks"]) if "hooks" in data else None
+        hooks = Hooks(*(_listed_hooks(data["hooks"][side]) for side in ("shipped", "retired"))) if "hooks" in data else None
+        if hooks and (not hooks.shipped or hooks.shipped & hooks.retired):
+            raise ValueError("no hook to compare with, or a hook on both lists")
         surface = Surface(_labels(list(shipped), shipped), _labels(retired["skills"], retired["files"]), rules, hooks)
         if not shipped or not all(shipped.values()) or surface.shipped & surface.retired:
             raise ValueError("nothing to compare with, or a name on both lists")
@@ -348,11 +340,10 @@ def _copies(checkout: Path, engine: Path, listed: Hooks) -> list[Item]:
     """The scripts that a release copies into the project, against the file each is a copy of."""
     items = []
     for hook in sorted(hook for hook in listed.shipped | listed.retired if hook.event == COPIED):
-        path, name, kind = hook.scripts[0], os.path.basename(hook.scripts[0]), None
+        path, state, kind = hook.scripts[0], RETIRED, None
         try:
             with _error_as_kind():
                 (checkout / path).lstat()
-            state = RETIRED
             if hook in listed.shipped:
                 same = _same_bytes(checkout / path, checkout, engine / path.removeprefix(".claude/"), engine)
                 state = EQUAL if same else DIFFERS
@@ -360,7 +351,7 @@ def _copies(checkout: Path, engine: Path, listed: Hooks) -> list[Item]:
             absent = not os.path.lexists(checkout / path) and str(exc) == "FileNotFoundError"
             state, kind = (MISSING, None) if absent else (UNMEASURED, str(exc))
         if state != MISSING or hook in listed.shipped:
-            items.append(Item(COPIES, name, state, kind))
+            items.append(Item(COPIES, os.path.basename(path), state, kind))
     return items
 
 

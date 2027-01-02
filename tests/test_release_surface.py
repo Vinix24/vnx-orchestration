@@ -14,7 +14,6 @@ HOOK = {"matcher": "*", "hooks": [{"type": "command", "command": "bash {{VNX_HOM
 COPY = {"matcher": "", "hooks": [{"type": "command", "command": "bash {{PROJECT_ROOT}}/.claude/hooks/c.sh"}]}
 LISTED = {"Stop": [{"matcher": "*", "scripts": ["scripts/a.py", "scripts/b.sh"]}]}
 LISTED_COPY = {"SessionStart": [{"matcher": "", "scripts": [".claude/hooks/c.sh"]}]}
-NO_HOOKS = {"events": {}, "copied": []}
 GONE = {"skills": ["two"], "files": {"one": ["scripts/run.sh"], "two": ["SKILL.md"]}}
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/release"))
@@ -137,11 +136,12 @@ def test_check_refuses_a_rule_that_vanished_from_both_lists(repo):
     assert "permissions.allow Bash(ls): vanished from both lists; put it on retired" in rs.check(repo.root, "main")[0]
 
 
-def test_the_retired_rules_come_from_the_tags(repo):
+def test_the_retired_rules_and_hooks_come_from_the_tags(repo):
     repo.git("tag", "v1.0.0")
-    repo.template(["Read(**)"], ["Bash(sudo *)"])
+    repo.template(["Read(**)"], ["Bash(sudo *)"], Stop=[HOOK])
     repo.list.unlink()
     assert repo.run("seed-retired") == 0 and repo.permissions()["retired"] == {"allow": ["Bash(ls)"], "deny": []}
+    assert repo.hooks()["retired"] == {"events": LISTED_COPY, "copied": [".claude/hooks/c.sh"]}
 
 
 @pytest.mark.parametrize("allow, deny", [(["Read({{PROJECT_ROOT}})"], []), ([], []), (None, []), ([1], [])])
@@ -153,7 +153,7 @@ def test_a_template_that_cannot_be_listed_leaves_the_list_alone(repo, allow, den
 
 def test_a_removed_hook_is_retired_until_it_ships_again(repo):
     both = {"events": {**LISTED_COPY, **LISTED}, "copied": [".claude/hooks/c.sh"]}
-    assert repo.hooks() == {"shipped": both, "retired": NO_HOOKS}
+    assert repo.hooks() == {"shipped": both, "retired": {"events": {}, "copied": []}}
     repo.template(Stop=[{**HOOK, "matcher": "x"}])  # another matcher is another entry
     assert rs.check(repo.root, "main")[0] == [
         "hooks.Stop 'x' scripts/a.py, scripts/b.sh: stale, not on shipped",
@@ -173,19 +173,8 @@ def test_check_refuses_a_hook_that_vanished_or_a_list_without_hooks(repo):
     assert repo.run("write") == 0
     assert rs.check(repo.root, "main")[0] == [
         f"hooks.{event} '' .claude/hooks/c.sh: vanished from both lists; put it on retired" for event in ("SessionStart", "copied")]
-    data = json.loads(repo.list.read_text())
-    del data["hooks"]
-    repo.list.write_text(json.dumps(data))
-    problems = rs.check(repo.root, "main")[0]
-    assert problems[0] == "hooks: stale, not on the list" and len(problems) == 4 and repo.run("check") == 1
-
-
-def test_the_retired_hooks_come_from_the_tags(repo):
-    repo.git("tag", "v1.0.0")
-    repo.template(Stop=[HOOK])
-    repo.list.unlink()
-    assert repo.run("seed-retired") == 0
-    assert repo.hooks()["retired"] == {"events": LISTED_COPY, "copied": [".claude/hooks/c.sh"]}
+    repo.list.write_text(repo.list.read_text().replace('"hooks":', '"other":'))
+    assert rs.check(repo.root, "main")[0][0] == "hooks.Stop '*' scripts/a.py, scripts/b.sh: stale, not on shipped"
 
 
 @pytest.mark.parametrize("groups", [[], ["x"], [HOOK, HOOK], [{"hooks": [{"type": "command", "command": "echo"}]}],

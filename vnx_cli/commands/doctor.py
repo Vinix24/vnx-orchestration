@@ -1779,20 +1779,20 @@ def _check_review_silence(project_dir: Path, data_root: Path) -> Check:
         return Check("reviews:silence", WARN, f"reviews: unmeasured ({type(exc).__name__}: {exc})")
 
 
-def _alignment(result: dict) -> tuple[str, str]:
+def _alignment(result: dict, code: int) -> tuple[str, str]:
     """The status and the line for the JSON of ``vnx align check``. A KeyError or ValueError when it is no answer."""
     counts = {state: sum(folder.get(state, 0) for folder in result["folders"].values())
               for state in ("missing", "differs", "retired", "unmeasured")}
-    code, found = result["exit_code"], {state: count for state, count in counts.items() if count}
-    if result["schema"] != "align_check/1" or code != (2 if counts["unmeasured"] else 1 if found else 0) or not result["folders"]:
+    found = {state: count for state, count in counts.items() if count}
+    expected = 2 if counts["unmeasured"] else 1 if found else 0
+    if (result["schema"], result["exit_code"], code) != ("align_check/1", expected, expected) or not result["folders"]:
         raise ValueError("the counts and the exit code do not agree")
     if not found:
         return PASS, "alignment: equal"
     kinds = sorted({item["kind"] for item in result["items"] if item["state"] == "unmeasured"})
-    parts = [f"{state} {count}" for state, count in found.items() if state != "unmeasured"]
-    parts += [f"unmeasured ({', '.join(kinds)})"] if kinds else []
-    if kinds == ["NoPin"] and len(parts) == 1:  # a project without a pin has no release to follow
-        return PASS, f"alignment: {parts[0]}"
+    if kinds == ["NoPin"] and len(found) == 1:  # a project without a pin has no release to follow
+        return PASS, "alignment: unmeasured (NoPin)"
+    parts = [f"unmeasured ({', '.join(kinds)})" if state == "unmeasured" else f"{state} {n}" for state, n in found.items()]
     return WARN, f"alignment: {', '.join(parts)}; `vnx align check` shows them"
 
 
@@ -1802,10 +1802,7 @@ def _check_alignment(project_dir: Path) -> Check:
         script = _engine.engine_root() / "scripts" / "align_cli.py"
         done = subprocess.run([sys.executable, str(script), "check", "--json", "--project-dir", str(project_dir)],
                               capture_output=True, text=True, timeout=60, check=False)
-        result = json.loads(done.stdout)
-        if done.returncode != result["exit_code"]:
-            raise ValueError("another exit code than the answer")
-        return Check("release:alignment", *_alignment(result))
+        return Check("release:alignment", *_alignment(json.loads(done.stdout), done.returncode))
     except Exception as exc:  # fail-closed: no answer is a WARN, never a PASS and never a crash; the text can hold a path
         return Check("release:alignment", WARN, f"alignment: unmeasured ({type(exc).__name__})")
 

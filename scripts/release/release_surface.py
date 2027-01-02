@@ -160,13 +160,6 @@ def _hook_problems(hooks: frozenset[Hook], problem: str) -> list[str]:
     return [f"hooks.{hook.event} {hook.matcher!r} {', '.join(hook.scripts)}: {problem}" for hook in sorted(hooks)]
 
 
-def _stale_hooks(have: Optional[Hooks], want: Hooks) -> list[str]:
-    if have is None:
-        return ["hooks: stale, not on the list"]
-    return (_hook_problems(want.shipped - have.shipped, "stale, not on shipped")
-            + _hook_problems(want.retired - have.retired, "stale, not on retired"))
-
-
 def check(repo: Path, base: str = "origin/main") -> tuple[list[str], str]:
     """What is wrong with the list, and what the comparison with the merge base came to."""
     if not (repo / SURFACE_PATH).exists():
@@ -175,7 +168,9 @@ def check(repo: Path, base: str = "origin/main") -> tuple[list[str], str]:
     want = build(repo, have)
     problems = [f"{name}: stale, not on shipped" for name in sorted(want.shipped - have.shipped)]
     problems += [f"{name}: stale, not on retired" for name in sorted(want.retired - have.retired)]
-    problems += _stale_rules(have.permissions, want.permissions) + _stale_hooks(have.hooks, want.hooks)
+    problems += _stale_rules(have.permissions, want.permissions)
+    for side, listed, wanted in zip(("shipped", "retired"), have.hooks or (frozenset(), frozenset()), want.hooks):
+        problems += _hook_problems(wanted - listed, f"stale, not on {side}")
     try:
         commit = _git(repo, "merge-base", base, "HEAD").strip()
     except Unreadable:

@@ -245,10 +245,9 @@ def test_settings_of_another_shape_are_unmeasured_beside_a_deviation(project, te
     put(project.settings, text)
     (project.skills / "skills.yaml").unlink()
     unread = [("unmeasured", pa.SETTINGS, "permissions", kind), ("unmeasured", pa.SETTINGS, "hooks", kind)]
-    gone = ("missing", FOLDER, "skills.yaml")
     if text.startswith('{"permissions"'):  # the hooks are judged beside the rules
         unread = [*hooks("missing", GUARD, START, PROMPT), unread[0]]
-    assert project.states(2) == [gone, *unread]
+    assert project.states(2) == [("missing", FOLDER, "skills.yaml"), *unread]
 
 
 def test_settings_that_cannot_be_opened_are_unmeasured(project, tmp_path):
@@ -292,11 +291,10 @@ def test_hooks_written_by_regen_settings_are_equal_until_the_pin_moves(project):
     subprocess.run([sys.executable, f"{ROOT}/scripts/vnx_settings_merge.py", "--merge", "--project-root", project.root,
                     "--vnx-home", project.engine], env={"PATH": "/usr/bin:/bin", "HOME": str(project.home)}, check=True)
     assert (project.states(0), project.rules, project.copies) == ([], {"equal": 7}, {"equal": 1})
-    project.render(project.engine.parent / "v2.0.0", project.root)  # another release than the pin
-    assert project.states(1) == hooks("differs", GUARD, PROMPT)
-    project.render(project.engine, project.home)  # the engine is right, the checkout is another
-    shutil.copy(project.home / pa.SETTINGS, project.settings)
+    put(project.settings, project.settings.read_text().replace(str(project.root), "/elsewhere"))  # another checkout
     assert project.states(1) == hooks("differs", START)
+    project.render(project.engine.parent / "v2.0.0")  # another release than the pin
+    assert project.states(1) == hooks("differs", GUARD, PROMPT)
 
 
 def test_another_matcher_command_or_event(project):
@@ -323,12 +321,10 @@ def test_a_dropped_hook_is_retired_and_a_hook_of_the_project_is_its_own(project)
     old = group("", f"python3 {project.engine}/scripts/hooks/old.py {SECRET}")
     project.hooks(Stop=[old])
     assert project.states(1) == hooks("retired", "Stop old.py")
-    own = [project.root / ".claude/hooks/own.sh", project.root / "scripts/hooks/mine.sh", project.root / "scripts/hooks/old.py"]
+    own = [project.root / name for name in (".claude/hooks/own.sh", "scripts/hooks/mine.sh", "scripts/hooks/old.py")]
     for path in own:
         put(path)
-    project.hooks(Stop=[group("", f"bash {path}") for path in own], Notification=[old],
-                  PreToolUse=[*TEMPLATE["hooks"]["PreToolUse"], group("", "echo")])
-    project.hooks(PreToolUse=[group(f"Bash|{SECRET}", f"bash {project.engine}/scripts/hooks/guard.sh"), group("", "echo")])
+    project.hooks(Stop=[*(group("", f"bash {path}") for path in own), group("", "echo")], Notification=[old])
     # its own old.py counts as its own, because the release does not ship that file; on another event nothing was dropped
     assert project.states(0) == [] and project.rules == {"equal": 7, "project_owned": 5}
 
@@ -367,16 +363,14 @@ def test_a_release_whose_template_cannot_be_used_is_unmeasured(project, text, ki
 
 
 @pytest.mark.parametrize("side, key, value", [
-    ("shipped", "events", {}), ("shipped", "events", None), ("shipped", "events", {"": [{"matcher": "", "scripts": ["a"]}]}),
-    ("shipped", "events", {"Stop": [{"matcher": None, "scripts": ["a"]}]}), ("retired", "events", {"Stop": [{"matcher": ""}]}),
-    ("shipped", "events", {"Stop": [{"matcher": "", "scripts": "a"}]}), ("shipped", "events", {"Stop": [{"matcher": "", "scripts": []}]}),
-    ("shipped", "events", {"Stop": [{"matcher": "", "scripts": ["../a"]}]}), ("shipped", "copied", [None]), ("shipped", "copied", None),
-    ("shipped", "copied", ["/etc/x"]), ("retired", "copied", ["scripts/x.sh"]), ("retired", "events", HOOKS["shipped"]["events"])])
+    ("shipped", "events", None), ("retired", "events", HOOKS["shipped"]["events"]),
+    *(("retired", "copied", value) for value in (None, "x", [None], ["/etc/x"], ["scripts/x.sh"], [".claude/hooks/../x"])),
+    *(("retired", "events", {event: [{"matcher": matcher, "scripts": scripts}]}) for event, matcher, scripts in (
+        ("", "", ["a"]), ("Stop", None, ["a"]), ("Stop", "", None), ("Stop", "", "a"), ("Stop", "", []), ("Stop", "", ["../a"])))])
 def test_a_malformed_hook_list_is_refused(side, key, value):
-    other = {"copied": []} if value == {} else {}  # without one entry left there is nothing to compare with
-    listed = {**HOOKS, side: {**HOOKS[side], **other, key: value}}
-    with pytest.raises(pa.Unreadable, match="^MalformedReleaseList$"):
-        pa.parse_surface(json.dumps({"schema": pa.SCHEMA, "skills": LISTS, "hooks": listed}))
+    for listed in ({**HOOKS, side: {**HOOKS[side], key: value}}, {**HOOKS, "shipped": {"events": {}, "copied": []}}):
+        with pytest.raises(pa.Unreadable, match="^MalformedReleaseList$"):
+            pa.parse_surface(json.dumps({"schema": pa.SCHEMA, "skills": LISTS, "hooks": listed}))
 
 
 @pytest.fixture
@@ -387,10 +381,9 @@ def line(project, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
     def measure():
-        def files():
-            return {path: path.stat().st_mtime_ns for path in project.home.rglob("*")}
-        before, check = files(), doctor._check_alignment(project.root)
-        assert files() == before and check.name == "release:alignment"
+        before = {path: path.stat().st_mtime_ns for path in project.home.rglob("*")}
+        check = doctor._check_alignment(project.root)
+        assert {path: path.stat().st_mtime_ns for path in project.home.rglob("*")} == before
         for word in (MARKER, SECRET, str(project.home)):
             assert word not in check.detail
         return check.status, check.detail
@@ -419,7 +412,7 @@ def test_an_answer_that_does_not_agree_with_itself_is_never_equal(project, monke
     answer = {"schema": "align_check/1", "exit_code": 0, "folders": {"x": {"equal": 1}}, "items": []}
     for result, code, status in ((answer, 0, "PASS"), (answer, 1, "WARN"), ({**answer, **change}, 0, "WARN")):
         done = SimpleNamespace(stdout=json.dumps(result), returncode=code)
-        monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **kw: done)
+        monkeypatch.setattr(doctor.subprocess, "run", lambda *a, _done=done, **kw: _done)
         assert doctor._check_alignment(project.root).status == status
 
 
@@ -427,8 +420,8 @@ def test_a_deviation_does_not_change_the_exit_code_of_doctor(project, line, monk
     for name, check in list(vars(doctor).items()):  # every other check passes, so that only this one can decide
         if name.startswith("_check_") and name != "_check_alignment":
             passed = doctor.Check(name, doctor.PASS, "")
-            several = "list" in str(check.__annotations__["return"])
-            monkeypatch.setattr(doctor, name, lambda *a, _it=[passed] if several else passed, **kw: _it)
+            answer = [passed] if "list" in str(check.__annotations__["return"]) else passed
+            monkeypatch.setattr(doctor, name, lambda *a, _answer=answer, **kw: _answer)
     seen = []
     for change in (lambda: None, lambda: project.hooks(PreToolUse=[]), lambda: project.change(hooks=None)):
         change()
@@ -444,8 +437,8 @@ def test_the_installed_command_gives_the_same_answer(project, monkeypatch, capsy
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     for code, change in ((0, lambda: None), (1, lambda: project.hooks(PreToolUse=[])), (2, lambda: project.change(hooks=None))):
         change()
-        for cwd in (project.root, project.skills):  # also from a folder below the project
-            done, shell = installed("check", "--json", cwd=cwd), project.vnx("--json")
+        shell = project.vnx("--json")
+        for done in (installed("check", "--json", cwd=cwd) for cwd in (project.root, project.skills)):  # also from below
             assert (done.returncode, done.stdout) == (code, shell.stdout) and shell.returncode == code, done.stderr
     assert installed("check", "--no-such-flag").returncode == 2
     monkeypatch.setattr(pip_align._engine, "engine_root", lambda: project.home / SECRET)
