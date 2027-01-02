@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+import forge
 from nested_repository import IGNORE_NESTED
 _LOG = logging.getLogger(__name__)
 
@@ -267,10 +268,7 @@ def resolve_pr_head_branch(
         return None
     cwd = str(repo) if repo else None
     try:
-        proc = subprocess.run(
-            ["gh", "pr", "view", pr_id, "--json", "headRefName"],
-            cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False,
-        )
+        proc = forge.change(pr_id, "headRefName", cwd=cwd, timeout=timeout, check=False)
         if proc.returncode != 0:
             return None
         import json  # noqa: PLC0415

@@ -75,6 +75,22 @@ def in_state(state: str, fields: str, limit: str, *, run: Optional[Callable[...,
     return _gh(["pr", "list", "--state", state, "--json", fields, "--limit", limit], run, start)
 
 
+def newest_of_branch(branch: str, fields: str, limit: str, *, run: Optional[Callable[..., Any]] = None,
+                     **start: Any) -> Any:
+    """At most ``limit`` changes of every state that have ``branch`` as their head, the newest first."""
+    return _gh(["pr", "list", "--state", "all", "--head", branch, "--json", fields, "--limit", limit], run, start)
+
+
+def comment_on_change(number: Any, text: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """Put ``text`` on the change. The caller checks it with ``publication_guard.text_refusal`` first."""
+    return _gh(["pr", "comment", str(number), "--body", text], run, start)
+
+
+def close_change(number: Any, comment: str, *, repo: str, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """Close the change in ``repo``, with ``comment`` unless it is "". The caller checks that text, as above."""
+    return _gh(["pr", "close", str(number), "--repo", repo, *(["--comment", comment] if comment else [])], run, start)
+
+
 def auto_merge_allowed(*, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
     """Whether the repository allows auto-merge: ``true`` or ``false`` as plain text."""
     return _gh(["api", "repos/{owner}/{repo}", "--jq", ".allow_auto_merge"], run, start)
@@ -139,6 +155,21 @@ def commit_files(sha: str, *, run: Optional[Callable[..., Any]] = None, **start:
 def commit_at(ref: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
     """The sha of the commit that ``ref`` names."""
     return _gh(["api", f"repos/{{owner}}/{{repo}}/commits/{quote(ref, safe='/')}", "--jq", ".sha"], run, start)
+
+
+def commit(sha: str, *, repo: str, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """One commit in ``repo``, whole."""
+    return _gh(["api", f"repos/{repo}/commits/{sha}"], run, start)
+
+
+def branch(name: str, *, repo: str, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """One branch in ``repo``; ``gh`` says 404 when it is not there."""
+    return _gh(["api", f"repos/{repo}/branches/{name}"], run, start)
+
+
+def branches_under(prefix: str, *, repo: str, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:
+    """The refs in ``repo`` of the branches that begin with ``prefix``, every page."""
+    return _gh(["api", "--paginate", "--slurp", f"repos/{repo}/git/matching-refs/heads/{prefix}"], run, start)
 
 
 def contents_at(path: str, ref: str, *, run: Optional[Callable[..., Any]] = None, **start: Any) -> Any:

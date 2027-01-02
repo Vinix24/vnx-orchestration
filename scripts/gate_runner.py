@@ -1944,7 +1944,7 @@ class GateRunner:
     def _fetch_gh_pr_diff(pr_number: Optional[int]) -> str:
         """Fetch authoritative PR diff via gh pr diff.
 
-        Uses subprocess.run so tests can patch gate_runner.subprocess.run.
+        ``forge.diff`` starts ``gh``, so a test patches ``subprocess.run`` itself.
         Raises ValueError when pr_number is missing.
         Raises RuntimeError when gh pr diff exits non-zero. One exception: GitHub's
         20,000-line refusal (``too_large`` / HTTP 406) builds the diff locally
@@ -1970,7 +1970,7 @@ class GateRunner:
     def _build_codex_prompt(request_payload: Dict[str, Any]) -> str:
         """Build reviewer prompt for codex gate using gh pr diff as authoritative diff source.
 
-        Uses subprocess.run so tests can patch gate_runner.subprocess.run.
+        ``forge.diff`` starts ``gh``, so a test patches ``subprocess.run`` itself.
         Raises on missing pr_number or gh pr diff failure — no silent empty-diff fallback.
 
         OI-1442: ``diff_content`` used to be pasted bare between one line of

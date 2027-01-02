@@ -36,6 +36,7 @@ from gate_billing_table import (
 from gate_identity import carry_review_identity, gate_block, REVIEWED_DISPATCH
 from governance_emit import _classify_lane_log_text  # the fabric's single quota-marker list — never a second scan
 from governance_receipts import emit_governance_receipt, utc_now_iso
+import forge
 import gate_depth
 import gate_lane_rows
 import gate_status
@@ -740,13 +741,9 @@ def _gh_pr_view_json(pr_number: Optional[int], field: str, repo: Optional[str] =
     """
     if not pr_number or shutil.which("gh") is None:
         return None
-    repo_args = ["--repo", repo] if repo else []
     for _ in range(attempts):
         try:
-            proc = subprocess.run(
-                ["gh", "pr", "view", str(pr_number), *repo_args, "--json", field],
-                capture_output=True, text=True, timeout=10, check=False,
-            )
+            proc = forge.change(pr_number, field, repo=repo or None, timeout=10, check=False)
         except (subprocess.TimeoutExpired, OSError):
             continue
         if proc.returncode == 0:
@@ -846,10 +843,7 @@ def close_pr(pr_number: int, comment: str, *, repo: str) -> Tuple[bool, str]:
         logger.warning("PR #%s is closed without its comment: %s (%s)", pr_number, refused, detail)
         comment = ""
     try:
-        proc = subprocess.run(
-            ["gh", "pr", "close", str(pr_number), "--repo", repo, *(["--comment", comment] if comment else [])],
-            capture_output=True, text=True, timeout=60, check=False,
-        )
+        proc = forge.close_change(pr_number, comment, repo=repo, timeout=60, check=False)
     except (subprocess.TimeoutExpired, OSError) as exc:
         return False, f"{type(exc).__name__}: {exc}"
     if proc.returncode != 0:
