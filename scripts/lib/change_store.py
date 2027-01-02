@@ -6,6 +6,8 @@ with a higher ``user_version`` skips without a message (the docstring of ``confi
 
 The table is an index on the ledger (ADR-005). Every write is one BEGIN IMMEDIATE transaction: read, one receipt
 in ``t0_receipts.ndjson`` that holds the whole new row, then the row, which names that receipt in ``ledger_id``.
+After a crash between the two ``list_changes`` and ``read_change`` are behind: reading repairs nothing, the next write
+in the project does that first. ``ledger_differences`` reads both sides and names the difference until then.
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ _SCHEMA = (
     updated_at TEXT NOT NULL, ledger_id TEXT NOT NULL, PRIMARY KEY (project_id, change_number))""",
     """CREATE UNIQUE INDEX IF NOT EXISTS idx_local_changes_open_branch
     ON local_changes (project_id, branch) WHERE state = 'open'""")
+_COLUMNS = ("project_id", "change_number", "branch", "base_sha", "head_sha", "title", "state", "updated_at", "ledger_id")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _FORMS = {"base_sha": _SHA, "head_sha": _SHA, "title": re.compile(r".*\S.*"),
           "branch": re.compile(r"(?![-/])(?!.*(?:\.\.|/$))[^\s~^:?*\[\\]+")}
@@ -79,7 +82,7 @@ def _connect(stack: ExitStack, state_dir: Path) -> sqlite3.Connection:
 
 @contextmanager
 def _transaction(state_dir: Path, project_id: str) -> Iterator[sqlite3.Connection]:
-    """The write lock of the database, from before the first read until the commit; an error rolls back."""
+    """The write lock, from before the first read until the commit. A refusal keeps the catch-up, an error nothing."""
     try:
         with ExitStack() as stack:
             conn = _connect(stack, _check_project(state_dir, project_id))
@@ -87,10 +90,33 @@ def _transaction(state_dir: Path, project_id: str) -> Iterator[sqlite3.Connectio
             conn.execute("BEGIN IMMEDIATE")
             for statement in _SCHEMA:
                 conn.execute(statement)
-            yield conn
-            conn.commit()  # not reached on an error: closing the connection rolls back
+            _catch_up(conn, project_id, _ledger_rows(state_dir, project_id))
+            try:
+                yield conn
+            except ChangeError:
+                conn.commit()
+                raise
+            conn.commit()  # not reached on another error: closing the connection rolls back
     except (sqlite3.Error, OSError) as exc:
         raise ChangeError("store_failed", f"the change was not stored, its ledger line may stand ({exc})") from exc
+
+
+def _put(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
+    conn.execute(f"INSERT INTO local_changes ({','.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})"
+                 " ON CONFLICT (project_id, change_number) DO UPDATE SET "
+                 + ",".join(f"{name}=excluded.{name}" for name in _COLUMNS[2:]), [row[name] for name in _COLUMNS])
+
+
+def _catch_up(conn: sqlite3.Connection, project_id: str, lines: List[Dict[str, Any]]) -> None:
+    """Give each change the row of its last line. That is no change of state, so it writes no receipt."""
+    last, booked = {line["change_number"]: line for line in lines}, {line["ledger_id"] for line in lines}
+    rows = {row["change_number"]: dict(row) for row in conn.execute(
+        "SELECT * FROM local_changes WHERE project_id=?", (project_id,))}
+    if lost := [number for number, row in rows.items() if number not in last or row["ledger_id"] not in booked]:
+        raise ChangeError("row_without_line", f"the ledger has no line for the row of {change_label(min(lost))}")
+    behind = [line for number, line in last.items() if rows.get(number) != line]
+    for line in sorted(behind, key=lambda line: line["state"] == "open"):  # open last: it may need a freed branch
+        _put(conn, line)
 
 
 def _book(conn: sqlite3.Connection, state_dir: Path, trigger: str, values: Dict[str, Any]) -> Dict[str, Any]:
@@ -108,10 +134,7 @@ def _book(conn: sqlite3.Connection, state_dir: Path, trigger: str, values: Dict[
         raise ChangeError("ledger_refused", f"no {trigger} receipt, so nothing changed ({exc})") from exc
     if getattr(result, "status", None) != "appended":
         raise ChangeError("ledger_refused", f"the {trigger} receipt was not appended, so nothing changed")
-    conn.execute(f"INSERT INTO local_changes ({','.join(row)}) VALUES ({','.join('?' * len(row))})"
-                 " ON CONFLICT (project_id, change_number) DO UPDATE SET head_sha=excluded.head_sha,"
-                 " state=excluded.state, updated_at=excluded.updated_at, ledger_id=excluded.ledger_id",
-                 tuple(row.values()))
+    _put(conn, row)
     return row
 
 
@@ -121,7 +144,8 @@ def _ledger_rows(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
         lines = [line for segment in ledger_segments(Path(state_dir) / LEDGER)
                  for line in read_ndjson_strict_naming(segment.read(), f'"{SOURCE}"', source=segment.path)]
         rows = [line["change"] for line in lines if line.get("source") == SOURCE and line.get("project_id") == project_id]
-        if any(type(row["change_number"]) is not int or not isinstance(row["ledger_id"], str) for row in rows):
+        if any(set(row) != set(_COLUMNS) or row["project_id"] != project_id or row["state"] not in STATES
+               or any(type(row[name]) is not (int if name == "change_number" else str) for name in _COLUMNS) for row in rows):
             raise ValueError("a line of the change store is damaged")
     except (NdjsonCorruptionError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ChangeError("ledger_unreadable", f"{type(exc).__name__}: {exc}") from exc
@@ -130,14 +154,14 @@ def _ledger_rows(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
 
 def open_local_change(state_dir: Path, project_id: str, *, branch: str, base_sha: str, head_sha: str,
                       title: str) -> Dict[str, Any]:
-    """Open a change under the next number; the ledger counts too, so a crash never gives a number twice."""
+    """Open a change under the next number; the table is up to the ledger here, so a crash never gives a number twice."""
     _check(branch=branch, title=title, base_sha=base_sha, head_sha=head_sha)
     with _transaction(state_dir, project_id) as conn:
         if taken := conn.execute("SELECT change_number FROM local_changes WHERE project_id=? AND branch=?"
                                  " AND state='open'", (project_id, branch)).fetchone():
             raise ChangeError("branch_has_open_change", f"{change_label(taken[0])} is open on this branch")
         highest = conn.execute("SELECT MAX(change_number) FROM local_changes WHERE project_id=?", (project_id,)).fetchone()[0]
-        number = max([LOCAL_BASE, highest or 0, *(row["change_number"] for row in _ledger_rows(state_dir, project_id))]) + 1
+        number = (LOCAL_BASE if highest is None else highest) + 1
         if number > LOCAL_MAX:
             raise ChangeError("numbers_used_up", "the row of local numbers is full")
         return _book(conn, state_dir, "change_opened", {

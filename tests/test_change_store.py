@@ -92,7 +92,6 @@ def test_a_refusing_ledger_leaves_the_table_as_it_was(tmp_path):
     before = cs.list_changes(tmp_path, "proj-a")
     (tmp_path / cs.LEDGER).rename(tmp_path / "kept")
     (tmp_path / cs.LEDGER).mkdir()
-    _refused("ledger_refused", cs.close_local_change, tmp_path, "proj-a", FIRST)
     _refused("ledger_unreadable", _open, tmp_path, branch="other")
     _refused("ledger_unreadable", cs.ledger_differences, tmp_path, "proj-a")
     assert cs.list_changes(tmp_path, "proj-a") == before
@@ -100,15 +99,69 @@ def test_a_refusing_ledger_leaves_the_table_as_it_was(tmp_path):
     _refused("store_unreadable", cs.list_changes, tmp_path, "proj-a")
 
 
-def test_a_crash_between_ledger_and_table_is_named_and_its_number_stays_used(tmp_path):
+def _halfway(state, call, *args, **kw):
+    """The receipt of this write is appended and its SQL write fails, as in a crash between the two."""
+    conn = sqlite3.connect(state / "runtime_coordination.db", isolation_level=None)
+    conn.execute("CREATE TRIGGER crash BEFORE INSERT ON local_changes BEGIN SELECT RAISE(ABORT, 'crash'); END")
+    _refused("store_failed", call, state, *args, **kw)
+    conn.execute("DROP TRIGGER crash")
+    assert [d["problem"] for d in cs.ledger_differences(state, "proj-a")] == ["line_without_row"]
+
+
+def _equal(state, lines, project="proj-a"):
+    """Number, head and state of each change; the table and the ledger are equal, and the ledger has these lines."""
+    assert cs.ledger_differences(state, project) == [] and len((state / cs.LEDGER).read_text().splitlines()) == lines
+    return [(c["change_number"], c["head_sha"], c["state"]) for c in cs.list_changes(state, project)]
+
+
+def test_a_close_that_failed_halfway_stands_for_the_next_write(tmp_path):
     _open(tmp_path)
-    with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn:
-        conn.execute("CREATE TRIGGER crash BEFORE INSERT ON local_changes WHEN NEW.branch = 'crash' BEGIN SELECT RAISE(ABORT, 'crash'); END")
-    _refused("store_failed", _open, tmp_path, branch="crash")
-    assert _open(tmp_path, branch="other") == FIRST + 2
-    assert [(d["problem"], d["change_number"]) for d in cs.ledger_differences(tmp_path, "proj-a")] == [("line_without_row", FIRST + 1)]
-    (tmp_path / cs.LEDGER).write_text("")
-    assert {d["problem"] for d in cs.ledger_differences(tmp_path, "proj-a")} == {"row_without_line"}
+    _halfway(tmp_path, cs.close_local_change, "proj-a", FIRST)
+    assert cs.read_change(tmp_path, "proj-a", FIRST)["state"] == "open"  # reading repairs nothing
+    _refused("change_not_open", cs.move_head, tmp_path, "proj-a", FIRST, A)
+    assert _equal(tmp_path, 2) == [(FIRST, B, "closed")]
+
+
+def test_an_open_that_failed_halfway_keeps_its_branch_and_its_number(tmp_path):
+    _open(tmp_path, branch="other")
+    _halfway(tmp_path, _open)
+    _refused("branch_has_open_change", _open, tmp_path)
+    assert _equal(tmp_path, 2) == [(FIRST, B, "open"), (FIRST + 1, B, "open")]
+    assert _open(tmp_path, branch="third") == FIRST + 2
+
+
+def test_a_move_and_then_a_close_that_failed_halfway_are_in_the_row_when_the_branch_opens_again(tmp_path):
+    _open(tmp_path)
+    _halfway(tmp_path, cs.move_head, "proj-a", FIRST, A)
+    _halfway(tmp_path, cs.close_local_change, "proj-a", FIRST)
+    assert _open(tmp_path) == FIRST + 1
+    assert _equal(tmp_path, 4) == [(FIRST, A, "closed"), (FIRST + 1, B, "open")]
+
+
+def test_a_row_without_its_line_or_a_damaged_line_refuses_every_write(tmp_path):
+    _open(tmp_path)
+    opened = (tmp_path / cs.LEDGER).read_text()
+    cs.move_head(tmp_path, "proj-a", FIRST, A)
+    before = cs.list_changes(tmp_path, "proj-a")
+    damaged = [opened.replace(*pair) for pair in (('"state":', '"stat":'), ('"open"', '"done"'), ('"open"', "null"),
+                                                  ('{"project_id": "proj-a"', '{"project_id": "proj-b"'))]
+    for text in ("", opened, *damaged):
+        code = "ledger_unreadable" if text in damaged else "row_without_line"
+        (tmp_path / cs.LEDGER).write_text(text)
+        _refused(code, _open, tmp_path, branch="other")
+        _refused(code, cs.move_head, tmp_path, "proj-a", FIRST, B)
+        assert text in damaged or "L-1" in _refused(code, cs.close_local_change, tmp_path, "proj-a", FIRST)
+        assert (tmp_path / cs.LEDGER).read_text() == text and cs.list_changes(tmp_path, "proj-a") == before
+
+
+def test_a_difference_in_one_project_does_not_touch_the_other(tmp_path):
+    _open(tmp_path), _open(tmp_path, "proj-ab")
+    _halfway(tmp_path, cs.close_local_change, "proj-a", FIRST)
+    cs.move_head(tmp_path, "proj-ab", FIRST, A)
+    assert _equal(tmp_path, 4, "proj-ab") == [(FIRST, A, "open")]
+    assert [d["change_number"] for d in cs.ledger_differences(tmp_path, "proj-a")] == [FIRST]
+    _refused("change_not_open", cs.close_local_change, tmp_path, "proj-a", FIRST)
+    assert _equal(tmp_path, 4) == [(FIRST, B, "closed")] and _equal(tmp_path, 4, "proj-ab") == [(FIRST, A, "open")]
 
 
 def test_a_planted_secret_reaches_neither_ledger_nor_table_nor_message(tmp_path):
