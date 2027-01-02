@@ -48,7 +48,7 @@ def _project(tmp_path: Path, name: str, values: dict) -> Path:
 
 def _transcript(tmp_path: Path, tokens: int) -> Path:
     path = tmp_path / "t.jsonl"
-    entry = {"type": "assistant", "message": {"model": "m", "usage": {"input_tokens": tokens}}}
+    entry = {"type": "assistant", "message": {"model": "claude-opus-5-6", "usage": {"input_tokens": tokens}}}
     path.write_text(json.dumps(entry) + "\n")
     return path
 

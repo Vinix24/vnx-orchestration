@@ -1,0 +1,1 @@
+- From 400,000 tokens the T0 context guard asks for a fresh brief instead of a rotation, in English; with a fresh brief it stays silent and new work may start.
