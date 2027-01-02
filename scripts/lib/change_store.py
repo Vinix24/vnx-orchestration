@@ -152,6 +152,11 @@ def _ledger_rows(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
     return rows
 
 
+def change_lines(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
+    """Read-only: the row in every ledger line of this project, oldest first; an unreadable part raises."""
+    return _ledger_rows(_check_project(state_dir, project_id), project_id)
+
+
 def open_local_change(state_dir: Path, project_id: str, *, branch: str, base_sha: str, head_sha: str,
                       title: str) -> Dict[str, Any]:
     """Open a change under the next number; the table is up to the ledger here, so a crash never gives a number twice."""
@@ -188,6 +193,37 @@ def close_local_change(state_dir: Path, project_id: str, number: int) -> Dict[st
     return _update(state_dir, project_id, number, "change_closed", state="closed")
 
 
+def _look(db: Path) -> tuple:
+    """Size and modification time of the database, and the size of its ``-wal`` file (0 without one)."""
+    found, log = db.stat(), db.with_name(db.name + "-wal")
+    return found.st_size, found.st_mtime_ns, log.stat().st_size if log.exists() else 0
+
+
+def _stored_rows(db: Path, project_id: str) -> List[Dict[str, Any]]:
+    """The rows of this project, read without making a file beside the database."""
+    for _ in range(2):
+        before = _look(db)
+        if before[2] and not db.with_name(db.name + "-shm").exists():
+            raise ChangeError("store_unreadable", "a -wal file without its -shm file; the next writer repairs it")
+        with db.open("rb") as file:
+            mode = "?mode=ro&immutable=1" if not before[2] and file.read(20)[18:] == b"\x02\x02" else "?mode=ro"
+        # A plain read-only open makes -wal and -shm beside a WAL database without a log, so that one is read immutable:
+        # no lock, no journal, and only _look shows a write meanwhile. Any other database keeps its locks and journal.
+        try:
+            with closing(sqlite3.connect(db.as_uri() + mode, uri=True, timeout=LOCK_WAIT_S)) as conn:
+                conn.row_factory = sqlite3.Row
+                has = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_changes'").fetchone()
+                rows = [dict(row) for row in conn.execute(
+                    "SELECT * FROM local_changes WHERE project_id=? ORDER BY change_number", (project_id,))] if has else []
+        except sqlite3.Error:
+            if mode == "?mode=ro" or _look(db) == before:
+                raise
+            continue  # the write meanwhile can be the cause
+        if mode == "?mode=ro" or _look(db) == before:
+            return rows
+    raise ChangeError("store_unreadable", "the store changed while it was read, two times")
+
+
 def list_changes(state_dir: Path, project_id: str, state: Optional[str] = None) -> List[Dict[str, Any]]:
     """Read-only, by number. No database or no table yet is no changes; one that cannot be read raises."""
     if state is not None and state not in STATES:
@@ -196,12 +232,7 @@ def list_changes(state_dir: Path, project_id: str, state: Optional[str] = None) 
     try:
         if not db.exists():
             return []
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=LOCK_WAIT_S)) as conn:
-            conn.row_factory = sqlite3.Row
-            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_changes'").fetchone():
-                return []
-            rows = [dict(row) for row in conn.execute(
-                "SELECT * FROM local_changes WHERE project_id=? ORDER BY change_number", (project_id,))]
+        rows = _stored_rows(db.resolve(), project_id)
     except (sqlite3.Error, OSError) as exc:
         raise ChangeError("store_unreadable", f"{type(exc).__name__}: {exc}") from exc
     return [row for row in rows if state in (None, row["state"])]

@@ -1,5 +1,6 @@
 """change_store: number, table and ledger line of a local change (ADR-124 decisions 2, 22, 23, 24)."""
 import importlib
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import gate_obligations as go  # noqa: E402
 cs = importlib.import_module("change_store") if (LIB / "change_store.py").exists() else None  # None: the base
 
 A, B, FIRST = "a" * 40, "b" * 40, 900000001
+DB = "runtime_coordination.db"
 OPENER = """import sys; sys.path.insert(0, sys.argv[1]); import change_store as cs
 for branch in ("shared", sys.argv[3] + "-1", sys.argv[3] + "-2"):
     try: print(cs.open_local_change(sys.argv[2], "proj-a", branch=branch, base_sha="a"*40, head_sha="b"*40, title="t")["change_number"])
@@ -169,6 +171,63 @@ def test_a_planted_secret_reaches_neither_ledger_nor_table_nor_message(tmp_path)
     for field in ("title", "branch"):
         assert planted not in _refused("secret_in_text", _open, tmp_path, **{field: planted})
     assert not (tmp_path / cs.LEDGER).exists() and cs.list_changes(tmp_path, "proj-a") == []
+
+
+def _states(state):
+    """What the reader sees; reading makes no file and removes none."""
+    names = sorted(state.iterdir())
+    try:
+        return [change["state"] for change in cs.list_changes(state, "proj-a")]
+    finally:
+        assert sorted(state.iterdir()) == names
+
+
+def _half_written(state, mode, end=""):
+    """An open write transaction whose pages are already in the file (DELETE) or its log (WAL)."""
+    return sqlite3.connect(state / DB, isolation_level=None).executescript(
+        f"PRAGMA journal_mode={mode}; PRAGMA cache_size=1; BEGIN; UPDATE local_changes SET state='merged';"
+        f"CREATE TABLE filler (x); INSERT INTO filler VALUES (zeroblob(400000)); {end}").connection
+
+
+def test_an_unfinished_write_with_a_rollback_journal_is_never_read(tmp_path, monkeypatch):
+    _open(tmp_path)
+    monkeypatch.setattr(cs, "LOCK_WAIT_S", 0.1)
+    writer = _half_written(tmp_path, "DELETE")
+    assert b"merged" in (half := (tmp_path / DB).read_bytes())
+    _refused("store_unreadable", _states, tmp_path)
+    for version in (b"\1\1", b"\2\1", b"\1\2"):  # after a crash; WAL mode is a 2 in both bytes
+        crashed = Path(shutil.copytree(tmp_path, f"{tmp_path}-{version.hex()}"))
+        (crashed / DB).write_bytes(half[:18] + version + half[20:])
+        _refused("store_unreadable", _states, crashed)
+    writer.rollback()
+    assert _states(tmp_path) == ["open"]
+
+
+def test_a_log_without_its_index_is_refused_until_the_next_writer_repairs_it(tmp_path):
+    _open(tmp_path)
+    (tmp_path / f"{DB}-wal").touch()  # an empty log holds nothing to read
+    assert _states(tmp_path) == ["open"]
+    writer = _half_written(tmp_path, "WAL", "COMMIT")  # held open, so its log stays
+    crashed = Path(shutil.copytree(tmp_path, f"{tmp_path}-crashed", ignore=shutil.ignore_patterns("*-shm")))
+    assert "next writer repairs it" in _refused("store_unreadable", _states, crashed)
+    _open(crashed, "proj-ab")
+    assert _states(crashed) == _states(tmp_path) == ["merged"] and not writer.in_transaction
+
+
+@pytest.mark.parametrize("times,torn", [(1, False), (1, True), (2, False), (2, True)])
+def test_a_store_that_changes_during_the_read_is_read_once_more(tmp_path, monkeypatch, times, torn):
+    _open(tmp_path)
+    connect, opened = sqlite3.connect, []
+    def racing(target, *args, **kw):
+        opened.append(target)
+        if len(opened) <= times:
+            connect(tmp_path / DB).execute(f"CREATE TABLE filler{len(opened)} (x)").connection.close()
+            if torn:
+                raise sqlite3.DatabaseError("database disk image is malformed")
+        return connect(target, *args, **kw)
+    monkeypatch.setattr(sqlite3, "connect", racing)
+    said = _states(tmp_path) if times == 1 else _refused("store_unreadable", _states, tmp_path)
+    assert len(opened) == 2 and (said == ["open"] or "changed while it was read" in said)
 
 
 def test_the_forms_of_a_local_number():
