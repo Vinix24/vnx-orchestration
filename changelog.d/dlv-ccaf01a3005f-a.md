@@ -1,0 +1,1 @@
+- The nightly metrics job builds the T0 state once and keeps what its start fields said against their source, and `vnx daily-metrics state-truth` shows per day whether that was clean and how many days in a row were (ADR-134).

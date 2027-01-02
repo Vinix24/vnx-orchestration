@@ -82,6 +82,12 @@ It does not measure why a gap happened, or whether the work waited for an inbox 
 
 **In `daily`** (both settings are per project, empty by default): `VNX_RED_MAIN_FOLLOW_SINCE` (`YYYY-MM-DD`) empty, the step does nothing and prints nothing; set, it reads the last three days and today, never a day before this one, and text that is no day, or a day after today, fails the step before any read. With `VNX_RED_MAIN_RERUN_WORKFLOWS` (comma separated) filled it also reruns those. A refusal or an incomplete read makes the step exit nonzero.
 
+## Start fields: the days in a row that were clean
+
+The last step of `daily` builds the T0 state once, as a session start does, and appends what that build found to `<state>/state_truth_days.ndjson` ([ADR-134](../governance/decisions/ADR-134-the-truth-of-a-start-field.md)): the project, the UTC day, the four counts, and the name, result and code of each field that is not `true` (at most ten names per result; the counts are of all). A build that fails, stays locked for the time one build may take, or passes its limit gives a line with `not_measured` and its code. An untrue field is no failure of the night job.
+
+`vnx daily-metrics state-truth [--project-id ID] [--days 14] [--json] [--state-dir DIR]` only reads. It shows one row per full UTC day, newest first: `clean`, `untrue` with the names, `not measured` with the codes, or `no run`; a line of today stands above them and does not count yet. The last line is the number of clean days in a row up to the last full day, also when that is more than `--days`. The last line of a day counts, but an earlier `untrue` stays. `moved` fields and the codes in `state_truth.py::QUIET_CODES` do not break the row; a day on which no field was `true` does (`no_field_true`).
+
 ## What `report --check` checks
 
 Exit 0 only when every condition holds. Otherwise exit 1, and `unmet` names each failed condition. The window is the last seven settled UTC days, ending at the newest settled day (`now >= day + 1 day + 2 h`).
