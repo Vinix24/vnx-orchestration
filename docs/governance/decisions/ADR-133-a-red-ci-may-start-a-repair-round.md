@@ -3,7 +3,7 @@
 **Status:** Proposed 2027-01-01 (track `ci-red-rounds-prevented`, R6, dispatch `dlv-9f20a07cfe55`). Accepted when it merges.
 **Date:** 2027-01-01
 **Decided by:** the operator agreed with this step (inbox answer of 31 December 2026, programme decision 463). Where this ADR fills a gap, the text says "filled in here".
-**Amends:** ADR-130 decision 4, for this one cause. ADR-127 stays as it is.
+**Amends:** ADR-130 decision 4, for this one cause, and decision 10, for the authority on a start of such a round. ADR-127 stays as it is.
 **Cross-refs:** ADR-005 (append-only ledger), ADR-006 (human gate), ADR-007 (keys over `project_id`), ADR-045 (start and end line), ADR-063 (unknown is never zero), ADR-071 (cause of a round), ADR-087 (configuration), ADR-088 (security paths), ADR-120 (CI snapshot).
 
 **Deterministic or model.** The choice, the limits, the claim, the states, the list and the comparison of tests are deterministic: exact values, path rules, ids and fixed codes. One part needs a model: the builder that repairs, because reading a failure and changing code asks for judgment. It decides nothing about its own start, and a T0 accepts what it made.
@@ -20,11 +20,12 @@ Checked in the code of 2027-01-01:
 - **There already:** `lane_inputs._ci_failure` gives a repair round the failing tests and log lines. `dispatch_bridge.py --round-cause ci` records the cause.
 - **Not there yet:** the limit on live builders. ADR-130 decision 4 describes `--max-live`, but `dispatch_cli.py` has no such flag. `machine_limits.py` exists, and nothing calls its `read` or `measure`.
 - **Weaker than it looks:** an accept names a dispatch and no commit (`open_outcomes.record_outcome_decision`). Only `vnx pr-carry start` asks for `--head`, and it cannot compare that head with the accept.
-- **Short:** the lane writes the published head only as `publication: published <12 characters>` in the report (`publication_outcome.settle`).
+- **In the ledger already:** the end line of a dispatch, `dispatch_finished` in `t0_receipts.ndjson`, holds the full head in `head_sha`, and `pushed` says whether the lane pushed it (`dispatch_exit.build_end_line`).
 
 ## Decision
 
 **1. Scope.** A red CI on a head that a dispatch published may start a repair round of the same delivery, before the accept of the T0. Red is a fresh reading of `ci_snapshot.py` with the conclusion exactly `failure` on that head, and a log that names at least one failing test.
+   - A head that a dispatch published is a `dispatch_finished` line of this project with that `head_sha` and with `pushed` exactly `true`.
    - It is an exception to ADR-130 decision 4 for this one cause, because 26 of 35 first repairs needed no judgment of a T0. It is none to ADR-127: the chain after the accept still starts nothing.
    - `VNX_CI_REPAIR` is `off` or `on` per project, `off` by default, with `approval=True`. It is read with `config_store_db.read_approved`, so an environment variable cannot turn it on. That approval is the consent ADR-006 asks for, given beforehand for this narrow group (filled in here).
    - One command makes one pass and ends. The loop of ADR-130 calls it; until that loop exists, a timed job may (filled in here). The switch may not go on before the door has `--max-live`.
@@ -57,6 +58,7 @@ Checked in the code of 2027-01-01:
    - It is not `dispatch_attempts`, which ADR-130 decision 10 names. That row is written at the claim, before the door can still refuse, and the door goes on without it when the database stays locked.
    - With `VNX_LEDGER_LIFECYCLE` off there is no start line, so nothing is claimed.
    - A program never starts an `unknown` again: a second builder on one branch costs more than a wait.
+   - A round on a flaky red (17 of 84 in ADR-122) finds nothing to repair and ends without a new head: the line `ended` says so, its slot stays used, no program starts anything on that head again, and the list shows it to a T0, who runs the CI again. There is no confirming run first, because it would delay the four of five that are real by a full run.
 
 **5. What a T0 can do.** One command per stop, each a line in the record with a reason:
    - `vnx ci-repair resume <round>` after `refused`: the same slot, staged when that had not happened, and one new call, after both limits are measured again. It refuses on `unknown` and on a head that moved.
@@ -71,7 +73,7 @@ Checked in the code of 2027-01-01:
 **7. Who sees that it stopped.** `vnx ci-repair list` shows every stop, oldest first, each with the command that goes on. Its count is in `open_outcomes`, where a T0 already looks.
    - A red published head without a claim is in the list as never started, with the limit that refused it, if one did.
    - The list is `unmeasured` with a reason, never zero, when CI data cannot be read, is older than an hour, or is empty while this project published a head today.
-   - For this the lane must record the full head it published in the ledger. That is the first build (filled in here).
+   - The published heads are the `dispatch_finished` lines of decision 1. With `VNX_LEDGER_LIFECYCLE` off there is no such line: then the list is `unmeasured` and nothing is claimed.
 
 **8. What leaves the machine.** A log is text from outside: it can hold a secret, and it can hold an instruction.
 
@@ -89,7 +91,7 @@ Checked in the code of 2027-01-01:
 
 - A T0 no longer reads a run only to start a repair. It still reads every result.
 - A wrong repair costs at most two builder rounds per delivery.
-- Order of the builds: the published head in the ledger, `--max-live` (ADR-130 part B), the head in the accept, then the record with its commands, then the pass.
+- Order of the builds: `--max-live` (ADR-130 part B), the head in the accept, then the record with its commands, then the pass.
 - **The way back:** the switch to `off`. A running builder goes on and its end is still recorded.
 
 ## Not built, and why
