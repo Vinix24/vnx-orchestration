@@ -1,4 +1,4 @@
-"""init and setup say why a step failed, and the package command works (OI-3644, OI-3645)."""
+"""init says why a step failed, and the package command works (OI-3644, OI-3645)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 
 import vnx_init
 import vnx_install
-import vnx_setup
 
 ALL_MODULES = [module for module, _, _ in vnx_install.PACKAGES]
 ALL_DISTS = [dist for _, dist, _ in vnx_install.PACKAGES]
@@ -102,59 +101,6 @@ def test_one_unwritable_agent_file_is_named_and_the_others_are_written(installed
     assert "repair with: vnx patch-agent-files" in line
     for name in ("AGENTS.md", "GEMINI.md"):
         assert "VNX:BEGIN BOOTSTRAP" in (project / name).read_text(), name
-
-
-def test_setup_shows_the_failed_step_of_a_real_init(installed):
-    project, run = installed
-    setup = run(str(project / ".vnx" / "bin" / "vnx"), "setup", "--skip-register")
-    assert setup.returncode == 1, setup.stdout + setup.stderr
-    assert "Init completed with 2 failure(s)" in setup.stdout
-    assert "tri-files: Cannot read CLAUDE.md" in setup.stdout
-    assert "agent-files: patch-agent-files exit 1" in setup.stdout
-    assert "CLAUDE.md" in setup.stdout
-
-
-# -- the reason in setup -----------------------------------------------------
-
-def _setup_step(tmp_path, stdout, code, stderr=""):
-    script = tmp_path / "scripts" / "vnx_init.py"
-    script.parent.mkdir(parents=True)
-    script.write_text(f"import sys\nsys.stdout.write({stdout!r})\n"
-                      f"sys.stderr.write({stderr!r})\nsys.exit({code})\n")
-    return vnx_setup.step_init({"VNX_HOME": str(tmp_path)}, "starter")
-
-
-def _steps(status):
-    return json.dumps([{"name": "hooks", "status": status, "message": "no settings", "details": []}])
-
-
-@pytest.mark.parametrize("code", [0, 1])
-def test_failed_steps_are_shown_at_every_exit_code(tmp_path, code):
-    step = _setup_step(tmp_path, _steps("fail"), code)
-    assert (step.status, step.details) == ("fail", ["  hooks: no settings"])
-
-
-def test_a_readable_result_without_failures_passes(tmp_path):
-    assert _setup_step(tmp_path, _steps("pass"), 0).status == "pass"
-
-
-@pytest.mark.parametrize("stdout", [
-    "", "not json", "{}", "[]", "[1]", '[{"name": "hooks", "message": "m"}]',
-    '[{"name": "hooks", "status": null, "message": "m"}]',
-    '[{"name": "hooks", "status": "ok", "message": "m"}]',
-    '[{"status": "pass", "message": "m"}]',
-])
-def test_stdout_that_is_not_a_result_is_a_fail(tmp_path, stdout):
-    step = _setup_step(tmp_path, stdout, 0, "one\nTraceback end\n")
-    assert step.status == "fail"
-    assert step.message == "Init printed no readable result (exit 0)"
-    assert step.details == ["one", "Traceback end"]
-
-
-@pytest.mark.parametrize("stdout", ["", _steps("pass")])
-def test_a_non_zero_exit_without_failed_steps_shows_stderr(tmp_path, stdout):
-    step = _setup_step(tmp_path, stdout, 1, "boom\n")
-    assert (step.status, step.message, step.details) == ("fail", "Init failed (exit 1)", ["boom"])
 
 
 # -- a command that works ----------------------------------------------------

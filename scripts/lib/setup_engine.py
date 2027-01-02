@@ -33,6 +33,8 @@ Question = namedtuple("Question", "name step text choices")
 # ``names``: the only answers the step sees, because another answer starts a step again. ``needs`` gives its open questions.
 _Row = namedtuple("_Row", "id act measure names needs", defaults=((), lambda project, answers: ()))
 _COLOUR = re.compile(r"\x1b\[[0-9;]*m")  # a colour code glued to a secret hides where the secret begins
+# Two lines that tell a user nothing, for the log alone: a project that is new has no database or no table yet.
+_LOG_ONLY = re.compile(r"config_runtime: no runtime_coordination\.db under state_dir=|doctor: runtime_schema_version query failed: no such table")
 _T0 = Path(".claude", "terminals", "T0")
 _ORDINARY = ("It knows your plan and starts the builders. An agent that you start in the project folder is an ordinary agent: "
              "it does not know the plan and starts no builders.")
@@ -47,7 +49,7 @@ class _Voice:
         """The log stands in the data folder, which ``init`` makes: until then the lines wait, and no folder is made."""
         if (project / _engine.PROJECT_FILE_NAME).is_file() and (data_root := self.hear(_engine.resolve_data_root, project)).is_dir():
             self._log = data_root / "logs" / "setup.log"
-            self.tell("")
+            self.tell(f"The log of the setup: {self._log}")
 
     def _masked(self, text: str) -> str:
         """Masked, but for three folders, whose long path can look like a secret. A mark stands for each: characters that a
@@ -64,7 +66,7 @@ class _Voice:
             text = text.replace(mark, folder)
         return text
 
-    def tell(self, text: str) -> None:
+    def tell(self, text: str, screen: bool = True) -> None:
         lines = [line for line in self._masked(_COLOUR.sub("", text)).splitlines() if line.strip()]
         self._waiting += [f"{self._clock().isoformat()} {line}\n" for line in lines]
         if self._log and self._waiting:
@@ -77,19 +79,24 @@ class _Voice:
                 lines.append(f"logs/setup.log cannot be written ({type(exc).__name__}).")
             self._waiting = []
         for line in lines:
-            self._say(line)
+            if screen and not _LOG_ONLY.match(line):
+                self._say(line)
 
-    def hear(self, call: Callable, *args):
-        """Call it, and tell what it printed and the text of its exception, also when it does not come back."""
-        said = io.StringIO()
+    def hear(self, call: Callable, *args, well: Callable = lambda got: False):
+        """Call it, and tell what it printed and the text of its exception, also when it does not come back.
+        When its result is ``well``, the log alone gets its stdout, a report; its stderr is always for the user too."""
+        said, warned, screen = io.StringIO(), io.StringIO(), True
         try:
-            with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
-                return call(*args)
+            with contextlib.redirect_stdout(said), contextlib.redirect_stderr(warned):
+                got = call(*args)
+            screen = not well(got)
+            return got
         except Exception as exc:
-            said.write(f"\n{type(exc).__name__}: {exc}")
+            warned.write(f"\n{type(exc).__name__}: {exc}")
             raise
         finally:
-            self.tell(said.getvalue())
+            self.tell(said.getvalue(), screen)
+            self.tell(warned.getvalue())
 
 
 def _measure(project: Path, voice: _Voice, clock) -> Tuple[readiness.Stage, ...]:
@@ -97,6 +104,18 @@ def _measure(project: Path, voice: _Voice, clock) -> Tuple[readiness.Stage, ...]
         return voice.hear(lambda: readiness.measure(project, _engine.resolve_data_root(project), now=clock()))
     except Exception:  # vnx-silent-except: not silent, its text is told and every stage is unknown, which is not reached
         return tuple(readiness.Stage(name, "unknown", ("readiness",)) for name in readiness.STAGE_CHECKS)
+
+
+def _go_on(stage: readiness.Stage) -> str:
+    return f"Missing: {', '.join(stage.missing)}. Go on with: {readiness.command(stage) or 'vnx doctor'}"
+
+
+def _tell_stages(stages: Tuple[readiness.Stage, ...], routes: Tuple[readiness.Route, ...], voice: _Voice) -> None:
+    for before, stage in zip((None, *stages), stages):
+        voice.tell(f"[{stage.state}] {stage.name}  {readiness.sentence(stage, before)}".rstrip())
+        if stage.state != readiness.REACHED and (before is None or before.state == readiness.REACHED):  # only the first
+            voice.tell(f"  {_go_on(stage)}")
+    voice.tell("Not offered: " + ", ".join(f"{route.name} ({route.reason})" for route in routes if not route.offered))
 
 
 def _installed(project: Path, voice: _Voice, clock) -> None:
@@ -108,7 +127,7 @@ def _installed(project: Path, voice: _Voice, clock) -> None:
     if "platform_not_supported" in stage.missing:
         voice.tell("VNX runs on macOS, on Linux and, on Windows, on WSL2. WSL1 is not enough: WSL2 is needed.")
         raise SetupRefused("platform_not_supported")
-    voice.tell(f"Missing: {', '.join(stage.missing)}. Go on with: {readiness.command(stage) or 'vnx doctor'}")
+    voice.tell(_go_on(stage))
     raise SetupRefused("prerequisite_missing", stage.missing[0])
 
 
@@ -123,7 +142,7 @@ def _init(project: Path, voice: _Voice) -> None:
         voice.hear(lambda: project.mkdir(parents=True, exist_ok=True))
         folder = os.open(project, os.O_RDONLY)
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        code = 0 if pin.exists() else voice.hear(init_cmd.vnx_init, args)
+        code = 0 if pin.exists() else voice.hear(init_cmd.vnx_init, args, well=lambda code: type(code) is int and code == 0 and pin.exists())
     except BlockingIOError:
         raise SetupRefused("run_active", "unknown since unknown") from None
     except Exception:  # its text is told already, and can hold a secret
@@ -133,6 +152,7 @@ def _init(project: Path, voice: _Voice) -> None:
             os.close(folder)
     if type(code) is not int or code != 0 or not pin.exists():
         raise SetupRefused("init_failed")
+    voice.tell("init: done")
 
 
 def _unshipped(path: Path, shipped: Path) -> Iterator[Path]:
@@ -158,11 +178,11 @@ def _skill_files(project: Path, home: Path, state_dir: Path) -> Tuple[List[Path]
         target = project / place / "skills"
         if harness in names and target.is_symlink():  # over a link the refresh would put a folder
             own.append(target)
-        elif harness in names:
+        if harness in names:
             absent |= not all((target / name).is_file() for name in vnx_init.SKILLS_REGISTRY_FILES)
             for folder in folders:
                 if not vnx_init.is_opted_out(target / folder.name):
-                    own += _unshipped(target / folder.name, folder)
+                    own += () if target.is_symlink() else _unshipped(target / folder.name, folder)
                     absent |= any(path.is_file() and "__pycache__" not in path.parts and
                                   not (target / path.relative_to(home / "skills")).is_file() for path in folder.rglob("*"))
     return own, absent
@@ -170,7 +190,7 @@ def _skill_files(project: Path, home: Path, state_dir: Path) -> Tuple[List[Path]
 
 def _skills(project: Path, home: Path, state_dir: Path) -> str:
     own, absent = _skill_files(project, home, state_dir)
-    return "keep" if own else "make" if absent else "there"
+    return "there" if not absent else "keep" if own else "make"
 
 
 def _terminals(project: Path) -> str:
@@ -201,7 +221,7 @@ def _hooks(project: Path, home: Path) -> str:
         return "make"
     if hook == "make" and os.path.lexists(settings) and b"/.claude/hooks/sessionstart.sh" in settings.read_bytes():
         return "copy"
-    return "there" if hook == "there" and os.path.lexists(settings) else "keep"
+    return "there" if script.is_file() and os.path.lexists(settings) else "keep"
 
 
 def _tri_files(project: Path, home: Path) -> str:
@@ -221,6 +241,15 @@ def _bootstrap_work(ctx: StepContext) -> Dict[str, str]:
             "tri_files": _tri_files(project, home), "terminals": _terminals(project)}
 
 
+def _tell_kept(ctx: StepContext, work: Mapping[str, str]) -> None:
+    """Each run says it: something that VNX ships is absent here, and a file of the project keeps it away."""
+    project = Path(ctx.project_dir)
+    for name in (name for name, state in work.items() if state == "keep"):
+        own = _skill_files(project, _engine.engine_root(), Path(ctx.state_dir))[0] if name == "skills" else []
+        first = f" ({own[0].relative_to(project)})" if own else ""
+        print(f"{name}: this project has files of its own here{first}. They stay as they are, and nothing is added.", file=sys.stderr)
+
+
 def _bootstrap(ctx: StepContext) -> StepResult:
     import vnx_init
     project = Path(ctx.project_dir)
@@ -228,12 +257,9 @@ def _bootstrap(ctx: StepContext) -> StepResult:
     calls = {"skills": vnx_init.bootstrap_skills, "hooks": vnx_init.bootstrap_hooks, "tri_files": vnx_init.generate_tri_files,
              "terminals": lambda paths: vnx_init.bootstrap_terminals(paths, terminal_ids=["T0"])}
     work = _bootstrap_work(ctx)
-    for name in ("skills", "terminals", "hooks", "tri_files"):
-        if work[name] == "keep":
-            own = _skill_files(project, _engine.engine_root(), Path(ctx.state_dir))[0] if name == "skills" else []
-            first = f" ({own[0].relative_to(project)})" if own else ""
-            print(f"{name}: this project has files of its own here{first}. They stay as they are, and nothing is added.")
-        elif work[name] == "copy":
+    _tell_kept(ctx, work)
+    for name in ("hooks", "skills", "terminals", "tri_files"):  # hooks first: it refuses another pin before a file is made
+        if work[name] == "copy":
             own = Path(project, ".claude", "hooks", "sessionstart.sh")
             atomic_write_text(own, (_engine.engine_root() / "hooks" / own.name).read_text(encoding="utf-8"))
             own.chmod(0o755)
@@ -242,12 +268,15 @@ def _bootstrap(ctx: StepContext) -> StepResult:
             print(f"{name}: {result.message}", *result.details, sep="\n")
             if result.status not in (vnx_init.PASS, vnx_init.SKIP):
                 return StepResult("failed" if result.status == vnx_init.FAIL else "unknown", f"{name}_failed")
-    return _bootstrapped(ctx)
+    return _bootstrapped(ctx, told=True)
 
 
-def _bootstrapped(ctx: StepContext) -> StepResult:
-    if left := [name for name, state in _bootstrap_work(ctx).items() if state in ("make", "copy")]:
+def _bootstrapped(ctx: StepContext, told: bool = False) -> StepResult:
+    work = _bootstrap_work(ctx)
+    if left := [name for name, state in work.items() if state in ("make", "copy")]:
         print(f"Not in this project: {', '.join(left)}")
+    elif not told:  # with something left, the step runs again and tells it
+        _tell_kept(ctx, work)
     return StepResult("failed", f"{left[0]}_failed") if left else StepResult("done")
 
 
@@ -273,7 +302,8 @@ def _contract(ctx: StepContext) -> StepResult:
     except project_contract.ContractRefused as exc:
         print(exc)
         return StepResult("failed", exc.code)
-    print(f"{project_contract.FILE}: {'written' if written else 'it has text already and stays as it is'}")
+    if not written:
+        print(f"{project_contract.FILE}: it has text already and stays as it is", file=sys.stderr)
     return _contract_there(ctx)
 
 
@@ -311,7 +341,8 @@ def questions(project_dir, answers: Mapping[str, str]) -> Tuple[Question, ...]:
 
 
 def _go(run_: setup_steps.Run, row: _Row, ctx: StepContext, voice: _Voice, again: bool) -> bool:
-    step = setup_steps.Step(row.id, lambda ctx: voice.hear(row.act, ctx), lambda ctx: voice.hear(row.measure, ctx))
+    hear = lambda call: lambda ctx: voice.hear(call, ctx, well=lambda got: got.state == "done")  # noqa: E731
+    step = setup_steps.Step(row.id, hear(row.act), hear(row.measure))
     if not again and _is_done(ctx.state_dir, ctx.project_id, row.id):
         found = run_._ask(step.measure, ctx)
         if found.state != "done":  # also ``unknown``: each act looks first and overwrites nothing
@@ -361,7 +392,10 @@ def run(project_dir, *, face: str, answers: Mapping[str, str], retry: Optional[s
                 project, project_id, state_dir, face, _own(row, answers), clock), voice, row.id == retry)), None)
             stages, folder = _measure(project, voice, clock), project / _T0
             command = f"cd {shlex.quote(str(folder))} && claude" if not stopped and (folder / "CLAUDE.md").is_file() else None
+            open_ = setup_steps.open_steps(state_dir, project_id, now=clock())
+            if not stopped:
+                _tell_stages(stages, readiness.routes(project, state_dir.parent), voice)
             voice.tell(f"Your orchestrator has its own folder. Start it there: `{command}`. {_ORDINARY}" if command else
-                       f"Setup stopped here, at {stopped}. The next run goes on from this step." if stopped else
-                       f"Every step is done, but {folder / 'CLAUDE.md'} is not there, so there is no command. Run the setup again.")
-            return SetupResult(stages, setup_steps.open_steps(state_dir, project_id, now=clock()), command)
+                       f"Setup stopped here, at {stopped}. Go on with: {next(row.command for row in open_ if row.step == stopped)}" if stopped else
+                       f"Every step is done, but {folder / 'CLAUDE.md'} is not there, so there is no command. Go on with: vnx setup")
+            return SetupResult(stages, open_, command)

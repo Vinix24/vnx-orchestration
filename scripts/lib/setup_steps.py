@@ -121,7 +121,8 @@ class Run:
             got = call(ctx)
             return got if got.state in ("done", "failed") else got._replace(state="unknown")
         except Exception as exc:  # nobody knows how far it came; its text can hold a secret, its type cannot
-            logging.warning("run %s: a setup step raised %s", self.run_id, type(exc).__name__)
+            # Not ``logging.warning``: that sets up the root logger, and later warnings then pass by the engine, unmasked.
+            logging.getLogger(__name__).warning("run %s: a setup step raised %s", self.run_id, type(exc).__name__)
             return StepResult("unknown")
 
     def _write(self, step: str, digest: str, attempt: int, result: StepResult) -> StepRow:
@@ -186,7 +187,6 @@ def open_steps(state_dir: Path, project_id: str, *, now: datetime) -> Tuple[Open
         state, reason = rows[-1].state, rows[-1].reason or ("needs_person" if _waits(rows) else None)
         if state == "stored" and not active and rows[-1] in seen:
             state, reason = "unknown", "run_ended"
-        # None: what goes on, ``vnx setup`` and its ``--retry``, comes with the engine (ADR-131, O8), and a command that is refused helps nobody.
-        command = "vnx setup status" if state == "stored" else None
+        command = "vnx setup status" if state == "stored" else f"vnx setup --retry {name}" if _waits(rows) else "vnx setup"
         found.append(OpenStep(name, state, reason, min(datetime.fromisoformat(rows[0].ts), now).isoformat(), command))
     return tuple(found)

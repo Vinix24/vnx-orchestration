@@ -1,6 +1,7 @@
 """The engine of ``vnx setup`` (ADR-131, O8 part a): the real steps on a project in ``tmp_path``, no launchctl, no model."""
 import importlib.util
 import json
+import logging
 import re
 import shutil
 from datetime import datetime, timezone
@@ -184,11 +185,26 @@ def test_an_own_file_in_a_shipped_skill_folder_stays_and_is_named(shop, monkeypa
     monkeypatch.setenv("VNX_PROJECT_HARNESSES", "claude" + harness)
     (own := shop.project / place / "skills/debugger/notes/mine.md").parent.mkdir(parents=True)
     own.write_bytes(b"mine\r\n\xff")  # and no skills.yaml
-    shop.run()
+    shop.run(), shop.run()
     assert shop.states() == {"bootstraps": "done"}
     assert shop.files(shop.project / ".claude/skills", shop.project / place / "skills") == {str(own): b"mine\r\n\xff"}
-    assert (f"skills: this project has files of its own here ({place}/skills/debugger/notes/mine.md). "
-            "They stay as they are, and nothing is added.") in shop.said
+    assert shop.said.count(f"skills: this project has files of its own here ({place}/skills/debugger/notes/mine.md). "
+                           "They stay as they are, and nothing is added.") == 2  # once in each run
+
+
+def test_what_the_project_only_changed_is_silent(shop):
+    shop.run()
+    for name in ".claude/skills/debugger/SKILL.md", ".claude/skills/debugger/mine.md", ".claude/hooks/sessionstart.sh":
+        (shop.project / name).write_text("mine")
+    before = shop.files(shop.project)
+    shop.run(), shop.run(retry="bootstraps")
+    (skills := shop.project / ".claude/skills").rename(shop.project / "elsewhere") and skills.symlink_to("../elsewhere")
+    shop.run()
+    assert "of its own" not in "".join(shop.said) and before.items() - shop.files(shop.project).items() == {
+        (name, text) for name, text in before.items() if "/.claude/skills/" in name}
+    (shop.project / "elsewhere/skills.yaml").unlink()
+    shop.run()
+    assert "skills: this project has files of its own here (.claude/skills)." in "".join(shop.said)
 
 
 def test_a_skill_of_the_project_itself_does_not_stop_the_shipped_ones(shop, monkeypatch):
@@ -228,10 +244,10 @@ def test_the_other_work_replaces_no_file_of_the_project_either(shop):
         (shop.project / name).write_text(text)
     for gone in ".claude/terminals/T0/CLAUDE.md", ".claude/settings.json":  # and there is no GEMINI.md
         (shop.project / gone).unlink()
-    shop.run(retry="bootstraps")
+    shop.run(retry="bootstraps"), shop.run()
     assert {name: (shop.project / name).read_text() for name in own} == own
     for name in "terminals", "hooks", "tri_files":
-        assert f"{name}: this project has files of its own here. They stay as they are, and nothing is added." in shop.said
+        assert shop.said.count(f"{name}: this project has files of its own here. They stay as they are, and nothing is added.") == 2
 
 
 @pytest.mark.parametrize("change", ["one character", "unreadable"])
@@ -254,10 +270,11 @@ def test_a_secret_in_what_a_step_says_reaches_nobody(shop, monkeypatch):
     def breaks(*_, **__):
         raise RuntimeError("no luck with " + SECRET)
     monkeypatch.setattr(vnx_init, "bootstrap_terminals", breaks)
-    assert shop.run(**GOOD).open_steps[0][:2] == ("bootstraps", "unknown")
+    monkeypatch.setattr(logging.root, "handlers", [])
+    assert shop.run(**GOOD).open_steps[0][:2] == ("bootstraps", "unknown") and not logging.root.handlers
     log = (shop.data / "logs/setup.log").read_text()
     for text in "\n".join(shop.said), log:
-        assert "RuntimeError: no luck with <secret>" in text and "VNX project initialised." in text
+        assert "RuntimeError: no luck with <secret>" in text and ("VNX project initialised." in text) == (text is log)  # it went well: no line for the user
     for path in shop.data.rglob("*"):
         assert not path.is_file() or not re.search(f"{SECRET}|hiddenline".encode(), path.read_bytes()), path
 
@@ -275,5 +292,5 @@ def test_a_computer_that_is_not_ready_starts_nothing(shop, monkeypatch, found, c
 
 def test_an_answer_of_init_that_is_no_proof(shop, monkeypatch):
     for answer in 1, None, True, 0:  # 0 without the file that init ends with
-        monkeypatch.setattr(init_cmd, "vnx_init", lambda args: answer)
-        assert shop.run(**GOOD) == "init_failed:None"
+        monkeypatch.setattr(init_cmd, "vnx_init", lambda args: print("because") or answer)  # noqa: B023
+        assert shop.run(**GOOD) == "init_failed:None" and shop.said.pop() == "because"

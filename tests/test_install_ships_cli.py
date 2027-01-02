@@ -15,6 +15,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import vnx_cli  # noqa: E402
 import vnx_init  # noqa: E402
 
 
@@ -112,3 +113,30 @@ def test_successful_merge_passes(tmp_path, existing):
         script = "exit 0"
     result = _bootstrap(tmp_path, script)
     assert result.status == vnx_init.PASS, result.message
+
+
+MERGES = "vnx_settings_merge.py", "vnx_worker_permissions_merge.py"
+
+
+@pytest.mark.parametrize("pin, bad, says", [
+    (vnx_cli.__version__, None, None), (f"v{vnx_cli.__version__}", None, None), (None, None, None),
+    ("0.0.1", None, f"is {vnx_cli.__version__}; run `pip install vnx-orchestration==0.0.1`"),
+    ("", None, "no version can be read"), ("../x", None, "no version can be read"),
+    *((None, name, f"{name} exit 1: boom-reason; ") for name in MERGES)])
+def test_the_package_merges_by_itself_and_only_for_its_own_version(tmp_path, monkeypatch, pin, bad, says):
+    """The layout of the wheel: the engine folders, and no `bin/`."""
+    home, project = tmp_path / "vnx", tmp_path / "project"
+    (home / "scripts").mkdir(parents=True), project.mkdir(), monkeypatch.setenv("HOME", str(tmp_path))  # no account there
+    for name in "hooks", "templates", "scripts/lib", *(f"scripts/{one}" for one in MERGES if one != bad):
+        (home / name).symlink_to(REPO_ROOT / name)
+    if bad:
+        (home / "scripts" / bad).write_text("raise SystemExit('boom-reason')")
+    if pin is not None:
+        (project / ".vnx-version").write_text(pin + "\n")
+    result, settings = vnx_init.bootstrap_hooks({"PROJECT_ROOT": str(project), "VNX_HOME": str(home)}), project / ".claude/settings.json"
+    if says:
+        assert result.status == vnx_init.FAIL and says in result.message and result.message.endswith("repair with: vnx setup"), result
+        assert bad or not settings.parent.exists()  # a file of the wrong version would read as one of the project
+    else:
+        assert result.status == vnx_init.PASS, result
+        assert f"{project}/.claude/hooks/sessionstart.sh" in json.dumps(json.loads(settings.read_text())["hooks"]["SessionStart"])

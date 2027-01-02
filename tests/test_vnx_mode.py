@@ -128,7 +128,7 @@ class TestModeWriteGuard:
     def _write_mode_script(self) -> str:
         """Resolve the data dir through the fabric resolver, then write mode.
 
-        Mirrors ``vnx_setup.step_write_mode`` / ``vnx_starter.init_starter``:
+        Mirrors ``vnx_starter.init_starter``:
         ``ensure_env()`` resolves ``VNX_DATA_DIR`` (ignoring a bare env value),
         then ``write_mode`` receives that resolved path as ``data_dir``.
         """

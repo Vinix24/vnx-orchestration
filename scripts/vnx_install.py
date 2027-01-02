@@ -733,9 +733,7 @@ Install Modes
 Post-Install
 ============
 
-   vnx setup               # One-command: init + doctor + register
-   vnx setup --starter     # Starter mode (no tmux)
-   vnx setup --operator    # Operator mode (full grid)
+   vnx setup               # Set up a project, or go on where it stopped
 """
 
 
