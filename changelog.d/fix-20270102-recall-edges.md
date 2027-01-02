@@ -1,0 +1,1 @@
+- `vnx recall`: a child process that cannot start now gives one line with the error type and exit code 1, not a traceback.

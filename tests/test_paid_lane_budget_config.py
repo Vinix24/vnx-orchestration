@@ -62,9 +62,11 @@ def test_existing_parser_behaviour(reader, monkeypatch, raw, expected):
 
 
 @pytest.fixture
-def spent_ledger(tmp_path):
+def spent_ledger(tmp_path, monkeypatch):
     ledger = tmp_path / "provider_costs.ndjson"
-    today = datetime.now(timezone.utc).date()
+    now = datetime(2026, 6, 15, 12, tzinfo=timezone.utc)  # the fixture and the code read this one day
+    monkeypatch.setattr(plb, "datetime", type("Pinned", (datetime,), {"now": classmethod(lambda cls, tz=None: now)}))
+    today = now.date()
     roles = (*plb.meetpoort.REQUIRED_ROLES, "builder")
     for index, role in enumerate(roles):
         day = today if index == len(roles) - 1 else today - timedelta(days=30)
