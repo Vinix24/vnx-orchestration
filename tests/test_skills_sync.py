@@ -16,6 +16,7 @@ VNX_PROJECT_ROOT env override — the repo's own .claude/skills/ is never touche
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -299,8 +300,10 @@ def test_bootstrap_gives_writable_copies_and_repairs_them(release, rsync):
     assert os.access(copies[0] / "a/run.sh", os.X_OK)
     for copy in copies:
         rt.lock(copy)
+    locked = [rt.modes(c) for c in copies]  # folders and scripts 555, files 444
     vnx("bootstrap-skills", rsync=rsync)  # returns early, after the repair
-    assert [rt.read_only(c) for c in copies] == [[], []]
+    # Only u+w is added: group, others and execute bits stay.
+    assert [rt.modes(c) for c in copies] == [{p: m | stat.S_IWUSR for p, m in before.items()} for before in locked]
     rt.checkout_gives_the_other_text(project, copies[0] / "a/SKILL.md")
 
 
@@ -336,8 +339,9 @@ def test_terminal_files_and_hook_can_be_written_again(release):
     for _ in range(2):
         vnx("bootstrap-terminals", "--force")
         vnx("bootstrap-hooks")
-    assert rt.read_only(project / ".claude/terminals") == []
-    assert rt.read_only(project / ".claude/hooks") == []
+        assert rt.read_only(project / ".claude/terminals") == []
+        assert rt.read_only(project / ".claude/hooks") == []
+        assert os.access(project / ".claude/hooks/sessionstart.sh", os.X_OK)
 
 
 def test_a_repair_that_cannot_read_the_shipped_tree_fails(tmp_path):

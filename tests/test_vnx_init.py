@@ -35,6 +35,7 @@ from vnx_init import (
     ensure_runtime_layout,
     write_profiles,
     write_config,
+    bootstrap_hooks,
     bootstrap_skills,
     bootstrap_terminals,
     init_db,
@@ -334,6 +335,17 @@ class TestWriteConfig:
 # ---------------------------------------------------------------------------
 # Skills tests
 # ---------------------------------------------------------------------------
+
+class TestBootstrapHooks:
+    def test_a_read_only_hook_of_an_earlier_release_is_replaced(self, vnx_env):
+        hook = Path(vnx_env["PROJECT_ROOT"]) / ".claude" / "hooks" / "sessionstart.sh"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("old\n")
+        hook.chmod(0o555)  # what `vnx bootstrap-hooks` up to 1.16.0 left behind
+        bootstrap_hooks(vnx_env)
+        assert hook.read_text() == "#!/bin/bash\necho ok\n"
+        assert os.access(hook, os.W_OK | os.X_OK)
+
 
 class TestBootstrapSkills:
     @pytest.mark.parametrize("rsync", [True, False])

@@ -527,6 +527,7 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     hooks_dir.mkdir(parents=True, exist_ok=True)
 
     target_hook = hooks_dir / "sessionstart.sh"
+    make_writable(shipped_hook, target_hook)
     shutil.copy2(str(shipped_hook), str(target_hook))
     os.chmod(str(target_hook), 0o755)
 
