@@ -41,13 +41,24 @@ def must_wait_for(named: str, gate: str) -> bool:
     return bool(named) and gate != named and gate in review_peer_gates()
 
 
-def wait_text(named: str, pr_number: int, head: str, lookup: Dict[str, Any]) -> str:
-    """Why the review waits, for a ``lookup`` (``_fulfilling_result``) that holds no pass of ``named``."""
+def wait_text(
+    named: str, pr_number: int, head: str, lookup: Dict[str, Any], exhausted: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Why the review waits, for a ``lookup`` (``_fulfilling_result``) that holds no pass of ``named``.
+
+    ``exhausted`` is the record that says ``named`` has no reader left. Only one about ``head``
+    replaces the command, which would be refused again.
+    """
+    import no_reader_left
+
     where = f"PR #{pr_number} head {head[:8] or 'unknown'}"
     if lookup["kind"] == "found":
         return f"{where} was rejected by {named}: the review waits for a new head ({AFTER_GATE_KEY})"
     if lookup["kind"] != "absent":
         return f"{where} waits for {named} ({AFTER_GATE_KEY}), whose verdict is not settled: {lookup.get('detail')}"
+    if exhausted is not None and no_reader_left.binding(exhausted, head) == "match":
+        return (f"{where} waits for a pass of {named} ({AFTER_GATE_KEY}), which has no reader left: "
+                f"{no_reader_left.text(exhausted, named, pr_number, head)}")
     from pr_readiness import GATE_COST
 
     return (f"{where} has no verdict of {named} yet: the review waits for its pass ({AFTER_GATE_KEY}). "

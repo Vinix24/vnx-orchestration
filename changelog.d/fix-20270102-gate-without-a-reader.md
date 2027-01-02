@@ -1,0 +1,1 @@
+- A review gate with no reader left on a head says so: its obligation waits under `no_reader_left` without counting attempts or escalating, and it is one open point (`gate_without_reader`) that names every reader that was passed over.

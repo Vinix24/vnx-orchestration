@@ -291,6 +291,8 @@ runner fulfils them:
   19. ``VNX_GATE_OBLIGATION_AFTER_GATE`` (default empty, off) names one review gate. On an
       OPEN PR another review peer starts only after a pass of that gate on the live head.
       The wait works as in item 18 (``obligation_after_gate``).
+  20. A seat whose every reader was passed over leaves the obligation pending under
+      ``no_reader_left``: asked again every tick, no attempt counted, never escalated.
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
 900s); also safe to run manually at any time — fulfilment is idempotent
@@ -326,6 +328,7 @@ import config_registry
 import config_runtime
 import forge
 import gate_run_guard
+import no_reader_left
 import obligation_after_gate
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
@@ -339,6 +342,7 @@ from gate_obligations import (  # noqa: E402
     REASON_NO_PR_BRANCH_GONE,
     REASON_NO_PR_BRANCH_GONE_LIVE,
     REASON_NO_PR_BRANCH_GONE_UNMEASURED,
+    REASON_NO_READER_LEFT,
     REASON_PR_CLOSED,
     REASON_PR_MERGED,
     REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP,
@@ -1227,8 +1231,10 @@ def _after_gate_wait_decision(
     if lookup["kind"] == "found" and _gate_is_pass(lookup["entry"][1])[0]:
         return None
     head = _as_sha(_pr_head_sha_for_gate(pr_number, snapshot))
+    exhausted = next((record for _path, record in result_index.by_pr.get((pr_number, named), [])
+                      if record.get("status") == no_reader_left.CHAIN_EXHAUSTED), None)
     return {**_deferred_decision(
-        obligation_after_gate.wait_text(named, pr_number, head, lookup)), "after_gate_wait": True}
+        obligation_after_gate.wait_text(named, pr_number, head, lookup, exhausted)), "after_gate_wait": True}
 
 
 def _new_github_snapshot(owner_repo: Optional[str]) -> Optional[_GithubSnapshot]:
@@ -4092,8 +4098,48 @@ def _passed_over(record: Dict[str, Any], head_sha: str, result: Any = None, gate
     return record.get("reason") == cap == gate_run_guard.cap_reason(runs) and gate_run_guard.cap_reached(runs, head_sha) and not ran
 
 
+def _exhausted_seat(result: Any, gate: str) -> Optional[Dict[str, Any]]:
+    """The record of a seat this call found no reader for, else None (then :func:`_temporary_refusal` judges, never a pass)."""
+    for entry in (result or {}).get("gates") or []:
+        if entry.get("gate") == gate and entry.get("request_status") == no_reader_left.CHAIN_EXHAUSTED:
+            detail = entry.get("detail")
+            return {**(detail if isinstance(detail, dict) else {}), "status": no_reader_left.CHAIN_EXHAUSTED}
+    return None
+
+
+def _wait_without_reader(
+    path: Path, outcome: Dict[str, Any], reason: str, detail: str, exhausted: Dict[str, Any], **fields: Any,
+) -> Dict[str, Any]:
+    """The seat has no reader left: pending, no attempt counted, written only when it says something new."""
+    fields = {**fields, "status": STATUS_PENDING, "reason": reason, "reason_detail": detail,
+              "no_reader_head": no_reader_left.record_head(exhausted)}
+    current = _read_obligation_record(path) or {}
+    if any(current.get(key) != value for key, value in fields.items()):
+        update_obligation(path, last_attempt_at=utc_now_iso(), **fields)
+    outcome.update(action="pending", detail=detail, reason=reason)
+    return outcome
+
+
+def _forget_old_head(path: Path, record: Dict[str, Any], resolution: PrResolution, snapshot) -> Dict[str, Any]:
+    """Take ``no_reader_left`` off an obligation whose PR has another head now, also when this tick only waits."""
+    if record.get("reason") != REASON_NO_READER_LEFT:
+        return record
+    head = _snapshot_head_sha(resolution.pr_number, snapshot) or ""
+    current = _read_obligation_record(path) or {}  # as it is now: another run may have booked it
+    if (current.get("status") != STATUS_PENDING or current.get("reason") != REASON_NO_READER_LEFT
+            or _classify_sha_binding(head, current.get("no_reader_head") or "") != "mismatch"):
+        return record
+    return update_obligation(path, reason=None, reason_detail=None, no_reader_head=None)
+
+
 def _temporary_refusal_or_hop(record, head_sha: str, result: Any, declared: Tuple[str, str, Any], gate: str, pr_number):
-    """:func:`_temporary_refusal` of the declared record, or, when the seat went on (:func:`_passed_over`), the cap reason: that record is old and is not judged."""
+    """:func:`_temporary_refusal` of the declared record, or, when the seat went on (:func:`_passed_over`), the cap reason: that record is old and is not judged.
+
+    A seat without a reader comes back with its own record. At the cap the reason stays the cap's: the request-time hop reads it."""
+    exhausted = _exhausted_seat(result, gate)
+    if exhausted is not None:
+        reason = REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP if _passed_over(record, head_sha, result, gate) else REASON_NO_READER_LEFT
+        return reason, no_reader_left.text(exhausted, gate, pr_number, no_reader_left.record_head(exhausted)), exhausted
     if _passed_over(record, head_sha, result, gate):
         return REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP, f"{gate} passed over on head {head_sha[:8]} (ADR-080 besluit 3); its successor has no verdict yet", None
     return (*_temporary_refusal(gate, pr_number, declared[0], declared[1]), declared[2])
@@ -4739,6 +4785,8 @@ def _fulfill_temporary_refusal(
     head_sha_before_run: str, dispatch_id: str,
 ) -> Dict[str, Any]:
     """A temporary refusal stays pending under a bounded retry term, then escalates loudly."""
+    if (result_data or {}).get("status") == no_reader_left.CHAIN_EXHAUSTED:
+        return _wait_without_reader(path, outcome, temp_reason, temp_detail, result_data, pr_number=pr_number, branch=branch)
     # Same shape as the `unresolvable` PR-resolution path: stays
     # pending under a bounded retry term, then escalates loudly
     # (OI-1384) — never burns the obligation on the first temporary
@@ -5057,8 +5105,8 @@ def fulfill_obligation(
 
     attempts = int(record.get("attempts") or 0) + 1
     now = utc_now_iso()
-
     resolution = resolve_pr_number(state_dir, record, snapshot=snapshot)
+    record = _forget_old_head(path, record, resolution, snapshot)
     decision = _apply_force_rerun(
         state_dir, resolution,
         _decide(state_dir, record, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot),
