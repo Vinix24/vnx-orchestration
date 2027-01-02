@@ -1,0 +1,1 @@
+- `vnx pr-ready` and the merge door name every reader that was passed over, with its reason, and skip a record about another head.

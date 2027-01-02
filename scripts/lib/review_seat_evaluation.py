@@ -1957,11 +1957,13 @@ def _unfilled_hint(scope: SeatScope, seat: str, seated: Dict[str, SeatedRecord])
 
     refusal_reasons = (REASON_SWITCHED_OFF, REASON_LANE_UNSANDBOXED)
 
-    parts: List[str] = []
-    exhausted = _chain_exhausted(scope, seat)
-    if exhausted is not None:
-        tried = ", ".join(str(gate) for gate in exhausted.get("reviewers_tried") or []) or "onbekend"
-        parts.append(f"de overnameketen is uitgeput ({exhausted.get('reason') or 'chain_exhausted'}), geprobeerd: {tried}")
+    import no_reader_left
+
+    exhausted = None if _spoke(seat, seated, False) else _chain_exhausted(scope, seat)
+    left = no_reader_left.text(exhausted, seat, scope.pr_id, scope.head_sha or "") if exhausted else ""
+    parts: List[str] = [left]
+    if not left:  # no record, or one about another head: that one counts for nothing
+        exhausted = None
     switched = []
     own = seated.get(seat)
     if own is not None and own.record.get("reason") in refusal_reasons:
