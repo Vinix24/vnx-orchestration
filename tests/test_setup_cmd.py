@@ -16,6 +16,7 @@ from vnx_cli.commands import setup_cmd
 
 both = pytest.mark.parametrize("entrance", ENTRANCES)
 ANSWERS = [word for name, text in GOOD.items() for line in text.split("\n\n") for word in ("--" + name.replace("_", "-"), line)]
+ANSWERS += ["--anthropic", "subscription", "--openai", "not_used"]
 
 
 def setup(tmp_path, entrance, *args):
@@ -39,7 +40,7 @@ def test_a_missing_answer_then_done_and_once_more(tmp_path, entrance):
     log = (tmp_path / "data/logs/setup.log").read_text()
     for known in "config_runtime: no runtime_coordination.db", "falling back to PRAGMA":
         assert known in log and known not in first.stdout + first.stderr + done.stdout + done.stderr
-    assert done.returncode == 0 and "contract: done\norchestrator: done\n" in done.stdout, done.stdout
+    assert done.returncode == 0 and "providers: done\norchestrator: done\n" in done.stdout, done.stdout
     assert re.search(r"\[reached\] installed\n.* project-ready\n\[not reached\] plan-ready .*\n  Missing: .* Go on with: .*\n.*\nNot offered: without_github \(not_built\), "
                      r".*\nYour orchestrator has its own folder\..*\n\Z", done.stdout), done.stdout
     project, _, clean = place(tmp_path)
@@ -69,9 +70,9 @@ def test_a_wrong_argument_and_a_run_that_holds_the_lock(tmp_path, entrance):
     for option, says in setup_cmd._GONE.items():
         done = setup(tmp_path, entrance, option)
         assert (done.returncode, done.stdout, done.stderr) == (2, "", f"{option}: {says}\n")
-    for wrong in ["--kind", "x"], ["--goal", ""], ["--kind", "code", "--ends-in", "document"], ["--goal", "Sell", "tea"]:
+    for wrong in ["--kind", "x"], ["--goal", ""], ["--kind", "code", "--ends-in", "document"], ["--goal", "Sell", "tea"], ["--openai", f"own_key:{SECRET}"]:
         done = setup(tmp_path, entrance, *wrong)
-        assert done.returncode == 2 and "'tea'" not in done.stdout + done.stderr and not [*state.glob("setup*")]
+        assert done.returncode == 2 and not re.search(f"'tea'|{SECRET}", done.stdout + done.stderr) and not [*state.glob("setup*")]
     assert setup(tmp_path, entrance, "--retry", "nope").returncode == 2
     with E.setup_steps.held(state, "proj", face="screen", clock=lambda: NOW):
         done = setup(tmp_path, entrance, *ANSWERS)
@@ -80,7 +81,7 @@ def test_a_wrong_argument_and_a_run_that_holds_the_lock(tmp_path, entrance):
 
 @both
 @pytest.mark.parametrize("typed, code", [
-    (f"{GOOD['goal']}\none\ntwo\n\nother\ncode\npytest\nlocal_merge\n", 0), (f"{GOOD['goal']}\n\x04", 3)])
+    (f"{GOOD['goal']}\none\ntwo\n\nother\ncode\npytest\nlocal_merge\nx\nsubscription\nnot_used\n", 0), (f"{GOOD['goal']}\n\x04", 3)])
 def test_a_terminal_answers_each_question(tmp_path, entrance, typed, code):
     ours, theirs = pty.openpty()
     os.write(ours, typed.encode())  # the terminal shows it once, as it does for anything that is typed
