@@ -5,9 +5,10 @@ import json
 import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from test_action_cli import INPUT, TOKEN, action_cli, call, home, ledger, no  # noqa: F401  two are fixtures
+from test_action_cli import INPUT, TOKEN, action_cli, answered, call, home, ledger, no  # noqa: F401  two are fixtures
 from test_action_ledger import P, al, hurt, raw
 from test_action_ledger_schema2 import step
 from test_action_probe_ledger import FAILED, PARTIAL, PASSED
@@ -245,12 +246,16 @@ def test_the_line_of_the_run_in_the_report_and_in_the_list(box, call, monkeypatc
     put(box, at(6, 7), ("accept", 1, {"day": D(4)}))
     assert line() == "Proof: day 2 of 14, 2 chains, 1 steered, 1 broken"
     assert line(at(9)) == "Proof: day 0 of 14, 0 chains, 0 steered, 0 broken"
-    whole, path = call("list", "--project", P), probed(box, (PASSED, at(3)))
-    monkeypatch.setattr(w, "LOCK_WAIT_S", 0)
-    with open(f"{path}.lock", "w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        whole[1]["sources"][0]["proof"] = None
-        assert call("list", "--project", P) == whole  # no line can be made, and the rest stands
+
+
+@pytest.mark.parametrize("fault, why", [(RuntimeError(f"{TOKEN} /srv/x"), "RuntimeError"), (w.ActionRefused("lock_timeout"), "lock_timeout"), (None, "")])
+def test_a_proof_line_that_cannot_be_made_is_named_on_stderr(box, home, monkeypatch, capfdbinary, fault, why):  # noqa: F811
+    put(box, at(3), ("offer", 1, {"expires_at": None}))
+    fault and monkeypatch.setattr(ap, "line", Mock(side_effect=fault))
+    code, (out, err) = action_cli.main(["list", "--project", P]), capfdbinary.readouterr()
+    answer = answered(home, code, out, err)[1]  # stdout is one JSON object, and the secret is nowhere
+    assert (code, answer["open_total"], answer["sources"][0]["proof"]) == (0, 1, None)
+    assert err.decode() == (why and f"vnx action: no proof line for {P}: {why}\n")
 
 
 def test_a_secret_in_a_line_that_another_hand_wrote_is_masked(box):

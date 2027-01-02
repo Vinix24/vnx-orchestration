@@ -3,6 +3,7 @@
 A ledger that cannot be read never looks like an empty box: its source says why and ``open_total`` is None."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import datetime, timezone
@@ -87,8 +88,11 @@ def _blank(project_id: str, reason: Optional[str], mode: Optional[str]) -> Dict[
 def _proof(project_id: str, state_dir: Path, now: datetime) -> Optional[str]:
     try:
         return action_proof.line(project_id, state_dir=state_dir, now=now)
-    except Exception:  # vnx-silent-except: null is no number of days, ``proof`` names the fault, and the list stands
-        return None
+    except Exception as error:  # vnx-silent-except: null is no number of days, stderr names the fault, and the list stands
+        why = error.code if isinstance(error, ActionRefused) else type(error).__name__  # never its text
+    with contextlib.suppress(OSError):  # a closed stderr leaves the list as it is
+        os.write(2, f"vnx action: no proof line for {project_id}: {why}\n".encode())
+    return None
 
 
 def _source(project_id: str, now: datetime) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
