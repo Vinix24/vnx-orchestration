@@ -15,6 +15,8 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import pytest
+from blast_radius_gate import gh as REAL_GH  # as REAL_RUN: conftest.py switches both off
+from track_reconciler import _load_merged_prs_from_gh as REAL_MERGED
 
 REAL_RUN = subprocess.run  # taken before a fixture of conftest.py answers for ``gh pr view``
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -25,13 +27,16 @@ MOVED = ["gate_runner.py", "gate_reanchor_cli.py", *(f"lib/{name}.py" for name i
              "merge_preflight_ci_check", "main_window", "merge_preflight_adr_check", "file_scope_overlap", "merge_target",
              "forge_protection_drift")),
          "gate_obligation_runner.py", *(f"lib/{name}.py" for name in (
-             "gate_recorder", "gate_request_handler", "report_to_receipt_converter", "phantom_guard"))]
+             "gate_recorder", "gate_request_handler", "report_to_receipt_converter", "phantom_guard", "gh_pr_ensure", "lane_inputs",
+             "blast_radius_gate", "blast_radius_sources", "track_reconciler", "objective_reconcile", "operator_queue_ask", "branch_gc")),
+         "cleanup_reviewed_worktrees.py"]
 # What a moved file still says to ``gh`` itself: a runner without a question, and questions about something else.
 KEPT = {"pr_merge.py": ["api", "api repos/{owner}/{repo}/commits/main", "gh"], "closure_verifier.py": ["gh"],
         "lib/pr_queue_state.py": ["gh"], "lib/ci_contexts.py": ["gh"], "lib/merge_preflight_ci_check.py": ["gh", "gh auth"],
         "lib/main_window.py": ["gh"] * 3, "lib/merge_preflight_adr_check.py": ["gh"] * 2, "lib/file_scope_overlap.py": ["gh"],
         "lib/merge_target.py": ["gh"], "lib/forge_protection_drift.py": ["gh"] * 6,
-        "gate_obligation_runner.py": ["gh"]}
+        "gate_obligation_runner.py": ["gh"], "lib/lane_inputs.py": ["gh"], "lib/blast_radius_gate.py": ["gh"],
+        "cleanup_reviewed_worktrees.py": ["gh"]}
 STAT = "additions,deletions,changedFiles,files"
 CFG = NS(name="x", level=1)
 DIFF = ["pr", "diff", "7"]
@@ -99,7 +104,20 @@ NEWEST = ["pr", "list", "--state", "all", "--head", "dispatch/d", "--json", "num
 CLOSE, COMMENT = ["pr", "close", "7", "--repo", "o/r"], ["pr", "comment", "7", "--body"]
 COMMIT, ONE_BRANCH = ["api", "repos/o/r/commits/abc"], ["api", "repos/o/r/branches/dispatch/d"]
 REFS = ["api", "--paginate", "--slurp", "repos/o/r/git/matching-refs/heads/dispatch/"]
+ALL_OF, IN_ORDER = ["--state", "all", "--head", "a/b", "--json"], ["pr", "list", "--state", "open", "--limit", "200", "--json"]
+OPEN_OF, STATE_OF = ["api", "-i", "repos/{owner}/{repo}/pulls?state=open&head={owner}%3Aa%2Fb%23"], [*_view("state"), "--jq", ".state"]
+WITH_COMMIT = ["api", "repos/o/r/commits/abc/pulls?per_page=100"]
+CREATE = ["pr", "create", "--title", "one", "--body", "two", "--head", "a/b"]
+FAILED, LOG = ["run", "list", "--branch", "a/b", "--status", "failure", "--limit", "10", "--json"], ["run", "view", "9", "--log-failed"]
 DOOR = [
+    ("all_of_branch", ("a/b", "url"), {}, ["pr", "list", *ALL_OF, "url"]),
+    ("all_of_branch", ("a/b", "url"), {"repo": "o/r"}, ["pr", "list", "--repo", "o/r", *ALL_OF, "url"]),
+    ("all_of_branch", ("a/b", "url"), {"repo": ""}, ["pr", "list", "--repo", "", *ALL_OF, "url"]),
+    ("first_in_state", ("open", "200", "url"), {}, [*IN_ORDER, "url"]), ("state_of", (7,), {}, STATE_OF),
+    ("open_of_branch", ("a/b#",), {}, OPEN_OF), ("changes_with_commit", ("abc",), {"repo": "o/r"}, WITH_COMMIT),
+    ("open_change", ("a/b",), {"title": "one", "body": "two", "draft": False}, CREATE),
+    ("open_change", ("a/b",), {"title": "one", "body": "two", "draft": True}, [*CREATE, "--draft"]),
+    ("failed_runs", ("a/b", "10", "url"), {}, [*FAILED, "url"]), ("failed_log", ("9",), {}, LOG),
     ("newest_of_branch", ("dispatch/d", "number", "1"), {}, NEWEST),
     ("comment_on_change", (7, "look"), {}, [*COMMENT, "look"]),
     ("close_change", (7, "back"), {"repo": "o/r"}, [*CLOSE, "--comment", "back"]),
@@ -174,6 +192,9 @@ CALLERS = [
         None, CFG, {"pr_number": 7}), ["pr", "checks", "7", "--json", "name,state,status"], 30, False),
     ("governance_enforcer", lambda m, t: m.GovernanceEnforcer._check_pr_must_exist_before_next_dispatch(
         None, CFG, {"branch": "a/b"}), ["pr", "list", "--head", "a/b", "--json", "number,state"], 20, False),
+    ("blast_radius_sources", lambda m, t: m._read_files(REAL_GH, t, 7), _view("files,headRefOid,headRefName"), 30, True),
+    ("blast_radius_sources", lambda m, t: m.open_pr_subjects(t, "p", t / "cache", REAL_GH),
+        [*IN_ORDER, "number,headRefName,headRefOid"], 30, True),
 ]
 
 
@@ -194,6 +215,7 @@ RUN_FIELDS = "conclusion,headSha,status,databaseId"
 QUEUE_QUERY = ("query=query($owner:String!,$name:String!,$branch:String!)"
                "{repository(owner:$owner,name:$name){mergeQueue(branch:$branch){id}}}")
 NAMED_GH = [  # (module, timeout, question, argument lists); the caller can name another program than ``gh``
+    ("objective_reconcile", 15, lambda m, t, gh="gh": m._gh_pr_view(7, t, gh_binary=gh), _view("state,mergedAt")),
     ("merge_preflight_ci_check", 15, lambda m, t, gh="gh": m._query_commit_runs(t, gh, "abc", "CI"),
         [*ON_COMMIT, RUN_FIELDS + ",createdAt"]),
     ("main_window", 15, lambda m, t, gh="gh": m._read_commits(m._subprocess_runner, t, gh, "dev", 5), COMMITS),
@@ -210,7 +232,21 @@ NAMED_GH = [  # (module, timeout, question, argument lists); the caller can name
     ("forge_protection_drift", 20, lambda m, t, gh="gh": m.fetch_yaml_from_ref(t, "a/b", "docs/x", gh_bin=gh), AT_REF),
     ("forge_protection_drift", 8, lambda m, t, gh="gh": m._confirm_ref_exists(t, "a/b#", gh_bin=gh, timeout=8), COMMIT_AT),
 ]
+
+
+def _asked_state(m, folder):
+    with mock.patch.object(m, "project_checkout_path", lambda _project: folder):
+        m.gh_pr_state("p", 7)
+
+
 CHECKS = [*NAMED_GH,
+    ("gh_pr_ensure", 20, lambda m, t: m.find_open_pr("a/b#", t), OPEN_OF),
+    ("gh_pr_ensure", 60, lambda m, t: m.create_pr("a/b", t, title="one", body="two"), CREATE),
+    ("gh_pr_ensure", 60, lambda m, t: m.create_pr("a/b", t, title="one", body="two", draft=True), [*CREATE, "--draft"]),
+    ("track_reconciler", 30, lambda m, t: REAL_MERGED(t, cwd=str(t)),
+        ["pr", "list", "--state", "merged", "--limit", "500", "--json", "number"]),
+    ("operator_queue_ask", 20, _asked_state, STATE_OF),
+    ("branch_gc", 30, lambda m, t: m.GhClient(t)("a/b"), ["pr", "list", *ALL_OF, "number,state,headRefOid"]),
     ("ci_contexts", 20, lambda m, t: m.fetch_required_checks(t, "dev"), PROTECTION),
     ("ci_contexts", 20, lambda m, t: m.fetch_check_runs(t, "abc", attempts="all"), CHECK_RUNS),
     ("ci_contexts", 20, lambda m, t: m.fetch_commit_statuses(t, "abc"), STATUSES),
@@ -231,7 +267,11 @@ RUNNER_ASKS = [  # each takes a repository, and leaves ``--repo`` out for an emp
     (lambda m, repo: m._GithubSnapshot(repo).prs(), SNAPSHOT), (lambda m, repo: m._pr_from_github("d", repo), NEWEST),
     (lambda m, repo: m._branch_from_github(7, repo), _view("headRefName")),
     (lambda m, repo: m._pr_state_from_github(7, repo), _view("state")), (lambda m, repo: m._list_open_prs(repo), OPEN_HEADS)]
+SWEEP = [*ALL_OF, "number,state,mergedAt,headRefOid"]
 RUNNER_CALLERS = [  # (module, timeout, question, argument lists)
+    *(("cleanup_reviewed_worktrees", 30, lambda m, t, repo=repo: m.run_gh_pr_list(repo, "a/b"),
+       ["pr", "list", "--repo", repo, *SWEEP]) for repo in ("o/r", "")),  # it never left ``--repo`` out
+    ("cleanup_reviewed_worktrees", 30, lambda m, t: m.run_gh_commit_pulls("o/r", "abc"), WITH_COMMIT),
     *(("gate_obligation_runner", 20, lambda m, t, ask=ask, repo=repo: ask(m, repo), [*named, *argv])
       for ask, argv in RUNNER_ASKS for repo, named in (("o/r", ["--repo", "o/r"]), ("", []))),
     ("gate_obligation_runner", 20, lambda m, t: m._GithubSnapshot("o/r").commit_date("abc"), COMMIT),
@@ -246,7 +286,9 @@ RUNNER_CALLERS = [  # (module, timeout, question, argument lists)
     ("gate_request_handler", None, _configured_comment, [*COMMENT, "look"]),
     ("report_to_receipt_converter", 15, lambda m, t: m._verify_pr_exists(7), _view("state,headRefName"))]
 # (module, question, what gh says with exit 0 or None for a failure, argument lists, timeout, folder of the caller)
+RED_RUN = '[{"databaseId": 9, "headSha": "abc", "workflowName": "CI"}]'
 DOOR_CALLERS = [
+    ("lane_inputs", lambda m, t: m._ci_failure(t, "a/b"), RED_RUN, [[*FAILED, "databaseId,headSha,workflowName"], LOG], 120, "there"),
     *((module, ask, "{}", argvs, timeout, "there") for module, timeout, ask, *argvs in CHECKS),
     *((module, ask, None, argvs, timeout, "") for module, timeout, ask, *argvs in RUNNER_CALLERS),
     ("phantom_guard", lambda m, t: m.resolve_pr_head_branch("7", repo=t), None, [_view("headRefName")], 10, "there"),

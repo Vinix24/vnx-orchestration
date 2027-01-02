@@ -20,6 +20,7 @@ for _p in (str(_LIB), str(_LIB.parent)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import forge
 from atomic_io import atomic_write_json
 from blast_radius import REASON_SCOPE_INCOMPLETE, Subject, _branch_of
 
@@ -127,7 +128,7 @@ def _load_cache(cache_path: Path) -> Dict[str, List[str]]:
 def _read_files(gh: Gh, root: Path, number: int) -> Tuple[Optional[List[str]], str, str]:
     """(files, head_sha, reason) of one PR; files is None when they cannot be read."""
     try:
-        data = json.loads(gh(["pr", "view", str(number), "--json", "files,headRefOid,headRefName"], root))
+        data = json.loads(forge.change(number, "files,headRefOid,headRefName", run=lambda args: gh(args, root)))
     except Exception as exc:  # vnx-silent-except: returned as paths=None with the reason, never cached
         return None, "", f"gh pr view {number} failed: {type(exc).__name__}: {exc}"
     files = data.get("files") if isinstance(data, dict) else None
@@ -164,8 +165,8 @@ def open_pr_subjects(project_root: "str | Path", project_id: str, cache_path: "s
     if _deadline_passed(deadline_at, clock):
         return Sources(unavailable=f"{REASON_READ_DEADLINE}: not read within {_secs(deadline_s)}, before gh pr list")
     try:
-        listing = json.loads(gh(["pr", "list", "--state", "open", "--limit", str(PR_LIST_LIMIT),
-                                 "--json", "number,headRefName,headRefOid"], root))
+        listing = json.loads(forge.first_in_state("open", str(PR_LIST_LIMIT), "number,headRefName,headRefOid",
+                                                  run=lambda args: gh(args, root)))
     except Exception as exc:  # vnx-silent-except: returned as unavailable with its reason
         return Sources(unavailable=f"gh pr list failed: {type(exc).__name__}: {exc}")
     if not isinstance(listing, list):

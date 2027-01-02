@@ -22,8 +22,8 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
-from urllib.parse import quote
 
+import forge
 from gh_failure import RATE_LIMITED, GhRefused, LimitWait, read_failure
 from secret_patterns import mask
 
@@ -33,13 +33,12 @@ logger = logging.getLogger(__name__)
 def find_open_pr(branch: str, repo_root: Path, *, timeout: int = 20, clock: Callable[[], float] = time.time) -> Optional[int]:
     """The open PR of *branch*, or None when GitHub answered that there is none (one of a fork does not count).
 
-    Raises GhRefused without a clear answer. The colon is encoded too: ``gh`` itself fills in ``:branch`` in a path.
+    Raises GhRefused without a clear answer.
     """
     if not branch:
         return None
-    path = f"repos/{{owner}}/{{repo}}/pulls?state=open&head={{owner}}%3A{quote(branch, safe='')}"
     try:
-        proc = subprocess.run(["gh", "api", "-i", path], capture_output=True, text=True, timeout=timeout, cwd=str(repo_root))
+        proc = forge.open_of_branch(branch, timeout=timeout, cwd=str(repo_root))
         if proc.returncode != 0:
             logger.warning("pull request lookup failed for %s: %s", branch, mask(proc.stderr.strip())[:400])
             raise GhRefused(read_failure(proc.returncode, proc.stdout, proc.stderr, cwd=repo_root, clock=clock))
@@ -80,14 +79,8 @@ def create_pr(
         (("pr_title", title), ("pr_body", body), ("branch_name", branch)), gh_target_url(repo_root))
     if refused:
         raise PublicationRefused(refused)
-    cmd = ["gh", "pr", "create", "--title", title, "--body", body, "--head", branch]
-    if draft:
-        cmd.append("--draft")
     try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout,
-            cwd=str(repo_root),
-        )
+        proc = forge.open_change(branch, title=title, body=body, draft=draft, timeout=timeout, cwd=str(repo_root))
         if proc.returncode != 0:
             logger.warning("gh pr create failed for %s: %s", branch, mask((proc.stderr or "").strip())[:400])
             failure = read_failure(proc.returncode, proc.stdout, proc.stderr, cwd=repo_root, clock=clock)

@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+import forge
+
 DISPATCH_PREFIX = "dispatch/"
 BASE_REF = "origin/main"
 
@@ -193,11 +195,9 @@ class GhClient:
         self.repo_root, self.timeout = Path(repo_root), timeout
 
     def __call__(self, branch: str) -> list[dict[str, Any]]:
-        cmd = ["gh", "pr", "list", "--state", "all", "--head", branch,
-               "--json", "number,state,headRefOid"]
         try:
-            proc = subprocess.run(cmd, cwd=str(self.repo_root), capture_output=True, text=True,
-                                  timeout=self.timeout, check=False)
+            proc = forge.all_of_branch(branch, "number,state,headRefOid", cwd=str(self.repo_root),
+                                       timeout=self.timeout, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
             raise GhUnavailable(f"gh niet uitvoerbaar: {exc}") from exc
         if proc.returncode != 0:

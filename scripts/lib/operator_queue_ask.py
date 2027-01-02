@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
+    import forge
     import operator_queue as oq
     import operator_queue_steering_verdict as steering
     import tracks as tracks_lib
@@ -23,6 +24,7 @@ try:
     from project_root import resolve_central_data_dir
     from daily_metrics.proposal_ledger import LedgerUnreadable, ledger_path, read_events
 except ImportError:  # vnx-silent-except: imported as scripts.lib.operator_queue_ask
+    from scripts.lib import forge
     from scripts.lib import operator_queue as oq
     from scripts.lib import operator_queue_steering_verdict as steering
     from scripts.lib import tracks as tracks_lib
@@ -433,8 +435,7 @@ def gh_pr_state(project_id: str, pr: int) -> str:
     if repo is None:
         raise OSError(f"no checkout registered for {project_id}")
     try:
-        done = subprocess.run(["gh", "pr", "view", str(pr), "--json", "state", "--jq", ".state"], cwd=str(repo),
-                              capture_output=True, text=True, timeout=20)
+        done = forge.state_of(pr, cwd=str(repo), timeout=20)
     except subprocess.SubprocessError as exc:
         raise OSError(f"gh pr view {pr}: {type(exc).__name__}") from exc
     state = done.stdout.strip()

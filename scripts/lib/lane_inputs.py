@@ -8,6 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import forge
 import secret_patterns
 from governance_receipts import base_delivery_id
 from harness_run_cost import ledger_project_id
@@ -96,15 +97,17 @@ def _ci_part(run_id: str, workflow: str, sha: str, log: str) -> "list[str]":
 
 
 def _ci_failure(project_root: Path, branch: str) -> "dict[str, str]":
-    runs = json.loads(_run(["gh", "run", "list", "--branch", branch, "--status", "failure",
-                            "--limit", "10", "--json", "databaseId,headSha,workflowName"], project_root))
+    def gh(args: "list[str]") -> str:
+        return _run(["gh", *args], project_root)
+
+    runs = json.loads(forge.failed_runs(branch, "10", "databaseId,headSha,workflowName", run=gh))
     if runs == []:
         return {}
     sha, out, shown = runs[0]["headSha"], [], False
     red = [r for r in runs if r["headSha"] == sha]
     for run in red[:4]:
         run_id = str(int(run["databaseId"]))
-        log = _run(["gh", "run", "view", run_id, "--log-failed"], project_root)
+        log = forge.failed_log(run_id, run=gh)
         shown = shown or bool(log.strip())
         out += _ci_part(run_id, run["workflowName"], sha, log)
     if not shown:
