@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
@@ -62,11 +63,26 @@ def _check(**values: Any) -> None:
             raise ChangeError("secret_in_text", f"the {name} looks like it holds a secret ({', '.join(found)})")
 
 
+def _connect(stack: ExitStack, state_dir: Path) -> sqlite3.Connection:
+    """The switch to WAL answers "locked" at once while another process makes the same new database, so wait here."""
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            conn = stack.enter_context(get_connection(state_dir, timeout=max(0.0, end - time.monotonic())))
+            conn.execute(f"PRAGMA busy_timeout = {int(LOCK_WAIT_S * 1000)}")
+            return conn
+        except sqlite3.OperationalError as exc:
+            if str(exc) != "database is locked" or time.monotonic() >= end:
+                raise
+        time.sleep(0.02)
+
+
 @contextmanager
 def _transaction(state_dir: Path, project_id: str) -> Iterator[sqlite3.Connection]:
     """The write lock of the database, from before the first read until the commit; an error rolls back."""
     try:
-        with get_connection(_check_project(state_dir, project_id), timeout=LOCK_WAIT_S) as conn:
+        with ExitStack() as stack:
+            conn = _connect(stack, _check_project(state_dir, project_id))
             conn.isolation_level = None
             conn.execute("BEGIN IMMEDIATE")
             for statement in _SCHEMA:
@@ -112,8 +128,8 @@ def _ledger_rows(state_dir: Path, project_id: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def open_change(state_dir: Path, project_id: str, *, branch: str, base_sha: str, head_sha: str,
-                title: str) -> Dict[str, Any]:
+def open_local_change(state_dir: Path, project_id: str, *, branch: str, base_sha: str, head_sha: str,
+                      title: str) -> Dict[str, Any]:
     """Open a change under the next number; the ledger counts too, so a crash never gives a number twice."""
     _check(branch=branch, title=title, base_sha=base_sha, head_sha=head_sha)
     with _transaction(state_dir, project_id) as conn:
@@ -143,7 +159,7 @@ def move_head(state_dir: Path, project_id: str, number: int, head_sha: str) -> D
     return _update(state_dir, project_id, number, "change_head_moved", head_sha=head_sha)
 
 
-def close_change(state_dir: Path, project_id: str, number: int) -> Dict[str, Any]:
+def close_local_change(state_dir: Path, project_id: str, number: int) -> Dict[str, Any]:
     """Close without a merge; ``merged`` needs the proof of ADR-124 decision 9 and is not written here."""
     return _update(state_dir, project_id, number, "change_closed", state="closed")
 

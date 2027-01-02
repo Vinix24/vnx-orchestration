@@ -3,7 +3,9 @@ import importlib
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,13 +17,13 @@ cs = importlib.import_module("change_store") if (LIB / "change_store.py").exists
 A, B, FIRST = "a" * 40, "b" * 40, 900000001
 OPENER = """import sys; sys.path.insert(0, sys.argv[1]); import change_store as cs
 for branch in ("shared", sys.argv[3] + "-1", sys.argv[3] + "-2"):
-    try: print(cs.open_change(sys.argv[2], "proj-a", branch=branch, base_sha="a"*40, head_sha="b"*40, title="t")["change_number"])
+    try: print(cs.open_local_change(sys.argv[2], "proj-a", branch=branch, base_sha="a"*40, head_sha="b"*40, title="t")["change_number"])
     except cs.ChangeError as exc: print(exc.code)"""
 
 
 def _open(state, project="proj-a", branch="work", title="a title"):
     assert cs, "the store does not exist"
-    return cs.open_change(state, project, branch=branch, base_sha=A, head_sha=B, title=title)["change_number"]
+    return cs.open_local_change(state, project, branch=branch, base_sha=A, head_sha=B, title=title)["change_number"]
 
 
 def _refused(code, call, *args, **kw):
@@ -34,7 +36,7 @@ def test_projects_stay_apart_and_a_closed_change_frees_its_branch_only(tmp_path)
     assert [_open(tmp_path), _open(tmp_path, "proj-ab")] == [FIRST, FIRST]
     _refused("branch_has_open_change", _open, tmp_path)
     cs.move_head(tmp_path, "proj-a", FIRST, A)
-    cs.close_change(tmp_path, "proj-a", FIRST)
+    cs.close_local_change(tmp_path, "proj-a", FIRST)
     _refused("change_not_open", cs.move_head, tmp_path, "proj-a", FIRST, B)
     assert _open(tmp_path) == FIRST + 1
     assert [(c["head_sha"], c["state"]) for c in cs.list_changes(tmp_path, "proj-a")] == [(A, "closed"), (B, "open")]
@@ -50,12 +52,47 @@ def test_openers_at_the_same_time_never_share_a_number_or_a_branch(tmp_path):
     assert said == [str(FIRST + n) for n in range(9)] + ["branch_has_open_change"] * 3
 
 
+def _hold(state):
+    """Another process that makes the same new database: the switch to WAL fails at once, without its timeout."""
+    holder = sqlite3.connect(state / "runtime_coordination.db", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    return holder
+
+
+def test_a_setup_that_is_locked_for_a_short_time_opens_the_change_once(tmp_path, monkeypatch):
+    holder = _hold(tmp_path)
+    monkeypatch.setattr(time, "sleep", lambda _: holder.rollback())  # the lock goes in the first pause
+    assert _open(tmp_path) == FIRST and not holder.in_transaction
+    assert len((tmp_path / cs.LEDGER).read_text().splitlines()) == len(cs.list_changes(tmp_path, "proj-a")) == 1
+
+
+def test_a_setup_that_stays_locked_or_fails_otherwise_is_refused_without_a_line(tmp_path, monkeypatch):
+    assert cs, "the store does not exist"
+    (tmp_path / "broken" / "runtime_coordination.db").mkdir(parents=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "sleep", lambda _: pytest.fail("only a lock is tried again"))
+        _refused("store_failed", _open, tmp_path / "broken")
+    holder = _hold(tmp_path)
+    monkeypatch.setattr(cs, "LOCK_WAIT_S", 0.1)
+    assert "database is locked" in _refused("store_failed", _open, tmp_path)
+    holder.close()
+    assert not list(tmp_path.rglob(cs.LEDGER)) and cs.list_changes(tmp_path, "proj-a") == []
+
+
+def test_a_writer_that_does_not_append_leaves_the_table_as_it_was(tmp_path, monkeypatch):
+    _open(tmp_path)
+    before = cs.list_changes(tmp_path, "proj-a")
+    monkeypatch.setattr("governance_receipts.append_receipt_payload", lambda *a, **kw: SimpleNamespace(status="duplicate"))
+    _refused("ledger_refused", cs.close_local_change, tmp_path, "proj-a", FIRST)
+    assert cs.list_changes(tmp_path, "proj-a") == before
+
+
 def test_a_refusing_ledger_leaves_the_table_as_it_was(tmp_path):
     _open(tmp_path)
     before = cs.list_changes(tmp_path, "proj-a")
     (tmp_path / cs.LEDGER).rename(tmp_path / "kept")
     (tmp_path / cs.LEDGER).mkdir()
-    _refused("ledger_refused", cs.close_change, tmp_path, "proj-a", FIRST)
+    _refused("ledger_refused", cs.close_local_change, tmp_path, "proj-a", FIRST)
     _refused("ledger_unreadable", _open, tmp_path, branch="other")
     _refused("ledger_unreadable", cs.ledger_differences, tmp_path, "proj-a")
     assert cs.list_changes(tmp_path, "proj-a") == before
