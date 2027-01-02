@@ -3,7 +3,7 @@
 **Status**: Active
 **Last Updated**: 2027-01-02
 
-Per field: who writes it, where the truth is, who reads it, how to compare it, and a proposal. An existing check measures the age of a file, not whether it is true. `vnx state check [--json] [--field <name>]` does every comparison below; it writes nothing and leaves no lock. Every build does it too and keeps the result in `state_truth` of the index (ADR-134); `vnx doctor` has it as one check. `scripts/analysis/state_truth_audit.py --project-id <id> --state-dir <dir> [--json]` adds the learning route. This page changes nothing: each repair or removal is its own PR.
+Per field: who writes it, where the truth is, who reads it, how to compare it, and a proposal. An existing check measures the age of a file, not whether it is true. `vnx state check [--json] [--field <name>]` does every comparison below; it writes nothing and leaves no lock. Every build does it too and keeps the result in `state_truth` of the index (ADR-134); `vnx doctor` has it as one check. The setting `VNX_STATE_TRUTH_LIMIT_S` (per project, default 30 seconds) limits the comparison of a build; `0` switches it off. `scripts/analysis/state_truth_audit.py --project-id <id> --state-dir <dir> [--json]` adds the learning route. This page changes nothing: each repair or removal is its own PR.
 
 - Result `true`, `untrue`, `moved` or `not_measured`, with a code. Exit 0: nothing untrue or not measured. 1: one or more untrue. 3: nothing untrue, one or more not measured (a learning step counts). 2: arguments refused.
 - A source that is absent, empty, unreadable or corrupt is never `true`, so an empty `dispatches/pending` reads `source_empty`, also when the field says 0.
