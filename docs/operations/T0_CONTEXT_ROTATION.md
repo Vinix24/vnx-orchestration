@@ -65,8 +65,9 @@ warn < force < hard give the defaults for all three, with a stderr line:
 
 A band asks for a fresh `daily-log/handoff.md` (`compaction_gate.decide`), not for a rotation. Fresh, or not measurable (one stderr line): silent in every band. Not fresh: one text with the cause, the path and what to write; the session then compacts.
 
-| Band, brief not fresh | UserPromptSubmit | PreToolUse | Stop |
+| Band | UserPromptSubmit | PreToolUse | Stop |
 |---|---|---|---|
+| below warn | nothing | nothing | nothing |
 | warn | adds the text | nothing | blocks with the text, once per band |
 | force | adds the text; refuses a prompt that starts a new `/goal` | denies starting new work (list below) | as warn |
 | hard | as force; the text adds that the compaction now goes through without a fresh brief | as force | as warn |

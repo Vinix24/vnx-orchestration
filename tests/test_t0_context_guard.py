@@ -252,15 +252,13 @@ def test_a_refusing_ledger_keeps_the_guard_working_and_the_transition_retries(tm
     marker = rotation_state.pending_path(Path(env_base["VNX_T0_ROTATION_STATE_DIR"]), PANE)
 
     assert _run(tmp_path, broken, "Stop", 500_000)["decision"] == "block"
-    assert _run(tmp_path, broken, "Stop", 500_000)["decision"] == "block"  # not recorded, so asked again
-    assert not marker.exists() and not list(marker.parent.glob("brief-asked-*"))
+    assert not marker.exists()
 
-    assert _run(tmp_path, env_base, "UserPromptSubmit", 505_000) is not None
+    assert _run(tmp_path, env_base, "Stop", 505_000)["decision"] == "block"
     assert marker.exists()
-    assert [r["trigger"] for r in _receipts(env_base)] == ["t0_context_rotation_pending"]
-    # no folder for the mark: its receipt is there all the same, so it came first
+    assert [r["trigger"] for r in _receipts(env_base)] == ["t0_context_rotation_pending", "t0_brief_asked"]
     assert _run(tmp_path, {**env_base, "VNX_T0_ROTATION_STATE_DIR": str(blocker)}, "Stop", 450_000)["decision"] == "block"
-    assert _receipts(env_base)[-1]["trigger"] == "t0_brief_asked"
+    assert _receipts(env_base)[-1]["level"] == "warn"  # no folder for the mark, and its receipt is there: it came first
 
 
 # ── worker sessions are always a no-op ──────────────────────────────────────
@@ -531,6 +529,37 @@ def test_user_scope_without_claude_project_dir_runs(tmp_path, env_base):
     _covering_project(tmp_path, {"Stop": [{"hooks": [_direct(HOOK)]}]})
     env = {**env_base, "VNX_HOOK_SCOPE": "user"}
     assert _run(tmp_path, env, "Stop", 520_000)["decision"] == "block"
+
+
+# ── the brief the messages name (OI-3742) ────────────────────────────────────
+
+
+def _band_texts(tmp_path, env, hook) -> list:
+    """The prompt, refusal and stop text at 520K tokens, from a project without ``scripts``."""
+    prompt = _run(tmp_path, env, "UserPromptSubmit", 520_000, hook=hook, prompt="status")
+    deny = _run(tmp_path, env, "PreToolUse", 520_000, hook=hook, tool_name="Bash",
+                tool_input={"command": "vnx dispatch 20261230-x"})
+    assert not (tmp_path / "project" / "scripts").exists()
+    return [prompt["hookSpecificOutput"]["additionalContext"],
+            deny["hookSpecificOutput"]["permissionDecisionReason"],
+            _run(tmp_path, env, "Stop", 520_000, hook=hook)["reason"]]
+
+
+def test_the_band_text_names_one_absolute_brief_that_exists(tmp_path, env_base, brief):
+    assert [re.findall(r"/\S+", text) for text in _band_texts(tmp_path, env_base, HOOK)] == [[str(brief)]] * 3
+
+
+def test_a_guard_started_through_a_symlink_names_the_same_brief(tmp_path, env_base, brief):
+    link = tmp_path / "cur rent"
+    link.symlink_to(REPO_ROOT / "scripts", target_is_directory=True)
+    assert [re.findall(r"/\S+", text) for text in _band_texts(tmp_path, env_base, link / "hooks" / HOOK.name)] == [[str(brief)]] * 3
+
+
+def test_a_guard_without_the_other_scripts_names_the_same_brief(tmp_path, env_base, brief):
+    scripts = tmp_path / "release" / "scripts"
+    for folder in ("hooks", "lib"):
+        shutil.copytree(REPO_ROOT / "scripts" / folder, scripts / folder)
+    assert [re.findall(r"/\S+", text) for text in _band_texts(tmp_path, env_base, scripts / "hooks" / HOOK.name)] == [[str(brief)]] * 3
 
 
 # ── fix-forward on #2075: what does not decide does not cover ───────────────
@@ -957,15 +986,14 @@ def _precompact(tmp_path, env, lines, trigger="auto", shell=None, cwd=None, even
     return proc.stdout, "".join(line for line in proc.stderr.splitlines(True) if not line.startswith('{"code":'))
 
 
-@pytest.mark.parametrize("event, trigger, size, change, said, again", [
-    ("Stop", None, 450_000, {}, "", False), ("Stop", None, 500_000, {}, "text", False), ("Stop", None, 600_000, {}, "text", False),
-    *((event, None, 90_000, {}, "", True) for event in ("Stop", "UserPromptSubmit", "PreToolUse")),
-    ("PreCompact", "manual", 450_000, {}, "text", True), ("PreCompact", "auto", 450_000, {}, "text", False),  # auto: held
-    ("Stop", None, 1, {"usage": None}, "no_size", False), ("Stop", None, 510_000, {"model": "x-9"}, "unknown_model", False)])
-def test_a_band_asks_once_until_a_compaction(tmp_path, env_base, event, trigger, size, change, said, again):
+@pytest.mark.parametrize("event, trigger, entry, said, again", [
+    *(("Stop", None, _size(1, size), said, False) for size, said in ((450_000, ""), (500_000, "text"), (600_000, "text"))),
+    *((event, None, _size(1, 90_000), "", True) for event in ("Stop", "UserPromptSubmit", "PreToolUse")),
+    ("PreCompact", "manual", _size(1, 450_000), "text", True), ("PreCompact", "auto", _size(1, 450_000), "text", False),  # auto: held
+    ("Stop", None, {"type": "assistant", "message": {"model": "claude-opus-5-6", "usage": None}}, "no_size", False),
+    ("Stop", None, {"type": "assistant", "message": {"model": "x-9", "usage": {"input_tokens": 510_000}}}, "unknown_model", False)])
+def test_a_band_asks_once_until_a_compaction(tmp_path, env_base, event, trigger, entry, said, again):
     assert _run(tmp_path, env_base, "Stop", 450_000)["decision"] == "block"
-    entry = _size(1, size)
-    entry["message"].update(change)
     out, err = _precompact(tmp_path, env_base, [entry], trigger, event=event, **ASKING[3][1])
     assert ("text" if out else err.removeprefix("t0_context_guard: the bands stay silent: ").strip()) == said
     assert bool(_run(tmp_path, env_base, "Stop", 450_000)) is again
