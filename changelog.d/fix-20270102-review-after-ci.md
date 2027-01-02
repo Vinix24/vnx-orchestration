@@ -1,1 +1,1 @@
-- The gate obligation runner can wait with a review until the required CI checks of the head are green: `VNX_GATE_OBLIGATION_AFTER_CI` (per project, default 0, off).
+- The gate obligation runner can be told which required CI checks block a head (`scripts/lib/obligation_after_ci.py`); nothing uses it yet.

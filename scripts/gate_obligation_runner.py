@@ -293,9 +293,6 @@ runner fulfils them:
       The wait works as in item 18 (``obligation_after_gate``).
   20. A seat whose every reader was passed over leaves the obligation pending under
       ``no_reader_left``: asked again every tick, no attempt counted, never escalated.
-  21. ``VNX_GATE_OBLIGATION_AFTER_CI`` (default 0, off): on an OPEN PR a review peer starts only
-      when no required check of the head blocks (``obligation_after_ci``). It comes after items 17
-      and 18 and before item 19, and waits as item 18 does; CI that cannot be read does not hold back.
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
 900s); also safe to run manually at any time — fulfilment is idempotent
@@ -332,7 +329,6 @@ import config_runtime
 import forge
 import gate_run_guard
 import no_reader_left
-import obligation_after_ci
 import obligation_after_gate
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
@@ -1016,7 +1012,6 @@ class _GithubSnapshot:
         self.quiet_minutes = 0
         self.skip_drafts = False
         self.after_gate = ""
-        self.required_ci: Optional[obligation_after_ci.RequiredCI] = None
         self._commit_dates: Dict[str, Any] = {}
         # The tick's per-obligation fallback cap (OI-2459 round 2). Carried by
         # the snapshot because the snapshot IS the tick's GitHub context.
@@ -1161,14 +1156,14 @@ def _read_project_setting(state_dir: Path, key: str) -> str:
     return value
 
 
-def _read_switch(state_dir: Path, key: str, when_off: str) -> bool:
-    """Whether ``key`` is on; unusable counts as off, so a broken setting never holds a review back."""
+def _read_skip_drafts(state_dir: Path) -> bool:
+    """Whether drafts wait; unusable counts as off, so a broken setting never holds a review back."""
     try:
-        value = str(_read_project_setting(state_dir, key)).strip().lower()
+        value = str(_read_project_setting(state_dir, _SKIP_DRAFTS_KEY)).strip().lower()
         if value not in ("1", "true", "yes", "on", "0", "false", "no", "off", ""):
             raise ValueError(f"not a boolean: {value!r}")
     except (TypeError, ValueError) as exc:
-        _LOG.warning("gate_obligation_runner: %s unusable (%s), %s", key, exc, when_off)
+        _LOG.warning("gate_obligation_runner: %s unusable (%s), drafts are reviewed", _SKIP_DRAFTS_KEY, exc)
         return False
     return value in ("1", "true", "yes", "on")
 
@@ -1222,22 +1217,6 @@ def _draft_wait_decision(
         f"PR #{pr_number} head {head} is a draft: the review waits until "
         f"`gh pr ready {pr_number}` ({_SKIP_DRAFTS_KEY})"
     ), "draft_wait": True}
-
-
-def _ci_wait_decision(
-    gate: str, pr_number: Optional[int], snapshot: Optional[_GithubSnapshot], head: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    """A deferral while a required check of ``head`` (default: the snapshot's) blocks, else None (item 21)."""
-    if snapshot is None or snapshot.required_ci is None:
-        return None
-    from review_seats import review_peer_gates  # noqa: PLC0415
-
-    if gate not in review_peer_gates():
-        return None
-    if head is None:
-        head = _as_sha(_pr_head_sha_for_gate(pr_number, snapshot))
-    text = snapshot.required_ci.wait_text(pr_number, head)
-    return {**_deferred_decision(text), "ci_wait": True} if text else None
 
 
 def _after_gate_wait_decision(
@@ -1304,12 +1283,9 @@ def _tick_github_context(
     snapshot = _new_github_snapshot(owner_repo)
     if snapshot is not None:
         snapshot.quiet_minutes = _read_quiet_minutes(state_dir)
-        snapshot.skip_drafts = _read_switch(state_dir, _SKIP_DRAFTS_KEY, "drafts are reviewed")
+        snapshot.skip_drafts = _read_skip_drafts(state_dir)
         snapshot.after_gate = obligation_after_gate.named_gate(
             lambda: _read_project_setting(state_dir, obligation_after_gate.AFTER_GATE_KEY))
-        if _read_switch(state_dir, obligation_after_ci.AFTER_CI_KEY, "no review waits for CI"):
-            snapshot.required_ci = obligation_after_ci.RequiredCI(
-                lambda: (_resolve_github_checkout(state_dir) or (None,))[0])
     return owner_repo, snapshot
 
 
@@ -1608,13 +1584,7 @@ def _git_remote_origin(project_root: Path) -> Optional[str]:
 
 
 def _resolve_github_owner_repo(state_dir: Path) -> Optional[str]:
-    """The GitHub ``owner/repo`` of :func:`_resolve_github_checkout`, or None."""
-    found = _resolve_github_checkout(state_dir)
-    return found[1] if found else None
-
-
-def _resolve_github_checkout(state_dir: Path) -> Optional[Tuple[Path, str]]:
-    """Resolve the checkout and GitHub ``owner/repo`` whose PRs this runner's obligations live in.
+    """Resolve the GitHub ``owner/repo`` whose PRs this runner's obligations live in.
 
     CWD-independent on purpose: ``gh`` must never infer the repo from the
     ambient cwd, because a central install's cwd is the install tree (its origin
@@ -1650,7 +1620,7 @@ def _resolve_github_checkout(state_dir: Path) -> Optional[Tuple[Path, str]]:
             continue
         owner_repo = _owner_repo_from_remote_url(url)
         if owner_repo:
-            return root, owner_repo
+            return owner_repo
     return None
 
 
@@ -3540,7 +3510,7 @@ def _resolved_decision(
     decision = _pr_state_decision(resolution.pr_number, owner_repo, lookup, attempts, snapshot)
     if decision["kind"] != "attempt_gate":
         return decision
-    return _ci_wait_decision(gate, resolution.pr_number, snapshot) or _after_gate_wait_decision(
+    return _after_gate_wait_decision(
         dispatch_id, gate, resolution.pr_number, result_index, snapshot) or decision
 
 
@@ -4217,15 +4187,13 @@ def _apply_force_rerun(
     Only a decision in :data:`_FORCEABLE_DECISIONS`, only for a resolved PR,
     and only when gh confirms the PR is still OPEN: a merged or closed PR keeps
     its rescue, and so does a PR whose state cannot be read. A quiet wait
-    (OI-3649), a draft wait (item 18) or a wait for another gate (item 19) or CI (item 21) is
+    (OI-3649), a draft wait (item 18) or a wait for another gate (item 19) is
     passed too: the operator asked for the run now.
     """
     if force_rerun and decision.get("draft_wait"):
         return {"kind": "attempt_gate", "forced_over": "draft_wait"}
     if force_rerun and decision.get("quiet_wait"):
         return {"kind": "attempt_gate", "forced_over": "quiet_wait"}
-    if force_rerun and decision.get("ci_wait"):
-        return {"kind": "attempt_gate", "forced_over": "ci_wait"}
     if force_rerun and decision.get("after_gate_wait"):
         return {"kind": "attempt_gate", "forced_over": "after_gate_wait"}
     if not force_rerun or decision["kind"] not in _FORCEABLE_DECISIONS:
@@ -4239,8 +4207,8 @@ def _apply_force_rerun(
 
 
 def _name_draft_override(outcome: Dict[str, Any], decision: Dict[str, Any]) -> Dict[str, Any]:
-    """The outcome, naming the draft wait or the wait for CI or another gate when ``--force-rerun`` went over it."""
-    if decision.get("forced_over") in ("draft_wait", "ci_wait", "after_gate_wait"):
+    """The outcome, naming the draft wait or the wait for another gate when ``--force-rerun`` went over it."""
+    if decision.get("forced_over") in ("draft_wait", "after_gate_wait"):
         outcome["forced_over"] = decision["forced_over"]
     return outcome
 
@@ -5218,10 +5186,6 @@ def _fulfill_attempt_gate(
     head_sha_before_run, branch = _launch_context(
         record, dispatch_id, pr_number, owner_repo, snapshot,
     )
-    # Late in a tick this head can be newer than the one the decision asked about (item 21).
-    waiting = None if force_rerun else _ci_wait_decision(gate, pr_number, snapshot, head_sha_before_run)
-    if waiting is not None:
-        return _deferred_outcome(outcome, waiting)
 
     # Scope context for the reviewers: best-effort diff; an unresolvable
     # branch degrades to an empty changed-files list, never to a skip.
