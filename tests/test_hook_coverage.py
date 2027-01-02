@@ -736,6 +736,17 @@ def test_the_matcher_is_ignored_for_events_without_tools(tmp_path):
     assert _cov(project, "Stop").covered
 
 
+@pytest.mark.parametrize("matcher, trigger, expected", [
+    ("auto", "auto", True), ("manual", "auto", False), ("auto", "manual", False),
+    ("auto", None, False), ("manual", None, False), ("manual|auto", None, True), (None, None, True),
+])
+def test_the_precompact_matcher_is_read_against_the_trigger(tmp_path, matcher, trigger, expected):
+    project = _project(tmp_path)
+    guard = _guard_file(tmp_path / "release")
+    _settings(project, _on("PreCompact", f"python3 {guard}", matcher=matcher))
+    assert _cov(project, "PreCompact", trigger).covered is expected
+
+
 def test_matcher_matches_directly():
     assert hc.matcher_matches(None, "Bash")
     assert hc.matcher_matches("Bash|Skill", "Skill")

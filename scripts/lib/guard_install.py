@@ -3,14 +3,14 @@
 
 Plan t0-guard-gebruikersniveau, § "User-level registration". The framework registers the guard
 once per Claude Code account, at user scope, active only in a VNX project with a T0 folder
-(the shim and the guard decide that). This module finds the accounts, builds the three entries
+(the shim and the guard decide that). This module finds the accounts, builds the four entries
 through ``hook_coverage.registered_command`` (no command is rendered by hand) and writes them
 with a procedure that keeps the operator's own settings intact.
 
 ACCOUNTS. ``~/.claude`` plus every ``~/.claude-*`` directory holding a ``settings.json`` or a
 ``.claude.json``. The code names no account.
 
-THE ENTRIES. UserPromptSubmit, PreToolUse (matcher ``Bash|Skill|SlashCommand``) and Stop, each
+THE ENTRIES. UserPromptSubmit, PreToolUse (matcher ``Bash|Skill|SlashCommand``), Stop and PreCompact, each
 ``{"type": "command", "command": <registered_command>, "timeout": 10}`` (seconds). An entry is
 ours when its command names the shim path, the guard entry and ``--scope user``. A second run
 finds them and changes nothing.
@@ -25,13 +25,13 @@ THE REPLACE is an atomic exchange of the scratch file and the target (``atomic_s
 afterwards the scratch name holds exactly the file that was at the target at that instant. It is
 compared with the backup. Equal, it is removed. Different, a write landed after the backup: it
 is kept as ``settings.json.vnx-displaced-<id>`` and reported with the top-level keys that
-differ. Then the file is re-read and the three entries and every key of the backup are verified.
+differ. Then the file is re-read and the four entries and every key of the backup are verified.
 A difference is reported, never repaired. A platform or filesystem without the exchange refuses
 the install: a plain replace would drop such a write without a copy.
 
 WHAT IS NOT COVERED. Claude Code writes this file itself (permission grants) and holds no lock
 VNX can join. A writer that read the file before the exchange and writes after it removes the
-three entries again (nothing of its own is lost): the read-back reports that when it lands
+four entries again (nothing of its own is lost): the read-back reports that when it lands
 first, ``vnx guard check`` afterwards. A writer that holds the old file open and writes into it
 after the comparison writes into the moved-aside copy, which is gone when it still matched the
 backup. ``CONCURRENT_WRITE_NOTICE`` says this and asks the operator to run the install while no
@@ -66,6 +66,7 @@ GUARD_EVENTS: Tuple[Tuple[str, str], ...] = (
     ("UserPromptSubmit", ""),
     ("PreToolUse", USER_MATCHER),
     ("Stop", ""),
+    ("PreCompact", ""),
 )
 BELL_HOOK = "agent_message_bell_hook.sh"
 BELL_USER_MARK = 'SCOPE="${2:-}"'  # the line in the hook that reads the second word, `user`
@@ -85,7 +86,7 @@ CONCURRENT_WRITE_NOTICE = (
     "path at that instant is moved aside and compared with the backup. When it differs it is "
     "kept as settings.json.vnx-displaced-<id> and reported, and the run exits 1. A write that "
     "landed before the replace is never lost. Not covered: a writer that read the file before "
-    "the replace and writes after it removes the three entries again (the read-back or "
+    "the replace and writes after it removes the four entries again (the read-back or "
     "`vnx guard check` reports that), and a writer that holds the old file open and writes into "
     "it after the comparison. Run this while no session is answering a permission prompt."
 )
@@ -593,7 +594,7 @@ def resolve_accounts(home: Path, config_dirs: List[str]) -> List[Path]:
 
 
 def _has_guard(account: Path) -> bool:
-    """All three entries in their exact form. An unreadable settings file counts as no."""
+    """All four entries in their exact form. An unreadable settings file counts as no."""
     try:
         _, settings = read_settings(settings_path(account))
     except GuardInstallError:
@@ -616,10 +617,10 @@ def missing_guard_notice(home: Path) -> Optional[str]:
     if not without:
         return None
     if len(without) == len(accounts):
-        who = "no Claude Code account on this machine has the user-level guard"
+        who = "no Claude Code account on this machine has the complete user-level guard"
     else:
         folders = ", ".join(f"~/{account.name}" for account in without)
-        who = f"these Claude Code accounts have no user-level guard: {folders}"
+        who = f"these Claude Code accounts have no complete user-level guard: {folders}"
     return (f"T0 context guard: {who}, and project settings no longer register it. Run "
             "`vnx guard install` (check with `vnx guard check`).")
 

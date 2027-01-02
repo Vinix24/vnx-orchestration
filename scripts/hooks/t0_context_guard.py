@@ -145,11 +145,14 @@ def guarded_root(cwd: str, env: Dict[str, str]) -> Optional[Path]:
 
 
 def project_covers(event: str, payload: dict, env: Dict[str, str]) -> bool:
-    """User scope only: the project's own settings already run the guard for this event (and
-    this PreToolUse tool), so the user-level call stays silent."""
+    """User scope only: the project's own settings already run the guard for this event, so the
+    user-level call stays silent. A PreToolUse matcher is read against the tool name, a PreCompact
+    matcher against the trigger."""
     if (env.get("VNX_HOOK_SCOPE") or "").strip() != "user":
         return False
     tool_name = str(payload.get("tool_name") or "") if event == "PreToolUse" else None
+    if event == "PreCompact" and isinstance(payload.get("trigger"), str):
+        tool_name = payload["trigger"]
     return hook_coverage.coverage(env.get("CLAUDE_PROJECT_DIR"), event, tool_name,
                                   env=env).covered
 

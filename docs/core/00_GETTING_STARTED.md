@@ -104,7 +104,7 @@ vnx guard check               # read-only: where the guard runs, per account and
 ```
 
 `vnx guard check` exits 0 only when all of its checks hold, among them that each account carries
-the three hook entries (`UserPromptSubmit`, `PreToolUse` and `Stop`) in the exact form and that
+the four hook entries (`UserPromptSubmit`, `PreToolUse`, `Stop` and `PreCompact`) in the exact form and that
 the shim and the guard exist in the installed VNX. With `--require-user` (#2245, v1.8.0) only the
 user-level registration counts: an event that a project's own settings answer is a failure.
 
