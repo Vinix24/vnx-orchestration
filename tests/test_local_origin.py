@@ -328,6 +328,28 @@ def test_create_leaves_something_else_alone(tmp_path):
     assert not (tmp_path / "new").exists()
 
 
+AS_PACKAGE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from scripts.lib import forge
+repo, one, two = sys.argv[2:]
+forge.move_protected_branch(repo, "main", two, one)
+from scripts.lib.local_origin import LocalOriginError
+try:
+    forge.move_protected_branch(repo, "main", one, one)
+except LocalOriginError:
+    print("refused")
+"""
+
+
+def test_a_caller_of_the_package_name_moves_and_is_refused(world):
+    """A fresh process: this one has scripts/lib on its path and would hide a failing import."""
+    done = subprocess.run([sys.executable, "-I", "-c", AS_PACKAGE, str(REPO), str(world.bare), world.one, world.two],
+                          capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (0, "refused\n"), done.stderr
+    assert tip(world.bare) == world.two
+
+
 # The files that turn hooks off, how often, and for what. Only forge.py does so to move a protected branch.
 HOOKS_OFF = {
     "scripts/lib/forge.py": (1, "move_protected_branch"),

@@ -265,8 +265,17 @@ def move_protected_branch(repository: Any, branch: str, new: str, old: str) -> N
     """Move ``branch`` from ``old`` to ``new``, or raise ``LocalOriginError``; a first value has the zero id as ``old``.
 
     This way around the hook is no secret: the hook is no lock, and the ledger line makes a move right (ADR-124, 1).
+
+    The error is the one of the module used here: ``local_origin`` when that name can be imported, else
+    ``scripts.lib.local_origin``. With both ``scripts/lib`` and the repository root on the path, one process can load
+    both names and then has two classes: catching ``scripts.lib.local_origin.LocalOriginError`` misses the one raised.
     """
-    import local_origin  # here: a caller may load this module as scripts.lib.forge
+    try:  # imported here, so that the questions about a change do not load it
+        import local_origin
+    except ModuleNotFoundError as exc:  # loaded as scripts.lib.forge, without scripts/lib on the path
+        if exc.name != "local_origin":
+            raise
+        from scripts.lib import local_origin
 
     local_origin.common_folder(repository)
     local_origin.check_branch_name(branch)
