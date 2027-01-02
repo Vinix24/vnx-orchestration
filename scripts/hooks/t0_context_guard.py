@@ -24,6 +24,8 @@ runs twice. Covered means a registration that decides: it runs the guard in the 
 project scope, in a project Claude Code trusts. Anything less (``unknown`` included) and the
 user-level call decides. A project-scope call never skips.
 
+A session in no T0 project, but in a listed folder, is answered by ``scripts/lib/role_compaction.py``.
+
 Time. A hook has 10 s. On its decision path the guard starts no subprocess: rule 1 walks to the
 nearest ``.git`` instead of asking git, and the rotation state is resolved from the root rule 1
 found, whose ``.vnx-project-id`` is known to be readable.
@@ -472,9 +474,12 @@ def handle(payload: dict, env: Dict[str, str]) -> Union[dict, str, None]:
     """The hook's decision for ``payload``; None means stay silent, a text goes out as plain text."""
     cwd = str(payload.get("cwd") or os.getcwd())
     root = guarded_root(cwd, env)
-    if root is None:
-        return None
     event = str(payload.get("hook_event_name") or "")
+    if root is None:
+        if event == "PreToolUse" or not is_attended(env) or not _is_t0_session(cwd, env) or project_covers(event, payload, env):
+            return None
+        import role_compaction  # here: a T0 never needs it
+        return role_compaction.answer(event, payload, cwd, env, held=_HELD, keep=_KEEP, not_fresh=_NOT_FRESH)
     if project_covers(event, payload, env):
         return None
     if event == "PreCompact":

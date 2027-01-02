@@ -780,6 +780,16 @@ stdout. A receipt that cannot be written, or waits over 2 s on the ledger's lock
 `--config-dir`), then `vnx guard check`. Off: take the PreCompact group that names `vnx_hook_shim.sh` out of
 that account's `settings.json`; `check` then names it as missing, and every compaction goes through unasked.
 
+## A listed folder without a T0
+
+`~/.vnx/compaction-roles.tsv` lists folders outside a T0 project whose long sessions also compact on a fresh brief. The operator writes it by hand; no command does yet. Per line, with tabs between: `name<TAB>folder<TAB>brief`. Empty lines and lines that start with `#` do not count. The name fits `[a-z0-9][a-z0-9/_-]{0,63}`, the folder is an absolute path without symlinks, the brief a path inside it, relative to it. A faulty line does not count and gives one stderr line with its number and a code.
+
+In a listed folder or under it (the deepest one wins; else `CLAUDE_PROJECT_DIR`) an attended session gets, from `scripts/lib/role_compaction.py`:
+- PreCompact: the decision, ceiling and summary instruction of a T0, on the brief of the line. A compaction that a person typed always goes through.
+- UserPromptSubmit: after a held compaction the request to update the brief while it is not fresh, and after a compaction the request to read it. No tool call is refused and no Stop is blocked.
+
+Marks and `receipts.ndjson` (one line per first hold and per compaction let through: numbers and codes, no text or path) are in `~/.vnx/role-compaction/`. The way back: take the line out. Other folders see nothing, and a project with a T0 keeps the answer of a T0.
+
 ## The retired worker monitor
 
 `hooks/vnx_context_monitor.sh` read `context_window_T{1,2,3}.json`, which nothing writes any
