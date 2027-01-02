@@ -143,7 +143,6 @@ def test_the_shim_and_the_guard_in_current_are_part_of_the_report(home):
 
 
 def test_a_missing_precompact_entry_is_named_and_the_install_adds_only_that(home):
-    """An account of before the fourth entry, with a PreCompact hook of the operator next to it."""
     path = _account(home) / "settings.json"
     old = json.loads(path.read_text(encoding="utf-8"))
     foreign = {"matcher": "manual", "hooks": [{"type": "command", "command": "echo theirs"}]}
@@ -152,8 +151,7 @@ def test_a_missing_precompact_entry_is_named_and_the_install_adds_only_that(home
     assert gc.run_check(home=home).problems == [f"{path.parent}: PreCompact entry is missing"]
     assert gi.write_settings(path).status == "written"
     new = json.loads(path.read_text(encoding="utf-8"))
-    assert new["hooks"].pop("PreCompact") == [foreign, {"matcher": "", "hooks": [gi.guard_hook()]}]
-    assert new["hooks"] == {event: groups for event, groups in old["hooks"].items() if event != "PreCompact"}
+    assert new["hooks"] == {**old["hooks"], "PreCompact": [foreign, {"matcher": "", "hooks": [gi.guard_hook()]}]}
     text = gc.render_report(gc.run_check(home=home))
     assert "NOT OK" not in text and text.count("PreCompact: 1 hook(s) of somebody else also answer this event") == 1
 
@@ -500,7 +498,7 @@ def test_coverage_reads_each_accounts_own_trust_record(home, tmp_path, monkeypat
     for env in seen:
         by_dir.setdefault(env.get("CLAUDE_CONFIG_DIR"), []).append(env)
     assert set(by_dir) == {None, str(home / ".claude-x")}, set(by_dir)
-    assert len(by_dir[None]) == len(by_dir[str(home / ".claude-x")]) == 5
+    assert len(by_dir[None]) == len(by_dir[str(home / ".claude-x")]) == 6
     assert all(env["HOME"] == str(home) for env in seen)
     assert _trusted_as_claude_code_reads_it(by_dir[None][0], project) is True
     assert _trusted_as_claude_code_reads_it(by_dir[str(home / ".claude-x")][0], project) is False
