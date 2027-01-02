@@ -30,8 +30,10 @@ present it must be a boolean, otherwise the heartbeat is ``unknown``.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import shlex
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -160,6 +162,33 @@ def read_processor_liveness(
     return _result("fresh", "heartbeat within window", pid=pid, age_seconds=round(max(age, 0.0), 1))
 
 
+def _session_line(state_dir: Path) -> str:
+    """The session-start line, or "" for ``fresh`` and ``absent``. Carries no text from the file."""
+    unmeasured = ("Receipt processor: NOT MEASURED (code processor_liveness_unknown); "
+                  "whether finished reports get a receipt is unknown.")
+    try:
+        result = read_processor_liveness(state_dir)
+        if result["state"] == "absent":
+            return ""
+        if result["overall"] == "fail":
+            hours, minutes = divmod(int(result["age_seconds"] // 60), 60)
+            log = shlex.quote(str(state_dir / "receipt_processing.log"))
+            return (f"Receipt processor {result['state'].upper()}: last heartbeat {hours}h {minutes}m ago. "
+                    f"Finished reports get no receipt until it runs. More: tail -n 50 {log}")
+        return "" if result["overall"] == "ok" else unmeasured
+    except Exception:  # vnx-silent-except: the failure stays visible as the NOT MEASURED line
+        return unmeasured
+
+
+def main(argv: Optional[list] = None) -> int:
+    parser = argparse.ArgumentParser(description="Name a receipt processor that does not run.")
+    parser.add_argument("--state-dir", required=True, type=Path)
+    line = _session_line(parser.parse_args(argv).state_dir)
+    if line:
+        print(line)
+    return 0
+
+
 __all__ = [
     "CLOCK_SKEW_SECONDS",
     "FLOOD_LOCK_FILENAME",
@@ -167,3 +196,7 @@ __all__ = [
     "WINDOW_SECONDS",
     "read_processor_liveness",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

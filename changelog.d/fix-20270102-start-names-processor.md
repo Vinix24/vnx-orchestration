@@ -1,0 +1,1 @@
+- The T0 session start names a receipt processor that is dead, stalled, blocked or not measured.

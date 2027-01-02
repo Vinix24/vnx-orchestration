@@ -76,6 +76,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -184,6 +185,61 @@ def test_the_review_line_arrives_unchanged(tmp_path, monkeypatch):
     line = 'reviews: a "quoted" part, a back\\slash and $HOME'
     index = {"review_silence": {"status": "silent", "line": line}}
     assert line in _context_with_index(tmp_path, monkeypatch, json.dumps(index))
+
+
+def _processor_context(tmp_path: Path, hook: Path = HOOK, pid: int | None = None) -> str:
+    """The hook's text for a heartbeat of `pid` (None: no heartbeat), with times blanked."""
+    t0 = tmp_path / "project" / ".claude" / "terminals" / "T0"
+    t0.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "project" / ".vnx").mkdir(exist_ok=True)
+    state = tmp_path / "vnx-data" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    heartbeat = state / "receipt_processor_heartbeat.json"
+    heartbeat.unlink(missing_ok=True)
+    if pid:
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        heartbeat.write_text(json.dumps({"schema": 1, "pid": pid, "started_at": stamp,
+                                         "updated_at": stamp, "last_progress_at": stamp}), encoding="utf-8")
+    env = {**os.environ, "VNX_HOME": str(REPO), "VNX_DATA_DIR": str(state.parent), "VNX_STATE_DIR": str(state),
+           "VNX_DATA_DIR_EXPLICIT": "1", "VNX_PROJECT_ID": "proj", "HOME": str(tmp_path / "home")}
+    r = subprocess.run(["bash", str(hook)], capture_output=True, text=True, cwd=str(t0), env=env, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return re.sub(r"age \d+\w*", "age N", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+
+
+def test_a_dead_processor_adds_one_line_above_beacon_health(tmp_path, monkeypatch):
+    _clean_env(monkeypatch)
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    dead = _processor_context(tmp_path, pid=proc.pid)
+    absent = _processor_context(tmp_path)
+    fresh = _processor_context(tmp_path, pid=os.getpid())
+    lines = dead.split("\n")
+    (index,) = [i for i, text in enumerate(lines) if text.startswith("Receipt processor DEAD")]
+    assert lines[index + 1].lower().startswith("beacon health"), dead
+    assert "\n".join(lines[:index] + lines[index + 1:]) == fresh == absent
+    assert "Receipt processor" not in fresh
+
+
+@pytest.mark.parametrize("module", [
+    None, "x = 1\n", "# --state-dir\nraise RuntimeError\n", "# --state-dir\nimport time\ntime.sleep(60)\n",
+], ids=["missing", "without-command-line", "fails", "hangs"])
+def test_a_module_that_cannot_answer_says_so_and_the_start_goes_on(tmp_path, monkeypatch, module):
+    _clean_env(monkeypatch)
+    fabric = tmp_path / "fabric"
+    (fabric / "scripts" / "lib").mkdir(parents=True)
+    (fabric / "hooks").mkdir()
+    for source in (REPO / "scripts", LIB):
+        for entry in source.iterdir():
+            if entry.name not in ("lib", "processor_liveness.py"):
+                (fabric / entry.relative_to(REPO)).symlink_to(entry)
+    if module is not None:
+        (fabric / "scripts" / "lib" / "processor_liveness.py").write_text(module, encoding="utf-8")
+    hook = fabric / "hooks" / "sessionstart.sh"
+    hook.write_text(HOOK.read_text(encoding="utf-8"), encoding="utf-8")
+    ctx = _processor_context(tmp_path, hook=hook)
+    assert ctx.count("Receipt processor: NOT MEASURED (code processor_liveness_unknown)") == 1, ctx
+    assert "Producer freshness" in ctx or "PRODUCER FRESHNESS" in ctx, ctx
 
 
 class TestBeaconHealthDigest:

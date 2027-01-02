@@ -222,6 +222,17 @@ ${T0_INBOX}"
       T0_STATE_SECTION="VNX STATE STORE NOT FOUND — open items, receipts and PR queue are UNAVAILABLE this session (UNMEASURED, not zero). Resolved path: ${_VNX_STATE_DIR:-<resolution failed: ${_VNX_RESOLVE_WHY}>}. Expected under ADR-026 at ~/.vnx-data/<project_id>/state — verify the receipt processor has run for this project."
     fi
 
+    # ── Receipt processor: one line when it does not run or was not measured ──
+    # Read live, not from t0_state.json. The alarm bounds a hang (the hook has 3 s in all).
+    # A module without the command line would exit 0 in silence, hence the grep.
+    _PL_PY="$_VNX_SCRIPTS_ROOT/lib/processor_liveness.py"
+    _PL_UNKNOWN="Receipt processor: NOT MEASURED (code processor_liveness_unknown); whether finished reports get a receipt is unknown."
+    PROCESSOR_LINE="$_PL_UNKNOWN"
+    if [ -n "$_VNX_STATE_DIR" ] && [ -n "$_VNX_PY" ] && grep -qs -- '--state-dir' "$_PL_PY"; then
+      PROCESSOR_LINE="$(perl -e 'alarm 1; exec @ARGV' "$_VNX_PY" "$_PL_PY" --state-dir "$_VNX_STATE_DIR" 2>/dev/null)" ||
+        PROCESSOR_LINE="$_PL_UNKNOWN"
+    fi
+
     # ── Beacon health digest (component heartbeats, D3b absence-is-loud) ──
     # Measured 30-08: 9 component beacons, 7 not "ok" (2 fail, 5 stale), and
     # none of the 5 existing readers of health_beacon.all_beacons()/
@@ -520,7 +531,8 @@ $FRESHNESS_SECTION
 
 $T0_STATE_SECTION
 
-$BEACON_SECTION
+${PROCESSOR_LINE:+$PROCESSOR_LINE
+}$BEACON_SECTION
 
 $PRODUCER_FINDINGS_SECTION${T0_SKILL_BODY:+
 
