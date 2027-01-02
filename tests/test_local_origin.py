@@ -92,7 +92,8 @@ def test_every_ordinary_move_is_refused(world, place, state):
     for args in (["update-ref", MAIN, world.two], ["update-ref", "-d", MAIN], ["update-ref", "-d", MAIN, world.one],
                  ["branch", "-D", "main"], ["branch", "-M", "other", "main"], ["branch", "-m", "main", "gone"]):
         refused(repo, *args)
-        assert (tip(repo), tip(repo, "refs/heads/other")) == (world.one, world.two), args
+        assert tip(repo) == world.one, args
+        git(repo, "update-ref", "refs/heads/other", world.two)  # -M deletes its source before git asks about main
     for spec in ("+other:main", ":main"):
         refused(sender, "push", str(repo), spec)
         assert tip(repo) == world.one, spec
@@ -328,8 +329,8 @@ def test_no_second_place_turns_the_hooks_off():
     for path in (p for top in ("scripts", "vnx_cli") for p in (REPO / top).rglob("*")):
         if path.is_file() and "__pycache__" not in path.parts and (hits := OFF.findall(path.read_bytes())):
             found[path.relative_to(REPO).as_posix()] = len(hits)
-    # local_origin.py turns the hooks on: two writes, and the text that names the setting, with the one in its docstring.
-    assert found.pop("scripts/lib/local_origin.py") == 5
+    # local_origin.py turns the hooks on: two writes, two reads and two texts.
+    assert found.pop("scripts/lib/local_origin.py") == 6
     assert found == {name: count for name, (count, _why) in HOOKS_OFF.items()}
     for text in (b"-c core.hookspath=/dev/null", b'("core.hooksPath", "/dev/null")', b"git config core.hooksPath /dev/null"):
         assert OFF.search(text), text
