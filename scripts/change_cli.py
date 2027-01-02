@@ -71,12 +71,21 @@ def _list(args, state_dir: Path, project_id: str) -> int:
     return 0
 
 
+def _step(name: str, old: str, new: str) -> str:
+    if name in ("head_sha", "base_sha"):
+        return f"{name.split('_')[0]} {old[:9]} -> {new[:9]}"
+    return f"{name} {old} -> {new}"
+
+
 def _history(lines: list) -> list:
     """(time, what changed) per ledger line of one change, oldest first."""
     history, before = [], None
     for line in lines:
-        what = [f"{line['state']}, head {line['head_sha'][:9]}"] if before is None else [f"{name.split('_')[0]} {before[name][:9]} -> {line[name][:9]}"
-            for name in ("state", "head_sha", "base_sha", "branch", "title") if before[name] != line[name]]
+        if before is None:
+            what = [f"{line['state']}, head {line['head_sha'][:9]}"]
+        else:
+            what = [_step(name, before[name], line[name])
+                    for name in ("state", "head_sha", "base_sha", "branch", "title") if before[name] != line[name]]
         history.append({"time": line["updated_at"], "what": ", ".join(what) or "no field changed"})
         before = line
     return history
@@ -177,7 +186,8 @@ def main(argv=None) -> int:
     logging.getLogger().addHandler(logging.NullHandler())  # a log line can hold content; the error line says what failed
     try:
         project_id = resolve_project_id()
-    except RuntimeError: project_id = ""  # vnx-silent-except: refused on the next line
+    except RuntimeError:
+        project_id = ""  # vnx-silent-except: refused on the next line
     if not PROJECT_ID_RE.fullmatch(project_id):
         print("vnx change: invalid_project: no valid project id here; run it in a project", file=sys.stderr)
         return 2

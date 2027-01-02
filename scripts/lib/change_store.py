@@ -18,7 +18,7 @@ import uuid
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import secret_patterns
 from coordination_db import db_path_from_state_dir, get_connection
@@ -193,6 +193,47 @@ def close_local_change(state_dir: Path, project_id: str, number: int) -> Dict[st
     return _update(state_dir, project_id, number, "change_closed", state="closed")
 
 
+def _look(db: Path) -> Tuple[int, int, int]:
+    """Size and modification time of the database, and the size of its ``-wal`` file (0 without one)."""
+    found = db.stat()
+    try:
+        return found.st_size, found.st_mtime_ns, db.with_name(db.name + "-wal").stat().st_size
+    except FileNotFoundError:
+        return found.st_size, found.st_mtime_ns, 0
+
+
+def _query(db: Path, mode: str, project_id: str) -> List[Dict[str, Any]]:
+    with closing(sqlite3.connect(db.as_uri() + mode, uri=True, timeout=LOCK_WAIT_S)) as conn:
+        conn.row_factory = sqlite3.Row
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_changes'").fetchone():
+            return []
+        return [dict(row) for row in conn.execute(
+            "SELECT * FROM local_changes WHERE project_id=? ORDER BY change_number", (project_id,))]
+
+
+def _stored_rows(db: Path, project_id: str) -> List[Dict[str, Any]]:
+    """The rows of this project, read without making a file beside the database."""
+    for _ in range(2):
+        before = _look(db)
+        if before[2] and not db.with_name(db.name + "-shm").exists():
+            raise ChangeError("store_unreadable", "a -wal file without its -shm file; the next writer repairs it")
+        with db.open("rb") as file:
+            wal_mode = file.read(20)[18:] == b"\x02\x02"
+        # A plain read-only open of a WAL database makes -wal and -shm, so without a log it is read immutable: no lock,
+        # no journal, and a write meanwhile shows only in _look. Any other database keeps its locks and its journal.
+        if before[2] or not wal_mode:
+            return _query(db, "?mode=ro", project_id)
+        try:
+            rows = _query(db, "?mode=ro&immutable=1", project_id)
+        except sqlite3.Error:
+            if _look(db) == before:
+                raise
+            continue  # the write underway can be the cause
+        if _look(db) == before:
+            return rows
+    raise ChangeError("store_unreadable", "the store changed while it was read, two times")
+
+
 def list_changes(state_dir: Path, project_id: str, state: Optional[str] = None) -> List[Dict[str, Any]]:
     """Read-only, by number. No database or no table yet is no changes; one that cannot be read raises."""
     if state is not None and state not in STATES:
@@ -201,15 +242,7 @@ def list_changes(state_dir: Path, project_id: str, state: Optional[str] = None) 
     try:
         if not db.exists():
             return []
-        real = db.resolve()
-        # Without a -wal file the database is whole. A plain read-only open of a WAL database would make -wal and -shm.
-        mode = "?mode=ro" if real.with_name(real.name + "-wal").exists() else "?mode=ro&immutable=1"
-        with closing(sqlite3.connect(real.as_uri() + mode, uri=True, timeout=LOCK_WAIT_S)) as conn:
-            conn.row_factory = sqlite3.Row
-            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_changes'").fetchone():
-                return []
-            rows = [dict(row) for row in conn.execute(
-                "SELECT * FROM local_changes WHERE project_id=? ORDER BY change_number", (project_id,))]
+        rows = _stored_rows(db.resolve(), project_id)
     except (sqlite3.Error, OSError) as exc:
         raise ChangeError("store_unreadable", f"{type(exc).__name__}: {exc}") from exc
     return [row for row in rows if state in (None, row["state"])]

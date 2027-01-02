@@ -73,7 +73,10 @@ def test_list_shows_each_state_counts_the_others_and_keeps_projects_apart(desk):
 
 def test_show_gives_the_row_the_lines_and_the_verdict_for_this_head_only(desk):
     number = _open(desk.state)
-    verdict = lambda: json.loads(desk("show", "L-1", "--json")[1])["verdicts"]
+
+    def verdict():
+        return json.loads(desk("show", "L-1", "--json")[1])["verdicts"]
+
     assert verdict() == [{"seat": "codex_gate", "verdict": "none"}]
     _result(desk.state, number, B)
     assert verdict()[0]["verdict"] == "pass"
@@ -84,6 +87,17 @@ def test_show_gives_the_row_the_lines_and_the_verdict_for_this_head_only(desk):
     out = desk("show", str(number))[1]
     assert f"head_sha: {C}" in out and f"base_sha: {A}" in out and "codex_gate: other head" in out
     assert out.index(f"open, head {B[:9]}") < out.index(f"head {B[:9]} -> {C[:9]}")
+
+
+def test_the_history_cuts_a_sha_and_no_other_value(desk):
+    _open(desk.state, branch="dispatch/first")
+    ledger = desk.state / cs.LEDGER
+    line = json.loads(ledger.read_text())
+    line["change"].update(branch="dispatch/second", title="another title", state="unresolved", base_sha=C)
+    with ledger.open("a") as file:
+        file.write(json.dumps(line) + "\n")
+    assert (f"state open -> unresolved, base {A[:9]} -> {C[:9]}, branch dispatch/first -> dispatch/second, "
+            "title a title -> another title\n") in desk("show", "L-1")[1]
 
 
 def test_a_result_that_cannot_be_read_is_named_and_nothing_passes(desk):

@@ -171,6 +171,86 @@ def test_a_planted_secret_reaches_neither_ledger_nor_table_nor_message(tmp_path)
     assert not (tmp_path / cs.LEDGER).exists() and cs.list_changes(tmp_path, "proj-a") == []
 
 
+def _states(state):
+    """What the reader sees; reading leaves the same files in the folder."""
+    names = sorted(state.iterdir())
+    try:
+        return [change["state"] for change in cs.list_changes(state, "proj-a")]
+    finally:
+        assert sorted(state.iterdir()) == names
+
+
+def _write(state, mode, sql="UPDATE local_changes SET state='merged'"):
+    """An open write transaction whose pages are already in the file or its log."""
+    conn = sqlite3.connect(state / "runtime_coordination.db", isolation_level=None)
+    conn.execute(f"PRAGMA journal_mode={mode}")
+    conn.executescript(f"PRAGMA cache_size=1; BEGIN IMMEDIATE; {sql}; CREATE TABLE filler (x);")
+    conn.executemany("INSERT INTO filler VALUES (?)", [(b"x" * 4000,)] * 50)
+    return conn
+
+
+def _copy(state, name, *suffixes):
+    """The files as a crash leaves them."""
+    (crashed := state.parent / name).mkdir()
+    for suffix in ("", *suffixes):
+        file = f"runtime_coordination.db{suffix}"
+        (crashed / file).write_bytes((state / file).read_bytes())
+    return crashed
+
+
+def test_an_unfinished_write_with_a_rollback_journal_is_never_read(tmp_path, monkeypatch):
+    (state := tmp_path / "state").mkdir()
+    _open(state)
+    monkeypatch.setattr(cs, "LOCK_WAIT_S", 0.1)
+    writer = _write(state, "DELETE")
+    assert b"merged" in (state / "runtime_coordination.db").read_bytes()  # the half transaction is in the file
+    _refused("store_unreadable", _states, state)
+    for version in (b"\1\1", b"\2\1", b"\1\2"):  # WAL mode is a 2 in both bytes
+        crashed = _copy(state, f"crashed-{version.hex()}", "-journal")
+        with (crashed / "runtime_coordination.db").open("r+b") as file:
+            file.seek(18)
+            file.write(version)
+        _refused("store_unreadable", _states, crashed)
+    writer.rollback()
+    assert _states(state) == ["open"]
+
+
+def test_a_log_without_its_index_is_refused_until_the_next_writer_repairs_it(tmp_path):
+    (state := tmp_path / "state").mkdir()
+    _open(state)
+    (state / "runtime_coordination.db-wal").touch()  # an empty log holds nothing to read
+    assert _states(state) == ["open"]
+    writer = _write(state, "WAL")
+    writer.commit()
+    assert _states(state) == ["merged"]
+    crashed = _copy(state, "crashed", "-wal")
+    assert "next writer repairs it" in _refused("store_unreadable", _states, crashed)
+    sqlite3.connect(crashed / "runtime_coordination.db").execute("SELECT * FROM local_changes").connection.close()
+    assert _states(crashed) == ["merged"]
+
+
+@pytest.mark.parametrize("times,torn", [(1, False), (1, True), (2, False), (2, True)])
+def test_a_store_that_changes_during_the_read_is_read_once_more(tmp_path, monkeypatch, times, torn):
+    _open(tmp_path)
+    connect, opened = sqlite3.connect, []
+
+    def racing(target, *args, **kw):
+        if "mode=ro" in str(target):
+            opened.append(target)
+            if len(opened) <= times:
+                with cs.closing(connect(tmp_path / "runtime_coordination.db")) as writer, writer:
+                    writer.execute(f"CREATE TABLE filler{len(opened)} (x)")
+                if torn:
+                    raise sqlite3.DatabaseError("database disk image is malformed")
+        return connect(target, *args, **kw)
+    monkeypatch.setattr(sqlite3, "connect", racing)
+    if times == 1:
+        assert _states(tmp_path) == ["open"]
+    else:
+        assert "changed while it was read" in _refused("store_unreadable", _states, tmp_path)
+    assert len(opened) == 2
+
+
 def test_the_forms_of_a_local_number():
     assert [go.pr_number_from_pr_id(t) for t in ("L-12", "l-12", "900000000")] == [900000012, 900000012, 900000000]
     for text in ("L-0", "L-", "L-12a", "L-012", "L12", "L-100000000", "900000001", "PR-900000012"):
