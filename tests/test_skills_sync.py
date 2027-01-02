@@ -28,6 +28,7 @@ SHIPPED_SKILLS = REPO / "skills"
 
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 from vnx_skills import resolve_sync_set, SKILL_OPT_OUT_MARKER  # noqa: E402
+import release_tree_support as rt  # noqa: E402
 
 
 def _run_sync(project_root: Path, *args: str):
@@ -252,6 +253,91 @@ class TestSkillsSyncForProvider:
         out = r.stdout + r.stderr
         for name in names:
             assert sum(1 for ln in out.splitlines() if f"{name}" in ln and "WARN" in ln) == 1
+
+
+@pytest.fixture
+def release(tmp_path):
+    """An installed release (read-only skills, templates, hooks) and an empty project."""
+    home, project = tmp_path / "release", tmp_path / "project"
+    for part in ("bin", "scripts", "vnx_cli", "templates"):
+        shutil.copytree(REPO / part, home / part, ignore=shutil.ignore_patterns("__pycache__"))
+    for relative, text in (("skills/a/SKILL.md", "a\n"), ("skills/a/run.sh", "#!/bin/sh\n"),
+                           ("skills/skills.yaml", "skills: {}\n"), ("hooks/sessionstart.sh", "#!/bin/sh\n"),
+                           *((f"templates/terminals/T{n}.md", "t\n") for n in range(4))):
+        (home / relative).parent.mkdir(parents=True, exist_ok=True)
+        (home / relative).write_text(text)
+    for part in ("skills", "templates", "hooks"):
+        rt.lock(home / part)
+    project.mkdir()
+    before = rt.modes(home / "skills")
+
+    def vnx(*args, rsync=True):
+        tools = tmp_path / ("tools" if rsync else "tools-no-rsync")
+        tools.mkdir(exist_ok=True)
+        for tool in ("bash", "date", "cp", "mkdir", "grep", "git", "dirname", "basename", "cat",
+                     "sed", "tr", "uname", "env", "python3", "head", "chmod", "rm", *(["rsync"] if rsync else [])):
+            if shutil.which(tool) and not (tools / tool).exists():
+                (tools / tool).symlink_to(shutil.which(tool))
+        env = {"PATH": str(tools), "HOME": str(tmp_path / "home"), "VNX_PROJECT_ROOT": str(project),
+               "VNX_STATE_DIR": str(tmp_path / "state"), "VNX_PROJECT_HARNESSES": "claude,codex"}
+        result = subprocess.run([shutil.which("bash"), str(home / "bin/vnx"), *args],
+                                capture_output=True, text=True, env=env, cwd=project)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout
+
+    yield home, project, vnx
+    assert rt.modes(home / "skills") == before, "the release keeps its modes"
+    rt.unlock(tmp_path)
+
+
+@pytest.mark.parametrize("rsync", [True, False])
+def test_bootstrap_gives_writable_copies_and_repairs_them(release, rsync):
+    home, project, vnx = release
+    vnx("bootstrap-skills", rsync=rsync)
+    copies = [project / ".claude/skills", project / ".agents/skills"]
+    assert [rt.read_only(c) for c in copies] == [[], []]
+    assert os.access(copies[0] / "a/run.sh", os.X_OK)
+    for copy in copies:
+        rt.lock(copy)
+    vnx("bootstrap-skills", rsync=rsync)  # returns early, after the repair
+    assert [rt.read_only(c) for c in copies] == [[], []]
+    rt.checkout_gives_the_other_text(project, copies[0] / "a/SKILL.md")
+
+
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="rsync required for skills sync")
+@pytest.mark.parametrize("change", [True, False])
+def test_sync_repairs_the_copies_and_nothing_else(release, change):
+    home, project, vnx = release
+    skills = project / ".claude/skills"
+    shutil.copytree(home / "skills", skills)
+    own = skills / "own"
+    rt.unlock(skills)
+    own.mkdir()
+    (own / "SKILL.md").write_text("own\n")
+    (skills / "a/link").symlink_to(home / "skills/a/SKILL.md")
+    if change:
+        (skills / "a/SKILL.md").write_text("old\n")
+    rt.lock(skills)
+    shutil.copytree(skills / "a", project / ".agents/skills/a", symlinks=True)
+
+    out = vnx("skills", "sync")
+    assert "3 folder(s) and 5 file(s) are not writable" in out  # both trees; `own` not counted
+    assert rt.read_only(skills), "a dry run changes no mode"
+    vnx("skills", "sync", "--apply")
+
+    assert rt.read_only(skills) == [str(own), str(own / "SKILL.md")]
+    assert rt.read_only(project / ".agents/skills") == []
+    assert (skills / "a/SKILL.md").read_text() == "a\n"
+    rt.checkout_gives_the_other_text(project, skills / "a/SKILL.md")
+
+
+def test_terminal_files_and_hook_can_be_written_again(release):
+    _, project, vnx = release
+    for _ in range(2):
+        vnx("bootstrap-terminals", "--force")
+        vnx("bootstrap-hooks")
+    assert rt.read_only(project / ".claude/terminals") == []
+    assert rt.read_only(project / ".claude/hooks") == []
 
 
 if __name__ == "__main__":

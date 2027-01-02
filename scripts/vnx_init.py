@@ -41,6 +41,7 @@ from project_id_migration import resolve_init_project_id, run_quality_intelligen
 from vnx_install import check_packages
 from vnx_paths import ensure_env, resolve_paths
 from vnx_skills import is_opted_out, iter_skill_dirs
+from writable_copies import make_writable
 
 # ---------------------------------------------------------------------------
 # Result model
@@ -238,8 +239,10 @@ def _refresh_canon_skills(canon_dirs: List[Path], target: Path) -> "tuple[int, i
                            check=True, capture_output=True)
         else:
             if dest.exists():
+                make_writable(dest, dest)  # the whole copy goes, stale folders included
                 shutil.rmtree(dest)
             shutil.copytree(str(skill_dir), str(dest))
+        make_writable(skill_dir, dest)
         refreshed += 1
 
     preserved = sum(
@@ -317,6 +320,7 @@ def _refresh_registry_files(shipped: Path, target: Path) -> "tuple[int, int]":
             with os.fdopen(fd, "wb") as tmp_f, open(src, "rb") as src_f:
                 shutil.copyfileobj(src_f, tmp_f)
             shutil.copystat(str(src), tmp_path)
+            make_writable(src, Path(tmp_path))
             os.replace(tmp_path, str(dest))
         except OSError as e:
             if os.path.exists(tmp_path):
@@ -352,6 +356,10 @@ def bootstrap_skills(paths: Dict[str, str]) -> StepResult:
     canon_dirs = list(iter_skill_dirs(shipped))
     if not canon_dirs:
         return StepResult("skills", FAIL, f"No canon skill directories found under: {shipped}")
+
+    # Before the copy: repairs an earlier read-only copy, also in a mirror that is not declared.
+    for copy_dir in (".claude", ".agents", ".gemini"):
+        make_writable(shipped, project_root / copy_dir / "skills")
 
     refreshed, preserved = _refresh_canon_skills(canon_dirs, target)
     try:
@@ -426,11 +434,13 @@ def bootstrap_terminals(paths: Dict[str, str], force: bool = False,
         if not template_file.exists():
             return StepResult("terminals", FAIL, f"Missing template: {template_file}")
 
+        make_writable(template_file, target_file)
         if target_file.exists() and not force:
             skipped.append(tid)
             continue
 
         shutil.copy2(str(template_file), str(target_file))
+        make_writable(template_file, target_file)
         written.append(tid)
 
     # Generate .mcp.json per terminal (global MCP servers masked by name)

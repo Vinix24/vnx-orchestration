@@ -1,0 +1,1 @@
+- fix(init): skills, terminal files and the session hook that VNX copies into a project are writable there, and read-only copies are repaired by the next run
