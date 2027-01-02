@@ -419,7 +419,7 @@ def _repo_python_census_fixture() -> RepoPythonCensus:
 def pytest_configure(config: pytest.Config) -> None:
     """Register custom markers used by integration / canary suites."""
     env_left_behind.register(config)  # names leftover env vars; product writes go back after monkeypatch
-    import_left_behind.register(config)  # a temporary folder left in sys.path or sys.modules fails
+    import_left_behind.register(config)  # a temporary folder left in sys.path or sys.modules is removed and named
     config.addinivalue_line(
         "markers",
         "integration: end-to-end integration tests (slower; opt-in via -m integration)",

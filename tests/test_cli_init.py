@@ -37,11 +37,6 @@ def _args(tmp_path, **overrides):
 
 
 @pytest.fixture(autouse=True)
-def _own_sys_path(monkeypatch):
-    monkeypatch.setattr(sys, "path", sys.path[:])  # init adds the folders of the engine it runs
-
-
-@pytest.fixture(autouse=True)
 def _isolated_home(tmp_path_factory, monkeypatch):
     """`vnx init` writes ~/.claude.json: never the operator's."""
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("user_home")))

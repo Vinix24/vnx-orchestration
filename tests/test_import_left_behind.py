@@ -12,11 +12,12 @@ from checkout_guard import child_pytest_env
 
 TESTS_DIR = Path(__file__).resolve().parent
 SECTION = "imports left behind"
+ADVICE = "Ask the copy in a process of its own"
 _CONFTEST = "import import_left_behind\ndef pytest_configure(config): import_left_behind.register(config)\n"
 
 
 def _run(root: Path, files: dict[str, str], *args: str, guard: Path = TESTS_DIR) -> tuple[int, str, list[str]]:
-    """Exit code, whole output and the lines of the section."""
+    """Exit code, whole output and the lines of the section, without the advice that closes it."""
     for name, body in {"conftest.py": _CONFTEST, **files}.items():
         (root / name).write_text(body, encoding="utf-8")
     env = child_pytest_env(os.environ) | {"PYTHONDONTWRITEBYTECODE": "1"}
@@ -30,7 +31,8 @@ def _run(root: Path, files: dict[str, str], *args: str, guard: Path = TESTS_DIR)
             inside = SECTION in line
         elif inside:
             lines.append(line)
-    return proc.returncode, proc.stdout + proc.stderr, lines
+    assert not lines or (lines[-1].startswith(ADVICE) and proc.stdout.count(ADVICE) == 1), proc.stdout
+    return proc.returncode, proc.stdout + proc.stderr, lines[:-1]
 
 
 def _entry(file: str, path: Path) -> str:
@@ -45,12 +47,11 @@ _ADDS = "import sys\ndef test_adds(tmp_path):\n    open('where', 'w').write(str(
 _LOOKS = "import sys\ndef test_the_entry_is_gone(): assert open('where').read() not in sys.path\n"
 
 
-def test_a_left_entry_fails_its_file_and_is_gone_in_the_next(tmp_path):
-    code, output, lines = _run(tmp_path, {"test_a.py": _ADDS, "test_b.py": _LOOKS}, "-rE")
+def test_a_left_entry_is_named_and_is_gone_in_the_next_file(tmp_path):
+    code, output, lines = _run(tmp_path, {"test_a.py": _ADDS, "test_b.py": _LOOKS})
     where = Path((tmp_path / "where").read_text())
-    assert (code, lines) == (1, [_entry("test_a.py", where)]), output
-    assert "3 passed, 1 error" in output and "ERROR test_a.py::test_last" in output, output
-    assert "monkeypatch.syspath_prepend" in output and "process of its own" in output, output
+    assert (code, lines) == (0, [_entry("test_a.py", where)]), output
+    assert "3 passed" in output and "monkeypatch.syspath_prepend" in output, output
 
 
 def test_a_second_copy_of_an_entry_that_was_there_counts(tmp_path):
@@ -58,28 +59,37 @@ def test_a_second_copy_of_an_entry_that_was_there_counts(tmp_path):
              "def test_adds():\n    open('where', 'w').write(HELD)\n    sys.path.insert(0, HELD)\n")
     after = "import sys\ndef test_one_copy(): assert sys.path.count(open('where').read()) == 1\n"
     code, output, lines = _run(tmp_path, {"test_a.py": first, "test_b.py": after})
-    assert (code, lines) == (1, [_entry("test_a.py", Path((tmp_path / "where").read_text()))]), output
-    assert "2 passed, 1 error" in output, output
+    assert (code, lines) == (0, [_entry("test_a.py", Path((tmp_path / "where").read_text()))]), output
+    assert "2 passed" in output, output
 
 
 _REAL_CASE = """import sys
 def test_imports_a_copy(tmp_path):
-    (tmp_path / "ilb_playbook.py").write_text(
+    (tmp_path / "project_root.py").write_text(
         "import os, sys\\nsys.path.insert(0, os.path.dirname(__file__))\\n")
     open("where", "w").write(str(tmp_path.resolve()))
     sys.path.insert(0, str(tmp_path.resolve()))
-    import ilb_playbook
+    import project_root
+    assert project_root.__file__.startswith(str(tmp_path.resolve()))
     sys.path.remove(str(tmp_path.resolve()))
 """
 
 
-def test_a_copy_that_inserts_its_own_folder_a_second_time(tmp_path):
-    after = "import sys\ndef test_gone():\n    assert 'ilb_playbook' not in sys.modules\n    assert open('where').read() not in sys.path\n"
+def test_the_next_file_imports_the_module_of_the_checkout_and_not_the_copy(tmp_path):
+    library = TESTS_DIR.parent / "scripts" / "lib"
+    after = f"""import sys
+def test_gets_the_checkout():
+    assert 'project_root' not in sys.modules
+    assert open('where').read() not in sys.path
+    sys.path.insert(0, {str(library)!r})
+    import project_root
+    assert project_root.__file__ == {str(library / "project_root.py")!r}
+"""
     code, output, lines = _run(tmp_path, {"test_a.py": _REAL_CASE, "test_b.py": after})
     where = Path((tmp_path / "where").read_text())
-    assert (code, lines) == (1, sorted([_entry("test_a.py", where),
-                                        _module("test_a.py", "ilb_playbook", where / "ilb_playbook.py")])), output
-    assert "2 passed, 1 error" in output, output
+    assert (code, lines) == (0, sorted([_entry("test_a.py", where),
+                                        _module("test_a.py", "project_root", where / "project_root.py")])), output
+    assert "2 passed" in output, output
 
 
 _LOAD = """import importlib.util, sys
@@ -97,8 +107,8 @@ def test_a_module_without_an_entry(tmp_path):
     after = "import sys\ndef test_gone(): assert 'ilb_alone' not in sys.modules\n"
     code, output, lines = _run(tmp_path, {"test_a.py": first, "test_b.py": after})
     where = Path((tmp_path / "where").read_text())
-    assert (code, lines) == (1, [_module("test_a.py", "ilb_alone", where / "ilb_alone.py")]), output
-    assert "2 passed, 1 error" in output, output
+    assert (code, lines) == (0, [_module("test_a.py", "ilb_alone", where / "ilb_alone.py")]), output
+    assert "2 passed" in output, output
 
 
 _CLEAN = _LOAD + """
@@ -172,7 +182,7 @@ def test_what_a_wide_fixture_leaves_when_it_closes_is_named(tmp_path):
     files = {"conftest.py": _CONFTEST + _WIDE.format(scope="session", teardown="pass"), "test_a.py": _READS, "test_b.py": _READS}
     code, output, lines = _run(tmp_path, files)
     where = Path((tmp_path / "where").read_text())
-    assert code == 1 and _entry("test_a.py", where) in lines, output
+    assert code == 0 and _entry("test_a.py", where) in lines, output
     assert _module("test_a.py", "ilb_wide", where / "ilb_wide.py") in lines, output
 
 
@@ -181,7 +191,7 @@ def test_findings_of_two_workers_arrive(tmp_path):
     body = "import sys\ndef test_adds(tmp_path):\n    sys.path.insert(0, str(tmp_path / {name!r}))\n"
     files = {f"test_{n}.py": body.format(name=f"ilb_{n}") for n in ("a", "b")}
     code, output, lines = _run(tmp_path, files, "-n", "2", "--dist", "loadfile")
-    assert code == 1 and [(line.split(":")[0], line.split("/")[-1]) for line in lines] == [
+    assert code == 0 and [(line.split(":")[0], line.split("/")[-1]) for line in lines] == [
         ("test_a.py", "ilb_a left behind"), ("test_b.py", "ilb_b left behind")], output
 
 

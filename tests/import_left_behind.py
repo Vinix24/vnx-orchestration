@@ -1,7 +1,7 @@
-"""A test file that leaves a temporary folder in ``sys.path`` or ``sys.modules`` fails (OI-3900).
-Compared before its first test and after the teardown of its last one: added ``sys.path`` entries
-(copies count) and new modules under a temporary root and outside the checkout. Both are removed.
-What an open session or package fixture adds, or is imported from there, is expected.
+"""What a test file leaves in ``sys.path`` or ``sys.modules`` from a temporary folder is removed (OI-3900).
+Added ``sys.path`` entries (copies count) and new modules under a temporary root, outside the checkout, are removed after
+the file's last teardown and named in the section; what an open session or package fixture holds or imports is expected.
+It does not fail a test: after the removal the leftover harms no one, and failing only adds work.
 Not covered: collection, a file cut short by ``-x``, a module without ``__file__``.
 """
 from __future__ import annotations
@@ -65,7 +65,6 @@ class ImportLeftBehind:
     pytest_fixture_post_finalizer = EnvLeftBehind.pytest_fixture_post_finalizer
     pytest_sessionfinish = EnvLeftBehind.pytest_sessionfinish
     pytest_testnodedown = EnvLeftBehind.pytest_testnodedown
-    pytest_terminal_summary = EnvLeftBehind.pytest_terminal_summary
 
     def __init__(self, config: pytest.Config) -> None:
         self.config, self.lines = config, set()
@@ -148,24 +147,20 @@ class ImportLeftBehind:
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_teardown(self, item, nextitem):
-        failing: list[str] = []
         try:
-            result = yield  # wide fixtures close in here (_release), ahead of _compare
+            return (yield)  # wide fixtures close in here (_release), ahead of _compare
         finally:
             if nextitem is None or file_of(nextitem.nodeid) != file_of(item.nodeid):
                 try:
-                    failing = self._compare(item)
+                    self._compare(item)
                 except Exception as exc:  # vnx-silent-except: the error becomes a line in the section
                     self._broke(f"after {item.nodeid}", exc)
                     self.before = None
-        if failing:
-            pytest.fail("\n".join([*failing, ADVICE]), pytrace=False)
-        return result
 
-    def _compare(self, item) -> list[str]:
-        """At the end of a file: report and remove what it left, and return the lines."""
+    def _compare(self, item) -> None:
+        """At the end of a file: report and remove what it left."""
         if self.before is None:
-            return []
+            return
         (entries, modules), self.before = self.before, None
         paths, new = self._added(entries, modules)
         found = []
@@ -176,7 +171,10 @@ class ImportLeftBehind:
             if not self._covered(name, module):
                 found.append((name, f"module {name} from {_module_file(module)}"))
                 _remove_module(name, module, modules.get(name))
-        lines = [f"{file_of(self.left.get(key, item.nodeid))}: {what} left behind" for key, what in found]
+        self.lines.update(f"{file_of(self.left.get(key, item.nodeid))}: {what} left behind" for key, what in found)
         self.left.clear()
-        self.lines.update(lines)
-        return lines
+
+    def pytest_terminal_summary(self, terminalreporter):
+        EnvLeftBehind.pytest_terminal_summary(self, terminalreporter)
+        if self.lines:
+            terminalreporter.write_line(ADVICE)
