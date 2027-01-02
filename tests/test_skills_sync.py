@@ -340,5 +340,18 @@ def test_terminal_files_and_hook_can_be_written_again(release):
     assert rt.read_only(project / ".claude/hooks") == []
 
 
+def test_a_repair_that_cannot_read_the_shipped_tree_fails(tmp_path):
+    shipped, copy = tmp_path / "shipped", tmp_path / "copy"
+    shipped.mkdir()
+    copy.mkdir()
+    shipped.chmod(0o000)
+    try:
+        result = subprocess.run([sys.executable, str(REPO / "scripts/lib/writable_copies.py"), str(shipped), str(copy)],
+                                capture_output=True, text=True)
+    finally:
+        shipped.chmod(0o755)
+    assert result.returncode == 1 and "cannot make the copies" in result.stderr
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
