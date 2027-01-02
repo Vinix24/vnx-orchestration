@@ -187,6 +187,7 @@ Enforcement of the 500K T0 rotation, and the successor spawner. Contract and exi
 - `scripts/t0_rotate_spawn.sh` — open the successor T0 window after `/build-log wrap`
 - `scripts/lib/t0_context_budget.py` — context size from the transcript and the rotation band
 - `scripts/lib/compaction_brief.py` — was the brief read again after the last compaction
+- `scripts/lib/role_compaction.py` — the same hold and request for a listed folder without a T0
 - `scripts/lib/t0_rotation_state.py` — the state the guard and the spawner share
 - `scripts/lib/guard_install.py`, `scripts/lib/guard_check.py`, `scripts/lib/hook_coverage.py` — what install writes and what check reads
 

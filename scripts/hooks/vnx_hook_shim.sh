@@ -18,6 +18,9 @@
 #      `CLAUDE_PROJECT_DIR` yields nothing. With no project on either step it exits 0 without
 #      output: only a VNX project with a T0 is guarded (rule 1 of the T0 guard; the guard
 #      checks it again on the payload, through the same two steps).
+#      One exception, for t0_context_guard.py only: without a project on either step, a cwd or else
+#      a CLAUDE_PROJECT_DIR in a folder of `$HOME/.vnx/compaction-roles.tsv` starts the released
+#      entry (scripts/lib/role_compaction.py reads the same list and checks each line).
 #   2. The fabric repo runs its own `<root>/scripts/hooks/<entry>` when present. Everyone else
 #      runs the released code: a user-scope call the entry beside this script, in the release
 #      its registered command names; a project-scope call
@@ -91,12 +94,32 @@ rule1_root() {
   [ -n "$id" ] || return 1
   return 0
 }
+#    listed_folder <physical path>: returns 0 when it is, or lies under, a folder of the list. Only
+#    a regular file is opened: a FIFO would hold the hook.
+listed_folder() {
+  list=${HOME:-}/.vnx/compaction-roles.tsv
+  [ -n "${HOME:-}" ] && [ -f "$list" ] && [ -r "$list" ] || return 1
+  tab=$(printf '\t')
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "#"*) continue ;; esac
+    folder=${line#*"$tab"}
+    folder=${folder%%"$tab"*}
+    folder=${folder%/}
+    case "$folder" in /*) ;; *) continue ;; esac
+    case "$1/" in "$folder"/*) return 0 ;; esac
+  done < "$list"
+  return 1
+}
 cwd=$(pwd -P 2>/dev/null) || exit 0
 if ! rule1_root "$cwd"; then
   case "$cwd/" in */.vnx-data/worktrees/*) exit 0 ;; esac
   project_dir=${CLAUDE_PROJECT_DIR:-}
-  [ -n "$project_dir" ] || exit 0
-  rule1_root "$project_dir" || exit 0
+  if [ -z "$project_dir" ] || ! rule1_root "$project_dir"; then
+    [ "$entry" = t0_context_guard.py ] || exit 0
+    case "$project_dir/" in */.vnx-data/worktrees/*) exit 0 ;; esac
+    listed_folder "$cwd" || listed_folder "$(CDPATH= cd -P -- "${project_dir:-.}" 2>/dev/null && pwd -P)" || exit 0
+    id=  # no id: step 2 never picks code out of a listed folder
+  fi
 fi
 
 # 2. Which code: the registered fabric repo runs its own, everyone else the released one.
