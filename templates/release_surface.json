@@ -37,5 +37,15 @@
     "t0-orchestrator": ["scripts/deliverable_review.sh", "scripts/provider_capabilities.sh", "scripts/queue_status.sh", "scripts/staging_helper.sh"]
    }
   }
+ },
+ "permissions": {
+  "shipped": {
+   "allow": ["Read(**)", "Grep(**)", "Glob(**)", "Bash(ls *)", "Bash(ls)", "Bash(find *)", "Bash(cat *)", "Bash(echo *)", "Bash(pwd)", "Bash(pwd *)", "Bash(which *)", "Bash(whoami)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sort *)", "Bash(grep *)", "Bash(awk *)", "Bash(sed *)", "Bash(jq *)", "Bash(python3 *)", "Bash(python *)", "Bash(node *)", "Bash(git status*)", "Bash(git log*)", "Bash(git diff*)", "Bash(git branch*)", "Bash(git show*)", "Bash(git remote*)", "Bash(tmux *)", "Bash(ps *)", "Bash(pgrep *)", "Bash(date)", "Bash(date *)", "Bash(uname *)"],
+   "deny": ["Bash(rm -rf *)", "Bash(sudo *)", "Bash(chmod *)", "Bash(chown *)", "Bash(mkfs *)", "Bash(dd *)"]
+  },
+  "retired": {
+   "allow": [],
+   "deny": []
+  }
  }
 }

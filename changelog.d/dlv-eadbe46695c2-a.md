@@ -1,0 +1,1 @@
+- `vnx align check` now compares the `allow` and `deny` permission rules of a project with its pinned release (ADR-125, FC-2 part A).

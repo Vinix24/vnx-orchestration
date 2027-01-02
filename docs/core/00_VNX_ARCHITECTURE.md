@@ -966,7 +966,7 @@ Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discov
 
 ### Skill alignment (`vnx align check`)
 
-`vnx skills sync` copies the skills of the running engine into a project. `vnx align check [--json] [--project-dir DIR]` says whether that is needed: it compares each skill folder of the project (`.claude/skills/`, plus the mirror of each harness in `VNX_PROJECT_HARNESSES`) with the release that `.vnx-version` pins, and changes nothing ([ADR-125](../governance/decisions/ADR-125-project-alignment.md)). It prints names and states, never the content of a file. Exit 0 means aligned, 1 a deviation, 2 that something is `unmeasured` (deviations are then printed too). The names come from `templates/release_surface.json` in the pinned release; a project on a release without that file is `unmeasured`. A PR that adds, drops or renames a skill file runs `scripts/release/release_surface.py write`; a test refuses a stale list.
+`vnx skills sync` copies the skills of the running engine into a project. `vnx align check [--json] [--project-dir DIR]` says whether that is needed (it also checks the permission rules, below): it compares each skill folder of the project (`.claude/skills/`, plus the mirror of each harness in `VNX_PROJECT_HARNESSES`) with the release that `.vnx-version` pins, and changes nothing ([ADR-125](../governance/decisions/ADR-125-project-alignment.md)). It prints names and states, never the content of a file. Exit 0 means aligned, 1 a deviation, 2 that something is `unmeasured` (deviations are then printed too). The names come from `templates/release_surface.json` in the pinned release; a project on a release without that file is `unmeasured`. A PR that adds, drops or renames a skill file or a permission rule runs `scripts/release/release_surface.py write`; a test refuses a stale list.
 
 | State | Meaning |
 |---|---|
@@ -977,6 +977,10 @@ Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discov
 | `project_owned` | on neither list of the release: the project's own, and no deviation |
 | `undeclared_folder` | a mirror with shipped skills of a harness the project does not declare; its content is not compared |
 | `unmeasured` | no pin, a release without the list, or something that cannot be read; the line ends with the kind of the error |
+
+The same command compares the `allow` and `deny` rules in `.claude/settings.json` with those the pinned release ships (your personal `settings.local.json` is not read). Each list is judged by itself: a shipped rule that is not in the same list is `missing` (all of them without a settings file), a dropped one that is still there is `retired`, any other is `project_owned`, and so is a shipped `allow` rule that the project denies. A release whose list holds no rules gives one `unmeasured` item (`NoPermissionList`). `vnx regen-settings --merge` adds missing rules; it is not changed by this check.
+
+A rule is never printed. It is named as `permissions.<list>[<position>] of <file>`, with the position counted from 0. Look it up with `jq '.permissions.deny[2]' <file>`. For `.claude/settings.json` that is the file in the checkout. For `templates/settings_vnx_keys.json.tmpl` it is the file of the pinned release, not of your running engine: `~/.vnx-system/versions/v<pin>/templates/settings_vnx_keys.json.tmpl`.
 
 ### Tmux Environment Isolation
 

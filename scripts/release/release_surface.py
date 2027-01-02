@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Keep templates/release_surface.json, the names a release ships and the names it dropped (ADR-125, decision 3).
+"""Keep templates/release_surface.json, the names and permission rules a release ships and dropped (ADR-125, decision 3).
 
-``write`` makes it from the tracked files under skills/; run it in the PR that adds, drops or renames one. What was on
+``write`` makes it from the tracked files under skills/ and the rules in the settings template; run it in the PR that
+adds, drops or renames one. What was on
 ``shipped`` and is gone moves to ``retired``, and leaves it only when it ships again. ``seed-retired`` does the same with
-the history of all release tags (done once, in FC-1b). ``check`` exits 1 and names each difference when the list is
-stale, or when a name of the merge base is on neither list. Exit 2: the list or git could not be read.
+the history of all release tags (done once). ``check`` exits 1 and names each difference when the list is
+stale, or when a name or rule of the merge base is on neither list. Exit 2: the list or git could not be read.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 from atomic_io import atomic_write_text
-from project_alignment import SCHEMA, SURFACE_PATH, Surface, Unreadable, parse_surface
+from project_alignment import (RULE_LISTS, SCHEMA, SURFACE_PATH, TEMPLATE, Permissions, Rules, Surface, Unreadable,
+                               parse_rules, parse_surface)
 from vnx_skills import SKILL_OPT_OUT_MARKER
 
 
@@ -37,12 +39,31 @@ def _shipped(listing: str) -> frozenset[str]:
     return frozenset(label for skill, path in files if skill not in opted_out for label in (skill, f"{skill}/{path}"))
 
 
-def build(repo: Path, before: Surface) -> Surface:
+def _template_rules(text: str) -> Rules:
+    data = json.loads(text)
+    rules = parse_rules(data.get("permissions") if isinstance(data, dict) else None)
+    if not any(rules.values()):
+        raise Unreadable(f"no permission rule in {TEMPLATE}")
+    return rules
+
+
+def _all_rules(*groups: Rules) -> Rules:
+    return {name: tuple(sorted({rule for group in groups for rule in group[name]})) for name in RULE_LISTS}
+
+
+def _dropped(before: Optional[Permissions], now: Rules, history: Rules) -> Permissions:
+    old = _all_rules(history, *((before.shipped, before.retired) if before else ()))
+    return Permissions(now, {name: tuple(rule for rule in old[name] if rule not in now[name]) for name in RULE_LISTS})
+
+
+def build(repo: Path, before: Surface, history: Optional[Rules] = None) -> Surface:
     """The lists for the tracked files; what ``before`` names and the tree does not ship is retired."""
     now = _shipped(_git(repo, "ls-files", "-z", "--", "skills"))
     if not now:
         raise Unreadable("no tracked skill under skills/")
-    return Surface(now, (before.shipped | before.retired) - now)
+    rules = _template_rules((repo / TEMPLATE).read_text(encoding="utf-8"))
+    permissions = _dropped(before.permissions, rules, history or _all_rules())
+    return Surface(now, (before.shipped | before.retired) - now, permissions)
 
 
 def _render(node: object, pad: str = "") -> str:
@@ -58,23 +79,59 @@ def _files(labels: Iterable[str]) -> dict[str, list[str]]:
     return {skill: [path for name, path in pairs if name == skill] for skill, _ in pairs}
 
 
-def write(repo: Path, history: frozenset[str] = frozenset()) -> None:
-    """Write the list; ``history`` is what earlier releases shipped. A key that is not about skills stays."""
+def write(repo: Path, history: frozenset[str] = frozenset(), rules: Optional[Rules] = None) -> None:
+    """Write the list; ``history`` and ``rules`` are what earlier releases shipped. A key it does not make stays."""
     path = repo / SURFACE_PATH
     text = path.read_text(encoding="utf-8") if path.exists() else None
     before = parse_surface(text) if text is not None else Surface(frozenset(), frozenset())
-    now = build(repo, Surface(before.shipped | history, before.retired))
+    now = build(repo, Surface(before.shipped | history, before.retired, before.permissions), rules)
     skills = {"shipped": _files(now.shipped), "retired": {
         "skills": sorted(name for name in now.retired if "/" not in name), "files": _files(now.retired)}}
-    atomic_write_text(path, _render({**json.loads(text or "{}"), "schema": SCHEMA, "skills": skills}) + "\n")
+    permissions = {"shipped": now.permissions.shipped, "retired": now.permissions.retired}
+    made = {"schema": SCHEMA, "skills": skills, "permissions": permissions}
+    atomic_write_text(path, _render({**json.loads(text or "{}"), **made}) + "\n")
+
+
+def _tags(repo: Path) -> list[str]:
+    tags = _git(repo, "tag", "--list").split()
+    if not tags:
+        raise Unreadable("no release tag; fetch the tags first")
+    return tags
 
 
 def released(repo: Path) -> frozenset[str]:
     """What any release tag ships."""
-    tags = _git(repo, "tag", "--list").split()
-    if not tags:
-        raise Unreadable("no release tag; fetch the tags first")
+    tags = _tags(repo)
     return frozenset().union(*(_shipped(_git(repo, "ls-tree", "-rz", "--name-only", tag, "--", "skills")) for tag in tags))
+
+
+def released_rules(repo: Path) -> Rules:
+    """The rules of the template of any release tag; a tag from before the template has none."""
+    texts = (_git(repo, "show", f"{tag}:{TEMPLATE}") for tag in _tags(repo)
+             if _git(repo, "ls-tree", "--name-only", tag, "--", TEMPLATE))
+    return _all_rules(*(_template_rules(text) for text in texts))
+
+
+def _stale_rules(have: Optional[Permissions], want: Permissions) -> list[str]:
+    if have is None:
+        return ["permissions: stale, not on the list"]
+    problems = []
+    for name in RULE_LISTS:
+        for side, listed, wanted in (("shipped", have.shipped, want.shipped), ("retired", have.retired, want.retired)):
+            new = sorted(set(wanted[name]) - set(listed[name]))
+            problems += [f"permissions.{name} {rule}: stale, not on {side}" for rule in new]
+        if set(have.shipped[name]) == set(want.shipped[name]) and have.shipped[name] != want.shipped[name]:
+            problems.append(f"permissions.{name}: stale, not in the order of the template")
+    return problems
+
+
+def _vanished_rules(before: Optional[Permissions], have: Optional[Permissions]) -> list[str]:
+    if before is None:
+        return []
+    old = _all_rules(before.shipped, before.retired)
+    kept = _all_rules(have.shipped, have.retired) if have else _all_rules()
+    return [f"permissions.{name} {rule}: vanished from both lists; put it on retired"
+            for name in RULE_LISTS for rule in old[name] if rule not in kept[name]]
 
 
 def check(repo: Path, base: str = "origin/main") -> tuple[list[str], str]:
@@ -85,6 +142,7 @@ def check(repo: Path, base: str = "origin/main") -> tuple[list[str], str]:
     want = build(repo, have)
     problems = [f"{name}: stale, not on shipped" for name in sorted(want.shipped - have.shipped)]
     problems += [f"{name}: stale, not on retired" for name in sorted(want.retired - have.retired)]
+    problems += _stale_rules(have.permissions, want.permissions)
     try:
         commit = _git(repo, "merge-base", base, "HEAD").strip()
     except Unreadable:
@@ -93,7 +151,8 @@ def check(repo: Path, base: str = "origin/main") -> tuple[list[str], str]:
         return problems, "it has no list yet, so no name can have vanished"
     before = parse_surface(_git(repo, "show", f"{commit}:{SURFACE_PATH}"))
     vanished = (before.shipped | before.retired) - (have.shipped | have.retired)
-    return problems + [f"{name}: vanished from both lists; put it on retired" for name in sorted(vanished)], "compared"
+    problems += [f"{name}: vanished from both lists; put it on retired" for name in sorted(vanished)]
+    return problems + _vanished_rules(before.permissions, have.permissions), "compared"
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -103,7 +162,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.verb != "check":
-            write(args.repo, released(args.repo) if args.verb == "seed-retired" else frozenset())
+            seed = args.verb == "seed-retired"
+            write(args.repo, *((released(args.repo), released_rules(args.repo)) if seed else ()))
             return 0
         problems, note = check(args.repo)
     except (Unreadable, OSError, ValueError) as exc:

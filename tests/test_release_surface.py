@@ -8,6 +8,8 @@ import pytest
 
 SHIPPED = {"one": ["SKILL.md", "scripts/run.sh"], "two": ["SKILL.md"]}  # no opted-out skill, nothing untracked
 DROP = ("rm", "-q", "-r", "skills/two", "skills/one/scripts")
+RULES = {"allow": ["Read(**)", "Bash(ls)"], "deny": ["Bash(sudo *)"]}
+NONE = {"allow": [], "deny": []}
 GONE = {"skills": ["two"], "files": {"one": ["scripts/run.sh"], "two": ["SKILL.md"]}}
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/release"))
@@ -18,12 +20,21 @@ class Repo:  # the skills one and two with their list, on a branch from main
     def __init__(self, root):
         self.root, self.list = root, root / rs.SURFACE_PATH
         self.git("init", "-q", "-b", "main")
+        self.template(**RULES)
         self.commit("one/SKILL.md", "one/scripts/run.sh", "two/SKILL.md", "local/SKILL.md", "local/.vnx-skip-sync")
         self.git("checkout", "-q", "-b", "work")
         (root / "skills/one/untracked.pyc").write_text("")
 
     def git(self, *args):
         subprocess.run(["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@t.invalid", *args], check=True)
+
+    def template(self, allow, deny):
+        path = self.root / rs.TEMPLATE
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"permissions": {"allow": allow, "deny": deny}}))
+
+    def permissions(self):
+        return json.loads(self.list.read_text())["permissions"]
 
     def commit(self, *names):
         for name in names:
@@ -87,3 +98,45 @@ def test_the_first_retired_list_comes_from_the_tags(repo):
     assert repo.run("write") == 2  # an empty tree does not retire everything
     repo.list.write_text("{")
     assert (repo.run("write"), repo.run("check"), repo.list.read_text()) == (2, 2, "{")  # nor is a damaged list replaced
+
+
+def test_the_rules_of_this_tree_are_the_rules_of_its_template():
+    template = json.loads((ROOT / rs.TEMPLATE).read_text())["permissions"]
+    shipped = json.loads((ROOT / rs.SURFACE_PATH).read_text())["permissions"]["shipped"]
+    assert shipped == {name: template[name] for name in ("allow", "deny")}
+
+
+def test_a_removed_rule_is_retired_until_it_ships_again(repo):
+    assert repo.permissions() == {"shipped": RULES, "retired": NONE}
+    repo.template(["Bash(ls)"], ["Bash(sudo *)", "Read(**)"])  # moved from allow to deny
+    assert rs.check(repo.root, "main")[0] == [
+        "permissions.allow Read(**): stale, not on retired", "permissions.deny Read(**): stale, not on shipped"]
+    repo.commit()
+    assert repo.permissions()["retired"] == {"allow": ["Read(**)"], "deny": []}
+    assert rs.check(repo.root, "main") == ([], "compared")
+    repo.template(["Bash(ls)"], ["Read(**)", "Bash(sudo *)"])
+    assert rs.check(repo.root, "main")[0] == ["permissions.deny: stale, not in the order of the template"]
+    repo.template(**RULES)
+    repo.commit()
+    assert repo.permissions() == {"shipped": RULES, "retired": {"allow": [], "deny": ["Read(**)"]}}
+
+
+def test_check_refuses_a_rule_that_vanished_from_both_lists(repo):
+    repo.template(["Read(**)"], ["Bash(sudo *)"])
+    repo.list.unlink()
+    assert repo.run("write") == 0
+    assert "permissions.allow Bash(ls): vanished from both lists; put it on retired" in rs.check(repo.root, "main")[0]
+
+
+def test_the_retired_rules_come_from_the_tags(repo):
+    repo.git("tag", "v1.0.0")
+    repo.template(["Read(**)"], ["Bash(sudo *)"])
+    repo.list.unlink()
+    assert repo.run("seed-retired") == 0 and repo.permissions()["retired"] == {"allow": ["Bash(ls)"], "deny": []}
+
+
+@pytest.mark.parametrize("allow, deny", [(["Read({{PROJECT_ROOT}})"], []), ([], []), (None, []), ([1], [])])
+def test_a_template_that_cannot_be_listed_leaves_the_list_alone(repo, allow, deny):
+    before = repo.list.read_text()
+    repo.template(allow, deny)
+    assert (repo.run("write"), repo.run("check"), repo.list.read_text()) == (2, 2, before)

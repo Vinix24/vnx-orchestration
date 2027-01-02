@@ -17,9 +17,13 @@ import vnx_mode  # noqa: E402
 from launchd_test_support import pinned_store  # noqa: E402
 
 MARKER, FOLDER, MIRROR = "text-of-a-skill-file", ".claude/skills", ".agents/skills"
+SECRET = "planted-secret-value"
+RULES = {"shipped": {"allow": ["Read(**)", "Bash(moved *)"], "deny": [f"Read({SECRET}/a)", "Bash(sudo *)"]},
+         "retired": {"allow": [f"Bash({SECRET} old)"], "deny": ["Bash(moved *)"]}}
 LISTS = {"shipped": {"alpha": ["SKILL.md", "scripts/run.sh"], "beta": ["SKILL.md"]},
          "retired": {"skills": ["two\nlines"], "files": {"alpha": ["scripts/old.sh"]}}}
-SURFACE = json.dumps({"schema": pa.SCHEMA, "hooks": "a key of a later release", "skills": LISTS})
+SURFACE = json.dumps({"schema": pa.SCHEMA, "hooks": "a key of a later release", "skills": LISTS,
+                      "permissions": RULES})
 
 
 def put(path, text=MARKER):
@@ -41,6 +45,11 @@ class Project:
         shutil.copytree(self.engine / "skills", self.skills)
         put(self.root / ".vnx-project-id", "p-one\n")
         put(self.root / ".vnx-version", "1.0.0\n")
+        self.settings = self.root / pa.SETTINGS
+        self.allow_and_deny(**RULES["shipped"])
+
+    def allow_and_deny(self, allow, deny):
+        put(self.settings, json.dumps({"permissions": {"allow": allow, "deny": deny}}))
 
     def declare_codex(self):
         self.state.mkdir(parents=True, exist_ok=True)  # the ledger of the calls may have made it
@@ -63,7 +72,8 @@ class Project:
         rows = [tuple(item.values()) for item in result["items"]]
         self.counts, self.lines = result["folders"], text.stdout.splitlines()
         assert self.lines[len(self.counts):] == ["  ".join(row).replace("two\nlines", r"'two\nlines'") for row in rows]
-        for word in (MARKER, str(self.home), "Traceback"):
+        self.rules = self.counts.pop(pa.SETTINGS, None)
+        for word in (MARKER, SECRET, str(self.home), "Traceback"):
             assert word not in text.stdout + text.stderr + done.stdout + done.stderr
         return rows
 
@@ -167,3 +177,67 @@ def test_it_writes_nothing_and_is_wired(project):
     assert files() == before
     assert not (project.home / "bytecode").exists()  # where python would have put the cache of the running engine
     assert "align" in vnx_mode.TIER_STARTER_OPERATOR
+
+
+def rule(state, name, position, file=pa.TEMPLATE):
+    return (state, pa.SETTINGS, f"permissions.{name}[{position}] of {file}")
+
+
+def test_each_state_of_a_permission_rule(project):
+    assert (project.states(0), project.rules) == ([], {"equal": 4})
+    project.allow_and_deny([f"Bash({SECRET} own)", "Bash(moved *)"], [f"Read({SECRET}/a)", "Read(**)"])
+    assert project.states(1) == [rule("missing", "deny", 1)]  # the denied allow rule is the project's choice
+    assert project.rules == {"equal": 2, "missing": 1, "project_owned": 3}
+    project.allow_and_deny([f"Bash({SECRET} old)"], ["Bash(moved *)"])  # moved: judged per list
+    assert project.states(1) == [
+        rule("missing", "allow", 0), rule("missing", "deny", 0), rule("missing", "deny", 1), rule("retired", "allow", 0, pa.SETTINGS), rule("retired", "deny", 0, pa.SETTINGS)]
+    put(project.root / ".claude/settings.local.json", "{")  # belongs to a person: not read
+    every = [rule("missing", name, position) for name in ("allow", "deny") for position in (0, 1)]
+    for text in ("{}", '{"permissions": {}}', None):
+        put(project.settings, text) if text else project.settings.unlink()
+        assert project.states(1) == every
+
+
+@pytest.mark.parametrize("text, kind", [
+    (f"{{{SECRET}", "JSONDecodeError"), (f'["{SECRET}"]', "UnexpectedShape"),
+    ('{"permissions": null}', "UnexpectedShape"), (f'{{"permissions": {{"allow": "{SECRET}"}}}}', "UnexpectedShape"),
+    ('{"permissions": {"deny": [null]}}', "UnexpectedShape")])
+def test_settings_of_another_shape_are_unmeasured_beside_a_deviation(project, text, kind):
+    put(project.settings, text)
+    (project.skills / "skills.yaml").unlink()
+    assert project.states(2) == [("missing", FOLDER, "skills.yaml"), ("unmeasured", pa.SETTINGS, "permissions", kind)]
+
+
+def test_settings_that_cannot_be_opened_are_unmeasured(project, tmp_path):
+    outside = tmp_path / SECRET
+    put(outside)
+    for kind, change in (("PermissionError", lambda: project.settings.chmod(0)),
+                         ("SymlinkLeavesTree", lambda: project.settings.symlink_to(outside)),
+                         ("FileNotFoundError", lambda: project.settings.symlink_to(project.root / SECRET)),
+                         ("NotAFile", lambda: os.mkfifo(project.settings))):
+        if kind != "PermissionError":
+            project.settings.unlink()
+        change()
+        assert project.states(2) == [("unmeasured", pa.SETTINGS, "permissions", kind)]
+
+
+def test_a_release_without_rules_still_measures_the_skills(project):
+    put(project.engine / pa.SURFACE_PATH, json.dumps({"schema": pa.SCHEMA, "skills": LISTS}))
+    assert project.states(2) == [("unmeasured", pa.SETTINGS, "permissions", "NoPermissionList")]
+    assert project.counts == {FOLDER: {"equal": 3}}
+
+
+@pytest.mark.parametrize("side, name, value", [
+    ("shipped", "allow", None), ("shipped", "deny", "x"), ("shipped", "deny", [None]), ("retired", "allow", [""]),
+    ("shipped", "allow", ["Read({{ROOT}})"]), ("retired", "deny", ["Bash(sudo *)"])])
+def test_a_malformed_rule_list_is_refused(side, name, value):
+    permissions = {**RULES, side: {**RULES[side], name: value}}
+    with pytest.raises(pa.Unreadable, match="^MalformedReleaseList$"):
+        pa.parse_surface(json.dumps({"schema": pa.SCHEMA, "skills": LISTS, "permissions": permissions}))
+
+
+def test_a_deny_rule_of_the_release_under_allow_is_missing(project):
+    allowed, denied = RULES["shipped"]["allow"], RULES["shipped"]["deny"]
+    project.allow_and_deny([*allowed, denied[1]], [denied[0]])  # the project allows what the release refuses
+    assert project.states(1) == [rule("missing", "deny", 1)]
+    assert project.rules == {"equal": 3, "missing": 1, "project_owned": 1}
