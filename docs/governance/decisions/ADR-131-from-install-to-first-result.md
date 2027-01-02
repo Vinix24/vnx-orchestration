@@ -69,11 +69,11 @@ The row is: `platform`, `prerequisites`, `init`, `bootstraps`, `contract`, `prov
 | State | Meaning | What the next run does |
 |---|---|---|
 | `stored` | written before the step acts | when no run holds the lock, it reads as `unknown` |
-| `done` | measured after the step | nothing, as long as the input is the same |
+| `done` | measured after the step | nothing, as long as the input is the same and the step still measures as done |
 | `failed` | it certainly did not happen | runs it again, once |
 | `unknown` | nobody knows | measures first, and acts only when the measurement says that it did not happen |
 
-After the second failure, or an `unknown` that stays unknown, the step waits for a person. `platform`, `prerequisites` and `init` have no line: the state folder exists only after `init`, so each run measures them again (filled in here). A line that cannot be read stops every step.
+After the second failure, or an `unknown` that stays unknown, the step waits for a person. `platform`, `prerequisites`, `init` and `stages` have no line: the state folder exists only after `init`, and `stages` only measures, so each run measures them again (filled in here). A line that cannot be read stops every step.
 
 **5. One run at a time, and a list of what stands still.** Two faces can start the same setup. One OS lock (`flock`) per project on `setup.lock` ends with the process, so nothing goes stale. The file also names the face and the start time; that text counts only while the lock is held. A second run says which face holds it and since when, and stops.
 
@@ -204,7 +204,8 @@ deliverable_rows.insert_proposed(conn, *, dispatch_id: str, project_id: str, tra
 intake.prepare(sources: Sequence[Path], *, project_id: str, project_dir, state_dir, provider: str) -> Prepared             # O7: scan and limits
 intake.build(prepared: Prepared, answers: Mapping[str, str], *, state_dir, read_digest: str | None) -> Path                # O7: the bundle folder
 intake_steps.STEPS: tuple[Step, ...]    # O7: project_start, source, bundle, gate, approval, publish
-setup_engine.run(project_dir, *, face: str, answers: Mapping[str, str], retry: str | None, clock) -> SetupResult           # O8: stages, open_steps, command
+setup_engine.run(project_dir, *, face: str, answers: Mapping[str, str], retry: str | None, clock, say=print) -> SetupResult # O8: stages, open_steps, command
+setup_engine.questions(project_dir, answers: Mapping[str, str]) -> tuple[Question, ...]                     # O8: name, step, text, choices
 ```
 
 `Step` has `id`, `act(ctx) -> StepResult` and `measure(ctx) -> StepResult`. `StepResult` has `state` (`done`, `failed` or `unknown`), `reason` and `result_ref`. `StepContext` has `project_dir`, `project_id`, `state_dir`, `face`, `answers` and `clock`. `Subject` has `kind` (`plan` or `head`) and `sha`; `Reading` has `model`, `verdict`, `report_sha256` and `findings`.
@@ -232,7 +233,7 @@ setup_engine.run(project_dir, *, face: str, answers: Mapping[str, str], retry: s
 | O5a | `run_active`, `ledger_unreadable`, `ledger_newer`, `write_failed`, `run_ended`, `needs_person`, `step_unknown` |
 | O6 | `access_unreadable`, `secret_name_invalid`, `secret_absent`, `cli_missing`, `login_missing`, `credit_empty`, `model_not_reached`, `answer_unreadable`, `probe_timeout`, `probe_stale` |
 | O7 | `source_unreadable`, `source_holds_secret`, `source_name_refused`, `source_class_refused`, `source_too_large`, `answer_invalid`; `bundle_unreadable`, `bundle_invalid`, `project_differs`, `digest_differs`, `round_missing`, `round_blocked`, `round_incomplete`, `new_reading_needed`, `approval_missing`, `approval_not_given`, `approval_differs`, `track_goal_differs`, `deliverable_differs`, `dependency_unknown`, `dependency_cycle`, `store_unreadable`, `store_locked` |
-| O8 | `platform_not_supported`, `prerequisite_missing`, `init_failed`, `answer_missing`, `box_not_ready`, `boundary_missing`, `route_not_offered` |
+| O8 | `platform_not_supported`, `prerequisite_missing`, `init_failed`, `answer_missing`, `box_not_ready`, `boundary_missing`, `route_not_offered`; as the `reason` of a step `skills_failed`, `terminals_failed`, `hooks_failed` and `tri_files_failed` |
 
 `vnx setup` ends with 0 when every step is `done`, 1 on a failure, 2 on a wrong argument, 3 when it waits for a person, and 4 when another run holds the lock. `vnx horizon publish` ends with 0, also for a set that was already there, and 2 on a refusal.
 

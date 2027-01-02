@@ -11,6 +11,7 @@ from typing import Mapping, Optional
 import yaml
 
 import secret_patterns
+from atomic_io import atomic_write_text
 
 FILE = ".vnx/project.yml"
 SCHEMA = "vnx-project/1"
@@ -113,13 +114,40 @@ def read(project_dir) -> Contract:
     return _checked(values)
 
 
-def write_new(project_dir, values: Mapping[str, object]) -> bool:
-    """Write the file when it is absent; False when it exists. A key that is left out is written empty."""
-    contract, text = _checked({**_BLANK, **values}, blank=True), "# The contract of this project (ADR-131). Put no secret in it.\n"
+def _rendered(values: Mapping[str, object], *, blank: bool) -> str:
+    contract, text = _checked({**_BLANK, **values}, blank=blank), "# The contract of this project (ADR-131). Put no secret in it.\n"
     for key, comment in _KEYS.items():
         value = getattr(contract, key)
         line = yaml.safe_dump({key: value}, allow_unicode=True, width=10**6) if key != "shown" or value else ""
         text += f"\n# {comment}\n{line}"
+    return text
+
+
+def is_empty(project_dir) -> bool:
+    """True when the file is absent or has exactly the bytes that ``write_new`` writes without answers. A file that
+    cannot be read is not empty: nobody may fill it, and ``read`` says what is wrong with it."""
+    try:
+        real, blank = _inside(project_dir), _rendered({}, blank=True).encode()
+        return not os.path.lexists(Path(project_dir) / FILE) or (
+            real.is_file() and real.read_bytes() == blank)
+    except (OSError, ContractRefused):
+        return False
+
+
+def fill(project_dir, values: Mapping[str, object]) -> bool:
+    """Put finished answers in a file that ``is_empty``; False, and nothing changes, when it is not."""
+    if not is_empty(project_dir):
+        return False
+    text, real = _rendered(values, blank=False), _inside(project_dir)
+    if not real.exists():
+        return write_new(project_dir, values)
+    atomic_write_text(real, text)
+    return True
+
+
+def write_new(project_dir, values: Mapping[str, object]) -> bool:
+    """Write the file when it is absent; False when it exists. A key that is left out is written empty."""
+    text = _rendered(values, blank=True)
     _inside(project_dir)
     path = Path(project_dir).resolve() / FILE
     if os.path.lexists(path):
